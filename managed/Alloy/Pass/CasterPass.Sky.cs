@@ -43,7 +43,7 @@ public sealed unsafe partial class CasterPass
     /// <summary>The shadow bracket's sky slot. <paramref name="sun"/> is the cascades' exterior gate: an
     /// interior has no sky, so the term is off there and the area ambient stands as the author wrote it. True
     /// when the pass evaluated and either held or rendered the sky view.</summary>
-    private static bool SkyPass(bool sun)
+    private static bool SkyPass(CasterBakes.Ask* ask, bool sun)
     {
         // Every early-out here LEAVES the held map alone; SkyFresh is what decides whether the lit stage may
         // read it, so nothing below can cost a frame its term.
@@ -60,11 +60,12 @@ public sealed unsafe partial class CasterPass
         // coincidence rare; the upgrade is a submit that ignores the fade for this view alone.
         bool stale = _frameInvalidate || !SkyFresh || !fit.Vp.Equals(_sky.Key.Vp) || (gen != _sky.KeyGen && settled);
         if (!stale) { _sky.Held++; return true; }
-        Matrix4x4 vp = fit.Vp;
         // Full detail and the STATIC set, for the cover map's reason: this is read as geometry, not as a
         // shadow, and a simplified roof edge moves the boundary a whole alley's ambient turns on.
-        if (RenderView(CasterMap.Sky, SkyView.MapSize, 0, &vp, SkyMath.Down, fit.Centre, fit.Radius, fit.Radius,
-                       point: false, set: CasterGather.SetStatic, detail: false))
+        Say(ref *ask, CasterBakes.Asks.Armed, VkArmed);
+        bool baked = CasterBakes.BakeSky(ask, fit.Vp, fit.Centre, fit.Radius, SkyView.MapSize);
+        BakeAnswers();
+        if (baked)
         {
             _sky.Baked = true; _sky.Key = fit; _sky.KeyGen = gen; _sky.Pending = true;
             _sky.Fit = fit; _sky.Area = FrameInputs.AreaPtr; _sky.Bakes++;

@@ -324,7 +324,7 @@ public sealed unsafe partial class AlloyRenderer
         };
         PassBlock.Fill(
             blk, in inp,
-            cascadesFresh ? CasterPass.CascadeVp.AsSpan() : ReadOnlySpan<float>.Empty,
+            cascadesFresh ? MemoryMarshal.Cast<Matrix4x4, float>(CasterPass.CascadeVp.AsSpan()) : ReadOnlySpan<float>.Empty,
             cascadesFresh ? CasterPass.CascadeTexel.AsSpan() : ReadOnlySpan<float>.Empty,
             cascadesFresh ? CasterPass.CascadeRange.AsSpan() : ReadOnlySpan<float>.Empty,
             cascadesFresh ? CasterPass.SunDynMask.AsSpan() : ReadOnlySpan<float>.Empty,

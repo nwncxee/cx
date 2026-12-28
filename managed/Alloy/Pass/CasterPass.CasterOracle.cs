@@ -62,7 +62,6 @@ public sealed unsafe partial class CasterPass
             Keep((_log, _armed, _vk), static v => (_log, _armed, _vk) = v);
             Keep((_cascades, _mapSize, _cubeLights, _cubeSize, _cubeDynSize, _cubeDynPages, _sunSplitCfg), static v =>
                 (_cascades, _mapSize, _cubeLights, _cubeSize, _cubeDynSize, _cubeDynPages, _sunSplitCfg) = v);
-            Keep((_dynPageSlot, _dynPageMask, _dynPageValid), static v => (_dynPageSlot, _dynPageMask, _dynPageValid) = v);
             Keep(FramePump.Available, static v => FramePump.Available = v); Keep(GameGate.InModule, static v => GameGate.InModule = v);
             Keep(AlloyDevice.VulkanMade, static v => AlloyDevice.SeatForCheck(v));
             Keep((FrameInputs.HasSun, FrameInputs.SunDir, FrameInputs.HasCamera, FrameInputs.CameraPos, FrameInputs.HasSceneCam, FrameInputs.SceneCamPos, FrameInputs.SceneCamFwd),
@@ -73,7 +72,6 @@ public sealed unsafe partial class CasterPass
                 (FrameInputs.Interior, FrameInputs.AreaExtent, FrameInputs.AreaPtr, FrameInputs.HasFocus, FrameInputs.Focus) = v);
             (_log, _armed) = (_quiet, true);
             (_cascades, _mapSize, _cubeLights, _cubeSize, _cubeDynSize, _cubeDynPages, _sunSplitCfg) = (4, 2048, 6, 512, 256, 3, true);
-            (_dynPageSlot, _dynPageMask, _dynPageValid) = (new int[3], new int[3], new bool[3]);
             (FramePump.Available, GameGate.InModule) = (true, true);
             Fresh();
             _back.Push(Fresh);
@@ -93,18 +91,13 @@ public sealed unsafe partial class CasterPass
         private static void Fresh()
         {
             Release("");
-            foreach (Array a in (Array[])[_cubeFade, CubeFade, _cubeMovedAt, _cubeMovedPrev, _cubeLastPos, _cubeKeyPos,
-                     _cubeKeyFar, _cubeHeldRun, _cubeRoam, _dynHeldRun, _dynPageValid, _dynPageMask, _dynPageNear, CubeDynNear, CubeLight, CubeLightId, CubeDynSphere, CascadeVp, CascadeTexel, CascadeRange, CascadeFitRadius,
-                     _sunFitC, _sunKeyVp, _sunKeyCombined, _sunDynVp, _bakeWhy, _sunStaticL]) Array.Clear(a);
             CasterTable.NewForCheck();
+            CasterBakes.Happened(CasterBakes.Edge.Forget);
             AlloyRenderer.CasterMotionForgottenForCheck();
-            (_frameSeq, _cascadeStamp, _cubeStamp, _coverStamp, _frames, _loggedOnce, _noSunLogged) = (0, -1, -1, -1, 0, true, false);
-            (_coverKeyVp, _coverC) = (default, default);
-            (_rxValid, _rxForce, _rxPending, _sunUpX, _coverUpX, _cubeNearSeen) = (false, false, false, false, false, 0f);
+            (_frameSeq, _frames, _loggedOnce, _noSunLogged) = (0, 0, true, false);
+            (_rxValid, _rxForce, _rxPending) = (false, false, false);
             (_was.SunDark, _was.InModule, _was.Available, _probeLeft) = (false, false, false, 0);
-            (_sky.GenAt, _gStaged, _sunRan, _cubeRan, _sunScanned, _cubeScanned, _frameInvalidate) = (-1, false, false, false, false, false, false);
-            (_qN, CubeDynSphereGen, SunFocusLive) = (0, 0, default);
-            RustHost.P18PassLightCasterConfigurePool(_cubeDynPages);
+            (_sky.GenAt, _gStaged, _frameInvalidate) = (-1, false, false);
         }
 
         // ---- what a frame is told ----
@@ -160,7 +153,6 @@ public sealed unsafe partial class CasterPass
         internal void Sizes(int cascades, int cubes, int pages, bool sunSplit)
         {
             (_cascades, _cubeLights, _cubeDynPages, _sunSplitCfg) = (cascades, cubes, pages, sunSplit);
-            (_dynPageSlot, _dynPageMask, _dynPageValid) = (new int[Math.Max(pages, 1)], new int[Math.Max(pages, 1)], new bool[Math.Max(pages, 1)]);
             Fresh();
             Device();
         }
@@ -379,7 +371,11 @@ public sealed unsafe partial class CasterPass
         {
             var all = new List<string>();
             for (int k = 0; k < n; k++)
-                all.Add(string.Create(Inv, $"{_qMap[k]} {_qLayer[k]} of {_qSize[k]} set {_qSet[k]}{(_qPoint[k] ? " point" : "")}{(_qRx[k] ? " seen" : "")} {At(_qFocus[k])} reach {Num(_qReach[k])} dir {At(_qDir[k])} along {Num(_qAlong[k])} lod {Num(_qLodR1[k])} {Num(_qLodR2[k])} vp {Matrix(_qVp[k])}"));
+            {
+                (CasterBakes.Target to, CasterViewRec v) = (CasterBakes.Targets[k], CasterBakes.Views[k]);
+                _expect(v.Set == to.Set && v.Layer == to.Layer, $"view {k} is of set {v.Set} into layer {v.Layer}, and its target of {to.Set} into {to.Layer}");
+                all.Add(string.Create(Inv, $"{to.Map} {to.Layer} of {to.Size} set {to.Set}{(v.Point != 0f ? " point" : "")}{(v.Receiver != 0f ? " seen" : "")} {At(v.Focus)} reach {Num(v.Reach)} dir {At(v.Dir)} along {Num(v.Along)} lod {Num(v.LodR1)} {Num(v.LodR2)} vp {Matrix(v.Vp)}"));
+            }
             return $"{n}/{LastViews}: {List(all, " | ", most: Few)}";
         }
 
@@ -387,13 +383,13 @@ public sealed unsafe partial class CasterPass
         {
             var all = new List<string>();
             for (int i = 0; i < _cascades; i++)
-                all.Add($"vp {Matrix(CascadeVpOf(i))} texel {Num(CascadeTexel[i] * Steps)} range {Num(CascadeRange[i])} fit {Num(CascadeFitRadius[i])}{(SunDynMask[i] != 0f ? " moving" : "")}");
+                all.Add($"vp {Matrix(CascadeVp[i])} texel {Num(CascadeTexel[i] * Steps)} range {Num(CascadeRange[i])} fit {Num(CascadeFitRadius[i])}{(SunDynMask[i] != 0f ? " moving" : "")}");
             return $"{CascadeCount}{(CascadesFresh ? "" : " stale")} from {At(SunFocusLive)}: {string.Join(" | ", all)}";
         }
 
         private string Cubes()
         {
-            Vector4[] balls = [.. MemoryMarshal.Cast<float, Vector4>(CubeDynSphere)];
+            Vector4[] balls = [.. MemoryMarshal.Cast<float, Vector4>(CubeDynSphere.AsSpan())];
             var all = new List<string>();
             for (int j = 0; j < _cubeLights; j++)
             {
@@ -413,18 +409,25 @@ public sealed unsafe partial class CasterPass
         {
             static string Ago(int frame) => frame < 0 ? "never" : Int(frame);
             var all = new List<string>();
-            Vector3[] fits = [.. MemoryMarshal.Cast<float, Vector3>(_sunFitC)];
             for (int i = 0; i < _cascades; i++)
             {
-                SunMotion m = _reuse.Sun[i];
-                all.Add($"sun {i} {Flags((_sunBaked[i], 'b'), (_sunHadMover[i], 'e'), (_sunFitValid[i], 'f'), (_sunKeyCombined[i], 'c'), (_sunCombined[i], 'C'), (_sunDynValid[i], 'm'))} {Matrix(_sunKeyVp[i])} {Matrix(_sunDynVp[i])} at {At(fits[i])} {_sunWinBaked[i]} dir {At(m.Dir)} r{Num(m.Radius)} {m.Size}{(m.UpX ? "x" : "")} {m.Frame}");
+                CasterBakes.Cascade c = CasterBakes.CascadeOf[i];
+                all.Add($"sun {i} {Flags((c.Baked, 'b'), (c.Event, 'e'), (c.Fitted, 'f'), (c.KeyCombined, 'c'), (c.Combined, 'C'), (c.MovingBaked, 'm'))} {Matrix(c.Key)} {Matrix(c.MovingKey)} at {At(c.Centre)} {c.Often} dir {At(c.Dir)} r{Num(c.Radius)} {c.Size}{(c.UpX ? "x" : "")} {c.At}");
             }
             for (int j = 0; j < _cubeLights; j++)
-                all.Add($"cube {j} {_cubeKeyId[j]} {At(_cubeKeyPos[j])} {Num(_cubeKeyFar[j])} {Flags((_cubeBaked[j], 'b'), (_cubeHadMover[j], 'e'), (_cubeCombined[j], 'c'), (_cubeRoam[j], 'r'))} held {_cubeHeldRun[j]} baked {Ago(RustHost.P18PassLightCasterCubeLastBakeFrame(j))} moved {Moved(_cubeMovedAt[j])} {Moved(_cubeMovedPrev[j])} at {At(_cubeLastPos[j])} lit {Num(_cubeFade[j])} page {_dynPageOf[j]}");
-            for (int p = 0; p < _cubeDynPages; p++) all.Add($"page {p} {_dynPageSlot[p]} {_dynPageMask[p]:x}{(_dynPageValid[p] ? " valid" : "")} from {Num(_dynPageNear[p])} held {_dynHeldRun[p]}");
-            all.Add($"cover {Flags((_coverBaked, 'b'), (_coverCValid, 'f'), (_vk.CoverArrived, 'e'), (_vk.CoverWaterPending, 'w'))} {Matrix(_coverKeyVp)} at {At(_coverC)} {Ago(_vk.CoverBakedAt)}");
+            {
+                CasterBakes.Cube c = CasterBakes.CubeOf[j];
+                all.Add($"cube {j} {c.Id} {At(c.At)} {Num(c.Far)} {Flags((c.Baked, 'b'), (c.Event, 'e'), (c.Combined, 'c'), (c.Roams, 'r'))} held {c.Held} baked {Ago(c.BakedAt)} moved {Moved(c.MovedAt)} {Moved(c.MovedBefore)} at {At(c.WasAt)} lit {Num(c.Fade)} page {c.Page}");
+            }
+            for (int p = 0; p < _cubeDynPages; p++)
+            {
+                CasterBakes.Page o = CasterBakes.PageOf[p];
+                all.Add($"page {p} {o.Of} {o.Faces:x}{(o.Baked ? " valid" : "")} from {Num(o.Near)} held {o.Held}");
+            }
+            CasterBakes.Cover w = CasterBakes.CoverMap;
+            all.Add($"cover {Flags((w.Baked, 'b'), (w.Fitted, 'f'), (w.Came, 'e'), (_vk.CoverWaterPending, 'w'))} {Matrix(w.Key)} at {At(w.Centre)} {Ago(w.BakedAt)}");
             all.Add($"sky {Flags((_sky.Baked, 'b'), (_sky.KeyGen == _sky.Gen, 'g'))} {Matrix(_sky.Key.Vp)} since {Ago(_sky.GenAt)}");
-            all.Add($"pages {_vk.CubePages} {_vk.CubeDynPages}, window {_sunWinFrames}{(_invalidate ? ", all to be baked" : "")}{(_vk.PendingContent.Count > 0 ? $", {_vk.PendingContent.Count} pairs compile" : "")}{(_vk.Failed ? ", FAILED" : "")}");
+            all.Add($"pages {_vk.CubePages} {_vk.CubeDynPages}, window {CasterBakes.Maps.Window}{(_invalidate ? ", all to be baked" : "")}{(_vk.PendingContent.Count > 0 ? $", {_vk.PendingContent.Count} pairs compile" : "")}{(_vk.Failed ? ", FAILED" : "")}");
             List<string> said = _whole ? all : [.. all.Where((s, k) => _keptBefore.ElementAtOrDefault(k) != s)];
             _keptBefore = all;
             return said.Count == 0 ? "as it was" : List(said, " | ", most: 3);
@@ -439,10 +442,10 @@ public sealed unsafe partial class CasterPass
              "hot slots", "hot spheres", "engulfed", "hot roam", "mover frames", "lights", "views", "epochs of the view", "cover baked", "cover held", "sky baked", "sky held", "textures asked", "with alpha", "collects", "movers", "live"];
 
         private static long[] Counts() =>
-            [.. _bakeWhy, _cubeBakedSlots, _cubeSkippedSlots, _cubeOffSlots, _cubeHeldSlots, _cubeRoamSlots, _cubeTurnovers, _cubeDynBakedPages, _cubeDynBakedFaces, _cubeDynSkipped,
-             _sunBakedViews, _sunSkippedViews, _sunDynBakedViews, _sunDynSkipped, _count.DynamicOnly, _reuse.SunHits, _reuse.SunReuse, _reuse.CubeReuse, _count.Turned, _count.Posed, _count.Cloths, _count.Came, _count.Degenerate, _count.NotFinite,
+            [_tally.Why[0], _tally.Why[1], _tally.Why[2], _tally.Why[3], _tally.Why[4], _tally.Why[5], _tally.Baked, _tally.Stood, _tally.Unseen, _tally.Held, _tally.Roamed, _tally.Turnovers, _tally.Pages, _tally.Faces, _tally.PagesHeld,
+             _tally.SunBaked, _tally.SunStood, _tally.SunMoving, _tally.SunMovingHeld, _count.DynamicOnly, _tally.SunHits, _tally.SunTails, _tally.CubeTails, _count.Turned, _count.Posed, _count.Cloths, _count.Came, _count.Degenerate, _count.NotFinite,
              _count.NoRecord, _count.Masked, _count.NoTexture, _count.NoProgram, _count.Sourced, _count.SourcedRecords, _count.Over, _count.Half, _count.SourceAudits, _count.SourceMissed, _count.SourceExtra, _count.Stale, _count.Audits, _layerFlushFails,
-             HotSlots, HotSpheres, HotEngulf, HotRoam, MoverFrames, _cubeLightsSum, _viewSum, _rxEpochs, CoverBakes, CoverHeld, _sky.Bakes, _sky.Held, _count.Textures, _count.TexturesCut, _count.Collects, _count.Movers, _count.Listed];
+             HotSlots, HotSpheres, HotEngulf, HotRoam, MoverFrames, _tally.Lights, _viewSum, _rxEpochs, _tally.Covers, _tally.CoversHeld, _sky.Bakes, _sky.Held, _count.Textures, _count.TexturesCut, _count.Collects, _count.Movers, _count.Listed];
 
         private string Counted()
         {

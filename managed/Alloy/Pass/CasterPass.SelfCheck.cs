@@ -30,19 +30,20 @@ public sealed unsafe partial class CasterPass
         const float epoch = 45f + RxFarStep;
         if (RxFarLeft(45f, epoch) || RxFarLeft(epoch, epoch) || RxFarLeft(45f - RxFarStep, epoch)
             || !RxFarLeft(epoch + 0.1f, epoch) || !RxFarLeft(44.9f - RxFarStep, epoch) || !RxFarLeft(float.NaN, epoch)) return false;
-        (bool sun, bool cube, bool pending, bool[] pages, bool layer) was = (_sunRan, _cubeRan, _rxPending, _dynPageValid, _sunDynValid[0]);
+        ref bool page = ref CasterBakes.PageOf[0].Baked;
+        ref bool layer = ref CasterBakes.CascadeOf[0].MovingBaked;
+        (bool sun, bool cube, bool pending, bool page, bool layer) was = (_sunRan, _cubeRan, _rxPending, page, layer);
         try
         {
-            _dynPageValid = [true];
-            _sunDynValid[0] = true;
+            page = layer = true;
             (_sunRan, _cubeRan, _rxPending) = (false, true, true);
             ReceiverSpent();
-            if (_rxPending || !_dynPageValid[0] || _sunDynValid[0]) return false;
+            if (_rxPending || !page || layer) return false;
             (_sunRan, _cubeRan, _rxPending) = (true, false, true);
             ReceiverSpent();
-            return !_rxPending && !_dynPageValid[0];
+            return !_rxPending && !page;
         }
-        finally { (_sunRan, _cubeRan, _rxPending, _dynPageValid, _sunDynValid[0]) = was; }
+        finally { (_sunRan, _cubeRan, _rxPending, page, layer) = was; }
     }
 
     /// <summary>Headless check of the contracts that fail SILENTLY -- a wrong SSBO binding or record stride
@@ -239,40 +240,12 @@ public sealed unsafe partial class CasterPass
                   // constants -- the cone slope is interpolated from FaceConeSlope rather than typed twice,
                   // and the NeverCull exemption gates the reach tests.
                   && CasterGather.SourceSafe();
-        // #241: the re-bake predicate, each of its four invalidation sources verified RED on its own -- a
-        // term silently dropped from ViewStale is a shadow that stops tracking, which reads as correct until
-        // something moves.
-        if (ok)
-        {   // #282: the sun's staleness volume against the sun's CULL volume. The invariant is one-directional
-            // -- nothing the cull would ADMIT may test as outside the fit, or a mover the cascade draws never
-            // dirties it and its shadow freezes mid-walk. Up-light of the fit is the case a sphere test gets
-            // wrong, so it is probed explicitly.
-            Vector3 d = Vector3.Normalize(new Vector3(0.3f, -0.5f, -0.8f));
-            bool fit = InFit(0f, 0f, 0f, 0f, d, 10f, 20f)                        // at the focus
-                       && InFit(d.X * 19f, d.Y * 19f, d.Z * 19f, 0f, d, 10f, 20f)  // up-light, inside the extent
-                       && InFit(-d.X * 19f, -d.Y * 19f, -d.Z * 19f, 0f, d, 10f, 20f)
-                       && !InFit(d.X * 30f, d.Y * 30f, d.Z * 30f, 0f, d, 10f, 20f) // ...and past it
-                       && InFit(d.X * 30f, d.Y * 30f, d.Z * 30f, 11f, d, 10f, 20f) // ...unless its radius reaches
-                       && !InFit(0f, 40f, 0f, 0f, d, 10f, 20f);                    // off the axis entirely
-            if (!fit)
-            { ok = false; log.Info("CasterPass.SelfCheck FAIL: the sun's staleness fit rejects a caster its cull admits (frozen cascades)"); }
-        }
-        if (ok && !(ViewStale(true, false, false, false) && ViewStale(false, true, false, false)
-                    && ViewStale(false, false, true, false) && ViewStale(false, false, false, true)
-                    && !ViewStale(false, false, false, false)))
-        { ok = false; log.Info("CasterPass.SelfCheck FAIL: the view re-bake predicate lost an invalidation source"); }
-        if (ok && !(CoverRebakes(false, true, false, true, CoverArrivalHold) && !CoverRebakes(false, true, false, true, CoverArrivalHold - 1)
-                    && !CoverRebakes(false, true, false, false, 1000) && CoverRebakes(false, true, true, false, 0) && CoverRebakes(false, false, false, false, 0)))
-        { ok = false; log.Info("CasterPass.SelfCheck FAIL: ground that reaches the cover view after its bake stays out of the wetness map"); }
-        if (ok && !(ShouldConsumeInvalidate(flushed: true, sunRan: false, sunScanned: false, cubeRan: false, cubeScanned: false, coverRan: true, skyRan: false)
-                    && ShouldConsumeInvalidate(flushed: true, sunRan: false, sunScanned: false, cubeRan: false, cubeScanned: false, coverRan: false, skyRan: true)
-                    && !ShouldConsumeInvalidate(flushed: false, sunRan: false, sunScanned: false, cubeRan: false, cubeScanned: false, coverRan: true, skyRan: false)
-                    && !ShouldConsumeInvalidate(flushed: true, sunRan: false, sunScanned: false, cubeRan: false, cubeScanned: false, coverRan: false, skyRan: false)
-                    && !ShouldConsumeInvalidate(flushed: true, sunRan: true, sunScanned: false, cubeRan: false, cubeScanned: false, coverRan: true, skyRan: false)
-                    && !ShouldConsumeInvalidate(flushed: true, sunRan: false, sunScanned: false, cubeRan: true, cubeScanned: false, coverRan: true, skyRan: false)))
+        if (ok && !(ShouldConsumeInvalidate(sunRan: false, sunScanned: false, cubeRan: false, cubeScanned: false, coverRan: true, skyRan: false)
+                    && ShouldConsumeInvalidate(sunRan: false, sunScanned: false, cubeRan: false, cubeScanned: false, coverRan: false, skyRan: true)
+                    && !ShouldConsumeInvalidate(sunRan: false, sunScanned: false, cubeRan: false, cubeScanned: false, coverRan: false, skyRan: false)
+                    && !ShouldConsumeInvalidate(sunRan: true, sunScanned: false, cubeRan: false, cubeScanned: false, coverRan: true, skyRan: false)
+                    && !ShouldConsumeInvalidate(sunRan: false, sunScanned: false, cubeRan: true, cubeScanned: false, coverRan: true, skyRan: false)))
         { ok = false; log.Info("CasterPass.SelfCheck FAIL: night cover/sky flush leaves _invalidate stuck true or consumes it without a clean flush"); }
-        if (ok && !(DegradeCounts(false, false, true) && DegradeCounts(false, true, false) && !DegradeCounts(false, false, false)))
-        { ok = false; log.Info("CasterPass.SelfCheck FAIL: the sun degrade window counts a walking creature as a stale static half (far cascades stay combined)"); }
         if (ok)
         {   // Before any collect, and after a repack dropped the list, what is left of a slot's row neither claims membership nor
             // queues it to be turned off.
@@ -326,188 +299,20 @@ public sealed unsafe partial class CasterPass
             if (CasterGather.Rotation < 2)
             { ok = false; log.Info("CasterPass.SelfCheck FAIL: the gather's buffer rotation is below 2, so a view's commands can be rewritten while its draws still source them"); }
         }
-        // the hot path's mover spheres: six movers folded into DynSpheres, every mover inside one of them. A
-        // mover outside every sphere is a creature shadow missing from the baked ground.
-        if (ok)
-        {
-            const int movers = DynSpheres + 6;
-            const float big = 12f;   // the one mover the tightness bound below is measured against
-            MoverBox* box = stackalloc MoverBox[DynSpheres];
-            Vector4* mv = stackalloc Vector4[movers];
-            for (int i = 0; i < movers; i++)
-            {   // a ring of creatures round the light, and a 12 m mover among them
-                mv[i] = new Vector4(25f * MathF.Cos(i * 0.9f), 25f * MathF.Sin(i * 0.9f), i % 3, i == 5 ? big : 0.5f + (i % 4) * 0.25f);
-            }
-            int n = 0;
-            for (int i = 0; i < movers; i++) n = AddMoverBox(box, n, mv[i].X, mv[i].Y, mv[i].Z, mv[i].W);
-            WriteDynSpheres(0, n, box, Vector3.Zero, 40f);
-            bool held = n == DynSpheres && CubeDynSphere[(DynSpheres - 1) * 4 + 3] >= 0f;
-            for (int i = 0; i < movers && held; i++)
-            {
-                bool inOne = false;
-                for (int s = 0; s < DynSpheres && !inOne; s++)
-                {
-                    float sx = CubeDynSphere[s * 4], sy = CubeDynSphere[s * 4 + 1], sz = CubeDynSphere[s * 4 + 2], sr = CubeDynSphere[s * 4 + 3];
-                    float dx = mv[i].X - sx, dy = mv[i].Y - sy, dz = mv[i].Z - sz;
-                    inOne = sr >= 0f && MathF.Sqrt(dx * dx + dy * dy + dz * dz) + mv[i].W <= sr + 1e-3f;
-                }
-                held = inOne;
-            }
-            // ...and the fold is a fold, not a union: no sphere outgrows the 12 m mover's own (a fold into one box
-            // reads 41,5 m here, a single sphere per slot 40)
-            for (int s = 0; s < DynSpheres && held; s++) held = CubeDynSphere[s * 4 + 3] <= big * MathF.Sqrt(3f) * 1.001f + HotPad(40f);
-            // a lone mover publishes its own sphere, not its box's corner sphere
-            n = AddMoverBox(box, 0, 3f, 4f, 1f, 0.5f);
-            WriteDynSpheres(0, n, box, Vector3.Zero, 40f);
-            held &= MathF.Abs(CubeDynSphere[3] - 0.5f - HotPad(MathF.Sqrt(26f))) < 1e-5f && CubeDynSphere[4 + 3] < 0f;
-            // the pad is the shadow read's own reach: an angle, so a mover twice as far from its light gets twice the share
-            held &= MathF.Abs(HotPad(10f) - HotPad(0f) - 2f * (HotPad(5f) - HotPad(0f))) < 1e-5f && HotPad(0f) > 0f
-                    && ShaderSource.Get("cx_localshadow.glsl").Contains("const float CX_LOCAL_NORMAL_OFFSET = 1.0;")
+        // the pad round a mover's ball (`caster_hot_pad`) is the shadow read's own reach, which the shader says
+        if (ok && !(ShaderSource.Get("cx_localshadow.glsl").Contains("const float CX_LOCAL_NORMAL_OFFSET = 1.0;")
                     && ShaderSource.Get("cx_localshadow.glsl").Contains("const float CX_LOCAL_SLOPE_OFFSET = 0.75;")
-                    && ShaderSource.Get("cx_localshadow.glsl").Contains("const float CX_LOCAL_SLOPE_MAX = 2.0;");
-            WriteDynSpheres(0, 0, box, Vector3.Zero, 40f);
-            if (!held) { ok = false; log.Info("CasterPass.SelfCheck FAIL: a mover falls outside every hot-path sphere, or the fold swallows the square"); }
-        }
+                    && ShaderSource.Get("cx_localshadow.glsl").Contains("const float CX_LOCAL_SLOPE_MAX = 2.0;")))
+        { ok = false; log.Info("CasterPass.SelfCheck FAIL: the shadow read reaches further than the room round a mover's ball"); }
 
         // CX-49: run unconditionally and last -- it names the pin that drifted, which the && chain above
         // would swallow.
         ok &= PcssCheck(log);
-        ok &= CubeKeySafe(log);
-        ok &= DynBakeBudgetSafe(log);
 
         log.Info(ok
             ? "CasterPass.SelfCheck: passed"
             : $"CasterPass.SelfCheck: FAILED -- indirect/per-draw contract drifted (command {CmdBytes}B, " +
               "gl_BaseInstance-as-ownership-slot indexing); standing down");
-        return ok;
-    }
-
-    /// <summary>Cube key stability across sub-mm wobble and flicker headroom, and the multi-tier dynamic cadence ladder.</summary>
-    private static bool CubeKeySafe(ExtenderLog log)
-    {
-        // Cube key stability (sub-mm wobble + flicker far hysteresis) and multi-tier dynamic cadence ladder.
-        IntPtr idA = (IntPtr)1, idB = (IntPtr)2;
-        bool ok = !CubeKeyChanged(true, idA, Vector3.Zero, 10f, idA, new Vector3(0.5e-3f, 0f, 0f), 10f)
-              && CubeKeyChanged(true, idA, Vector3.Zero, 10f, idA, new Vector3(2e-3f, 0f, 0f), 10f)
-              && !CubeKeyChanged(true, idA, Vector3.Zero, 10f, idA, Vector3.Zero, 6f)
-              && CubeKeyChanged(true, idA, Vector3.Zero, 10f, idA, Vector3.Zero, 4.9f)
-              && CubeKeyChanged(true, idA, Vector3.Zero, 10f, idA, Vector3.Zero, 10.1f)
-              && CubeKeyChanged(false, idA, Vector3.Zero, 10f, idA, Vector3.Zero, 10f)
-              && CubeKeyChanged(true, idA, Vector3.Zero, 10f, idB, Vector3.Zero, 10f)
-              && CubeBakeFar(false, idA, 10f, idA, 10f) == 10f
-              && MathF.Abs(CubeBakeFar(true, idA, 10f, idA, 11f) - 11f * CubeFarGrowPad) < 1e-4f
-              && CubeBakeFar(true, idA, 13.75f, idA, 11f) == 13.75f
-              && CubeBakeFar(true, idA, 13.75f, idA, 5f) == 5f
-              // a standing lamp's page starts at the cubes' own least near plane, a carried light's where the still cube does
-              && RustHost.P18PassLightCasterDynPageNear(1f, false) == CubeNear && RustHost.P18PassLightCasterDynPageNear(1f, true) == 1f;
-        int hNear = 0, hMid = 0, hFar = 0;
-        for (int f = 0; f < 4; f++)
-        {
-            if (DynCadenceHolds(11, 12, f, 0)) hNear++;
-            if (DynCadenceHolds(12, 12, f, 0)) hMid++;
-            if (DynCadenceHolds(20, 12, f, 0)) hFar++;
-        }
-        ok &= hNear == 0 && hMid == 2 && hFar == 3;
-
-        if (!ok) log.Info("CasterPass.SelfCheck FAIL: cube key hysteresis, or cadence ladder drifted");
-        return ok;
-    }
-
-    /// <summary>Verifies <see cref="SelectDynBakes"/>: per-frame dynamic page cap, near-rank bypass, unbaked and
-    /// roaming/forced bypass, clean-page skip, cadence/budget separation, and multi-frame round-robin fairness.</summary>
-    private static bool DynBakeBudgetSafe(ExtenderLog log)
-    {
-        bool ok = true;
-        Span<byte> held = stackalloc byte[MaxCubes];
-
-        // 1. Cap enforcement & near-rank bypass (even when cap < nearRanks).
-        const int n16 = 16;
-        Span<DynBakeInput> c16 = stackalloc DynBakeInput[n16];
-        Span<DynBakeAction> a16 = stackalloc DynBakeAction[n16];
-        for (int i = 0; i < n16; i++)
-            c16[i] = new DynBakeInput { Rank = i, Slot = i, Page = i, BakeMask = AllFaces, Forced = false, Valid = true };
-        int baked8 = SelectDynBakes(c16, held, dynFull: n16, frameSeq: 0, bakeCap: DynBakeCap, nearRanks: DynFullNear, holdMax: DynHoldMax, a16);
-        ok &= baked8 == DynBakeCap;
-        for (int i = 0; i < n16; i++)
-            ok &= a16[i] == (i < DynBakeCap ? DynBakeAction.Bake : DynBakeAction.HoldBudget);
-        int bakedTiny = SelectDynBakes(c16, held, dynFull: n16, frameSeq: 0, bakeCap: 2, nearRanks: DynFullNear, holdMax: DynHoldMax, a16);
-        ok &= bakedTiny == DynFullNear;
-        for (int i = 0; i < n16; i++)
-            ok &= a16[i] == (i < DynFullNear ? DynBakeAction.Bake : DynBakeAction.HoldBudget);
-
-        // 2. Unbaked (!Valid) and roaming (Forced) bypass the cap without blinking, and count toward the budget.
-        const int n12 = 12;
-        Span<DynBakeInput> c12 = stackalloc DynBakeInput[n12];
-        Span<DynBakeAction> a12 = stackalloc DynBakeAction[n12];
-        for (int i = 0; i < n12; i++)
-            c12[i] = new DynBakeInput
-            {
-                Rank = i, Slot = i, Page = i, BakeMask = AllFaces,
-                Forced = i == 11, Valid = i != 10,
-            };
-        int bakedBypass = SelectDynBakes(c12, held, dynFull: n12, frameSeq: 0, bakeCap: DynBakeCap, nearRanks: DynFullNear, holdMax: DynHoldMax, a12);
-        ok &= bakedBypass == DynBakeCap
-              && a12[0] == DynBakeAction.Bake && a12[3] == DynBakeAction.Bake
-              && a12[4] == DynBakeAction.Bake && a12[5] == DynBakeAction.Bake
-              && a12[6] == DynBakeAction.HoldBudget && a12[9] == DynBakeAction.HoldBudget
-              && a12[10] == DynBakeAction.Bake && a12[11] == DynBakeAction.Bake;
-
-        // Burst of 10 unbaked/forced pages all bake immediately even past DynBakeCap.
-        for (int i = 0; i < 10; i++)
-            c12[i] = new DynBakeInput { Rank = i, Slot = i, Page = i, BakeMask = AllFaces, Forced = (i & 1) == 0, Valid = (i & 1) == 0 };
-        int bakedBurst = SelectDynBakes(c12[..10], held, dynFull: n12, frameSeq: 0, bakeCap: DynBakeCap, nearRanks: DynFullNear, holdMax: DynHoldMax, a12[..10]);
-        ok &= bakedBurst == 10;
-
-        // 3. Clean valid pages skip without consuming budget; cap=0 bakes all ready candidates.
-        for (int i = 0; i < n12; i++)
-            c12[i] = new DynBakeInput { Rank = i, Slot = i, Page = i, BakeMask = i < 4 ? 0 : AllFaces, Forced = false, Valid = true };
-        int bakedClean = SelectDynBakes(c12, held, dynFull: n12, frameSeq: 0, bakeCap: DynBakeCap, nearRanks: DynFullNear, holdMax: DynHoldMax, a12);
-        ok &= bakedClean == 8 && a12[0] == DynBakeAction.SkipClean && a12[3] == DynBakeAction.SkipClean
-              && a12[4] == DynBakeAction.Bake && a12[11] == DynBakeAction.Bake;
-        int bakedUncapped = SelectDynBakes(c16, held, dynFull: n16, frameSeq: 0, bakeCap: 0, nearRanks: DynFullNear, holdMax: DynHoldMax, a16);
-        ok &= bakedUncapped == n16;
-
-        // 4. Cadence hold vs budget-deferred priority: heldRun==0 respects cadence, heldRun>0 bypasses cadence.
-        Span<DynBakeInput> cCad = stackalloc DynBakeInput[1];
-        Span<DynBakeAction> aCad = stackalloc DynBakeAction[1];
-        cCad[0] = new DynBakeInput { Rank = 20, Slot = 0, Page = 20, BakeMask = AllFaces, Forced = false, Valid = true };
-        held[20] = 0;
-        ok &= SelectDynBakes(cCad, held, dynFull: 12, frameSeq: 1, bakeCap: DynBakeCap, nearRanks: DynFullNear, holdMax: DynHoldMax, aCad) == 0
-              && aCad[0] == DynBakeAction.HoldCadence;
-        held[20] = 1;
-        ok &= SelectDynBakes(cCad, held, dynFull: 12, frameSeq: 1, bakeCap: DynBakeCap, nearRanks: DynFullNear, holdMax: DynHoldMax, aCad) == 1
-              && aCad[0] == DynBakeAction.Bake;
-        held.Clear();
-
-        // 5. Multi-frame round-robin fairness and bounded hold latency over 20 active crowd lights.
-        const int crowdN = 20, frames = 12;
-        Span<DynBakeInput> cCrowd = stackalloc DynBakeInput[crowdN];
-        Span<DynBakeAction> aCrowd = stackalloc DynBakeAction[crowdN];
-        Span<int> counts = stackalloc int[crowdN];
-        for (int i = 0; i < crowdN; i++)
-            cCrowd[i] = new DynBakeInput { Rank = i, Slot = i, Page = i, BakeMask = AllFaces, Forced = false, Valid = true };
-        int maxHeldSeen = 0, maxFrameBaked = 0;
-        for (int f = 0; f < frames; f++)
-        {
-            int baked = SelectDynBakes(cCrowd, held, dynFull: 12, frameSeq: f, bakeCap: DynBakeCap, nearRanks: DynFullNear, holdMax: DynHoldMax, aCrowd);
-            if (baked > maxFrameBaked) maxFrameBaked = baked;
-            for (int i = 0; i < crowdN; i++)
-            {
-                if (aCrowd[i] == DynBakeAction.Bake) { counts[i]++; held[i] = 0; }
-                else if (aCrowd[i] == DynBakeAction.HoldBudget)
-                {
-                    held[i]++;
-                    if (held[i] > maxHeldSeen) maxHeldSeen = held[i];
-                }
-            }
-        }
-        bool nearEvery = true, outerFair = true;
-        for (int i = 0; i < DynFullNear; i++) nearEvery &= counts[i] == frames;
-        for (int i = DynFullNear; i < crowdN; i++) outerFair &= counts[i] >= 2;
-        ok &= nearEvery && outerFair && maxHeldSeen <= DynHoldMax && maxFrameBaked <= DynBakeCap;
-
-        if (!ok)
-            log.Info($"CasterPass.SelfCheck FAIL: dynamic cube bake budget drifted (nearEvery={nearEvery}, outerFair={outerFair}, maxHeld={maxHeldSeen}/{DynHoldMax}, maxFrame={maxFrameBaked}/{DynBakeCap})");
         return ok;
     }
 }

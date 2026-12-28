@@ -79,9 +79,4 @@ public sealed unsafe partial class CasterPass
         return $", baked {t[0] / n}/{t[1] / n}/{t[2] / n} tris per sampled view at detail 0/1/2"
              + (Shadows.Detail.V ? "" : " (per-view detail OFF: /shadow detail 1)");
     }
-
-    // The directional pass retains the exact ghost and static-set membership verdict for this fit.
-    private static bool MovingEventInFit(Vector3 c, Vector3 dir, float radius, float margin)
-        => CasterTable.Now.EventSpheres > 0
-           && RustHost.P19TailsCasterMovingEventInFit(c, dir, radius, margin, CasterTable.EventSpheresAt, CasterTable.Now.EventSpheres);
 }

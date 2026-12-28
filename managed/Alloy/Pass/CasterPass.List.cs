@@ -99,20 +99,9 @@ public sealed unsafe partial class CasterPass
     /// <summary><c>/shadow rebake 0</c> turns the predicate off and bakes every slot every frame. The live
     /// half of the self-check -- and the escape hatch if a shadow is ever seen to freeze.</summary>
     private static bool _rebake => Shadows.Rebake.V;
-    /// <summary>Did the last frame's slot scan reach every slot? Mover evidence lives in
-    /// <see cref="_cubeHadMover"/>, which only the scan writes -- so a frame that collected movers and then
-    /// did not scan leaves slots holding no record that anything moved near them. Consuming the evidence
-    /// anyway is a shadow frozen mid-move on a rare stall frame; a blanket re-bake costs one frame instead.</summary>
-    private static bool _cubeScanned;
-    /// <summary>The sun's half of the same evidence, and which of the two passes actually ran. The blanket
-    /// invalidate is consumed by both and may only be CLEARED once every pass that ran completed its scan --
-    /// a pass that did not run cannot veto, and a frame where neither ran clears nothing. Otherwise a sun
-    /// stall is swallowed by a complete cube scan, and a torchless exterior never clears it at all.</summary>
-    private static bool _sunScanned, _sunRan, _cubeRan;
     /// <summary>This frame's blanket-invalidate verdict, snapshot before either pass runs.</summary>
     private static bool _frameInvalidate;
 
-    private static long _cubeBakedSlots, _cubeSkippedSlots, _cubeOffSlots;
     /// <summary>The A/B: 1 = the refresh walks every caster.</summary>
     private static bool _refreshAll => Shadows.RefreshAll.V;
     /// <summary>Coverage casters in the standing list, counted on the period line rather than tallied per
@@ -130,27 +119,20 @@ public sealed unsafe partial class CasterPass
         for (int i = 0; i < _liveCount; i++) if (_live[i].Skinned) c++;
         return c;
     }
-    /// <summary>Creature casters in the frame's staging (pre-cull; the survivors are the GPU's) -- the number
-    /// that answers "why did the shadow vanish": a frame that stages zero creature casters cannot show one.</summary>
-    private static int _submitCreatures;
-
     /// <summary>The <c>shadow.movers</c> button: dump one frame's movers on the next bake.</summary>
     internal static void DumpMoversNext() => _dumpMovers = true;
 
     /// <summary>A mask dial moved: the gather's staging must be rebuilt even where the list stands.</summary>
     internal static void ListChanged() => CasterTable.Now.List++;
 
-    /// <summary>What the frame's staging came to, and where a view's static half could stand though a caster came or went.</summary>
+    /// <summary>What the frame's staging came to, what its bakes went by, and what was thrown while Rust decided them.</summary>
     private sealed class ReuseState
     {
         public CasterTable.Staged Staged;
-        public readonly SunMotion[] Sun = new SunMotion[MaxCascades];
-        public long SunHits, SunReuse, CubeReuse;
+        public CasterBakes.Ask By;
+        public System.Runtime.ExceptionServices.ExceptionDispatchInfo? Threw;
     }
     private static readonly ReuseState _reuse = new();
-
-    // A full collection, including recovery after a failed incremental update, stays conservative.
-    private static int SplitEventCount => _gStaged ? CasterTable.Now.StillEvents : _sMoverCount;
 
     /// <summary>Queue streaming texture arrivals whose shadow mask routing changed for localized caster refresh
     /// without triggering a blanket <see cref="ShadowInvalidate"/> across unrelated views.</summary>

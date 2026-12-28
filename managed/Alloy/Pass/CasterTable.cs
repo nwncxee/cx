@@ -177,6 +177,8 @@ internal static unsafe class CasterTable
 
     private static readonly IntPtr _table = Open(out _view);
     private static readonly View _view;
+    /// <summary>For <see cref="CasterBakes"/>.</summary>
+    internal static IntPtr Table => _table;
 
     private static IntPtr Open(out View view)
     {
