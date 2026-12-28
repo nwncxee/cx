@@ -120,6 +120,9 @@ public static partial class TileBuild
 
     // ---- light registration ----
 
+    /// <summary>A tile that found no room is not asked again when a row is freed: the colours of its main lights were told to rows it never had.</summary>
+    private static readonly string LightTableFull = $"the light table is full at {SceneDb.MaxLights - 1} lights -- a tile that finds no room for its lights has them only once it is placed again";
+
     /// <summary>File the tile's lights into <see cref="SceneDb.Lights"/> AS THE TILE IS BUILT: the plan's
     /// light nodes are still reachable here, where a part-tree walk of the engine's collapsed tile could not
     /// reach them.</summary>
@@ -133,7 +136,7 @@ public static partial class TileBuild
             if (into != null && count >= SceneDb.TileLightStride)
             { _lightSpill++; Refuse($"a tile model has more than {SceneDb.TileLightStride} light nodes -- the rest are not registered"); break; }
             DbId id = SceneDb.Lights.Alloc();
-            if (id.IsNull) { _refusedLights++; Refuse($"the light table is full at {SceneDb.MaxLights} lights -- tile lights are being dropped"); break; }
+            if (id.IsNull) { _refusedLights++; Refuse(LightTableFull); break; }
             int k = id.Index;
             SceneDb.LitObj[k] = obj;
             // The part that instances the light node, when the part tree has one. Registered with DbInputs as
