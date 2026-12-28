@@ -67,6 +67,7 @@ void Show(object oPC)
     Row(oPC, 4, "depth side", 3, 5.0, 3.5, 225.0, 3.0, 80.0);
     Row(oPC, 5, "mixed", 4, 0.0, 3.0, 270.0, 4.0, 80.0);
     Row(oPC, 6, "stack", 5, 1.5, 5.0, 255.0, 3.0, 80.0);
-    DelayCommand(GLASS_FIRST + 7.0 * GLASS_STEP - 0.5, Night(oPC));
-    Row(oPC, 8, "night panes", 0, 0.0, 4.0, 270.0, 4.5, 80.0);
+    Row(oPC, 7, "kinds", 6, 0.0, 4.0, 270.0, 4.5, 80.0);
+    DelayCommand(GLASS_FIRST + 8.0 * GLASS_STEP - 0.5, Night(oPC));
+    Row(oPC, 9, "night panes", 0, 0.0, 4.0, 270.0, 4.5, 80.0);
 }
