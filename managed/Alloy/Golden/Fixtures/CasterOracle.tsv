@@ -62,6 +62,9 @@
 # somebody jumps have the maps of what moves where it was.
 #
 # Changed on purpose: the cube of a light that moves is cleared again when the recording that cleared it was lost, or the maps with it.
+#
+# Changed on purpose: the maps of a light that was out, or that was left out, hear of who came and went meanwhile, and are baked for it
+# when it is back; its page of what moves is drawn whole.
 list	casters of each kind: meshes of every look on six kinds of object, one in a panel, frame 1	collected, 60 looked at, 60 cast, another list, numbered anew, everything baked again, another view
 casters	casters of each kind: meshes of every look on six kinds of object, one in a panel, frame 1	(60 e4796416 0=12 (21.15 11.15 3.25) r1.626 6@78+52 v0/0/-1 - c0 o1 m | 1=80 (41.15 11.15 3.25) r1.626 6@78+52 v0/0/-1 - c0 o5 cm .. 59=40 (30.8 10.8 1.5) r1.131 6@36+24 v0/0/-1 t4 c0 o3 bm)
 movers	casters of each kind: meshes of every look on six kinds of object, one in a panel, frame 1	moved (60 b23e3469 0 1 .. 59) | moving (60 b23e3469 0 1 .. 59) | came or changed (60 b23e3469 0 1 .. 59), 60 of them stand | gone -
@@ -2222,7 +2225,7 @@ kept	lamps: a new one burns where it was, frame 4	(7 999ac24b sun 0 bfm ca0745 c
 cubes	lamps: a new one burns where it was, frame 5	3: 0: 1 (23 12 4) 15 page 1 from 0.3 lit 1 by 1 28.5 14.5 2 r1.001 | 1: 2 (35 25 4) 8 lit 0.85 by 1 35 25 4 r8 | 2: 3 (35 25 4) 8 lit 0.083 by 1 35 25 4 r8
 kept	lamps: a new one burns where it was, frame 5	(7 dc339a49 sun 0 bfm ca0745 ca0745 at (30 10 0) 0 dir (0.218 0.436 -0.873) r15 2048 204 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 1 dir (0.218 0.436 -0.873) r30 2048 204 .. pages 6 3, window 84)
 cubes	lamps: all go out, frame 1	3 stale: 0: 1 (23 12 4) 15 page 1 from 0.3 lit 1 by 1 28.5 14.5 2 r1.001 | 1: 2 (35 25 4) 8 lit 0.85 by 1 35 25 4 r8 | 2: 3 (35 25 4) 8 lit 0.083 by 1 35 25 4 r8
-kept	lamps: all go out, frame 1	(5 779c8609 sun 0 bfm ca0745 ca0745 at (30 10 0) 0 dir (0.218 0.436 -0.873) r15 2048 205 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 1 dir (0.218 0.436 -0.873) r30 2048 205 .. pages 6 3, window 85)
+kept	lamps: all go out, frame 1	(6 77aa4e0d sun 0 bfm ca0745 ca0745 at (30 10 0) 0 dir (0.218 0.436 -0.873) r15 2048 205 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 1 dir (0.218 0.436 -0.873) r30 2048 205 .. pages 6 3, window 85)
 counts	lamps: all go out, frame 1	sun stands 4, moving frames 1, moving draws 1, sky held 1, live 49
 kept	lamps: all go out, frame 2	(5 7ea27095 sun 0 bfm ca0745 ca0745 at (30 10 0) 0 dir (0.218 0.436 -0.873) r15 2048 206 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 1 dir (0.218 0.436 -0.873) r30 2048 206 .. pages 6 3, window 86)
 kept	lamps: all go out, frame 3	(5 def344b2 sun 0 bfm ca0745 ca0745 at (30 10 0) 0 dir (0.218 0.436 -0.873) r15 2048 207 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 1 dir (0.218 0.436 -0.873) r30 2048 207 .. pages 6 3, window 87)
@@ -2230,7 +2233,7 @@ kept	lamps: all go out, frame 4	(5 60c50801 sun 0 bfm ca0745 ca0745 at (30 10 0)
 views	lamps: one again, frame 1	12/12: (12 2c1a7acb Cubes 0 of 512 set 1 point (20 12 4) reach 15 dir (1 0 0) along 15 lod 1.074 0.469 vp b4fbd3 | Cubes 1 of 512 set 1 point (20 12 4) reach 15 dir (-1 0 0) along 15 lod 1.074 0.469 vp 6bb608 .. CubeDyn 5 of 256 set 2 point seen (20 12 4) reach 15 dir (0 0 -1) along 15 lod 2.148 0.938 vp b16aa9)
 cubes	lamps: one again, frame 1	3: 0: 1 (20 12 4) 15 page 1 from 0.3 lit 1 by 1 28.5 14.5 2 r1.106 | 1: 2 (35 25 4) 8 lit 0.833 by 1 35 25 4 r8 | 2: 3 (35 25 4) 8 lit 0.067 by 1 35 25 4 r8
 flush	lamps: one again, frame 1	done: light cubes 512, 6 views of sets 2: 0+49~1 s0 c0 f0 at 0.2 | mover cubes 256, 6 views of sets 4: 0+49~1 s0 c0 f0 at 0.2; select 6 of at most 1024: bdf65616 | select 6 of at most 1024, of the moving source: 4bdf3689; write caster cut blocks 0+256 dither 1e 1e 1 1, clear light cubes 0+6, clear mover cubes 0+6, read sun cascades sun movers light cubes mover cubes sky view -
-kept	lamps: one again, frame 1	(8 b58f03a6 sun 0 bfm ca0745 ca0745 at (30 10 0) 0 dir (0.218 0.436 -0.873) r15 2048 209 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 1 dir (0.218 0.436 -0.873) r30 2048 209 .. pages 6 3, window 89)
+kept	lamps: one again, frame 1	(9 8255446f sun 0 bfm ca0745 ca0745 at (30 10 0) 0 dir (0.218 0.436 -0.873) r15 2048 209 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 1 dir (0.218 0.436 -0.873) r30 2048 209 .. pages 6 3, window 89)
 counts	lamps: one again, frame 1	cube key 1, cubes baked 1, pages baked 1, faces baked 6, sun stands 4, moving frames 1, moving draws 1, hot slots 1, hot spheres 1, lights 1, views 12, sky held 1, live 49
 views	lamps: one again, frame 2	0/0: -
 cubes	lamps: one again, frame 2	3: 0: 1 (20 12 4) 15 page 1 from 0.3 lit 1 by 1 28.5 14.5 2 r1.106 | 1: 2 (35 25 4) 8 lit 0.817 by 1 35 25 4 r8 | 2: 3 (35 25 4) 8 lit 0.05 by 1 35 25 4 r8
@@ -2503,7 +2506,7 @@ views	more lamps than cubes: the camera goes by, 1, frame 1	26/26: (26 cb4c53d0 
 sun	more lamps than cubes: the camera goes by, 1, frame 1	4 from (24 10 0): vp b6b41c texel 14.648 range 30 fit 15 moving | vp 5377a9 texel 29.297 range 60 fit 30 moving | vp 41c0d8 texel 58.594 range 120 fit 60 moving | vp 09c0b7 texel 117.188 range 240 fit 120 moving
 cubes	more lamps than cubes: the camera goes by, 1, frame 1	4: (4 4d56019b 0: 7 (29 12 4) 9 lit 0.233 by 12 (12 c103e695 35 25 0 r7.692, 25 25 0 r7.665 .. 20.5 10.5 2 r1.097) | 1: 8 (33 12 4) 9 lit 0.233 by 8 (8 957d3316 35 25 0 r7.649, 25 25 0 r7.727 .. 25 5 0 r7.557) .. 3: 5 (21 12 4) 9 lit 0.017 by 11 (11 afbf45a0 25 25 0 r7.665, 15 25 0 r7.692 .. 20.5 10.5 2 r0.855))
 flush	more lamps than cubes: the camera goes by, 1, frame 1	done: sun cascades 2048, 4 views of sets 2 clamped: 0+49~49 s0 c0 f0 at 0.2 | sun movers 2048, 4 views of sets 4 clamped: 0+49~49 s0 c0 f0 at 0.2 | light cubes 512, 12 views of sets 3: 0+49~49 s0 c0 f0 at 0.2 | mover cubes 256, 6 views of sets 4: 0+49~49 s0 c0 f0 at 0.2; select 4 of at most 1024: 3441b85b | select 4 of at most 1024, of the moving source: 2dd472ed | select 12 of at most 1024: c378e919 | select 6 of at most 1024, of the moving source: 1c6d1977; write caster cut blocks 0+256 dither 1e 1e 1 1, clear sun cascades 0+4, clear sun movers 0+4, clear light cubes 12+12, clear mover cubes 12+6, read sun cascades sun movers light cubes mover cubes sky view -
-kept	more lamps than cubes: the camera goes by, 1, frame 1	(10 845dce11 sun 0 bfm b6b41c b6b41c at (24 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 16 | sun 1 bfm 5377a9 5377a9 at (24 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 16 .. pages 6 3, window 16)
+kept	more lamps than cubes: the camera goes by, 1, frame 1	(12 e241b025 sun 0 bfm b6b41c b6b41c at (24 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 16 | sun 1 bfm 5377a9 5377a9 at (24 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 16 .. pages 6 3, window 16)
 counts	more lamps than cubes: the camera goes by, 1, frame 1	sun key 4, cube key 2, cubes baked 2, pages baked 1, faces baked 6, sun baked 4, moving sun baked 4, over half moving 1, hot slots 2, hot spheres 22, engulfed 6, lights 2, views 26, epochs of the view 1, sky held 1, live 49
 list	more lamps than cubes: the camera goes by, 1, frame 2	walked, 49 looked at, 49 cast
 views	more lamps than cubes: the camera goes by, 1, frame 2	0/0: -
@@ -2519,7 +2522,7 @@ views	more lamps than cubes: the camera goes by, 2, frame 1	14/14: (14 3a4d6d7c 
 sun	more lamps than cubes: the camera goes by, 2, frame 1	4 from (18 10 0): vp 8747f6 texel 14.648 range 30 fit 15 moving | vp ef9455 texel 29.297 range 60 fit 30 moving | vp 2c22e9 texel 58.594 range 120 fit 60 moving | vp 77826f texel 117.188 range 240 fit 120 moving
 cubes	more lamps than cubes: the camera goes by, 2, frame 1	5: (5 a6bd19a9 0: 7 (29 12 4) 9 lit 0.183 by 12 (12 c103e695 35 25 0 r7.692, 25 25 0 r7.665 .. 20.5 10.5 2 r1.097) | 1: 8 (33 12 4) 9 lit 0.183 by 8 (8 957d3316 35 25 0 r7.649, 25 25 0 r7.727 .. 25 5 0 r7.557) .. 4: 4 (17 12 4) 9 lit 0.017 by 12 (12 1dd81791 25 25 0 r7.727, 15 25 0 r7.649 .. 20.5 10.5 2 r0.922))
 flush	more lamps than cubes: the camera goes by, 2, frame 1	done: sun cascades 2048, 4 views of sets 2 clamped: 0+49~49 s0 c0 f0 at 0.2 | sun movers 2048, 4 views of sets 4 clamped: 0+49~49 s0 c0 f0 at 0.2 | light cubes 512, 6 views of sets 1: 0+49~49 s0 c0 f0 at 0.2; select 4 of at most 1024: 2c37a96f | select 4 of at most 1024, of the moving source: 811ed820 | select 6 of at most 1024: b4463601; write caster cut blocks 0+256 dither 1e 1e 1 1, clear sun cascades 0+4, clear sun movers 0+4, clear light cubes 24+6, read sun cascades sun movers light cubes mover cubes sky view -
-kept	more lamps than cubes: the camera goes by, 2, frame 1	(10 0791a3b6 sun 0 bfm 8747f6 8747f6 at (18 10 0) 3 dir (0.218 0.436 -0.873) r15 2048 19 | sun 1 bfm ef9455 ef9455 at (18 10 0) 3 dir (0.218 0.436 -0.873) r30 2048 19 .. pages 6 3, window 19)
+kept	more lamps than cubes: the camera goes by, 2, frame 1	(11 c11810be sun 0 bfm 8747f6 8747f6 at (18 10 0) 3 dir (0.218 0.436 -0.873) r15 2048 19 | sun 1 bfm ef9455 ef9455 at (18 10 0) 3 dir (0.218 0.436 -0.873) r30 2048 19 .. pages 6 3, window 19)
 counts	more lamps than cubes: the camera goes by, 2, frame 1	sun key 4, cube key 1, cubes baked 1, cubes stand 1, sun baked 4, moving sun baked 4, over half moving 1, hot slots 2, hot spheres 23, engulfed 7, lights 2, views 14, epochs of the view 1, sky held 1, live 49
 list	more lamps than cubes: the camera goes by, 2, frame 2	walked, 49 looked at, 49 cast
 views	more lamps than cubes: the camera goes by, 2, frame 2	0/0: -
@@ -2551,7 +2554,7 @@ views	more lamps than cubes: the camera goes by, 4, frame 1	14/14: (14 8e01e628 
 sun	more lamps than cubes: the camera goes by, 4, frame 1	4 from (6 10 0): vp a4bbd1 texel 14.648 range 30 fit 15 moving | vp 7ad743 texel 29.297 range 60 fit 30 moving | vp d75794 texel 58.594 range 120 fit 60 moving | vp a213ee texel 117.188 range 240 fit 120 moving
 cubes	more lamps than cubes: the camera goes by, 4, frame 1	6: (6 09699948 0: 7 (29 12 4) 9 lit 0.083 by 12 (12 c103e695 35 25 0 r7.692, 25 25 0 r7.665 .. 20.5 10.5 2 r1.097) | 1: 8 (33 12 4) 9 lit 0.083 by 8 (8 957d3316 35 25 0 r7.649, 25 25 0 r7.727 .. 25 5 0 r7.557) .. 5: 3 (13 12 4) 9 lit 0.033 by 11 (11 bc0e0919 15 25 0 r7.649, 5 25 0 r7.727 .. 20.5 10.5 2 r1.061))
 flush	more lamps than cubes: the camera goes by, 4, frame 1	done: sun cascades 2048, 4 views of sets 2 clamped: 0+49~49 s0 c0 f0 at 0.2 | sun movers 2048, 4 views of sets 4 clamped: 0+49~49 s0 c0 f0 at 0.2 | light cubes 512, 6 views of sets 1: 0+49~49 s0 c0 f0 at 0.2; select 4 of at most 1024: 8860b1f8 | select 4 of at most 1024, of the moving source: 921f4e65 | select 6 of at most 1024: bbb9ff24; write caster cut blocks 0+256 dither 1e 1e 1 1, clear sun cascades 0+4, clear sun movers 0+4, clear light cubes 24+6, read sun cascades sun movers light cubes mover cubes sky view -
-kept	more lamps than cubes: the camera goes by, 4, frame 1	(11 f156d860 sun 0 bfm a4bbd1 a4bbd1 at (6 10 0) 5 dir (0.218 0.436 -0.873) r15 2048 25 | sun 1 bfm 7ad743 7ad743 at (6 10 0) 5 dir (0.218 0.436 -0.873) r30 2048 25 .. pages 6 3, window 25)
+kept	more lamps than cubes: the camera goes by, 4, frame 1	(12 64dd7295 sun 0 bfm a4bbd1 a4bbd1 at (6 10 0) 5 dir (0.218 0.436 -0.873) r15 2048 25 | sun 1 bfm 7ad743 7ad743 at (6 10 0) 5 dir (0.218 0.436 -0.873) r30 2048 25 .. pages 6 3, window 25)
 counts	more lamps than cubes: the camera goes by, 4, frame 1	sun key 4, cube key 1, cubes baked 1, cubes stand 1, turnovers 1, sun baked 4, moving sun baked 4, over half moving 1, hot slots 2, hot spheres 18, engulfed 6, lights 2, views 14, epochs of the view 1, sky held 1, live 49
 list	more lamps than cubes: the camera goes by, 4, frame 2	walked, 49 looked at, 49 cast
 views	more lamps than cubes: the camera goes by, 4, frame 2	0/0: -
@@ -2577,7 +2580,7 @@ kept	more lamps than cubes: the camera goes by, 5, frame 2	(9 281d17ea sun 0 bfm
 counts	more lamps than cubes: the camera goes by, 5, frame 2	cubes stand 2, sun stands 4, over half moving 1, hot slots 2, hot spheres 18, engulfed 6, lights 2, sky held 1, live 49
 cubes	more lamps than cubes: the camera goes by, 5, frame 3	5: (6 177d88b3 0: 7 (29 12 4) 9 lit 0 by 12 (12 c103e695 35 25 0 r7.692, 25 25 0 r7.665 .. 20.5 10.5 2 r1.097) | 1: 8 (33 12 4) 9 lit 0 by 8 (8 957d3316 35 25 0 r7.649, 25 25 0 r7.727 .. 25 5 0 r7.557) .. 5: 0 (13 12 4) 0 lit 0 by 11 (11 bc0e0919 15 25 0 r7.649, 5 25 0 r7.727 .. 20.5 10.5 2 r1.061))
 kept	more lamps than cubes: the camera goes by, 5, frame 3	(9 03a67e01 sun 0 bfm 01356e 01356e at (0 10 0) 6 dir (0.218 0.436 -0.873) r15 2048 30 | sun 1 bfm e4539d e4539d at (0 10 0) 6 dir (0.218 0.436 -0.873) r30 2048 30 .. pages 6 3, window 30)
-digest	more lamps than cubes: and stands	cb803b3b
+digest	more lamps than cubes: and stands	3a9e64a8
 casters	more lamps than cubes: somebody walks to the first, frame 1	(49 86e9bfe4 0=48 (8.5 10.5 2) r0.707 6@18+12 v0/0/-1 t1 c0 o33 cm | 1=2 (3.5 4.5 1.5) r0.707 6@12+8 v0/0/-1 t2 c0 o2 m .. 48=46 (33.5 34.5 1) r0.707 6@6+4 v0/0/-1 t1 c0 o32 )
 movers	more lamps than cubes: somebody walks to the first, frame 1	moved 0 | moving 0 18 26 1 5 | came or changed -, 0 of them stand | gone (20.5 10.5 2) r0.707m
 clusters	more lamps than cubes: somebody walks to the first, frame 1	dyn (8.5 10.5 2) r0.707 (3.5 4.5 1.25) r0.957 (3.5 14.5 1.25) r0.957 | events (8.5 10.5 2) r0.707
@@ -2604,7 +2607,7 @@ counts	more lamps than cubes: somebody walks to the first, frame 4	cubes stand 2
 views	more lamps than cubes: number 1 goes out, frame 1	12/12: (12 58dada3c Cubes 0 of 512 set 1 point (13 12 4) reach 9 dir (1 0 0) along 9 lod 1.074 0.469 vp 7a8433 | Cubes 1 of 512 set 1 point (13 12 4) reach 9 dir (-1 0 0) along 9 lod 1.074 0.469 vp 77979a .. CubeDyn 11 of 256 set 2 point seen (13 12 4) reach 9 dir (0 0 -1) along 9 lod 2.148 0.938 vp 5e215e)
 cubes	more lamps than cubes: number 1 goes out, frame 1	5: (6 657283f6 0: 3 (13 12 4) 9 page 2 from 0.3 lit 0.017 by 1 8.5 10.5 2 r0.955 | 1: 0 (33 12 4) 0 lit 0 by 8 (8 957d3316 35 25 0 r7.649, 25 25 0 r7.727 .. 25 5 0 r7.557) .. 5: 0 (13 12 4) 0 lit 0 by 11 (11 bc0e0919 15 25 0 r7.649, 5 25 0 r7.727 .. 20.5 10.5 2 r1.061))
 flush	more lamps than cubes: number 1 goes out, frame 1	done: light cubes 512, 6 views of sets 2: 0+49~5 s0 c0 f0 at 0.2 | mover cubes 256, 6 views of sets 4: 0+49~5 s0 c0 f0 at 0.2; select 6 of at most 1024: 7ae145f5 | select 6 of at most 1024, of the moving source: bf476144; write caster cut blocks 0+256 dither 1e 1e 1 1, clear light cubes 0+6, clear mover cubes 6+6, read sun cascades sun movers light cubes mover cubes sky view -
-kept	more lamps than cubes: number 1 goes out, frame 1	(8 93d9d749 sun 0 bfm 01356e 01356e at (0 10 0) 7 dir (0.218 0.436 -0.873) r15 2048 105 | sun 1 bfm e4539d e4539d at (0 10 0) 7 dir (0.218 0.436 -0.873) r30 2048 105 .. pages 6 3, window 105)
+kept	more lamps than cubes: number 1 goes out, frame 1	(9 5d436e1d sun 0 bfm 01356e 01356e at (0 10 0) 7 dir (0.218 0.436 -0.873) r15 2048 105 | sun 1 bfm e4539d e4539d at (0 10 0) 7 dir (0.218 0.436 -0.873) r30 2048 105 .. pages 6 3, window 105)
 counts	more lamps than cubes: number 1 goes out, frame 1	cube key 1, cubes baked 1, cubes stand 1, pages baked 1, faces baked 6, sun stands 4, moving frames 1, moving draws 5, hot slots 2, hot spheres 4, lights 2, views 12, sky held 1, live 49
 views	more lamps than cubes: number 1 goes out, frame 2	0/0: -
 cubes	more lamps than cubes: number 1 goes out, frame 2	5: (6 026ce9bc 0: 3 (13 12 4) 9 page 2 from 0.3 lit 0.033 by 1 8.5 10.5 2 r0.955 | 1: 0 (33 12 4) 0 lit 0 by 8 (8 957d3316 35 25 0 r7.649, 25 25 0 r7.727 .. 25 5 0 r7.557) .. 5: 0 (13 12 4) 0 lit 0 by 11 (11 bc0e0919 15 25 0 r7.649, 5 25 0 r7.727 .. 20.5 10.5 2 r1.061))
@@ -2614,7 +2617,7 @@ counts	more lamps than cubes: number 1 goes out, frame 2	cubes stand 2, sun stan
 views	more lamps than cubes: number 3 goes out, frame 1	6/6: (6 b0b09704 Cubes 6 of 512 set 0 point (17 12 4) reach 9 dir (1 0 0) along 9 lod 1.074 0.469 vp 10e08c | Cubes 7 of 512 set 0 point (17 12 4) reach 9 dir (-1 0 0) along 9 lod 1.074 0.469 vp 5ef741 .. Cubes 11 of 512 set 0 point (17 12 4) reach 9 dir (0 0 -1) along 9 lod 1.074 0.469 vp cdafbc)
 cubes	more lamps than cubes: number 3 goes out, frame 1	5: (6 629d3677 0: 3 (13 12 4) 9 lit 0.017 by 1 8.5 10.5 2 r0.955 | 1: 4 (17 12 4) 9 lit 0.017 by 1 8.5 10.5 2 r1.097 .. 5: 0 (13 12 4) 0 lit 0 by 11 (11 bc0e0919 15 25 0 r7.649, 5 25 0 r7.727 .. 20.5 10.5 2 r1.061))
 flush	more lamps than cubes: number 3 goes out, frame 1	done: light cubes 512, 6 views of sets 1: 0+49~5 s0 c0 f0 at 0.2; select 6 of at most 1024: fcb5f389; write caster cut blocks 0+256 dither 1e 1e 1 1, clear light cubes 6+6, read sun cascades sun movers light cubes mover cubes sky view -
-kept	more lamps than cubes: number 3 goes out, frame 1	(8 c439c0e1 sun 0 bfm 01356e 01356e at (0 10 0) 7 dir (0.218 0.436 -0.873) r15 2048 107 | sun 1 bfm e4539d e4539d at (0 10 0) 7 dir (0.218 0.436 -0.873) r30 2048 107 .. pages 6 3, window 107)
+kept	more lamps than cubes: number 3 goes out, frame 1	(9 48a4b343 sun 0 bfm 01356e 01356e at (0 10 0) 7 dir (0.218 0.436 -0.873) r15 2048 107 | sun 1 bfm e4539d e4539d at (0 10 0) 7 dir (0.218 0.436 -0.873) r30 2048 107 .. pages 6 3, window 107)
 counts	more lamps than cubes: number 3 goes out, frame 1	cube key 1, cubes baked 1, cubes stand 1, sun stands 4, moving frames 1, moving draws 5, hot slots 2, hot spheres 4, lights 2, views 6, sky held 1, live 49
 views	more lamps than cubes: number 3 goes out, frame 2	12/12: (12 482985fb Cubes 6 of 512 set 1 point (17 12 4) reach 9 dir (1 0 0) along 9 lod 1.074 0.469 vp 10e08c | Cubes 7 of 512 set 1 point (17 12 4) reach 9 dir (-1 0 0) along 9 lod 1.074 0.469 vp 5ef741 .. CubeDyn 11 of 256 set 2 point seen (17 12 4) reach 9 dir (0 0 -1) along 9 lod 2.148 0.938 vp 5a60c1)
 cubes	more lamps than cubes: number 3 goes out, frame 2	5: (6 4505ef46 0: 0 (13 12 4) 0 lit 0 by 1 8.5 10.5 2 r0.955 | 1: 4 (17 12 4) 9 page 2 from 0.3 lit 0.033 by 1 8.5 10.5 2 r1.097 .. 5: 0 (13 12 4) 0 lit 0 by 11 (11 bc0e0919 15 25 0 r7.649, 5 25 0 r7.727 .. 20.5 10.5 2 r1.061))
@@ -2648,7 +2651,7 @@ cubes	more lamps than cubes: four are left, frame 5	5: (6 aaac0c75 0: 0 (13 12 4
 kept	more lamps than cubes: four are left, frame 5	(7 85d9278a sun 0 bfm 01356e 01356e at (0 10 0) 7 dir (0.218 0.436 -0.873) r15 2048 119 | sun 1 bfm e4539d e4539d at (0 10 0) 7 dir (0.218 0.436 -0.873) r30 2048 119 .. pages 6 3, window 119)
 cubes	more lamps than cubes: four are left, frame 6	5: (6 ab95b1f3 0: 0 (13 12 4) 0 lit 0 by 1 8.5 10.5 2 r0.955 | 1: 4 (17 12 4) 9 page 2 from 0.3 lit 0.233 by 1 8.5 10.5 2 r1.097 .. 5: 0 (13 12 4) 0 lit 0 by 11 (11 bc0e0919 15 25 0 r7.649, 5 25 0 r7.727 .. 20.5 10.5 2 r1.061))
 kept	more lamps than cubes: four are left, frame 6	(7 f90a0630 sun 0 bfm 01356e 01356e at (0 10 0) 0 dir (0.218 0.436 -0.873) r15 2048 120 | sun 1 bfm e4539d e4539d at (0 10 0) 0 dir (0.218 0.436 -0.873) r30 2048 120 .. pages 6 3, window 0)
-digest	more lamps than cubes: five new ones where the others were	c2ee8143
+digest	more lamps than cubes: five new ones where the others were	308dc373
 views	more lamps than cubes: in another order, frame 1	12/12: (12 df467d8c Cubes 0 of 512 set 1 point (5 12 4) reach 9 dir (1 0 0) along 9 lod 1.074 0.469 vp ea3736 | Cubes 1 of 512 set 1 point (5 12 4) reach 9 dir (-1 0 0) along 9 lod 1.074 0.469 vp afebd0 .. CubeDyn 11 of 256 set 2 point seen (5 12 4) reach 9 dir (0 0 -1) along 9 lod 2.148 0.938 vp 868dab)
 cubes	more lamps than cubes: in another order, frame 1	5: (6 3a921b22 0: 20 (5 12 4) 9 page 2 from 0.3 lit 0.25 by 3 (3 fdce8b12 8.5 10.5 2 r0.922, 3.5 4.5 1.25 r1.319 .. 3.5 14.5 1.25 r1.161) | 1: 0 (17 12 4) 0 lit 0 by 1 8.5 10.5 2 r1.097 .. 5: 0 (13 12 4) 0 lit 0 by 11 (11 bc0e0919 15 25 0 r7.649, 5 25 0 r7.727 .. 20.5 10.5 2 r1.061))
 flush	more lamps than cubes: in another order, frame 1	done: light cubes 512, 6 views of sets 2: 0+49~5 s0 c0 f0 at 0.2 | mover cubes 256, 6 views of sets 4: 0+49~5 s0 c0 f0 at 0.2; select 6 of at most 1024: 977aa583 | select 6 of at most 1024, of the moving source: a63153c4; write caster cut blocks 0+256 dither 1e 1e 1 1, clear light cubes 0+6, clear mover cubes 6+6, read sun cascades sun movers light cubes mover cubes sky view -
@@ -2668,7 +2671,7 @@ kept	more lamps than cubes: in another order, frame 5	(7 4e6ef36c sun 0 bfm 0135
 cubes	more lamps than cubes: in another order, frame 6	5: (6 016e447f 0: 20 (5 12 4) 9 page 2 from 0.3 lit 0.333 by 3 (3 fdce8b12 8.5 10.5 2 r0.922, 3.5 4.5 1.25 r1.319 .. 3.5 14.5 1.25 r1.161) | 1: 0 (17 12 4) 0 lit 0 by 1 8.5 10.5 2 r1.097 .. 5: 0 (13 12 4) 0 lit 0 by 11 (11 bc0e0919 15 25 0 r7.649, 5 25 0 r7.727 .. 20.5 10.5 2 r1.061))
 kept	more lamps than cubes: in another order, frame 6	(7 aa18cb7d sun 0 bfm 01356e 01356e at (0 10 0) 0 dir (0.218 0.436 -0.873) r15 2048 140 | sun 1 bfm e4539d e4539d at (0 10 0) 0 dir (0.218 0.436 -0.873) r30 2048 140 .. pages 6 3, window 20)
 digest	more lamps than cubes: all reach farther	f9d3ff99
-digest	more lamps than cubes: none, seen from the middle	7393cc64
+digest	more lamps than cubes: none, seen from the middle	0fd20cb5
 views	more lamps than cubes: eight as far as each other, frame 1	36/36: (36 07182fc5 Cubes 6 of 512 set 1 point (35 10 3) reach 9 dir (1 0 0) along 9 lod 1.074 0.469 vp d99c60 | Cubes 7 of 512 set 1 point (35 10 3) reach 9 dir (-1 0 0) along 9 lod 1.074 0.469 vp d7a60a .. Cubes 17 of 512 set 1 point (34 13 3) reach 9 dir (0 0 -1) along 9 lod 1.074 0.469 vp b64454)
 cubes	more lamps than cubes: eight as far as each other, frame 1	6: (6 e9da032c 0: 54 (33 14 3) 9 lit 0.017 by 1 33 14 3 r9 | 1: 50 (35 10 3) 9 lit 0.017 by 1 35 10 3 r9 .. 5: 52 (25 10 3) 9 lit 0.017 by 1 25 10 3 r9)
 flush	more lamps than cubes: eight as far as each other, frame 1	done: light cubes 512, 36 views of sets 2: 0+49~1 s0 c0 f0 at 0.2; select 36 of at most 1024: c5d7ffbf; write caster cut blocks 0+256 dither 1e 1e 1 1, clear light cubes 0+36, read sun cascades sun movers light cubes mover cubes sky view -
@@ -3376,7 +3379,7 @@ views	the camera: a step of 40, frame 1	8/8: (8 e2dff373 SunStatic 0 of 2048 set
 sun	the camera: a step of 40, frame 1	4 from (70 10 0): vp 9defe5 texel 14.648 range 30 fit 15 moving | vp d2f520 texel 29.297 range 60 fit 30 moving | vp e97166 texel 58.594 range 120 fit 60 moving | vp f706e7 texel 117.188 range 240 fit 120 moving
 cubes	the camera: a step of 40, frame 1	0 stale: 0: 1 (20 12 4) 12 lit 0.267 by 15 (15 8163f014 25 25 0 r7.677, 15 25 0 r7.677 .. 20.5 10.5 2 r0.855)
 flush	the camera: a step of 40, frame 1	done: sun cascades 2048, 4 views of sets 2 clamped: 0+109~109 s0 c0 f0 at 0.2 | sun movers 2048, 4 views of sets 4 clamped: 0+109~109 s0 c0 f0 at 0.2; select 4 of at most 1024: a1bc8afe | select 4 of at most 1024, of the moving source: 46f71ad1; write caster cut blocks 0+256 dither 1e 1e 1 1, clear sun cascades 0+4, clear sun movers 0+4, read sun cascades sun movers light cubes mover cubes sky view -
-kept	the camera: a step of 40, frame 1	(6 ed8da202 sun 0 bfm 9defe5 9defe5 at (70 10 0) 4 dir (0.218 0.436 -0.873) r15 2048 18 | sun 1 bfm d2f520 d2f520 at (70 10 0) 3 dir (0.218 0.436 -0.873) r30 2048 18 .. pages 6 3, window 18)
+kept	the camera: a step of 40, frame 1	(7 ef79cb25 sun 0 bfm 9defe5 9defe5 at (70 10 0) 4 dir (0.218 0.436 -0.873) r15 2048 18 | sun 1 bfm d2f520 d2f520 at (70 10 0) 3 dir (0.218 0.436 -0.873) r30 2048 18 .. pages 6 3, window 18)
 counts	the camera: a step of 40, frame 1	sun key 4, sun baked 4, moving sun baked 4, over half moving 1, views 8, epochs of the view 1, sky held 1, live 109
 list	the camera: a step of 40, frame 2	walked, 109 looked at, 109 cast
 views	the camera: a step of 40, frame 2	0/0: -
@@ -3392,7 +3395,7 @@ views	the camera: it turns, 0	14/14: (14 31601486 SunStatic 0 of 2048 set 1 (30 
 sun	the camera: it turns, 0	4 from (30 10 0): vp ca0745 texel 14.648 range 30 fit 15 moving | vp 49c9ea texel 29.297 range 60 fit 30 moving | vp 77aced texel 58.594 range 120 fit 60 moving | vp f26f64 texel 117.188 range 240 fit 120 moving
 cubes	the camera: it turns, 0	1: 0: 1 (20 12 4) 12 page 1 from 0.3 lit 0.25 by 15 (15 8163f014 25 25 0 r7.677, 15 25 0 r7.677 .. 20.5 10.5 2 r0.855)
 flush	the camera: it turns, 0	done: sun cascades 2048, 4 views of sets 2 clamped: 0+109~109 s0 c0 f0 at 0.2 | sun movers 2048, 4 views of sets 4 clamped: 0+109~109 s0 c0 f0 at 0.2 | mover cubes 256, 6 views of sets 4: 0+109~109 s0 c0 f0 at 0.2; select 4 of at most 1024: d72d8a06 | select 4 of at most 1024, of the moving source: 29400c73 | select 6 of at most 1024, of the moving source: 2dd75110; write caster cut blocks 0+256 dither 1e 1e 1 1, clear sun cascades 0+4, clear sun movers 0+4, clear mover cubes 0+6, read sun cascades sun movers light cubes mover cubes sky view -
-kept	the camera: it turns, 0	(6 d7a923c7 sun 0 bfm ca0745 ca0745 at (30 10 0) 5 dir (0.218 0.436 -0.873) r15 2048 21 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 4 dir (0.218 0.436 -0.873) r30 2048 21 .. pages 6 3, window 21)
+kept	the camera: it turns, 0	(7 3df750d5 sun 0 bfm ca0745 ca0745 at (30 10 0) 5 dir (0.218 0.436 -0.873) r15 2048 21 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 4 dir (0.218 0.436 -0.873) r30 2048 21 .. pages 6 3, window 21)
 counts	the camera: it turns, 0	sun key 4, cubes stand 1, pages baked 1, faces baked 6, sun baked 4, moving sun baked 4, over half moving 1, hot slots 1, hot spheres 15, engulfed 4, lights 1, views 14, epochs of the view 1, sky held 1, live 109
 planes	the camera: it turns, 1	-0.451 0.781 -0.433 55.498 / 0.451 -0.781 0.433 196.705 / 0.36 0.889 -0.283 20.628 / -0.95 0.133 -0.283 67.466 / -0.413 0.715 0.564 41.25 / -0.038 0.066 -0.997 36.499
 views	the camera: it turns, 1	10/10: (10 28d193ea SunDyn 0 of 2048 set 2 seen (30 10 0) reach 15 dir (0.218 0.436 -0.873) along 135 lod 4.028 1.758 vp ca0745 | SunDyn 1 of 2048 set 2 seen (30 10 0) reach 30 dir (0.218 0.436 -0.873) along 150 lod 8.057 3.516 vp 49c9ea .. CubeDyn 5 of 256 set 2 point seen (20 12 4) reach 12 dir (0 0 -1) along 12 lod 2.148 0.938 vp c66200)
@@ -5170,7 +5173,7 @@ asked	not finite: a lamp reaches NaN, frame 1	source 13 in 1, 12 11 9 8 7 5 2 4 
 views	not finite: a lamp reaches NaN, frame 1	7/7: (7 1808005c SunStatic 0 of 2048 set 1 (30 10 0) reach 15 dir (0.218 0.436 -0.873) along 135 lod 4.028 1.758 vp ca0745 | SunDyn 0 of 2048 set 2 seen (30 10 0) reach 15 dir (0.218 0.436 -0.873) along 135 lod 4.028 1.758 vp ca0745 .. SunStatic 3 of 2048 set 1 (30 10 0) reach 120 dir (0.218 0.436 -0.873) along 240 lod 32.227 14.062 vp f26f64)
 cubes	not finite: a lamp reaches NaN, frame 1	0 stale: 0: 0 (20 12 4) 0 lit 0.517 by 7 (7 4a85d643 20.5 10.5 2 r0.855, 13.5 14.5 1.25 r1.295 .. 5 5 0 r7.775)
 flush	not finite: a lamp reaches NaN, frame 1	done: sun cascades 2048, 4 views of sets 2 clamped: 0+13~5 s0 c0 f0 at 0.2 | sun movers 2048, 3 views of sets 4 clamped: 0+13~5 s0 c0 f0 at 0.2; select 4 of at most 1024: d72d8a06 | select 3 of at most 1024, of the moving source: c0cad20e; write caster cut blocks 0+256 dither 1e 1e 1 1, clear sun cascades 0+4, clear sun movers 0+3, read sun cascades sun movers light cubes mover cubes sky view -
-kept	not finite: a lamp reaches NaN, frame 1	(6 86f67d15 sun 0 befm ca0745 ca0745 at (30 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 32 | sun 1 befm 49c9ea 49c9ea at (30 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 32 .. pages 6 3, window 32)
+kept	not finite: a lamp reaches NaN, frame 1	(7 65d51b95 sun 0 befm ca0745 ca0745 at (30 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 32 | sun 1 befm 49c9ea 49c9ea at (30 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 32 .. pages 6 3, window 32)
 counts	not finite: a lamp reaches NaN, frame 1	sun mover 4, sun baked 4, moving sun baked 3, moving sun held 1, moving frames 1, moving draws 5, views 7, sky held 1, live 13
 list	not finite: a lamp reaches NaN, frame 2	walked, 5 looked at, 13 cast
 movers	not finite: a lamp reaches NaN, frame 2	moved - | moving 0 6 10 1 3 | came or changed -, 0 of them stand | gone -
@@ -5186,7 +5189,7 @@ counts	not finite: a lamp reaches NaN, frame 3	sun stands 4, moving frames 1, mo
 views	not finite: a lamp is at NaN, frame 1	12/12: (12 c8b83ac8 Cubes 0 of 512 set 1 point (NaN 12 4) reach 12 dir (1 0 0) along 12 lod 1.074 0.469 vp 0a9d6a | Cubes 1 of 512 set 1 point (NaN 12 4) reach 12 dir (-1 0 0) along 12 lod 1.074 0.469 vp 0a9d6a .. CubeDyn 5 of 256 set 2 point seen (NaN 12 4) reach 12 dir (0 0 -1) along 12 lod 2.148 0.938 vp a0da94)
 cubes	not finite: a lamp is at NaN, frame 1	1: 0: 1 (NaN 12 4) 12 page 1 from 0.3 lit NaN by 3 (3 92e9aed2 20.5 10.5 2 r0.757, 3.5 4.5 1.25 r1.007 .. 3.5 14.5 1.25 r1.007)
 flush	not finite: a lamp is at NaN, frame 1	done: light cubes 512, 6 views of sets 2: 0+13~5 s0 c0 f0 at 0.2 | mover cubes 256, 6 views of sets 4: 0+13~5 s0 c0 f0 at 0.2; select 6 of at most 1024: 02388741 | select 6 of at most 1024, of the moving source: a0825014; write caster cut blocks 0+256 dither 1e 1e 1 1, clear light cubes 0+6, clear mover cubes 0+6, read sun cascades sun movers light cubes mover cubes sky view -
-kept	not finite: a lamp is at NaN, frame 1	(6 a07b7b9d sun 0 bfm ca0745 ca0745 at (30 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 35 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 35 .. pages 6 3, window 35)
+kept	not finite: a lamp is at NaN, frame 1	(7 562d1a8c sun 0 bfm ca0745 ca0745 at (30 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 35 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 35 .. pages 6 3, window 35)
 counts	not finite: a lamp is at NaN, frame 1	cube key 1, cubes baked 1, pages baked 1, faces baked 6, sun stands 4, moving frames 1, moving draws 5, hot slots 1, hot spheres 3, lights 1, views 12, sky held 1, live 13
 kept	not finite: a lamp is at NaN, frame 2	(6 54dce552 sun 0 bfm ca0745 ca0745 at (30 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 36 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 36 .. pages 6 3, window 36)
 kept	not finite: a lamp is at NaN, frame 3	(6 357d6130 sun 0 bfm ca0745 ca0745 at (30 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 37 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 37 .. pages 6 3, window 37)
@@ -5219,12 +5222,12 @@ kept	not finite: it is well after NaN, frame 3	(6 46597947 sun 0 bfm ca0745 ca07
 cubes	not finite: it is well after NaN, frame 4	1: 0: 1 (20 12 4) 12 page 1 from 0.3 lit 0.75 by 1 20.5 10.5 2 r0.855
 kept	not finite: it is well after NaN, frame 4	(6 36797b23 sun 0 bfm ca0745 ca0745 at (30 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 48 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 48 .. pages 6 3, window 48)
 cubes	not finite: a lamp reaches Infinity, frame 1	0 stale: 0: 0 (20 12 4) 0 lit 0.75 by 1 20.5 10.5 2 r0.855
-kept	not finite: a lamp reaches Infinity, frame 1	(6 2537af44 sun 0 bfm ca0745 ca0745 at (30 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 49 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 49 .. pages 6 3, window 49)
+kept	not finite: a lamp reaches Infinity, frame 1	(7 26b0da9a sun 0 bfm ca0745 ca0745 at (30 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 49 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 49 .. pages 6 3, window 49)
 counts	not finite: a lamp reaches Infinity, frame 1	sun stands 4, moving frames 1, moving draws 5, sky held 1, live 13
 kept	not finite: a lamp reaches Infinity, frame 2	(5 a9b5d84f sun 0 bfm ca0745 ca0745 at (30 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 50 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 50 .. pages 6 3, window 50)
 kept	not finite: a lamp reaches Infinity, frame 3	(5 156c6d34 sun 0 bfm ca0745 ca0745 at (30 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 51 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 51 .. pages 6 3, window 51)
 cubes	not finite: a lamp is at Infinity, frame 1	0 stale: 0: 0 (20 12 4) 0 lit 0 by 1 20.5 10.5 2 r0.855
-kept	not finite: a lamp is at Infinity, frame 1	(7 8628fda1 sun 0 bfm ca0745 ca0745 at (30 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 52 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 52 .. pages 6 3, window 52)
+kept	not finite: a lamp is at Infinity, frame 1	(7 3e5be538 sun 0 bfm ca0745 ca0745 at (30 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 52 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 52 .. pages 6 3, window 52)
 counts	not finite: a lamp is at Infinity, frame 1	turnovers 1, sun stands 4, moving frames 1, moving draws 5, sky held 1, live 13
 kept	not finite: a lamp is at Infinity, frame 2	(5 8b4dd2c3 sun 0 bfm ca0745 ca0745 at (30 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 53 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 53 .. pages 6 3, window 53)
 counts	not finite: a lamp is at Infinity, frame 2	sun stands 4, moving frames 1, moving draws 5, sky held 1, live 13
@@ -5278,12 +5281,12 @@ cubes	not finite: it is well after Infinity, frame 4	1: 0: 1 (20 12 4) 12 page 1
 kept	not finite: it is well after Infinity, frame 4	(6 ef19b0c5 sun 0 bfm ca0745 ca0745 at (30 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 65 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 65 .. pages 6 3, window 65)
 counts	not finite: it is well after Infinity, frame 4	cubes stand 1, sun stands 4, moving frames 1, moving draws 5, hot slots 1, hot spheres 1, lights 1, sky held 1, live 13
 cubes	not finite: a lamp reaches -3, frame 1	0 stale: 0: 0 (20 12 4) 0 lit 0.183 by 1 20.5 10.5 2 r0.855
-kept	not finite: a lamp reaches -3, frame 1	(6 dab49902 sun 0 bfm ca0745 ca0745 at (30 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 66 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 66 .. pages 6 3, window 66)
+kept	not finite: a lamp reaches -3, frame 1	(7 2db0ae30 sun 0 bfm ca0745 ca0745 at (30 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 66 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 66 .. pages 6 3, window 66)
 counts	not finite: a lamp reaches -3, frame 1	sun stands 4, moving frames 1, moving draws 5, sky held 1, live 13
 kept	not finite: a lamp reaches -3, frame 2	(5 bbdf1f07 sun 0 bfm ca0745 ca0745 at (30 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 67 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 67 .. pages 6 3, window 67)
 kept	not finite: a lamp reaches -3, frame 3	(5 20b32fdf sun 0 bfm ca0745 ca0745 at (30 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 68 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 68 .. pages 6 3, window 68)
 cubes	not finite: a lamp is at -3, frame 1	0 stale: 0: 0 (20 12 4) 0 lit 0 by 1 20.5 10.5 2 r0.855
-kept	not finite: a lamp is at -3, frame 1	(7 e822e739 sun 0 bfm ca0745 ca0745 at (30 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 69 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 69 .. pages 6 3, window 69)
+kept	not finite: a lamp is at -3, frame 1	(7 67252b69 sun 0 bfm ca0745 ca0745 at (30 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 69 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 69 .. pages 6 3, window 69)
 counts	not finite: a lamp is at -3, frame 1	turnovers 1, sun stands 4, moving frames 1, moving draws 5, sky held 1, live 13
 kept	not finite: a lamp is at -3, frame 2	(5 17363d2b sun 0 bfm ca0745 ca0745 at (30 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 70 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 70 .. pages 6 3, window 70)
 counts	not finite: a lamp is at -3, frame 2	sun stands 4, moving frames 1, moving draws 5, sky held 1, live 13
@@ -5705,7 +5708,7 @@ kept	handed on: another picture under the name, frame 5	(5 da32b2c4 sun 0 bfm ca
 views	handed on: a new lamp where one was, frame 1	12/12: (12 da3888a0 Cubes 12 of 512 set 1 point (25 12 4) reach 12 dir (1 0 0) along 12 lod 1.074 0.469 vp e71454 | Cubes 13 of 512 set 1 point (25 12 4) reach 12 dir (-1 0 0) along 12 lod 1.074 0.469 vp 231883 .. CubeDyn 17 of 256 set 2 point seen (25 12 4) reach 12 dir (0 0 -1) along 12 lod 2.148 0.938 vp a638ec)
 cubes	handed on: a new lamp where one was, frame 1	3: 0: 1 (25 12 4) 12 lit 0.983 by 1 28.5 13.5 5 r5.151 | 1: 2 (40 12 4) 12 page 1 from 0.3 lit 1 by 1 28.5 13.5 5 r5.447 | 2: 5 (25 12 4) 12 page 3 from 0.3 lit 0.017 by 1 28.5 13.5 5 r5.151
 flush	handed on: a new lamp where one was, frame 1	done: light cubes 512, 6 views of sets 2: (5 7cf442ac 0+114~113 s0 c0 f0 at 0.2 | 114+16~16 s0 c0 f1 at 0.2 .. 174+32~32 s1 c3 f1 at 0.2) | mover cubes 256, 6 views of sets 4: (5 7cf442ac 0+114~113 s0 c0 f0 at 0.2 | 114+16~16 s0 c0 f1 at 0.2 .. 174+32~32 s1 c3 f1 at 0.2); select 6 of at most 1024: 18466673 | select 6 of at most 1024, of the moving source: cba75af9; write caster cut blocks 0+256 dither 1e 1e 1 1, clear light cubes 12+6, clear mover cubes 12+6, read sun cascades sun movers light cubes mover cubes sky view -
-kept	handed on: a new lamp where one was, frame 1	(8 0a2e269e sun 0 bfm ca0745 ca0745 at (30 10 0) 20 dir (0.218 0.436 -0.873) r15 2048 430 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 20 dir (0.218 0.436 -0.873) r30 2048 430 .. pages 6 3, window 70)
+kept	handed on: a new lamp where one was, frame 1	(9 b527a326 sun 0 bfm ca0745 ca0745 at (30 10 0) 20 dir (0.218 0.436 -0.873) r15 2048 430 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 20 dir (0.218 0.436 -0.873) r30 2048 430 .. pages 6 3, window 70)
 counts	handed on: a new lamp where one was, frame 1	cube key 1, cubes baked 1, cubes stand 1, pages baked 1, faces baked 6, sun stands 4, masked draws 76, moving frames 1, moving draws 1, hot slots 2, hot spheres 2, engulfed 1, lights 2, views 12, sky held 1, live 206
 views	handed on: a new lamp where one was, frame 2	0/0: -
 cubes	handed on: a new lamp where one was, frame 2	3: 0: 1 (25 12 4) 12 lit 0.967 by 1 28.5 13.5 5 r5.151 | 1: 2 (40 12 4) 12 page 1 from 0.3 lit 1 by 1 28.5 13.5 5 r5.447 | 2: 5 (25 12 4) 12 page 3 from 0.3 lit 0.033 by 1 28.5 13.5 5 r5.151
@@ -6194,7 +6197,7 @@ views	an area ends: on the same seats at once, the next area, frame 1	21/21: (21
 cubes	an area ends: on the same seats at once, the next area, frame 1	2: 0: 1 (10 12 4) 12 page 1 from 0.3 lit 0.15 by 13 (13 4478c127 15 25 0 r7.677, 5 25 0 r7.677 .. 20.5 10.5 2 r1.172) | 1: 2 (8 22 4) 12 lit 0.117 by 12 (12 362c572e 3.5 14.5 1.25 r1.359, 25 25 0 r7.801 .. 5 5 0 r7.801)
 cover	an area ends: on the same seats at once, the next area, frame 1	none | sky vp 6b9b33 to take
 flush	an area ends: on the same seats at once, the next area, frame 1	done: sun cascades 2048, 4 views of sets 2 clamped: 0+56~56 s0 c0 f0 at 0.2 | sun movers 2048, 4 views of sets 4 clamped: 0+56~56 s0 c0 f0 at 0.2 | light cubes 512, 6 views of sets 2: 0+56~56 s0 c0 f0 at 0.2 | mover cubes 256, 6 views of sets 4: 0+56~56 s0 c0 f0 at 0.2 | sky view 1024, 1 views of sets 2 clamped: 0+56~56 s0 c0 f0 at 0.2; select 4 of at most 1024: d72d8a06 | select 4 of at most 1024, of the moving source: 29400c73 | select 6 of at most 1024: e8f9bd4d | select 6 of at most 1024, of the moving source: a5629916 | select 1 of at most 1024: 826faf0d; write caster cut blocks 0+256 dither 1e 1e 1 1, clear sun cascades 0+4, clear sun movers 0+4, clear light cubes 0+6, clear mover cubes 0+6, clear sky view 0+1, read sun cascades sun movers light cubes mover cubes sky view -
-kept	an area ends: on the same seats at once, the next area, frame 1	(9 f2bac4d5 sun 0 bfm ca0745 ca0745 at (30 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 9 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 9 .. pages 6 3, window 9)
+kept	an area ends: on the same seats at once, the next area, frame 1	(10 76baa576 sun 0 bfm ca0745 ca0745 at (30 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 9 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 9 .. pages 6 3, window 9)
 counts	an area ends: on the same seats at once, the next area, frame 1	sun all 4, cube all 1, cubes baked 1, pages baked 1, faces baked 6, sun baked 4, moving sun baked 4, only movers 28, by coming 28, moving frames 1, moving draws 28, hot slots 1, hot spheres 13, engulfed 4, mover frames 28, lights 1, views 21, sky baked 1, textures asked 2, with alpha 1, movers 28, live 56
 list	an area ends: on the same seats at once, the next area, frame 2	walked, 28 looked at, 56 cast
 movers	an area ends: on the same seats at once, the next area, frame 2	moved (28 bfa7ed5e 28 29 .. 55) | moving (28 bfa7ed5e 28 29 .. 55) | came or changed -, 0 of them stand | gone -
@@ -6239,7 +6242,7 @@ clusters	an area ends: on the same seats at once, somebody walks there, frame 3	
 views	an area ends: on the same seats at once, somebody walks there, frame 3	2/2: SunDyn 3 of 2048 set 2 seen (30 10 0) reach 120 dir (0.218 0.436 -0.873) along 240 lod 32.227 14.062 vp f26f64 | CubeDyn 0 of 256 set 2 point seen (10 12 4) reach 12 dir (1 0 0) along 12 lod 2.148 0.938 vp 453464
 cubes	an area ends: on the same seats at once, somebody walks there, frame 3	1: 0: 1 (10 12 4) 12 page 1 from 0.3 lit 0.283 by 13 (13 0d1b6f5d 21.5 10.5 2 r1.209, 15 25 0 r7.677 .. 3.5 4.5 1.25 r1.403) | 1: 0 (8 22 4) 0 lit 0 by 12 (12 362c572e 3.5 14.5 1.25 r1.359, 25 25 0 r7.801 .. 5 5 0 r7.801)
 flush	an area ends: on the same seats at once, somebody walks there, frame 3	done: sun movers 2048, 1 views of sets 4 clamped: 0+56~56 s0 c0 f0 at 0.2 | mover cubes 256, 1 views of sets 4: 0+56~56 s0 c0 f0 at 0.2; select 1 of at most 1024, of the moving source: 13df21aa | select 1 of at most 1024, of the moving source: aabbf97e; write caster cut blocks 0+256 dither 1e 1e 1 1, clear sun movers 3+1, clear mover cubes 0+1, read sun cascades sun movers light cubes mover cubes sky view -
-kept	an area ends: on the same seats at once, somebody walks there, frame 3	(9 c2ca17a3 sun 0 bfm ca0745 ca0745 at (30 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 17 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 17 .. pages 6 3, window 17)
+kept	an area ends: on the same seats at once, somebody walks there, frame 3	(9 610a9a96 sun 0 bfm ca0745 ca0745 at (30 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 17 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 17 .. pages 6 3, window 17)
 counts	an area ends: on the same seats at once, somebody walks there, frame 3	cubes stand 1, turnovers 1, pages baked 1, faces baked 1, sun stands 4, moving sun baked 1, moving frames 1, moving draws 28, hot slots 1, hot spheres 13, engulfed 4, lights 1, views 2, sky held 1, live 56
 views	an area ends: on the same seats at once, somebody walks there, frame 4	0/0: -
 cubes	an area ends: on the same seats at once, somebody walks there, frame 4	1: 0: 1 (10 12 4) 12 page 1 from 0.3 lit 0.3 by 13 (13 0d1b6f5d 21.5 10.5 2 r1.209, 15 25 0 r7.677 .. 3.5 4.5 1.25 r1.403) | 1: 0 (8 22 4) 0 lit 0 by 12 (12 362c572e 3.5 14.5 1.25 r1.359, 25 25 0 r7.801 .. 5 5 0 r7.801)
@@ -7304,8 +7307,8 @@ kept	more cubes than there were: 14 lamps, and they stand, frame 5	(15 57b914fe 
 views	more cubes than there were: 20 lamps, frame 1	72/72: (72 ea8f2812 Cubes 78 of 512 set 1 point (30 25 4) reach 6 dir (1 0 0) along 6 lod 1.074 0.469 vp 727ff2 | Cubes 79 of 512 set 1 point (30 25 4) reach 6 dir (-1 0 0) along 6 lod 1.074 0.469 vp e315c1 .. CubeDyn 113 of 256 set 2 point seen (18 25 4) reach 6 dir (0 0 -1) along 6 lod 2.148 0.938 vp cd5958)
 bracket	more cubes than there were: 20 lamps, frame 1	(78 f30396bf copy light cubes 0 to light cubes 0 of 512, copy light cubes 1 to light cubes 1 of 512 .. copy light cubes 77 to light cubes 77 of 512)
 cubes	more cubes than there were: 20 lamps, frame 1	19: (19 b2a645e5 0: 1 (2 5 4) 6 lit 0.983 by 2 5.7 5.5 1 r0.941, 3.5 4.5 1.25 r1.129 | 1: 5 (18 5 4) 6 page 2 from 0.3 lit 0.917 by 4 (4 ca59cc4a 13.7 5.5 1 r0.959, 17.7 5.5 1 r0.874 .. 20.5 10.5 2 r1.001) .. 18: 15 (18 25 4) 6 page 19 from 0.3 lit 0.017 by 3 (3 bd29d6db 13.7 25.5 1 r0.959, 17.7 25.5 1 r0.874 .. 21.7 25.5 1 r0.941))
-flush	more cubes than there were: 20 lamps, frame 1	done: light cubes 512, 36 views of sets 2: 0+69~25 s0 c0 f0 at 0.2 | mover cubes 256, 36 views of sets 4: 0+69~25 s0 c0 f0 at 0.2; select 36 of at most 1024: 69ca9832 | select 36 of at most 1024, of the moving source: 0aa3050e; (100 33797726 write caster cut blocks 0+256 dither 1e 1e 1 1, clear light cubes 78+36 .. read sun cascades sun movers light cubes mover cubes sky view -)
-kept	more cubes than there were: 20 lamps, frame 1	(28 a64fbbb0 sun 0 bfm 77aced 77aced at (30 10 0) 2 dir (0.218 0.436 -0.873) r60 2048 73 | sun 1 bfm f26f64 f26f64 at (30 10 0) 2 dir (0.218 0.436 -0.873) r120 2048 73 .. pages 20 20, window 73)
+flush	more cubes than there were: 20 lamps, frame 1	done: light cubes 512, 36 views of sets 2: 0+69~25 s0 c0 f0 at 0.2 | mover cubes 256, 36 views of sets 4: 0+69~25 s0 c0 f0 at 0.2; select 36 of at most 1024: 69ca9832 | select 36 of at most 1024, of the moving source: 0aa3050e; (82 5d2012e5 write caster cut blocks 0+256 dither 1e 1e 1 1, clear light cubes 78+36 .. read sun cascades sun movers light cubes mover cubes sky view -)
+kept	more cubes than there were: 20 lamps, frame 1	(31 9324f362 sun 0 bfm 77aced 77aced at (30 10 0) 2 dir (0.218 0.436 -0.873) r60 2048 73 | sun 1 bfm f26f64 f26f64 at (30 10 0) 2 dir (0.218 0.436 -0.873) r120 2048 73 .. pages 20 20, window 73)
 counts	more cubes than there were: 20 lamps, frame 1	cube key 6, cubes baked 6, cubes stand 10, pages baked 6, faces baked 36, sun stands 2, moving frames 1, moving draws 25, hot slots 16, hot spheres 50, lights 16, views 72, sky held 1, live 69
 views	more cubes than there were: 20 lamps, frame 2	0/0: -
 bracket	more cubes than there were: 20 lamps, frame 2	nothing
@@ -7343,10 +7346,14 @@ kept	more cubes than there were: 20 lamps, and they stand, frame 4	(18 b82d8eb9 
 counts	more cubes than there were: 20 lamps, and they stand, frame 4	cubes stand 16, sun stands 2, moving frames 1, moving draws 25, hot slots 16, hot spheres 50, lights 16, sky held 1, live 69
 cubes	more cubes than there were: 20 lamps, and they stand, frame 5	19: (19 e735d0f8 0: 1 (2 5 4) 6 lit 0.7 by 2 5.7 5.5 1 r0.941, 3.5 4.5 1.25 r1.129 | 1: 5 (18 5 4) 6 page 2 from 0.3 lit 1 by 4 (4 1ad99027 14.5 5.5 1 r0.935, 18.5 5.5 1 r0.875 .. 20.5 10.5 2 r1.001) .. 18: 15 (18 25 4) 6 page 19 from 0.3 lit 0.3 by 3 (3 1d2809ae 14.5 25.5 1 r0.935, 18.5 25.5 1 r0.875 .. 22.5 25.5 1 r0.966))
 kept	more cubes than there were: 20 lamps, and they stand, frame 5	(18 ca76edb0 sun 0 bfm 77aced 77aced at (30 10 0) 2 dir (0.218 0.436 -0.873) r60 2048 90 | sun 1 bfm f26f64 f26f64 at (30 10 0) 2 dir (0.218 0.436 -0.873) r120 2048 90 .. pages 20 20, window 90)
+views	more cubes than there were: three are left, frame 1	6/6: (6 072a28e2 CubeDyn 0 of 256 set 2 point seen (2 5 4) reach 6 dir (1 0 0) along 6 lod 2.148 0.938 vp 22de17 | CubeDyn 1 of 256 set 2 point seen (2 5 4) reach 6 dir (-1 0 0) along 6 lod 2.148 0.938 vp e3fb4d .. CubeDyn 5 of 256 set 2 point seen (2 5 4) reach 6 dir (0 0 -1) along 6 lod 2.148 0.938 vp 346d23)
 cubes	more cubes than there were: three are left, frame 1	19: (19 f8952e3a 0: 1 (2 5 4) 6 page 1 from 0.3 lit 0.055 by 2 6.5 5.5 1 r0.966, 3.5 4.5 1.25 r1.129 | 1: 5 (18 5 4) 6 lit 0.983 by 4 (4 1ad99027 14.5 5.5 1 r0.935, 18.5 5.5 1 r0.875 .. 20.5 10.5 2 r1.001) .. 18: 15 (18 25 4) 6 lit 0.283 by 3 (3 1d2809ae 14.5 25.5 1 r0.935, 18.5 25.5 1 r0.875 .. 22.5 25.5 1 r0.966))
-kept	more cubes than there were: three are left, frame 1	(22 283e0af8 sun 0 bfm 77aced 77aced at (30 10 0) 2 dir (0.218 0.436 -0.873) r60 2048 91 | sun 1 bfm f26f64 f26f64 at (30 10 0) 2 dir (0.218 0.436 -0.873) r120 2048 91 .. pages 20 20, window 91)
-counts	more cubes than there were: three are left, frame 1	cubes stand 3, turnovers 2, sun stands 2, moving frames 1, moving draws 25, hot slots 3, hot spheres 8, lights 3, sky held 1, live 69
+flush	more cubes than there were: three are left, frame 1	done: mover cubes 256, 6 views of sets 4: 0+69~25 s0 c0 f0 at 0.2; select 6 of at most 1024, of the moving source: 211ca000; write caster cut blocks 0+256 dither 1e 1e 1 1, clear mover cubes 0+6, read sun cascades sun movers light cubes mover cubes sky view -
+kept	more cubes than there were: three are left, frame 1	(37 5fa949a2 sun 0 bfm 77aced 77aced at (30 10 0) 2 dir (0.218 0.436 -0.873) r60 2048 91 | sun 1 bfm f26f64 f26f64 at (30 10 0) 2 dir (0.218 0.436 -0.873) r120 2048 91 .. pages 20 20, window 91)
+counts	more cubes than there were: three are left, frame 1	cubes stand 3, turnovers 2, pages baked 1, faces baked 6, sun stands 2, moving frames 1, moving draws 25, hot slots 3, hot spheres 8, lights 3, views 6, sky held 1, live 69
+views	more cubes than there were: three are left, frame 2	0/0: -
 cubes	more cubes than there were: three are left, frame 2	19: (19 68138f89 0: 1 (2 5 4) 6 page 1 from 0.3 lit 0.057 by 2 6.5 5.5 1 r0.966, 3.5 4.5 1.25 r1.129 | 1: 5 (18 5 4) 6 lit 0.967 by 4 (4 1ad99027 14.5 5.5 1 r0.935, 18.5 5.5 1 r0.875 .. 20.5 10.5 2 r1.001) .. 18: 15 (18 25 4) 6 lit 0.267 by 3 (3 1d2809ae 14.5 25.5 1 r0.935, 18.5 25.5 1 r0.875 .. 22.5 25.5 1 r0.966))
+flush	more cubes than there were: three are left, frame 2	done: nothing; ; read sun cascades sun movers light cubes mover cubes sky view -
 kept	more cubes than there were: three are left, frame 2	(18 cacb6d76 sun 0 bfm 77aced 77aced at (30 10 0) 2 dir (0.218 0.436 -0.873) r60 2048 92 | sun 1 bfm f26f64 f26f64 at (30 10 0) 2 dir (0.218 0.436 -0.873) r120 2048 92 .. pages 20 20, window 92)
 counts	more cubes than there were: three are left, frame 2	cubes stand 3, sun stands 2, moving frames 1, moving draws 25, hot slots 3, hot spheres 8, lights 3, sky held 1, live 69
 cubes	more cubes than there were: three are left, frame 3	19: (19 b3ce36b5 0: 1 (2 5 4) 6 page 1 from 0.3 lit 0.058 by 2 6.5 5.5 1 r0.966, 3.5 4.5 1.25 r1.129 | 1: 5 (18 5 4) 6 lit 0.95 by 4 (4 1ad99027 14.5 5.5 1 r0.935, 18.5 5.5 1 r0.875 .. 20.5 10.5 2 r1.001) .. 18: 15 (18 25 4) 6 lit 0.25 by 3 (3 1d2809ae 14.5 25.5 1 r0.935, 18.5 25.5 1 r0.875 .. 22.5 25.5 1 r0.966))
@@ -7647,92 +7654,92 @@ digest	a long session: frames from 1	9377c044
 digest	a long session: frames from 11	9c7f05a7
 digest	a long session: frames from 21	ca6feac9
 digest	a long session: frames from 31	bb30263e
-digest	a long session: frames from 41	3a0dcebe
+digest	a long session: frames from 41	33b171a1
 digest	a long session: frames from 51	1d9b419d
 digest	a long session: frames from 61	abe098d5
 digest	a long session: frames from 71	9bfe3c00
 digest	a long session: frames from 81	593b6c22
-digest	a long session: frames from 91	3fa0f0b8
+digest	a long session: frames from 91	88e8de1e
 digest	a long session: frames from 101	3f52640d
 digest	a long session: frames from 111	fc2323d5
-digest	a long session: frames from 121	7f52906e
-digest	a long session: frames from 131	dff88ed6
+digest	a long session: frames from 121	641d2e3e
+digest	a long session: frames from 131	9ed69aed
 digest	a long session: frames from 141	c9a60af7
-digest	a long session: frames from 151	fb5b9a61
+digest	a long session: frames from 151	4cb52ff0
 digest	a long session: frames from 161	936d75c2
-digest	a long session: frames from 171	f85f4844
+digest	a long session: frames from 171	c168bd52
 digest	a long session: frames from 181	dea7f1d8
-digest	a long session: frames from 191	3372922c
-digest	a long session: frames from 201	2a96445d
-digest	a long session: frames from 211	e7759867
-digest	a long session: frames from 221	c3babbfd
-digest	a long session: frames from 231	ef032fde
-digest	a long session: frames from 241	2244d660
-digest	a long session: frames from 251	0110912d
-digest	a long session: frames from 261	bd942ad8
-digest	a long session: frames from 271	ecdd9817
-digest	a long session: frames from 281	a946758e
-digest	a long session: frames from 291	d2f89038
-digest	a long session: frames from 301	f7890118
-digest	a long session: frames from 311	d06ed74f
-digest	a long session: frames from 321	3d69bb89
-digest	a long session: frames from 331	a011796d
-digest	a long session: frames from 341	37f26226
-digest	a long session: frames from 351	b85c8cc8
-digest	a long session: frames from 361	7c49d2b8
-digest	a long session: frames from 371	085eee9b
-digest	a long session: frames from 381	72153eda
-digest	a long session: frames from 391	991e2a5a
-digest	a long session: frames from 401	81bea702
-digest	a long session: frames from 411	04575676
-digest	a long session: frames from 421	d140420f
-digest	a long session: frames from 431	4de86ed3
-digest	a long session: frames from 441	408e9068
-digest	a long session: frames from 451	1f06e52b
-digest	a long session: frames from 461	8833fc77
-digest	a long session: frames from 471	f37b9ce5
-digest	a long session: frames from 481	b85b9b56
-digest	a long session: frames from 491	6bfe0553
-digest	a long session: frames from 501	0b3003e0
-digest	a long session: frames from 511	2c29af30
-digest	a long session: frames from 521	b61d563d
+digest	a long session: frames from 191	7f521d71
+digest	a long session: frames from 201	e07efc48
+digest	a long session: frames from 211	2922b7c8
+digest	a long session: frames from 221	830eabad
+digest	a long session: frames from 231	5f66047b
+digest	a long session: frames from 241	8076285c
+digest	a long session: frames from 251	d67a462e
+digest	a long session: frames from 261	46c85b06
+digest	a long session: frames from 271	55f130ac
+digest	a long session: frames from 281	9d7de177
+digest	a long session: frames from 291	eb3d05af
+digest	a long session: frames from 301	696b7155
+digest	a long session: frames from 311	54b4546c
+digest	a long session: frames from 321	b73b9d3d
+digest	a long session: frames from 331	b44cb481
+digest	a long session: frames from 341	cd595e14
+digest	a long session: frames from 351	e12ec7ae
+digest	a long session: frames from 361	6522d0fd
+digest	a long session: frames from 371	b59a39bd
+digest	a long session: frames from 381	946e7555
+digest	a long session: frames from 391	2bb55e8f
+digest	a long session: frames from 401	b357ffcc
+digest	a long session: frames from 411	f8e544fd
+digest	a long session: frames from 421	56a40acc
+digest	a long session: frames from 431	4179bbcb
+digest	a long session: frames from 441	22c98f95
+digest	a long session: frames from 451	e5e5f3d1
+digest	a long session: frames from 461	5339cf5b
+digest	a long session: frames from 471	53f5d0ff
+digest	a long session: frames from 481	e0fe2977
+digest	a long session: frames from 491	f74ccc7a
+digest	a long session: frames from 501	4e753128
+digest	a long session: frames from 511	23dc1cf6
+digest	a long session: frames from 521	effe6453
 digest	a long session: frames from 531	85a4f29e
 digest	a long session: frames from 541	4a98c9c3
 digest	a long session: frames from 551	9ef8673b
 digest	a long session: frames from 561	6c49e2ca
-digest	a long session: frames from 571	e27f4238
+digest	a long session: frames from 571	6c9030f5
 digest	a long session: frames from 581	32b45868
 digest	a long session: frames from 591	62a02bb5
-digest	a long session: frames from 601	06f9415e
-digest	a long session: frames from 611	8ec729d0
-digest	a long session: frames from 621	2fb042b9
-digest	a long session: frames from 631	846c5b18
-digest	a long session: frames from 641	9cf31da7
+digest	a long session: frames from 601	3cbb5eb8
+digest	a long session: frames from 611	148105db
+digest	a long session: frames from 621	c8030056
+digest	a long session: frames from 631	b04ec73a
+digest	a long session: frames from 641	1bed5aee
 digest	a long session: frames from 651	91dcd5c4
 digest	a long session: frames from 661	8617dbce
-digest	a long session: frames from 671	124482cb
-digest	a long session: frames from 681	1f5c1f93
-digest	a long session: frames from 691	a45748db
-digest	a long session: frames from 701	689e64ab
-digest	a long session: frames from 711	36da2ac3
-digest	a long session: frames from 721	903845cc
-digest	a long session: frames from 731	60145529
-digest	a long session: frames from 741	b9b831ff
-digest	a long session: frames from 751	a72c4c59
+digest	a long session: frames from 671	7a98cd97
+digest	a long session: frames from 681	98641032
+digest	a long session: frames from 691	c14ba401
+digest	a long session: frames from 701	b7ea2904
+digest	a long session: frames from 711	727e92f0
+digest	a long session: frames from 721	ee93e12e
+digest	a long session: frames from 731	c67a8d20
+digest	a long session: frames from 741	2f34207a
+digest	a long session: frames from 751	ff67ee40
 digest	a long session: frames from 761	8cae11e3
 digest	a long session: frames from 771	45d0d9af
-digest	a long session: frames from 781	dc57fcca
-digest	a long session: frames from 791	05e9f23f
-digest	a long session: frames from 801	8abf1c6d
-digest	a long session: frames from 811	50c58534
-digest	a long session: frames from 821	fc4ef5ad
+digest	a long session: frames from 781	93575b46
+digest	a long session: frames from 791	42d6f134
+digest	a long session: frames from 801	1d17face
+digest	a long session: frames from 811	57473778
+digest	a long session: frames from 821	b1dc31e1
 digest	a long session: frames from 831	7e2140fe
-digest	a long session: frames from 841	76642a7e
-digest	a long session: frames from 851	12b12f3c
-digest	a long session: frames from 861	1b7ec52b
-digest	a long session: frames from 871	4954570b
-digest	a long session: frames from 881	a820741b
-digest	a long session: frames from 891	4024318f
+digest	a long session: frames from 841	bf7cb7cc
+digest	a long session: frames from 851	82f1ce5a
+digest	a long session: frames from 861	227043ff
+digest	a long session: frames from 871	607fdc1d
+digest	a long session: frames from 881	c463fe0e
+digest	a long session: frames from 891	6d471a54
 list	a long session: everything gone	not reached
 list	between two bakes: a row of crates, frame 1	collected, 42 looked at, 42 cast, another list, numbered anew, everything baked again, another view
 casters	between two bakes: a row of crates, frame 1	(42 620f0973 0=27 (20.5 10.5 2) r0.707 6@18+12 v0/0/-1 t1 c0 o19 cm | 1=29 (6.5 11.5 2) r0.707 6@18+12 v0/0/-1 t2 c0 o20 m .. 41=40 (24.5 11.5 1) r0.707 6@6+4 v0/0/-1 t1 c0 o26 m)
@@ -7783,7 +7790,7 @@ asked	between two bakes: one goes while no lamp burns	source 42 in 1, 13 22 | mo
 views	between two bakes: one goes while no lamp burns	9/9: (9 ff372625 SunStatic 0 of 2048 set 1 (30 10 0) reach 15 dir (0.218 0.436 -0.873) along 135 lod 4.028 1.758 vp ca0745 | SunDyn 0 of 2048 set 2 seen (30 10 0) reach 15 dir (0.218 0.436 -0.873) along 135 lod 4.028 1.758 vp ca0745 .. Sky 0 of 1024 set 1 (80 80 0) reach 80 dir (0 0 -1) along 160 lod 0 0 vp de4c51)
 cubes	between two bakes: one goes while no lamp burns	2 stale: 0: 2 (24 13 4) 12 lit 0.683 by 1 20.5 10.5 2 r0.939 | 1: 1 (9 13 4) 12 lit 0.683 by 3 (3 edcc8131 3.5 4.5 1.25 r1.41, 3.5 14.5 1.25 r1.25 .. 20.5 10.5 2 r1.215)
 flush	between two bakes: one goes while no lamp burns	done: sun cascades 2048, 4 views of sets 2 clamped: 0+42~5 s0 c0 f0 at 0.2 | sun movers 2048, 4 views of sets 4 clamped: 0+42~5 s0 c0 f0 at 0.2 | sky view 1024, 1 views of sets 2 clamped: 0+42~5 s0 c0 f0 at 0.2; select 4 of at most 1024: d72d8a06 | select 4 of at most 1024, of the moving source: 29400c73 | select 1 of at most 1024: be1e3fa1; write caster cut blocks 0+256 dither 1e 1e 1 1, clear sun cascades 0+4, clear sun movers 0+4, clear sky view 0+1, read sun cascades sun movers light cubes mover cubes sky view -
-kept	between two bakes: one goes while no lamp burns	(9 b7974e62 sun 0 bfm ca0745 ca0745 at (30 10 0) 3 dir (0.218 0.436 -0.873) r15 2048 42 | sun 1 befm 49c9ea 49c9ea at (30 10 0) 3 dir (0.218 0.436 -0.873) r30 2048 42 .. pages 6 3, window 42)
+kept	between two bakes: one goes while no lamp burns	(9 cabeeafb sun 0 bfm ca0745 ca0745 at (30 10 0) 3 dir (0.218 0.436 -0.873) r15 2048 42 | sun 1 befm 49c9ea 49c9ea at (30 10 0) 3 dir (0.218 0.436 -0.873) r30 2048 42 .. pages 6 3, window 42)
 counts	between two bakes: one goes while no lamp burns	sun all 4, sun baked 4, moving sun baked 4, moving frames 1, moving draws 5, views 9, sky baked 1, live 42
 list	between two bakes: both burn again, frame 1	walked, 5 looked at, 42 cast
 movers	between two bakes: both burn again, frame 1	moved - | moving 18 24 0 8 11 | came or changed -, 0 of them stand | gone -
@@ -7801,7 +7808,7 @@ counts	between two bakes: both burn again, frame 2	cubes stand 2, sun stands 4, 
 cubes	between two bakes: both burn again, frame 3	2: 0: 2 (24 13 4) 12 page 1 from 0.3 lit 0.733 by 1 20.5 10.5 2 r0.939 | 1: 1 (9 13 4) 12 page 2 from 0.3 lit 0.733 by 3 (3 edcc8131 3.5 4.5 1.25 r1.41, 3.5 14.5 1.25 r1.25 .. 20.5 10.5 2 r1.215)
 kept	between two bakes: both burn again, frame 3	(7 8b98973a sun 0 bfm ca0745 ca0745 at (30 10 0) 3 dir (0.218 0.436 -0.873) r15 2048 45 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 3 dir (0.218 0.436 -0.873) r30 2048 45 .. pages 6 3, window 45)
 cubes	between two bakes: a lamp goes out	2: 0: 2 (24 13 4) 12 page 1 from 0.3 lit 0.75 by 1 20.5 10.5 2 r0.939 | 1: 1 (9 13 4) 12 lit 0.717 by 3 (3 edcc8131 3.5 4.5 1.25 r1.41, 3.5 14.5 1.25 r1.25 .. 20.5 10.5 2 r1.215)
-kept	between two bakes: a lamp goes out	(7 3f57f6e1 sun 0 bfm ca0745 ca0745 at (30 10 0) 3 dir (0.218 0.436 -0.873) r15 2048 46 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 3 dir (0.218 0.436 -0.873) r30 2048 46 .. pages 6 3, window 46)
+kept	between two bakes: a lamp goes out	(8 65b7b1ef sun 0 bfm ca0745 ca0745 at (30 10 0) 3 dir (0.218 0.436 -0.873) r15 2048 46 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 3 dir (0.218 0.436 -0.873) r30 2048 46 .. pages 6 3, window 46)
 counts	between two bakes: a lamp goes out	cubes stand 1, sun stands 4, moving frames 1, moving draws 5, hot slots 1, hot spheres 1, lights 1, sky held 1, live 42
 list	between two bakes: one goes while it fades	walked, 7 looked at, 42 cast, everything baked again
 casters	between two bakes: one goes while it fades	(42 6e8e0139 0=27 (20.5 10.5 2) r0.707 6@18+12 v0/0/-1 t1 c0 o19 cm | 1=29 (6.5 11.5 2) r0.707 6@18+12 v0/0/-1 t2 c0 o20 ! .. 41=40 (24.5 11.5 1) r0.707 6@6+4 v0/0/-1 t1 c0 o26 )
@@ -7811,25 +7818,25 @@ asked	between two bakes: one goes while it fades	source 42 in 1, 14 23 | moving 
 views	between two bakes: one goes while it fades	21/21: (21 ee835788 SunStatic 0 of 2048 set 1 (30 10 0) reach 15 dir (0.218 0.436 -0.873) along 135 lod 4.028 1.758 vp ca0745 | SunDyn 0 of 2048 set 2 seen (30 10 0) reach 15 dir (0.218 0.436 -0.873) along 135 lod 4.028 1.758 vp ca0745 .. Sky 0 of 1024 set 1 (80 80 0) reach 80 dir (0 0 -1) along 160 lod 0 0 vp de4c51)
 cubes	between two bakes: one goes while it fades	2: 0: 2 (24 13 4) 12 page 1 from 0.3 lit 0.767 by 1 20.5 10.5 2 r0.939 | 1: 1 (9 13 4) 12 lit 0.7 by 3 (3 edcc8131 3.5 4.5 1.25 r1.41, 3.5 14.5 1.25 r1.25 .. 20.5 10.5 2 r1.215)
 flush	between two bakes: one goes while it fades	done: sun cascades 2048, 4 views of sets 2 clamped: 0+42~5 s0 c0 f0 at 0.2 | sun movers 2048, 4 views of sets 4 clamped: 0+42~5 s0 c0 f0 at 0.2 | light cubes 512, 6 views of sets 2: 0+42~5 s0 c0 f0 at 0.2 | mover cubes 256, 6 views of sets 4: 0+42~5 s0 c0 f0 at 0.2 | sky view 1024, 1 views of sets 2 clamped: 0+42~5 s0 c0 f0 at 0.2; select 4 of at most 1024: d72d8a06 | select 4 of at most 1024, of the moving source: 29400c73 | select 6 of at most 1024: 6e2b8499 | select 6 of at most 1024, of the moving source: 0f521a4e | select 1 of at most 1024: be1e3fa1; write caster cut blocks 0+256 dither 1e 1e 1 1, clear sun cascades 0+4, clear sun movers 0+4, clear light cubes 0+6, clear mover cubes 0+6, clear sky view 0+1, read sun cascades sun movers light cubes mover cubes sky view -
-kept	between two bakes: one goes while it fades	(7 05613db5 sun 0 bfm ca0745 ca0745 at (30 10 0) 4 dir (0.218 0.436 -0.873) r15 2048 47 | sun 1 befm 49c9ea 49c9ea at (30 10 0) 4 dir (0.218 0.436 -0.873) r30 2048 47 .. pages 6 3, window 47)
+kept	between two bakes: one goes while it fades	(7 d3e50d50 sun 0 bfm ca0745 ca0745 at (30 10 0) 4 dir (0.218 0.436 -0.873) r15 2048 47 | sun 1 befm 49c9ea 49c9ea at (30 10 0) 4 dir (0.218 0.436 -0.873) r30 2048 47 .. pages 6 3, window 47)
 counts	between two bakes: one goes while it fades	sun all 4, cube all 1, cubes baked 1, pages baked 1, faces baked 6, sun baked 4, moving sun baked 4, moving frames 1, moving draws 5, hot slots 1, hot spheres 1, lights 1, views 21, sky baked 1, live 42
 list	between two bakes: it burns again, frame 1	walked, 5 looked at, 42 cast
 movers	between two bakes: it burns again, frame 1	moved - | moving 18 24 0 8 11 | came or changed -, 0 of them stand | gone -
 asked	between two bakes: it burns again, frame 1	source 42 in 1, none | moving source 5: 1:6@6+4/0/0m 10:6@6+4/0/0m 27:6@18+12/0/0m 2:6@12+8/0/0m 11:6@12+8/0/0m
-views	between two bakes: it burns again, frame 1	3/3: SunStatic 1 of 2048 set 1 (30 10 0) reach 30 dir (0.218 0.436 -0.873) along 150 lod 8.057 3.516 vp 49c9ea | SunStatic 2 of 2048 set 1 (30 10 0) reach 60 dir (0.218 0.436 -0.873) along 180 lod 16.113 7.031 vp 77aced | SunStatic 3 of 2048 set 1 (30 10 0) reach 120 dir (0.218 0.436 -0.873) along 240 lod 32.227 14.062 vp f26f64
+views	between two bakes: it burns again, frame 1	15/15: (15 96cfba66 SunStatic 1 of 2048 set 1 (30 10 0) reach 30 dir (0.218 0.436 -0.873) along 150 lod 8.057 3.516 vp 49c9ea | SunStatic 2 of 2048 set 1 (30 10 0) reach 60 dir (0.218 0.436 -0.873) along 180 lod 16.113 7.031 vp 77aced .. CubeDyn 11 of 256 set 2 point seen (9 13 4) reach 12 dir (0 0 -1) along 12 lod 2.148 0.938 vp 3edfca)
 cubes	between two bakes: it burns again, frame 1	2: 0: 2 (24 13 4) 12 page 1 from 0.3 lit 0.783 by 1 20.5 10.5 2 r0.939 | 1: 1 (9 13 4) 12 page 2 from 0.3 lit 0.717 by 3 (3 edcc8131 3.5 4.5 1.25 r1.41, 3.5 14.5 1.25 r1.25 .. 20.5 10.5 2 r1.215)
-flush	between two bakes: it burns again, frame 1	done: sun cascades 2048, 3 views of sets 2 clamped: 0+42~5 s0 c0 f0 at 0.2; select 3 of at most 1024: 2e23a5a7; write caster cut blocks 0+256 dither 1e 1e 1 1, clear sun cascades 1+3, read sun cascades sun movers light cubes mover cubes sky view -
-kept	between two bakes: it burns again, frame 1	(7 7f740c0f sun 0 bfm ca0745 ca0745 at (30 10 0) 4 dir (0.218 0.436 -0.873) r15 2048 48 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 4 dir (0.218 0.436 -0.873) r30 2048 48 .. pages 6 3, window 48)
-counts	between two bakes: it burns again, frame 1	sun mover 3, cubes stand 2, sun baked 3, sun stands 1, moving frames 1, moving draws 5, hot slots 2, hot spheres 4, lights 2, views 3, sky held 1, live 42
+flush	between two bakes: it burns again, frame 1	done: sun cascades 2048, 3 views of sets 2 clamped: 0+42~5 s0 c0 f0 at 0.2 | light cubes 512, 6 views of sets 2: 0+42~5 s0 c0 f0 at 0.2 | mover cubes 256, 6 views of sets 4: 0+42~5 s0 c0 f0 at 0.2; select 3 of at most 1024: 2e23a5a7 | select 6 of at most 1024: c392909c | select 6 of at most 1024, of the moving source: 8021de9d; write caster cut blocks 0+256 dither 1e 1e 1 1, clear sun cascades 1+3, clear light cubes 6+6, clear mover cubes 6+6, read sun cascades sun movers light cubes mover cubes sky view -
+kept	between two bakes: it burns again, frame 1	(8 34860a6d sun 0 bfm ca0745 ca0745 at (30 10 0) 4 dir (0.218 0.436 -0.873) r15 2048 48 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 4 dir (0.218 0.436 -0.873) r30 2048 48 .. pages 6 3, window 48)
+counts	between two bakes: it burns again, frame 1	sun mover 3, cube mover 1, cubes baked 1, cubes stand 1, pages baked 1, faces baked 6, sun baked 3, sun stands 1, moving frames 1, moving draws 5, hot slots 2, hot spheres 4, lights 2, views 15, sky held 1, live 42
 views	between two bakes: it burns again, frame 2	0/0: -
 cubes	between two bakes: it burns again, frame 2	2: 0: 2 (24 13 4) 12 page 1 from 0.3 lit 0.8 by 1 20.5 10.5 2 r0.939 | 1: 1 (9 13 4) 12 page 2 from 0.3 lit 0.733 by 3 (3 edcc8131 3.5 4.5 1.25 r1.41, 3.5 14.5 1.25 r1.25 .. 20.5 10.5 2 r1.215)
 flush	between two bakes: it burns again, frame 2	done: nothing; ; read sun cascades sun movers light cubes mover cubes sky view -
-kept	between two bakes: it burns again, frame 2	(7 dc2c813c sun 0 bfm ca0745 ca0745 at (30 10 0) 4 dir (0.218 0.436 -0.873) r15 2048 49 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 4 dir (0.218 0.436 -0.873) r30 2048 49 .. pages 6 3, window 49)
+kept	between two bakes: it burns again, frame 2	(7 fe9f1844 sun 0 bfm ca0745 ca0745 at (30 10 0) 4 dir (0.218 0.436 -0.873) r15 2048 49 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 4 dir (0.218 0.436 -0.873) r30 2048 49 .. pages 6 3, window 49)
 counts	between two bakes: it burns again, frame 2	cubes stand 2, sun stands 4, moving frames 1, moving draws 5, hot slots 2, hot spheres 4, lights 2, sky held 1, live 42
 cubes	between two bakes: it burns again, frame 3	2: 0: 2 (24 13 4) 12 page 1 from 0.3 lit 0.817 by 1 20.5 10.5 2 r0.939 | 1: 1 (9 13 4) 12 page 2 from 0.3 lit 0.75 by 3 (3 edcc8131 3.5 4.5 1.25 r1.41, 3.5 14.5 1.25 r1.25 .. 20.5 10.5 2 r1.215)
-kept	between two bakes: it burns again, frame 3	(7 dab8717a sun 0 bfm ca0745 ca0745 at (30 10 0) 4 dir (0.218 0.436 -0.873) r15 2048 50 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 4 dir (0.218 0.436 -0.873) r30 2048 50 .. pages 6 3, window 50)
+kept	between two bakes: it burns again, frame 3	(7 f298e143 sun 0 bfm ca0745 ca0745 at (30 10 0) 4 dir (0.218 0.436 -0.873) r15 2048 50 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 4 dir (0.218 0.436 -0.873) r30 2048 50 .. pages 6 3, window 50)
 cubes	between two bakes: it burns again, frame 4	2: 0: 2 (24 13 4) 12 page 1 from 0.3 lit 0.833 by 1 20.5 10.5 2 r0.939 | 1: 1 (9 13 4) 12 page 2 from 0.3 lit 0.767 by 3 (3 edcc8131 3.5 4.5 1.25 r1.41, 3.5 14.5 1.25 r1.25 .. 20.5 10.5 2 r1.215)
-kept	between two bakes: it burns again, frame 4	(7 a64e0da7 sun 0 bfm ca0745 ca0745 at (30 10 0) 4 dir (0.218 0.436 -0.873) r15 2048 51 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 4 dir (0.218 0.436 -0.873) r30 2048 51 .. pages 6 3, window 51)
+kept	between two bakes: it burns again, frame 4	(7 61f21866 sun 0 bfm ca0745 ca0745 at (30 10 0) 4 dir (0.218 0.436 -0.873) r15 2048 51 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 4 dir (0.218 0.436 -0.873) r30 2048 51 .. pages 6 3, window 51)
 list	between two bakes: one is put elsewhere, frame 1	walked, 7 looked at, 42 cast
 casters	between two bakes: one is put elsewhere, frame 1	(42 e2997f93 0=27 (20.5 10.5 2) r0.707 6@18+12 v0/0/-1 t1 c0 o19 cm | 1=29 (6.5 11.5 2) r0.707 6@18+12 v0/0/-1 t2 c0 o20 ! .. 41=40 (24.5 11.5 1) r0.707 6@6+4 v0/0/-1 t1 c0 o26 )
 movers	between two bakes: one is put elsewhere, frame 1	moved 37 3 | moving 37 3 18 24 0 8 11 | came or changed 37 3, 2 of them stand | gone (12.5 11.5 1) r0.707 (12.5 11.5 2) r0.707
@@ -8822,7 +8829,7 @@ asked	close to a lamp: none, frame 1	source 30 in 1, 27 26 | moving source 5: 1:
 views	close to a lamp: none, frame 1	3/3: SunDyn 0 of 2048 set 2 seen (30 10 0) reach 15 dir (0.218 0.436 -0.873) along 135 lod 4.028 1.758 vp ca0745 | SunDyn 1 of 2048 set 2 seen (30 10 0) reach 30 dir (0.218 0.436 -0.873) along 150 lod 8.057 3.516 vp 49c9ea | SunDyn 3 of 2048 set 2 seen (30 10 0) reach 120 dir (0.218 0.436 -0.873) along 240 lod 32.227 14.062 vp f26f64
 cubes	close to a lamp: none, frame 1	2 stale: 0: 2 (24 6 3) 6 page 1 from 0.3 lit 0.967 by 2 23.5 9.7 2 r0.906, 20.5 10.5 2 r0.979 | 1: 1 (6 6 3) 6 page 2 from 1 lit 0.795 by 1 6 6 3 r6
 flush	close to a lamp: none, frame 1	done: sun movers 2048, 3 views of sets 4 clamped: 0+30~7 s0 c0 f0 at 0.2; select 3 of at most 1024, of the moving source: f6dc2aec; write caster cut blocks 0+256 dither 1e 1e 1 1, clear sun movers 0+2, clear sun movers 3+1, read sun cascades sun movers light cubes mover cubes sky view -
-kept	close to a lamp: none, frame 1	(5 ed512baa sun 0 bfm ca0745 ca0745 at (30 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 59 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 59 .. pages 8 8, window 59)
+kept	close to a lamp: none, frame 1	(7 043c09d3 sun 0 bfm ca0745 ca0745 at (30 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 59 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 59 .. pages 8 8, window 59)
 counts	close to a lamp: none, frame 1	sun stands 4, moving sun baked 3, moving sun held 1, moving frames 1, moving draws 5, views 3, sky held 1, live 30
 list	close to a lamp: none, frame 2	walked, 5 looked at, 30 cast
 movers	close to a lamp: none, frame 2	moved - | moving 13 19 0 3 6 | came or changed -, 0 of them stand | gone -
@@ -8845,7 +8852,7 @@ asked	close to a lamp: fourteen lamps, frame 1	source 44 in 1, none, new from 30
 views	close to a lamp: fourteen lamps, frame 1	147/147: (147 8ff5cb1e SunDyn 0 of 2048 set 2 seen (30 10 0) reach 15 dir (0.218 0.436 -0.873) along 135 lod 4.028 1.758 vp ca0745 | SunDyn 1 of 2048 set 2 seen (30 10 0) reach 30 dir (0.218 0.436 -0.873) along 150 lod 8.057 3.516 vp 49c9ea .. CubeDyn 77 of 256 set 2 point seen (55 1 3) reach 6 dir (0 0 -1) along 6 lod 2.148 0.938 vp e54b58)
 bracket	close to a lamp: fourteen lamps, frame 1	copy light cubes 0 to light cubes 0 of 512, copy light cubes 1 to light cubes 1 of 512, copy light cubes 2 to light cubes 2 of 512, copy light cubes 3 to light cubes 3 of 512, copy light cubes 4 to light cubes 4 of 512, copy light cubes 5 to light cubes 5 of 512
 cubes	close to a lamp: fourteen lamps, frame 1	13: (13 3157a95f 0: 2 (24 6 3) 6 lit 0.95 by 2 23.5 9.7 2 r0.906, 20.5 10.5 2 r0.979 | 1: 30 (28 15 3) 6 page 2 from 0.3 lit 0.983 by 1 27.5 14.5 2 r0.804 .. 12: 26 (55 1 3) 6 page 13 from 0.3 lit 0.007 by 1 54.5 0.5 2 r0.804)
-flush	close to a lamp: fourteen lamps, frame 1	done: sun movers 2048, 3 views of sets 4 clamped: 0+44~21 s0 c0 f0 at 0.2 | light cubes 512, 72 views of sets 2: 0+44~21 s0 c0 f0 at 0.2 | mover cubes 256, 72 views of sets 4: 0+44~21 s0 c0 f0 at 0.2; select 3 of at most 1024, of the moving source: c0cad20e | select 72 of at most 1024: c2feafeb | select 72 of at most 1024, of the moving source: 1f6e7413; (53 79feea89 write caster cut blocks 0+256 dither 1e 1e 1 1, clear sun movers 0+3 .. read sun cascades sun movers light cubes mover cubes sky view -)
+flush	close to a lamp: fourteen lamps, frame 1	done: sun movers 2048, 3 views of sets 4 clamped: 0+44~21 s0 c0 f0 at 0.2 | light cubes 512, 72 views of sets 2: 0+44~21 s0 c0 f0 at 0.2 | mover cubes 256, 72 views of sets 4: 0+44~21 s0 c0 f0 at 0.2; select 3 of at most 1024, of the moving source: c0cad20e | select 72 of at most 1024: c2feafeb | select 72 of at most 1024, of the moving source: 1f6e7413; (47 9bcf8e6d write caster cut blocks 0+256 dither 1e 1e 1 1, clear sun movers 0+3 .. read sun cascades sun movers light cubes mover cubes sky view -)
 kept	close to a lamp: fourteen lamps, frame 1	(31 218ad0ec sun 0 bfm ca0745 ca0745 at (30 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 62 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 62 .. pages 16 16, window 62)
 counts	close to a lamp: fourteen lamps, frame 1	cube key 12, cubes baked 12, pages baked 12, faces baked 72, sun stands 4, moving sun baked 3, moving sun held 1, only movers 14, movers in the sun 4, by coming 14, moving frames 1, moving draws 19, hot slots 12, hot spheres 14, mover frames 14, lights 12, views 147, sky held 1, textures asked 1, movers 14, live 44
 list	close to a lamp: fourteen lamps, frame 2	walked, 19 looked at, 44 cast
@@ -8952,7 +8959,7 @@ asked	close to a lamp: none again, frame 1	source 44 in 1, 30 31 32 33 34 35 36 
 views	close to a lamp: none again, frame 1	3/3: SunDyn 0 of 2048 set 2 seen (30 10 0) reach 15 dir (0.218 0.436 -0.873) along 135 lod 4.028 1.758 vp ca0745 | SunDyn 1 of 2048 set 2 seen (30 10 0) reach 30 dir (0.218 0.436 -0.873) along 150 lod 8.057 3.516 vp 49c9ea | SunDyn 3 of 2048 set 2 seen (30 10 0) reach 120 dir (0.218 0.436 -0.873) along 240 lod 32.227 14.062 vp f26f64
 cubes	close to a lamp: none again, frame 1	13 stale: (13 355798ea 0: 2 (24 6 3) 6 lit 0.717 by 2 23.5 9.7 2 r0.906, 20.5 10.5 2 r0.979 | 1: 30 (28 15 3) 6 page 2 from 0.3 lit 1 by 1 27.5 15.5 2 r0.804 .. 12: 26 (55 1 3) 6 page 13 from 1 lit 0.101 by 1 54.5 1.5 2 r0.804)
 flush	close to a lamp: none again, frame 1	done: sun movers 2048, 3 views of sets 4 clamped: 0+44~21 s0 c0 f0 at 0.2; select 3 of at most 1024, of the moving source: f6dc2aec; write caster cut blocks 0+256 dither 1e 1e 1 1, clear sun movers 0+2, clear sun movers 3+1, read sun cascades sun movers light cubes mover cubes sky view -
-kept	close to a lamp: none again, frame 1	(5 4e753a8c sun 0 bfm ca0745 ca0745 at (30 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 77 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 77 .. pages 16 16, window 77)
+kept	close to a lamp: none again, frame 1	(17 a6189f12 sun 0 bfm ca0745 ca0745 at (30 10 0) 2 dir (0.218 0.436 -0.873) r15 2048 77 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 2 dir (0.218 0.436 -0.873) r30 2048 77 .. pages 16 16, window 77)
 counts	close to a lamp: none again, frame 1	sun stands 4, moving sun baked 3, moving sun held 1, moving frames 1, moving draws 5, views 3, sky held 1, live 44
 list	close to a lamp: none again, frame 2	walked, 5 looked at, 44 cast
 movers	close to a lamp: none again, frame 2	moved - | moving 13 19 0 3 6 | came or changed -, 0 of them stand | gone -

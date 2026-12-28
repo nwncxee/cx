@@ -57,6 +57,11 @@ impl Casters {
                 true => done += 1,
                 false => {
                     self.bakes.shown.sun_whole = 0;
+                    // Those further out did not hear of this frame.
+                    let said = self.head.events | self.head.ghosts | self.head.movers != 0;
+                    for c in &mut self.bakes.cascade[i + 1..cascades] {
+                        (c.event, c.moving_baked) = (c.event | u8::from(said), 0);
+                    }
                     break;
                 }
             }

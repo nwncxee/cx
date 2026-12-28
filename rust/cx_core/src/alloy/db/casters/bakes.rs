@@ -369,6 +369,8 @@ struct Before {
 pub(super) struct Bakes {
     /// The device refused in the middle of a pass, and is asked no more in it.
     refused: bool,
+    /// The cubes that were told of the frame's events, a bit each.
+    heard: u64,
     pub shown: Kept<Shown>,
     pub lit: Kept<Lit>,
     pub cascade: Kept<[Cascade]>,
@@ -407,6 +409,9 @@ pub struct BakesView {
     pub views_most: i32,
 }
 
+/// A bit each in [`Bakes::heard`].
+const _: () = assert!(CUBES <= u64::BITS as usize);
+
 /// Six bits, or as many as there are faces.
 pub(super) const FACES: i32 = 6;
 
@@ -422,6 +427,7 @@ impl Bakes {
         let (lit, seen, target) = unsafe { (Kept::<Lit>::zeros(), Kept::zeroed(QUEUE), Kept::zeroed(QUEUE)) };
         Self {
             refused: false,
+            heard: 0,
             shown: Kept::new(Shown::none()),
             lit,
             cascade: Kept::all(Cascade::default(), CASCADES),
@@ -678,6 +684,7 @@ impl Casters {
     /// The passes of the frame are done: what they went by is kept for the next, when it was `sound`: the views were queued, and the
     /// list stood.
     pub fn passed(&mut self, a: &Ask, sound: bool) {
+        self.tell_cubes(a);
         let now = self.stamp(a.frame);
         let base = sound && self.steady(a);
         let b = &mut self.bakes;

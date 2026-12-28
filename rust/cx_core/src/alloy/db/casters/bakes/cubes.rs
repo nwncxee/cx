@@ -423,6 +423,7 @@ impl Casters {
             });
 
         let b = &mut self.bakes;
+        b.heard |= 1 << slot;
         let tail = caster_reuse_cube_tail(
             p.clean,
             combined,
@@ -511,6 +512,30 @@ impl Casters {
             p.wished += 1;
         }
         true
+    }
+
+    /// The cubes that were not looked at in this frame, for their light is out, fades or came behind one that failed, hear of it here:
+    /// their light may come back to them.
+    pub(super) fn tell_cubes(&mut self, a: &Ask) {
+        let heard = core::mem::take(&mut self.bakes.heard);
+        for j in (0..CUBES).filter(|j| heard >> j & 1 == 0) {
+            let c = self.bakes.cube[j];
+            if let Some(p) = usize::try_from(c.page).ok().and_then(|p| self.bakes.page.get_mut(p)) {
+                p.baked = 0;
+            }
+            if c.baked == 0 || c.event != 0 {
+                continue;
+            }
+            let list = if c.combined != 0 { &self.movers[..self.within(self.head.movers)] } else { &self.events[..self.still_events(a)] };
+            let ghosts = self.within(self.head.ghosts).min(super::super::GHOSTS);
+            let near = |s| reaches(s, c.at, c.far) == Some(true);
+            let event = c.combined != 0 && self.stirred
+                || list.iter().any(|i| near(self.rows[*i as usize].sphere))
+                || self.ghosts[..ghosts].iter().zip(&self.ghost_moved[..ghosts]).any(|(g, moved)| {
+                    (c.combined != 0 || *moved == 0) && near([g.cx, g.cy, g.cz, g.radius])
+                });
+            self.bakes.cube[j].event = event.into();
+        }
     }
 
     /// The pages of what moves, those that waited longest first: the near ones at once, and of the others so many a frame.

@@ -225,6 +225,29 @@ fn a_light_keeps_its_cube_and_fades_out_of_it() {
     assert_eq!((m.w.list.bakes.shown.cubes, m.w.list.bakes.shown.tally.turnovers), (3, 1));
 }
 
+/// What happens near a light while it is out is in its cube when it is back, and what happens elsewhere costs it nothing.
+#[test]
+fn a_light_that_was_out_for_a_moment_knows_what_happened() {
+    let lamp = |id: isize| ([10.0 * (id - 7) as f32, 0.0, 2.0], 5.0, id);
+    // It is the only one, and then it is one of two.
+    for others in [vec![], vec![lamp(9)]] {
+        let all = [vec![lamp(7)], others.clone()].concat();
+        let mut m = Maps::new();
+        m.ask.fade = 10;
+        m.lights.clone_from(&all);
+        (0..3).for_each(|_| _ = m.cubes_after(&[]));
+        for (slot, bakes) in [(0, 1), (1, 0)] {
+            m.lights.clone_from(&others);
+            // Somebody goes: slot 0 stands by the lamp and 1 ten metres off.
+            m.w.casts[slot] = 0;
+            m.cubes_after(&[slot as i32]);
+            m.lights.clone_from(&all);
+            assert_eq!((m.cubes_after(&[]).baked, m.ids()[0]), (bakes, 7), "{slot}, {} others", others.len());
+            assert_eq!(m.cubes_after(&[]).baked, 0);
+        }
+    }
+}
+
 #[test]
 fn a_newcomer_takes_the_dimmest_of_those_that_fade() {
     let mut m = Maps::new();
