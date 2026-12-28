@@ -333,13 +333,14 @@ impl Stage {
                 (out.did.before, out.did.after) = (glimpse(r), f.glimpse());
             }
             todo.why = if told { reasons } else { 0 };
+            let fades = caster_fades(c.fading.add(i).read() != 0, self.scene.part_fade.add(at.part).read(), r.alpha, f.alpha);
             let written = write_frame(r, &f, roll, stale || teleported, moved) | stale | reveal | wet | has(facts::RESTATED);
             if written {
                 let still_box = self.write_box(p, c, at, &f.model, out);
                 self.write_bounds(p, c, at, todo, &f.model, out);
                 out.touch(i, if still_box { touch::STILL_BOX } else { 0 });
                 out.send(i);
-                stamp_caster(p, c, i, &f.model, caster_moved || enrolled, moved);
+                stamp_caster(p, c, i, &f.model, caster_moved || enrolled || fades, moved);
                 if moved {
                     c.moved_at.add(i).write(p.frame);
                     out.did.moved += 1;
@@ -942,8 +943,15 @@ fn write_frame(r: &mut Record, f: &Frame, roll: bool, fresh: bool, moved: bool) 
     m
 }
 
-/// Notes where slot `i` stands for the shadow bake, when it is somebody new there, went a step, or has crept as far as one since
-/// it was noted last.
+/// Does a caster get another alpha, which its shadow is as thick as? It is of those that move for as long as it fades: the maps of those
+/// that stand are baked when it begins and when it ended, and not for every step of it. One that is `shown` bit by bit, or was until
+/// now, casts nothing before it is whole, and neither does one of no alpha.
+pub(in crate::alloy::db) fn caster_fades(revealed: bool, shown: f32, was: f32, now: f32) -> bool {
+    !revealed && shown >= 1.0 && was > 0.0 && was != now
+}
+
+/// Notes where slot `i` stands for the shadow bake, when it is somebody new there, went a step, fades, or has crept as far as a step
+/// since it was noted last.
 ///
 /// # Safety
 /// A slot of `c`, which is the caller's.

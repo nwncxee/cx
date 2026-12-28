@@ -179,6 +179,33 @@ fn a_slow_turn_is_baked_again_once_it_adds_up() {
     assert_eq!(baked, [1, 1, 1, 5, 5]);
 }
 
+/// Its shadow is as thick as its alpha, and is baked for each step of a fade; but not for one that was not there or is not whole, which
+/// casts nothing.
+#[test]
+fn who_fades_is_baked_as_one_that_moves() {
+    let steps = |by: fn(&mut World, f32), to: [f32; 5]| {
+        let mut w = world();
+        let mut stage = stage_of(&w);
+        fold(&mut w, 1, |_| ());
+        go(&mut w, &mut stage, 1, |_| ());
+        // in every other frame by the fold, and in the others by the stage alone
+        let mut at = vec![];
+        for (n, to) in (2..).zip(to) {
+            by(&mut w, to);
+            if n % 2 == 0 {
+                fold(&mut w, n, |_| ());
+            }
+            go(&mut w, &mut stage, n, |_| ());
+            at.push(w.full.cast_moved_at[2] == n);
+        }
+        at
+    };
+    let alpha = |w: &mut World, to: f32| w.full.alpha[3] = to;
+    assert_eq!(steps(alpha, [0.9, 0.8, 0.8, 0.9, 1.0]), [true, true, false, true, true]);
+    assert_eq!(steps(alpha, [0.0, 0.5, 0.6, 0.0, 1.0]), [true, false, true, true, false]);
+    assert_eq!(steps(|w, to| w.full.fade[3] = to, [0.9, 0.8, 0.9, 1.0, 1.0]), [false; 5]);
+}
+
 /// The mast of a harbour's ship, whose box lies off its node, one and a half times as large and turned about two axes. By hand: the
 /// box's diagonal is sqrt(1 + 0.64 + 82.81) = 9.1897, so half of it is 6.892 at that size, and the 12.21 about the node are 18.315.
 #[test]

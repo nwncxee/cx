@@ -917,6 +917,42 @@ fn a_flame_that_stirs_costs_no_map() {
     }
 }
 
+/// A door goes from whole to half and back, a step in each of 60 frames, by the sun and by a lamp: the maps of those that stand are baked
+/// when it begins and when it has ended and been held for a while, and what follows it is the map of what moves.
+#[test]
+#[cfg_attr(miri, ignore = "counts the bakes of five hundred frames, and calls nothing the others here do not")]
+fn one_that_fades_is_of_those_that_move_until_it_is_done() {
+    let mut m = Maps::new();
+    m.lights = vec![([0.0, 0.0, 2.0], 5.0, 7)];
+    (m.w.pass.hold, m.ask.hold) = (30, 30);
+    let frame = |m: &mut Maps, touched: &[i32]| {
+        m.next(touched);
+        m.sun();
+        m.cubes();
+        m.over();
+    };
+    m.w.texture(0, 5, crate::graphics::tex_coverage::COV_OPAQUE, 0, 0);
+    m.w.pass.generation += 1;
+    (0..40).for_each(|_| frame(&mut m, &[]));
+    for whole in [false, true] {
+        let was = m.w.list.bakes.shown.tally;
+        for k in 0..60 {
+            // One that is whole again is cut by nothing.
+            if k == if whole { 59 } else { 0 } {
+                m.w.faded[0] = u8::from(!whole);
+                m.w.pass.generation += 1;
+            }
+            m.walks(0);
+            frame(&mut m, &[0]);
+        }
+        let fades = m.w.list.bakes.shown.tally;
+        (0..200).for_each(|_| frame(&mut m, &[]));
+        let stood = m.w.list.bakes.shown.tally;
+        let baked = |a: &Tally, b: &Tally| (b.baked - a.baked, b.sun_baked - a.sun_baked, b.pages - a.pages, b.sun_moving - a.sun_moving);
+        assert_eq!((baked(&was, &fades), baked(&fades, &stood)), ((1, 2, 60, 120), (1, 2, 2, 2)), "whole again {whole}");
+    }
+}
+
 /// A crowd that stood among those that move goes on in one frame, more of them than there is room for ghosts, as when a game that was
 /// paused does: whoever stands is in other maps.
 #[test]
