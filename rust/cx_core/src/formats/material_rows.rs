@@ -1,7 +1,7 @@
 //! `cx_materials.2da`: which material CX lays over the one a mesh has, told by the model, the part and the texture it is on.
 //! The columns are `Model`, `Part`, `Texture` and `Material`, in any order.
 //!
-//! The bytes are untrusted, a server sends them: the work is linear in the file, and [`MAX_ROWS`] bounds what is kept.
+//! The bytes are untrusted, a server sends them: [`MAX_ROWS`] and [`MAX_MATERIALS`] bound what is kept and the work a row takes.
 
 use alloc::vec::Vec;
 
@@ -9,6 +9,9 @@ use crate::alloy::sims::fluid_water::next_2da_token;
 
 /// Rows kept of one file; those past it are left out and counted.
 pub const MAX_ROWS: usize = 1 << 14;
+
+/// Different materials one file can name, each of which is read when the table is: a row that names another is left out.
+pub const MAX_MATERIALS: usize = 1 << 10;
 
 /// The columns, in the order [`Row`] has its cells.
 const COLUMNS: [&[u8]; 4] = [b"model", b"part", b"texture", b"material"];
@@ -138,11 +141,14 @@ impl Rows {
         let material = if material == BLANK {
             0
         } else {
-            let k = self.materials.iter().position(|m| m.eq_ignore_ascii_case(material)).unwrap_or_else(|| {
+            let known = self.materials.iter().position(|m| m.eq_ignore_ascii_case(material));
+            if known.is_none() {
+                if self.materials.len() == MAX_MATERIALS {
+                    return false;
+                }
                 self.materials.push(material.to_vec());
-                self.materials.len() - 1
-            });
-            k as u32 + 1
+            }
+            known.unwrap_or(self.materials.len() - 1) as u32 + 1
         };
         self.rows.push(Row { model, part, texture, material });
         true
@@ -250,5 +256,17 @@ mod tests {
         }
         let t = Rows::parse(file.as_bytes());
         assert_eq!((t.len(), t.dropped, find(&t, &format!("m{MAX_ROWS}"), "", "")), (MAX_ROWS, 3, "-".into()));
+    }
+
+    #[test]
+    fn a_material_past_the_most_there_are_is_not_kept() {
+        let mut file = String::from(HEAD);
+        for k in 0..=MAX_MATERIALS {
+            file += &format!("{k} m{k} **** **** cx_{k}\n");
+        }
+        file += "0 again **** **** CX_0\n";
+        let t = Rows::parse(file.as_bytes());
+        assert_eq!((t.len(), t.dropped, t.material(MAX_MATERIALS)), (MAX_MATERIALS + 1, 1, None));
+        assert_ne!(find(&t, "again", "", ""), "-", "a name it has is no new one");
     }
 }

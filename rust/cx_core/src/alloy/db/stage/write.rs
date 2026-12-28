@@ -404,7 +404,10 @@ impl Stage {
                 let glow = if self.untinted(p, o, HIGHLIGHT_ILLUM) { [0.0; 3] } else { s.obj_emissive.add(o).read() };
                 f.ambient = core::array::from_fn(|k| word(k, r.ambient) * tint[k]);
                 f.diffuse = core::array::from_fn(|k| word(k, r.diffuse) * tint[k]);
-                f.emissive = core::array::from_fn(|k| lit[k] + glow[k]);
+                // a glass material may turn its mesh's own light down, never the glow of an object that is pointed at
+                let strength = (*p.params.add(i)).ext[2][0];
+                let own = if c.cls.add(i).read() == recipe_class::GLASS && strength >= 0.0 { strength } else { 1.0 };
+                f.emissive = core::array::from_fn(|k| lit[k] * own + glow[k]);
                 let mask = maps | (*p.params.add(i)).slot_flags;
                 let shade = unseen_slot_mask(self.dim(o).amount, SILHOUETTE_LEVELS, SILHOUETTE_SHIFT);
                 f.slots = ((mask | shade) & SLOT_BITS) as f32;

@@ -306,13 +306,13 @@ parameter float CxRoughness 0.2
 
 Here every mesh whose texture starts with `tno01_glass` becomes glass, wherever it is, and so does the globe of one lantern. The shop keeps its painted window.
 
-- **Matching:** `****` in `Model`, `Part` or `Texture` means any, and a `*` at the end means "starts with". Upper and lower case are the same. A row needs a `Model` or a `Texture`; one with neither is left out, and `cx.log` says so.
+- **Matching:** `****` in `Model`, `Part` or `Texture` means any, and a `*` at the end means "starts with". Upper and lower case are the same. A row needs a `Model` or a `Texture`; one with neither is left out, and `cx.log` says so. A table can hold 16,384 rows and name 1,024 different materials.
 - **Order:** when several rows match a mesh, the last one counts. Put the general rows first and the exceptions after them.
 - **What changes:** only what the `.mtr` says. Its parameters, textures, `renderhint`, `transparency` and `twosided` replace the mesh's own, and anything it leaves out stays as it was. It does not need a `texture0`, so one `cx_window.mtr` can serve windows with a hundred different textures.
 - **Any material line works,** not just glass: you can give one part `CxClearcoat` or a normal map.
 - **Shaders:** a `customShaderVS` / `customShaderFS` pair in the `.mtr` is ignored. The mesh keeps its own.
 - **`****` as the material** takes the glass lines out of the mesh's own `.mtr` and keeps the rest. An empty or missing cell does not mean `****`; that row is left out.
-- **Scripts:** if a script swaps the material with `ReplaceObjectTexture`, the row is matched against the new material's name.
+- **Scripts:** if a script swaps the material with `ReplaceObjectTexture`, the row is matched against the new material's name. A new name without a `.mtr` of its own changes only the picture: the mesh keeps the row it had.
 - **Changing the file:** CX reads it when a module or its content loads and when a new area appears.
 
 ## Extra material texture slots (`texture7`–`texture10`)

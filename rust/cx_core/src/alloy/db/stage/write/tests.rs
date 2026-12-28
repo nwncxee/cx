@@ -115,7 +115,7 @@ fn a_new_part_has_every_word_written() {
         slots: (6 | 1 << 9) as f32,
         custom: [1.0, 2.0, 3.0, 4.0],
         feat: [0.0, -1.0, 3.0, 2.0],
-        ext: [[5.0; 4], [6.0; 4], [7.0, 5.0, 8.0, 0.0]],
+        ext: [[5.0, 5.0, 1.0, 5.0], [6.0; 4], [7.0, 5.0, 8.0, 0.0]],
     };
     assert_eq!(w.record[2], want);
     let f = &w.full;
@@ -323,10 +323,19 @@ fn every_word_a_frame_changes_is_written_and_told() {
     let (w, _) = then(|w| (w.full.reveal[3], w.rest.any_wet, w.wet[3]) = (0.25, 1, 64));
     assert_eq!(w.record[2].ext[2], [7.0, 69.0, 8.0, 0.75], "the material's low bits stay under the water");
     // glass has its own words where the others have their metal, coat and sheen, and keeps the rest
-    assert_eq!(then(|_| ()).0.record[2].ext, [[5.0; 4], [6.0; 4], [7.0, 5.0, 8.0, 0.0]]);
+    assert_eq!(then(|_| ()).0.record[2].ext, [[5.0, 5.0, 1.0, 5.0], [6.0; 4], [7.0, 5.0, 8.0, 0.0]]);
     assert_eq!(then(|_| ()).0.record[2].custom, [1.0, 2.0, 3.0, 4.0]);
     let (w, _) = once(|w| w.full.cls[2] = GLASS);
     assert_eq!(w.record[2].ext, [[0.9, 5.0, 1.5, 0.04], [0.1, 0.2, 0.3, 2.0], [7.0, 5.0, 8.0, 0.0]]);
+    // and it can turn its mesh's own light down or up, which no other material's strength does, but not the glow of its object
+    let emitted = |of: fn(&mut World)| {
+        let (dark, lit) = (once(|w| (w.params[2].ext[2][0], w.full.cls[2]) = (0.0, w.full.cls[2])).0, once(of).0);
+        (dark.record[2].emissive[0], lit.record[2].emissive[0], lit.full.emissive[3][0])
+    };
+    let (plain, off, glow) = emitted(|w| (w.params[2].ext[2][0], w.full.cls[2]) = (0.0, GLASS));
+    assert!(plain > off && off == glow, "{plain} {off} {glow}");
+    let (_, unsaid, _) = emitted(|w| (w.params[2].ext[2][0], w.full.cls[2]) = (-1.0, GLASS));
+    assert_eq!(unsaid, plain);
     // and its look where they have a specular colour
     assert_eq!((w.record[2].custom, w.record[2].custom[3]), (glass::look(&w.params[2].look), 300.0));
     // a solid body has its mesh's box in place of its thickness and of the room, unless it is posed

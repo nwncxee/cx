@@ -132,10 +132,10 @@ pub fn stand(body: [f32; 4], look: &mut [f32; 4], lane: &mut [f32; 4]) {
 }
 
 /// The clear coat of a draw that is no glass. With a mask it is a whole number above 1, the mask under five bits of coat; without one
-/// it is the coat itself, as it always was.
+/// it is the coat itself, at most all of it: a script can ask for more, which the shader would take for a mask.
 pub fn coat(coat: f32, l: &Look) -> f32 {
     let (m, c) = (mask(l[0]), steps(coat, SHARE));
-    if m == 0 || coat <= 0.0 { coat } else { (m | c.max(1) << MASK_BITS) as f32 }
+    if m == 0 || coat <= 0.0 { coat.min(1.0) } else { (m | c.max(1) << MASK_BITS) as f32 }
 }
 
 /// The first two extension vectors of a glass draw's record, which has no metal, clearcoat or sheen to say there: transmission,
@@ -343,6 +343,7 @@ mod tests {
     fn a_coat_without_a_mask_stays_the_number_it_was() {
         let masked = [[2.0, 0.25, 0.75, 1.0], [0.0; 4], [0.0; 4], [0.0; 4]];
         assert_eq!([coat(0.3, &[[0.0; 4]; 4]), coat(1.0, &[[0.0; 4]; 4]), coat(0.0, &masked)], [0.3, 1.0, 0.0]);
+        assert_eq!([coat(2.0, &[[0.0; 4]; 4]), coat(1e9, &[[0.0; 4]; 4])], [1.0; 2], "a script's coat is no mask");
         assert_eq!(coat(1.0, &masked) as u32, 2 | 64 << 3 | 191 << 11 | 31 << 19);
         assert!(coat(0.001, &masked) > 1.0, "however thin");
         assert_eq!([0.0, 1.2, 5.0, 6.0, -1.0, f32::NAN].map(|m| pane_mask(m, 0.0, 1.0)[0]), [0.0, 1.0, 5.0, 0.0, 0.0, 0.0]);
