@@ -125,7 +125,7 @@ public sealed partial class SpellbookService : IExtenderService
         WireBuffCallbacks();
         CreateWindows();
         RefreshKeys();
-        SettingsShare.Applied += Relayout;
+        SettingsShare.Applied += static _ => Relayout();
         UiHost.AddChordConsumer(_chord);
         RegisterCommands();
 

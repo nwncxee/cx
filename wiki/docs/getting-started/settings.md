@@ -78,11 +78,15 @@ You'll see three related terms across this wiki:
 
 ## Sharing and backing up your setup
 
-Three buttons under **General** in `/settings` turn your whole setup into text and back:
+Buttons under **General** in `/settings` turn your setup into text and back:
 
 - **Copy my setup** puts it on the clipboard. Send it to a friend, or save it in a text file as a backup.
-- **Paste a setup** replaces your setup with the one on the clipboard. It asks for a second click first. A setting the text doesn't mention goes back to its default, so you end up with the same setup as the person who copied it, not a mix of the two. Most of it shows at once, and the panel says how many changes need a restart. A CX window you already have open may keep its place until you open it again.
-- **Undo the last paste** brings back the setup you had before. Press it again to swap back. CX keeps that setup in `cx-before-paste.cfg`, next to `cx.cfg`.
+- **Paste a setup** reads the setup on the clipboard and shows which parts it would change: **Graphics**, **Interface options**, **Window positions**, **Chat windows**, **Keys**, **Camera and controls**, **Sound** and **General**. Switch off the parts you don't want, then press **Use these parts**. Nothing changes before that, and **Cancel** leaves everything as it was.
+- **Undo the last paste** brings back the whole setup you had before, whichever parts you took. Press it again to swap back. CX keeps that setup in `cx-before-paste.cfg`, next to `cx.cfg`.
+
+A part you take is replaced whole: a setting of it the text doesn't mention goes back to its default, so you get that part as the other player has it, not a mix of the two. A part the text says nothing about starts switched off. When you restore your own backup, switch those on too to get everything back as it was.
+
+Most changes show at once, and the panel says how many need a restart. A CX window you already have open may keep its place until you open it again.
 
 The text looks like `cx.cfg`, one `setting=value` per line, so you can read it before you paste it, or cut lines you don't want to send. Leave its first and last line in: they are how CX notices that part of the text got lost, and it then changes nothing. You can also paste the contents of a whole `cx.cfg`.
 
@@ -100,7 +104,7 @@ The text looks like `cx.cfg`, one `setting=value` per line, so you can read it b
 
 Text shortcuts stay out because CX sends one the moment you press Enter, so a shortcut from a stranger could run a command you never saw. To back up everything, shortcuts included, copy `cx.cfg` itself.
 
-Filters and tab names are your own words, so read them over before you post a setup in public. Graphics settings come along too: if a friend's PC is much faster than yours, pick your own preset under **Graphics** afterwards.
+Filters and tab names are your own words, so read them over before you post a setup in public. If a friend's PC is much faster than yours, switch **Graphics** off.
 
 ## Useful chat commands
 

@@ -4,7 +4,7 @@ using System.IO;
 
 namespace CX.Framework;
 
-/// <summary>A copied setup brings a changed one back exactly, a paste replaces the whole shared setup and nothing
+/// <summary>A copied setup brings a changed one back exactly, a paste replaces the parts taken and nothing
 /// private, and a refused paste changes nothing. Runs over groups of its own, never the player's settings. Oracle:
 /// the values, keys and lines written here by hand.</summary>
 internal static class SettingsShareChecks
@@ -50,9 +50,15 @@ internal static class SettingsShareChecks
             return string.Join(",", lines);
         }
 
-        private static KnobGroup Group(string name)
-            => new(name, "Test", "Test", null, null, true, Effect.Live, null, null, "", register: false);
     }
+
+    private static KnobGroup Group(string name, string category = "Test")
+        => new(name, category, "Test", null, null, true, Effect.Live, null, null, "", register: false);
+
+    /// <summary>Read a text and take every part of it, or <paramref name="parts"/>.</summary>
+    private static SettingsShare.Outcome Replace(KnobGroup[] groups, string text, string backup, SetupParts parts = SetupParts.All)
+        => SettingsShare.Read(groups, text, out SettingsShare.Reading read) is string refused
+            ? new(refused) : SettingsShare.Replace(groups, read, parts, backup);
 
     [SelfCheckSuite(SuitePhase.AfterServices)]
     internal static void Run(ExtenderLog log)
@@ -64,6 +70,7 @@ internal static class SettingsShareChecks
             RoundTripAndUndo(check, Path.Combine(dir, "a.cfg"));
             Refusals(check, dir);
             OddLines(check, Path.Combine(dir, "c.cfg"));
+            PartsAlone(check, Path.Combine(dir, "d.cfg"));
         }
         finally
         {
@@ -95,14 +102,14 @@ internal static class SettingsShareChecks
         const string other = "0 10 1.5 [] w1.x=9";
         check.Expect(f.Shared == other, $"the fixture holds the second setup: {f.Shared}");
 
-        SettingsShare.Outcome o = SettingsShare.Replace(f.Groups, copied, backup);
+        SettingsShare.Outcome o = Replace(f.Groups, copied, backup);
         check.Expect(o == new SettingsShare.Outcome(null, Changed: 5), $"preset, member, size, place and windows changed: {o}");
         check.Expect(f.Shared == setup, $"the paste brings the first setup back, a preset's member keeping its own value: {f.Shared}");
         check.Expect(f.Private == own, $"...and leaves what is private alone: {f.Private}");
 
-        o = SettingsShare.Replace(f.Groups, File.ReadAllText(backup), backup);
+        o = Replace(f.Groups, File.ReadAllText(backup), backup);
         check.Expect(o.Refused == null && f.Shared == other, $"the saved setup undoes the paste: {f.Shared}");
-        o = SettingsShare.Replace(f.Groups, File.ReadAllText(backup), backup);
+        o = Replace(f.Groups, File.ReadAllText(backup), backup);
         check.Expect(o.Refused == null && f.Shared == setup, $"...and the undo can be undone: {f.Shared}");
     }
 
@@ -124,13 +131,13 @@ internal static class SettingsShareChecks
             ("a text far too long", copied + new string('x', 300_000)),
         })
         {
-            SettingsShare.Outcome o = SettingsShare.Replace(f.Groups, text, backup);
+            SettingsShare.Outcome o = Replace(f.Groups, text, backup);
             check.Expect(o.Refused != null && f.Shared == was && !File.Exists(backup), $"{what} is refused and changes nothing: {o}");
         }
 
         string blocked = Path.Combine(dir, "blocked");
         Directory.CreateDirectory(blocked);
-        check.Expect(SettingsShare.Replace(f.Groups, copied, blocked).Refused != null && f.Shared == was,
+        check.Expect(Replace(f.Groups, copied, blocked).Refused != null && f.Shared == was,
             "a setup that cannot be saved first is not replaced");
     }
 
@@ -138,12 +145,58 @@ internal static class SettingsShareChecks
     {
         var f = new Fixture();
         f.Extent.Set(1.5f); f.Folder.Set("/mine");
-        SettingsShare.Outcome o = SettingsShare.Replace(f.Groups,
+        SettingsShare.Outcome o = Replace(f.Groups,
             "# cx.cfg -- written by CX\ncxshare.size=wide\ncxshare.folder=/theirs\ncxshare.gone=1\nCXSHARE.PRESET=2\n", backup);
         check.Expect(o == new SettingsShare.Outcome(null, Changed: 3, Unused: 3),
             $"a cx.cfg pastes too: preset, its member and size changed, three lines not used: {o}");
         check.Expect(f.Preset.V == 2 && f.Member.V == 30 && f.Extent.V == 1f && f.Folder.V == "/mine",
             $"a value that is none falls to the default: {f.Shared} {f.Private}");
+    }
+
+    /// <summary>Taking one part of a text leaves every other part as it was, and the undo brings back all of it.</summary>
+    private static void PartsAlone(Checker check, string backup)
+    {
+        KnobGroup gfx = Group("cxgfx", "Graphics"), ui = Group("cxui", "Interface"), cam = Group("cxcam", "Camera"), snd = Group("cxsnd", "Audio");
+        Knob<int> level = gfx.Slider("level", "Level", 0, 9, 1, 1, help: "x"), fog = gfx.Slider("fog", "Fog", 0, 9, 1, 1, help: "x");
+        Knob<int> font = ui.Slider("font", "Font", 0, 9, 1, 1, help: "x");
+        Knob<string> place = ui.Text("place", "Place", "", Tier.Hidden).Share(Sharing.Always), key = ui.KeyBind("key", "Key", help: "x", def: "K");
+        KnobBag chat = ui.Bag("w");
+        chat.Shared = true;
+        Knob<int> turn = cam.Slider("turn", "Turn", 0, 9, 1, 1, help: "x"), volume = snd.Slider("volume", "Volume", 0, 9, 1, 1, help: "x");
+        KnobGroup[] groups = [gfx, ui, cam, snd];
+        string Now() => $"{level.V}{fog.V} {font.V} [{place.V}] {string.Join(",", chat.Pairs)} {key.V} {turn.V} {volume.V}";
+
+        fog.Set(5); font.Set(5); place.Set("mine"); chat.Replace([new("w0.x", "5")]); key.Set("M"); turn.Set(5); volume.Set(5);
+        const string mine = "15 5 [mine] [w0.x, 5] M 5 5";
+        const string text = "cxgfx.level=7\ncxui.font=7\ncxui.place=theirs\ncxui.w0.x=7\ncxui.w0.y=7\ncxui.key=T\ncxcam.turn=7\n";
+        foreach ((SetupParts part, int named, string after) in new[]
+        {
+            (SetupParts.Graphics, 1, "71 5 [mine] [w0.x, 5] M 5 5"),
+            (SetupParts.Interface, 1, "15 7 [mine] [w0.x, 5] M 5 5"),
+            (SetupParts.Windows, 1, "15 5 [theirs] [w0.x, 5] M 5 5"),
+            (SetupParts.Chat, 2, "15 5 [mine] [w0.x, 7],[w0.y, 7] M 5 5"),
+            (SetupParts.Keys, 1, "15 5 [mine] [w0.x, 5] T 5 5"),
+            (SetupParts.Controls, 1, "15 5 [mine] [w0.x, 5] M 7 5"),
+            (SetupParts.Sound, 0, "15 5 [mine] [w0.x, 5] M 5 1"),
+            (SetupParts.Graphics | SetupParts.Keys, 2, "71 5 [mine] [w0.x, 5] T 5 5"),
+        })
+        {
+            check.Expect(SettingsShare.Read(groups, text, out SettingsShare.Reading read) == null && Now() == mine, $"{part}: reading a text changes nothing: {Now()}");
+            int found = 0;
+            bool differs = false;
+            foreach (SetupParts one in Enum.GetValues<SetupParts>())
+                if (one != SetupParts.All && (one & part) != 0)
+                {
+                    SettingsShare.PartPreview p = SettingsShare.Preview(groups, read, one);
+                    (found, differs) = (found + p.Named, differs | p.Differs);
+                }
+            check.Expect(found == named && differs, $"{part}: the text names {named} of its settings, and taking it changes something: {found} {differs}");
+            check.Expect(SettingsShare.Replace(groups, read, part, backup).Refused == null && Now() == after, $"{part} alone is taken: {Now()}");
+            check.Expect(Replace(groups, File.ReadAllText(backup), backup).Refused == null && Now() == mine, $"{part}: the undo brings the whole setup back: {Now()}");
+        }
+        check.Expect(SettingsShare.Read(groups, SettingsShare.Compose(groups, out _), out SettingsShare.Reading same) == null
+                     && !SettingsShare.Preview(groups, same, SetupParts.Graphics).Differs && !SettingsShare.Preview(groups, same, SetupParts.Chat).Differs
+                     && !SettingsShare.Preview(groups, same, SetupParts.Sound).Differs, "one's own setup offers no part to take");
     }
 
     /// <summary>What the real registry lets out: a row, a window's place and the chat windows, and none of the keys
@@ -156,8 +209,18 @@ internal static class SettingsShareChecks
                                        "general.hookdebug", "workshop.dev_watch",
                                        "snippets.list", "general.commands", "chat.histsave", "perf.net_uncompress_guard" })
             check.Expect(KnobGroup.Find(key) is { Shared: false }, $"{key} stays out of a copied setup");
+        foreach ((string key, SetupParts part) in new[]
+        {
+            ("quality.preset", SetupParts.Graphics), ("shadow.enabled", SetupParts.Graphics), ("ui.typeface", SetupParts.Interface),
+            ("ui.nativepos", SetupParts.Windows), ("chat.voicebottom", SetupParts.Windows), ("quickbar.keys", SetupParts.Keys),
+            ("interact.key", SetupParts.Keys), ("tabtarget.enabled", SetupParts.Controls), ("photo.enabled", SetupParts.Controls),
+            ("sound.enabled", SetupParts.Sound), ("perf.enabled", SetupParts.General), ("halos.enabled", SetupParts.General),
+        })
+            check.Expect(KnobGroup.Find(key) is { } k && SettingsShare.PartOf(k) == part, $"{key} is pasted with {part}");
         foreach (KnobGroup g in KnobGroup.All)
         {
+            foreach (Knob k in g.Knobs)
+                if (k.Shared && k.Driver is { } d) check.Expect(SettingsShare.PartOf(k) == SettingsShare.PartOf(d), $"{k.Key} is pasted with {d.Key}, the preset that moves it");
             foreach (Knob k in g.Knobs)
                 if (k is Knob<TextList>) check.Expect(!k.Shared, $"{k.Key}: a list of the player's own lines is no part of a copied setup");
             foreach (KnobBag b in g.Bags)

@@ -87,11 +87,12 @@ public sealed unsafe partial class ChatService
         => new(new ChatWindow(ChatWindow.DefaultX, ChatWindow.DefaultY, ChatWindow.DefaultW, ChatWindow.DefaultH,
             [new Tab("All", 0xffffffff)])) { Persists = true };
 
-    /// <summary>A pasted setup replaced the bag: rebuild the chat windows from it, first dropping any drag, typed line
-    /// or open gear panel that points at the old ones.</summary>
-    private static void ReloadConfig()
+    /// <summary>A pasted setup replaced <paramref name="parts"/>. With the chat windows among them, rebuild those from
+    /// the bag, first dropping any drag, typed line or open gear panel that points at the old ones.</summary>
+    private static void ReloadConfig(SetupParts parts)
     {
         if (_layout is not { Persists: true } old) return;
+        if ((parts & SetupParts.Chat) == 0) { DirtyAll(); Rebuild(); return; }
         CloseActiveInput();
         CancelPointer(old, out _);
         _editPress = _editDrag = _anyTabDrag = false;
