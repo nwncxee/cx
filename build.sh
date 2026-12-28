@@ -7,7 +7,8 @@ if [ -z "${IN_NIX_SHELL:-}" ] && command -v nix >/dev/null 2>&1; then
   echo ">> entering the dev shell (nix develop -f shell.nix)..."
   exec nix --extra-experimental-features nix-command develop -f shell.nix --command ./build.sh "$@"
 fi
-# --libs-only stops before the managed build: what tools/selfcheck/run.sh loads, and nothing staged.
+# --libs-only stops before the managed build: what tools/selfcheck/run.sh loads, and of the staged folder only the
+# LICENSES.txt a suite reads there, when there is none.
 GATES=1 RUST_TESTS=1 LIBS_ONLY=0
 for arg in "$@"; do
   case "$arg" in
@@ -190,7 +191,14 @@ fi
 
 # Typed engine views (Views.g.cs + engine_gen.rs) were already regenerated before the Rust build above.
 
-[ "$LIBS_ONLY" = 0 ] || { echo ">> native and Rust libraries built (--libs-only)"; exit 0; }
+if [ "$LIBS_ONLY" = 1 ]; then
+  if [ ! -f cx-linux-x64/LICENSES.txt ]; then
+    mkdir -p cx-linux-x64
+    packaging/licenses.sh cx-linux-x64/LICENSES.txt
+  fi
+  echo ">> native and Rust libraries built (--libs-only)"
+  exit 0
+fi
 
 # CX-192: every rule a script can check is a gate under tools/gates/ (after views.py: the
 # engine-views gate reads the generated members). CI runs the same runner.
