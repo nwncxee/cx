@@ -137,8 +137,10 @@ internal static class DbEmitterChannels
         check.Expect(Blocks == 0, "...and allocates no block for asking");
 
         // A full-weight write lands exactly; the block seeds from the node's rest keys.
+        SceneDb.Parts.TakeDirty();
         Write(p, Ctl.EmBirthRate, new Vector4(20f, 0f, 0f, 0f), 1f);
         check.Expect(Blocks == 1, "the first write allocates one block");
+        check.Expect((SceneDb.Parts.DirtyAt(p) & Dirty.Material) != 0, "...and marks its part as changed");
         check.Expect(Value(p, Ctl.EmBirthRate, default).X == 20f, "a full-weight write lands exactly");
         // The seed is the node's own rest key (5), so a half-weight write from it lands halfway.
         check.Expect(Value(p, Ctl.EmVelocity, default).X == 5f,
