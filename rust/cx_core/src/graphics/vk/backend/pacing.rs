@@ -7,6 +7,10 @@ use vstd::prelude::*;
 /// The time between real frames, averaged over about eight of them: `interval` moved towards `delta`, the time since the
 /// last one was ready. 0, which is no average, after a gap of more than `longest` or a clock that did not advance: the
 /// next frame starts it over. One slow frame counts as no more than twice the average.
+///
+/// `held`: the frame was drawn before the pacer came to it, so `delta` is the pacer's own time and the game's is shorter.
+/// The average then goes half the way to half of `delta`. Taken as the game's, the pacer's time would hold the game to
+/// one slow frame's pace for seconds, since the game waits for the pacer.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     requires
@@ -16,13 +20,19 @@ use vstd::prelude::*;
         0 <= r <= longest,
         (delta <= 0 || delta > longest) ==> r == 0,
         (0 < delta <= longest && interval == 0) ==> r == delta,
+        (0 < delta <= longest && interval > 0 && held) ==> r <= interval,
+        (0 < delta <= longest && delta <= interval && interval >= 4 && held) ==> r < interval,
 ))]
-pub const fn vk_pace_interval(interval: i64, delta: i64, longest: i64) -> i64 {
+pub const fn vk_pace_interval(interval: i64, delta: i64, longest: i64, held: bool) -> i64 {
     if delta <= 0 || delta > longest {
         return 0;
     }
     if interval == 0 {
         return delta;
+    }
+    if held {
+        let own = delta / 2;
+        return if own < interval { interval - (interval - own) / 2 } else { interval };
     }
     if delta >= interval {
         let up = if delta - interval > interval { interval } else { delta - interval };

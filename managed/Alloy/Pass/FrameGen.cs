@@ -25,7 +25,7 @@ internal static class FrameGen
     private static FrameGenState _s = new();
 
     /// <summary>The setting is on and nothing refused it.</summary>
-    private static bool On => Post.FrameGen.V && _s.Refused == null;
+    internal static bool On => Post.FrameGen.V && _s.Refused == null;
 
     /// <summary>This frame's <paramref name="screen"/> was prepared from: its alpha entered the UI at 1, and the UI's draws
     /// keep in it how much of the world still shows.</summary>
@@ -56,8 +56,10 @@ internal static class FrameGen
     /// before the frame takes its screen: a ready one draws into the spare screen.</summary>
     internal static bool Ready(VkBackend vk, int rw, int rh, int dw, int dh, bool perspective, ExtenderLog log)
     {
-        // under the area-change effect no one sees the world, and its pictures are the ones to keep coming
-        if (!On || !perspective || !GameGate.InWorld || AlloyRenderer.Capturing || CX.Ui.AreaSwap.Covering || vk.FrameSize != (dw, dh)) return false;
+        // under the area-change effect or the load's cover no one sees the world: the effect's pictures are the ones to
+        // keep coming, and the pacer would hold back the frames that finish the load
+        if (!On || !perspective || !GameGate.InWorld || AlloyRenderer.Capturing || CX.Ui.AreaSwap.Covering || LightmapBake.Covering
+            || vk.FrameSize != (dw, dh)) return false;
         if (vk.FrameGenReady(rw, rh, dw, dh) is string why)
         {
             if (why is not (VkBackend.Settling or VkBackend.ScreenTaken)) Refuse(why, log);

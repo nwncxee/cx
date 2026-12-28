@@ -13,7 +13,7 @@ use ash::vk;
 use cx_host::platform::clock::current_tid;
 use cx_host::platform::image::sleep_ms;
 use cx_host::platform::sync::SpinMutex;
-use cx_host::platform::thread::OsLock;
+use cx_host::platform::window_wait::WindowMutex;
 
 use crate::error::{FaultLog, LineBuf, Outcome, Refusal};
 use crate::types::{DeviceCaps, DeviceFeatures, OpenParams};
@@ -65,7 +65,7 @@ pub struct Shared {
     pub(crate) lost: AtomicBool,
     /// Held across every call on the graphics queue or the swapchain: the game thread, the pacer
     /// (`device::pacer`) and the interlude (`device::interlude`) all make them.
-    pub(crate) graphics: Arc<OsLock>,
+    pub(crate) graphics: Arc<WindowMutex<()>>,
     /// What draws while the game thread is busy.
     pub(crate) interlude: Arc<device::interlude::Interlude>,
     /// Worker calls inside right now ([`Shared::enter_worker`]).
@@ -172,7 +172,8 @@ impl Device {
     /// `open` runs in the order dev, res, pipe, exec; a slice that refuses tears down those before it.
     pub fn create(params: &OpenParams, why: &mut LineBuf) -> Outcome<Box<Device>> {
         let gpu = device::open::open(params, why)?;
-        let graphics = Arc::new(OsLock::new());
+        let graphics = Arc::new(WindowMutex::new(()));
+        graphics.init();
         let interlude = device::interlude::Interlude::new(&gpu, graphics.clone());
         let shared = Shared {
             gpu,

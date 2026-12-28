@@ -55,15 +55,16 @@ internal sealed unsafe partial class VkBackend
 
     /// <summary>End the frame: submit what is held for it with the screen's move to presentable and present it to the
     /// game window. <paramref name="interval"/> (0 off, 1 vsync, -1 adaptive) picks the next acquire's present mode.
-    /// False (logged) when the window refused the frame.</summary>
-    internal bool Present(int interval, ExtenderLog log, bool lowLatency = true)
+    /// <paramref name="keepPairs"/>: frame generation is on, so the window keeps the images its pairs need. False
+    /// (logged) when the window refused the frame.</summary>
+    internal bool Present(int interval, ExtenderLog log, bool lowLatency = true, bool keepPairs = false)
     {
         if (!OnThread("Present")) return false;
         // no window yet (headless, or before the engine's first swap): a zero window, which Rust ends the frame for
         // with nothing shown -- the held work still submits and the frame-in-flight wait still turns. A window
         // Vulkan cannot reach ends the frame the same way, but a frame drawn for it is refused
         bool unpresentable = WindowOf(out NativeWindowFfi w, log);
-        byte s = cxrs_vk_swap_present(_dev, interval, B(lowLatency), &w, B(unpresentable));
+        byte s = cxrs_vk_swap_present(_dev, interval, B(lowLatency), &w, B(unpresentable), B(keepPairs));
         // not yet: the frame ended, and a refused pipeline is queued to be built again
         bool again = s == (byte)VkStatus.NotYet, ok = again || Ok(s);
         if (again) WakeLinker();

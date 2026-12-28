@@ -6,4 +6,5 @@ pub mod os_random;
 pub mod sdl;
 pub mod sync;
 pub mod thread;
+pub mod window_wait;
 pub mod x11_raw;

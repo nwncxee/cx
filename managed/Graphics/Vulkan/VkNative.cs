@@ -129,7 +129,7 @@ internal static unsafe class VkNative
     [DllImport(Lib)] internal static extern ulong cxrs_vk_exec_submits(IntPtr dev);
     [DllImport(Lib)] internal static extern byte cxrs_vk_exec_frame_begin(IntPtr dev);
     [DllImport(Lib)] internal static extern byte cxrs_vk_exec_frame_end(IntPtr dev, byte submitted);
-    [DllImport(Lib)] internal static extern byte cxrs_vk_swap_present(IntPtr dev, int interval, byte lowLatency, NativeWindowFfi* window, byte unpresentable);
+    [DllImport(Lib)] internal static extern byte cxrs_vk_swap_present(IntPtr dev, int interval, byte lowLatency, NativeWindowFfi* window, byte unpresentable, byte keepPairs);
     [DllImport(Lib)] internal static extern byte cxrs_vk_swap_resize(IntPtr dev, int w, int h);
     [DllImport(Lib)] internal static extern byte cxrs_vk_swap_surface_refusal(uint usage, byte* buf, nuint cap, nuint* outLen);
     [DllImport(Lib)] internal static extern byte cxrs_vk_swap_release_window(IntPtr dev);

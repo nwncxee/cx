@@ -75,7 +75,7 @@ internal static unsafe partial class LightmapBake
 
     /// <summary>The cover is on screen: a hold that draws. A silent hold (an area-cache hit) draws nothing, so the
     /// world is in view the moment the engine shows it and no input is the cover's to take.</summary>
-    private static bool Covering => Held && !_silentHold;
+    internal static bool Covering => Held && !_silentHold;
 
     /// <summary>One input event against the cover, decided in <c>cx_core</c> (<c>lm_cover_input</c>): a key lifts
     /// the cover and is the engine's; Escape and a press lift it and are spent; a release is spent only when its

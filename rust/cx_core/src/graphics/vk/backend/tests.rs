@@ -300,11 +300,16 @@ fn a_readback_shares_the_heap_when_no_cpu_visible_memory_is_elsewhere() {
 #[test]
 fn a_made_frame_is_shown_when_ready_and_the_real_one_half_a_frame_behind() {
     const LONG: i64 = 10_000;
-    assert_eq!(vk_pace_interval(0, 800, LONG), 800, "the first gap is the average");
-    assert_eq!(vk_pace_interval(800, 1200, LONG), 850);
-    assert_eq!(vk_pace_interval(800, 400, LONG), 750);
-    assert_eq!(vk_pace_interval(800, 9000, LONG), 900, "a slow frame counts as twice the average");
-    assert_eq!((vk_pace_interval(800, LONG + 1, LONG), vk_pace_interval(800, 0, LONG)), (0, 0), "a gap starts over");
+    assert_eq!(vk_pace_interval(0, 800, LONG, false), 800, "the first gap is the average");
+    assert_eq!(vk_pace_interval(800, 1200, LONG, false), 850);
+    assert_eq!(vk_pace_interval(800, 400, LONG, false), 750);
+    assert_eq!(vk_pace_interval(800, 9000, LONG, false), 900, "a slow frame counts as twice the average");
+    let over = [(LONG + 1, false), (LONG + 1, true), (0, false), (0, true)];
+    assert!(over.iter().all(|&(delta, held)| vk_pace_interval(800, delta, LONG, held) == 0), "a gap starts over");
+    // the pair waited for the pacer: half the way to half of what the pacer took
+    assert_eq!(vk_pace_interval(800, 600, LONG, true), 550);
+    assert_eq!(vk_pace_interval(800, 2000, LONG, true), 800, "the pacer's own time never slows it");
+    assert_eq!(vk_pace_interval(0, 800, LONG, true), 800);
     // even: ready at 1600, the real frame before it went out at 1200
     assert_eq!(vk_pace_made(1600, 1200, 800), 1600);
     assert_eq!(vk_pace_real(1600, 800, false), 2000);
@@ -312,4 +317,24 @@ fn a_made_frame_is_shown_when_ready_and_the_real_one_half_a_frame_behind() {
     assert_eq!(vk_pace_made(1600, 1500, 800), 1800);
     assert_eq!(vk_pace_real(1800, 800, true), 2100);
     assert_eq!((vk_pace_made(50, 40, 0), vk_pace_real(50, 0, false)), (50, 50), "no average yet: both at once");
+}
+
+/// Oracle: the clock of a game that needs 7 ms a frame and is held to the pacer after one frame of 100 ms, the longest
+/// that is averaged, in microseconds: the pacer takes six eighths of the average for a pair that waited for it. Before
+/// `held` the first second showed 17 frames.
+#[test]
+fn one_slow_frame_after_a_load_does_not_hold_the_game_back() {
+    const GAME: i64 = 7_000;
+    let mut interval = vk_pace_interval(0, 100_000, 100_000, false);
+    let (mut now, mut shown) = (0, 0);
+    while now < 1_000_000 {
+        let paced = interval / 8 * 6;
+        let held = paced > GAME;
+        let delta = if held { paced } else { GAME };
+        now += delta;
+        shown += 1;
+        interval = vk_pace_interval(interval, delta, 100_000, held);
+    }
+    assert!(shown > 105, "{shown} frames in the first second");
+    assert!((GAME * 7 / 8..GAME * 3 / 2).contains(&interval), "{interval}");
 }

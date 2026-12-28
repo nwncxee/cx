@@ -132,6 +132,13 @@ impl Wake {
         // SAFETY: as in post.
         unsafe { imp::wake_wait(self.raw.get(), ms) };
     }
+
+    /// As [`Self::wait`], on the thread that owns the game's window: messages other threads send it are answered meanwhile,
+    /// and answering some may end the wait early ([`crate::platform::window_wait`]).
+    pub fn wait_answering(&self, ms: u32) {
+        // SAFETY: as in post.
+        unsafe { imp::wake_wait_answering(self.raw.get(), ms) };
+    }
 }
 
 impl Default for Wake {
@@ -371,6 +378,10 @@ mod imp {
         t.tv_nsec %= 1_000_000_000;
         unsafe { sem_timedwait(s, &t) };
     }
+    /// No thread's call waits for another to answer a window here.
+    pub unsafe fn wake_wait_answering(s: *mut RawWake, ms: u32) {
+        unsafe { wake_wait(s, ms) };
+    }
 
     unsafe extern "C" fn trampoline(arg: *mut c_void) -> *mut c_void {
         // SAFETY: spawn passed a fn() as the argument, and nothing else.
@@ -603,6 +614,15 @@ mod imp {
     const INFINITE: u32 = u32::MAX;
     const THREAD_PRIORITY_TIME_CRITICAL: i32 = 15;
     const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
+    const QS_SENDMESSAGE: u32 = 0x0040;
+    const MWMO_INPUTAVAILABLE: u32 = 0x0004;
+    const PM_NOREMOVE: u32 = 0;
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn MsgWaitForMultipleObjectsEx(count: u32, handles: *const *mut c_void, ms: u32, wake: u32, flags: u32) -> u32;
+        fn PeekMessageW(msg: *mut c_void, wnd: *mut c_void, min: u32, max: u32, remove: u32) -> i32;
+    }
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -656,6 +676,18 @@ mod imp {
                 Sleep(ms);
             } else {
                 WaitForSingleObject((*w).0, ms);
+            }
+        }
+    }
+    pub unsafe fn wake_wait_answering(w: *mut RawWake, ms: u32) {
+        // SAFETY: the handle, where there is one, is live, and `msg` is as large as a MSG. Asked for sent messages alone,
+        // PeekMessageW calls their window procedures and leaves the queue's own messages where they are.
+        unsafe {
+            let handle = (*w).0;
+            let count = u32::from(!handle.is_null());
+            if MsgWaitForMultipleObjectsEx(count, &handle, ms, QS_SENDMESSAGE, MWMO_INPUTAVAILABLE) == count {
+                let mut msg = [0u64; 6];
+                PeekMessageW(msg.as_mut_ptr().cast(), core::ptr::null_mut(), 0, 0, PM_NOREMOVE | (QS_SENDMESSAGE << 16));
             }
         }
     }
@@ -860,6 +892,9 @@ mod imp {
     pub unsafe fn wake_wait(w: *mut RawWake, _ms: u32) {
         unsafe { (*w).0.store(false, Ordering::Release) };
         relax();
+    }
+    pub unsafe fn wake_wait_answering(w: *mut RawWake, ms: u32) {
+        unsafe { wake_wait(w, ms) };
     }
     pub fn spawn(_name: &'static [u8], _main: fn()) -> bool {
         false
