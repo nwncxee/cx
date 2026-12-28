@@ -117,9 +117,17 @@ impl Casters {
 
         let fit = Fit { centre, dir, radius, margin };
         let ghosts = self.within(self.head.ghosts).min(super::super::GHOSTS);
-        let ghost = self.ghosts[..ghosts].iter().zip(&self.ghost_moved[..ghosts]).any(|(g, moved)| {
-            fit.holds(g.cx, g.cy, g.cz, g.radius) && !(same_list && !combined && !rekeyed && *moved != 0)
-        });
+        // Only the map of what moves has to know of one that was of the moving ones alone.
+        let (mut ghost, mut left) = (false, false);
+        for (g, moved) in self.ghosts[..ghosts].iter().zip(&self.ghost_moved[..ghosts]) {
+            if fit.holds(g.cx, g.cy, g.cz, g.radius) {
+                let alone = same_list && !combined && !rekeyed && *moved != 0;
+                (ghost, left) = (ghost || !alone, left || alone);
+                if ghost {
+                    break;
+                }
+            }
+        }
         let events = self.within(self.head.events);
         let still = if combined { events } else { self.still_events(a).min(events) };
         let event = ghost || self.any_in(&self.events[..still], &fit);
@@ -158,8 +166,11 @@ impl Casters {
             (lit.cascade_vp[i], lit.cascade_texel[i], lit.cascade_range[i]) = (vp, 2.0 * radius / a.sun_size as f32, 2.0 * radius);
             did.grass |= u32::from(combined && grass) << i;
         }
-        if !combined {
-            self.bake_moving(a, i, &vp, &fit, grass, event, did);
+        if combined {
+            // It hears of nothing while it is not read.
+            self.bakes.cascade[i].moving_baked = 0;
+        } else {
+            self.bake_moving(a, i, &vp, &fit, grass, event || left, did);
         }
         let c = &mut self.bakes.cascade[i];
         (c.dir, c.up_x, c.radius, c.size, c.at) = (dir, up_x.into(), radius, a.sun_size, a.frame);
@@ -187,6 +198,8 @@ impl Casters {
         if stands || caster_sun_dyn_cadence_holds(i as i32, a.sun_full, a.frame, same, grass, quiet) {
             self.bakes.lit.cascade_moving[i] = 1.0;
             self.bakes.shown.tally.sun_moving_held += i64::from(!stands || grass);
+            // What happened in a frame that is left out is for the next.
+            self.bakes.cascade[i].moving_baked = quiet.into();
             return;
         }
         let view = View {

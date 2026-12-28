@@ -765,4 +765,4 @@ fn far2(a: [f32; 3], b: [f32; 3]) -> f32 {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

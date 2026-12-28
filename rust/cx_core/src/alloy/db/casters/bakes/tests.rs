@@ -22,6 +22,50 @@ extern "C" fn has_none(_: i32) -> i32 {
     0
 }
 
+/// What a frame bakes by, with a sun that shines straight down and two cascades, 40 and 80 metres wide.
+pub(in crate::alloy::db::casters) fn asked(clear: extern "C" fn(i32, i32) -> i32, reserve: extern "C" fn(i32) -> i32) -> Ask {
+    Ask {
+        clear,
+        reserve,
+        light_at: core::ptr::null(),
+        light_reach: core::ptr::null(),
+        light_id: core::ptr::null(),
+        light_carried: core::ptr::null(),
+        lights: 0,
+        flags: asks::STAGED | asks::SELECTS | asks::ARMED | asks::SPLIT | asks::SUN_SPLIT | asks::EVENTS,
+        frame: 2,
+        sun_size: 1024,
+        cube_size: 512,
+        moving_size: 256,
+        cascades: 2,
+        cubes: 4,
+        pages: 2,
+        focus: [0.0; 3],
+        sun: [0.0, 0.0, -1.0],
+        sun_reach: 80.0,
+        fits: 0,
+        sun_full: 2,
+        grass: 0,
+        cube_reach: 0.0,
+        near: 0.3,
+        fade: 2,
+        fade_cubes: 0,
+        ranks: 64,
+        full: 64,
+        most_cubes: 0,
+        hold: 2,
+        px1: 4.0,
+        px2: 2.0,
+        bias: 1.0,
+        eye: [0.0; 3],
+        look_at: [0.0; 3],
+        fovy: 60.0,
+        aspect: 1.5,
+        eye_near: 0.1,
+        eye_far: 100.0,
+    }
+}
+
 /// Three slots that stand, 10 metres apart, and what the frame bakes by.
 struct Maps {
     w: World,
@@ -34,47 +78,7 @@ struct Maps {
 impl Maps {
     fn new() -> Self {
         let w = World::standing(3);
-        let ask = Ask {
-            clear: clears,
-            reserve: has_room,
-            light_at: core::ptr::null(),
-            light_reach: core::ptr::null(),
-            light_id: core::ptr::null(),
-            light_carried: core::ptr::null(),
-            lights: 0,
-            flags: asks::STAGED | asks::SELECTS | asks::ARMED | asks::SPLIT | asks::SUN_SPLIT | asks::EVENTS,
-            frame: 2,
-            sun_size: 1024,
-            cube_size: 512,
-            moving_size: 256,
-            cascades: 2,
-            cubes: 4,
-            pages: 2,
-            focus: [0.0; 3],
-            sun: [0.0, 0.0, -1.0],
-            sun_reach: 80.0,
-            fits: 0,
-            sun_full: 2,
-            grass: 0,
-            cube_reach: 0.0,
-            near: 0.3,
-            fade: 2,
-            fade_cubes: 0,
-            ranks: 64,
-            full: 64,
-            most_cubes: 0,
-            hold: 2,
-            px1: 4.0,
-            px2: 2.0,
-            bias: 1.0,
-            eye: [0.0; 3],
-            look_at: [0.0; 3],
-            fovy: 60.0,
-            aspect: 1.5,
-            eye_near: 0.1,
-            eye_far: 100.0,
-        };
-        Self { w, ask, lights: Vec::new(), carried: Vec::new() }
+        Self { w, ask: asked(clears, has_room), lights: Vec::new(), carried: Vec::new() }
     }
 
     /// The next frame, in which the slots of `touched` were built anew; the queue is empty.
@@ -526,6 +530,19 @@ fn a_mover_that_went_costs_only_the_map_of_what_moves() {
     assert_eq!((m.sun_after(&[1]), m.w.list.head.ghosts), (2, 1));
 }
 
+/// Two creatures stand side by side in the map of what moves, and one goes.
+#[test]
+fn a_creature_that_went_leaves_the_map_of_what_moves() {
+    let mut m = Maps::new();
+    (m.w.flags[1], m.w.flags[2]) = (super::super::FLAG_CREATURE, super::super::FLAG_CREATURE);
+    m.w.pass.generation += 1;
+    (0..3).for_each(|_| _ = m.sun_after(&[]));
+    assert_eq!(m.queue(), [], "they stand");
+    m.w.casts[0] = 0;
+    assert_eq!((m.sun_after(&[0]), m.w.list.head.ghosts), (0, 1));
+    assert_eq!(m.queue(), [(maps::SUN_MOVING, 0, sets::MOVING), (maps::SUN_MOVING, 1, sets::MOVING)]);
+}
+
 #[test]
 fn one_cascade_a_frame_is_fitted_and_the_outermost_with_it() {
     let mut m = Maps::new();
@@ -706,4 +723,28 @@ fn a_view_reaches_up_the_light_as_far_as_shadows_do() {
     m.cubes();
     let v = m.w.list.bakes.seen[0];
     assert_eq!((v.reach, v.along, v.focus, v.point), (5.0, 5.0, [0.0, 0.0, 2.0], 1.0));
+}
+
+/// What a frame of the sun put into the queue, by map and cascade.
+fn sun_maps(m: &mut Maps, touched: &[i32]) -> Vec<(u8, i32)> {
+    m.sun_after(touched);
+    m.queue().iter().map(|q| (q.0, q.1)).collect()
+}
+
+/// The outer cascades' map of what moves is baked in every other frame. What happens in the frame between waits for the next: a creature
+/// that goes takes its shadow with it from there too, whichever frame it goes in.
+#[test]
+fn what_happens_in_a_frame_that_is_left_out_waits() {
+    for parity in 0..2 {
+        let mut m = Maps::new();
+        m.ask.sun_full = 1;
+        (m.w.flags[1], m.w.flags[2]) = (super::super::FLAG_CREATURE, super::super::FLAG_CREATURE);
+        m.w.pass.generation += 1;
+        (0..4 + parity).for_each(|_| _ = m.sun_after(&[]));
+        assert_eq!(m.queue(), [], "they stand");
+        m.w.casts[0] = 0;
+        let baked = [sun_maps(&mut m, &[0]), sun_maps(&mut m, &[])].concat();
+        assert_eq!(baked.iter().filter(|q| **q == (maps::SUN_MOVING, 1)).count(), 1, "{parity}: {baked:?}");
+        assert_eq!((sun_maps(&mut m, &[]), sun_maps(&mut m, &[])), (vec![], vec![]), "once");
+    }
 }
