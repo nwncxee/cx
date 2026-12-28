@@ -1001,3 +1001,38 @@ fn a_cube_hears_of_all_that_is_in_it() {
         assert_eq!((frame(&mut m), m.w.list.bakes.cube[1].far, m.w.list.bakes.cube[1].combined), (1, 12.0, 1));
     }
 }
+
+/// The queue fills in the middle of a frame. Whatever was not drawn for that is drawn in the next, and not only what comes behind it.
+#[test]
+fn what_had_no_room_is_baked_in_the_next_frame() {
+    let near = |m: &mut Maps, room: usize, bake: fn(&mut Maps)| {
+        (m.w.sphere[0][0], m.w.sphere[1][0]) = (0.5, 10.5);
+        (m.walks(0), m.walks(1));
+        m.next(&[0, 1]);
+        m.w.list.bakes.shown.queued = (QUEUE - room) as i32;
+        bake(m);
+        m.over();
+        // Nobody moves in the next, and each map that had none is drawn.
+        m.next(&[]);
+        bake(m);
+        m.queue().iter().map(|q| (q.0, q.1)).collect::<Vec<_>>()
+    };
+    let walking = || {
+        let mut m = Maps::new();
+        (m.ask.hold, m.w.pass.hold) = (30, 30);
+        m.lights = vec![([0.0, 0.0, 2.0], 4.0, 7), ([10.0, 0.0, 2.0], 4.0, 8)];
+        for _ in 0..4 {
+            (m.walks(0), m.walks(1));
+            m.next(&[0, 1]);
+            (m.sun(), _ = m.cubes()).1;
+            m.over();
+        }
+        m
+    };
+    let maps = near(&mut walking(), 0, |m| _ = m.sun());
+    assert_eq!(maps.iter().filter(|q| q.0 == maps::SUN_MOVING).count(), 2, "{maps:?}");
+    // The first lamp's page gets two faces, and the second's none.
+    let maps = near(&mut walking(), 2, |m| _ = m.cubes());
+    let of = |page: i32| maps.iter().filter(|q| q.0 == maps::CUBES_MOVING && q.1 / 6 == page).count();
+    assert!(of(0) == 6 && of(1) > 0, "{maps:?}");
+}

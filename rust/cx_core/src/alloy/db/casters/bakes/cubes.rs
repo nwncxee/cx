@@ -549,9 +549,9 @@ impl Casters {
         caster_select_dyn_bakes(
             &asked[..n], &held, a.full, a.frame, CASTER_DYN_BAKE_CAP, CASTER_DYN_FULL_NEAR, CASTER_DYN_HOLD_MAX, &mut act[..n],
         );
+        let mut refused = false;
         for (w, act) in p.wishes[..n].iter().zip(act) {
             let (page, slot, mask) = (w.ask.page as usize, w.ask.slot as usize, w.ask.bake_mask);
-            let mut whole = true;
             match act {
                 DYN_ACT_SKIP_CLEAN => (b.page[page].faces, b.page[page].held) = (w.now, 0),
                 DYN_ACT_HOLD_CADENCE | DYN_ACT_HOLD_BUDGET => {
@@ -561,7 +561,13 @@ impl Casters {
                         b.page[page].held = b.page[page].held.saturating_add(1);
                     }
                 }
+                // One before it had no room for a face, and so it has none for this one: what it is to have it gets in the next frame.
+                _ if refused => {
+                    b.page[page].faces = mask;
+                    continue;
+                }
                 _ => {
+                    let mut whole = true;
                     let set = if w.roams { sets::ALL } else { sets::MOVING };
                     let cube = Face {
                         map: maps::CUBES_MOVING, size: a.moving_size, cube: w.ask.page, at: w.at, near: w.near, far: w.far, set, receiver: true,
@@ -576,8 +582,10 @@ impl Casters {
                     let row = &mut b.page[page];
                     row.faces = if whole { w.now } else { mask };
                     if !whole {
-                        p.whole = false;
-                        break;
+                        // One that lacks a face is none, as a cube is.
+                        row.baked = 0;
+                        (p.whole, refused) = (false, true);
+                        continue;
                     }
                     (row.baked, row.held, row.near) = (1, 0, w.near);
                     b.shown.tally.pages += i64::from(mask != 0);

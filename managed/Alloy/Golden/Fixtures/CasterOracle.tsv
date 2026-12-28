@@ -79,6 +79,9 @@
 # baked. What fades while it was of those that move anyway has none of the others baked, and leaves them out when it goes.
 #
 # Changed on purpose: the settings that say what cuts a caster have every map baked again, where only the batches followed.
+#
+# Changed on purpose: a page that got some of its faces before the device or the queue refused is none, as a cube is, and is drawn whole
+# in the next frame.
 list	casters of each kind: meshes of every look on six kinds of object, one in a panel, frame 1	collected, 60 looked at, 60 cast, another list, numbered anew, everything baked again, another view
 casters	casters of each kind: meshes of every look on six kinds of object, one in a panel, frame 1	(60 e4796416 0=12 (21.15 11.15 3.25) r1.626 6@78+52 v0/0/-1 - c0 o1 m | 1=80 (41.15 11.15 3.25) r1.626 6@78+52 v0/0/-1 - c0 o5 cm .. 59=40 (30.8 10.8 1.5) r1.131 6@36+24 v0/0/-1 t4 c0 o3 bm)
 movers	casters of each kind: meshes of every look on six kinds of object, one in a panel, frame 1	moved (60 b23e3469 0 1 .. 59) | moving (60 b23e3469 0 1 .. 59) | came or changed (60 b23e3469 0 1 .. 59), 60 of them stand | gone -
@@ -6306,12 +6309,12 @@ batches	refused: the gather refuses, frame 1	1 of 28, 0 drawn, 0 masked, 0 posed
 asked	refused: the gather refuses, frame 1	the source is refused
 sun	refused: the gather refuses, frame 1	4 from (30 10 0): vp ca0745 texel 14.648 range 30 fit 15 | vp 49c9ea texel 29.297 range 60 fit 30 | vp 77aced texel 58.594 range 120 fit 60 moving | vp f26f64 texel 117.188 range 240 fit 120
 cubes	refused: the gather refuses, frame 1	1: 0: 1 (20 12 4) 12 lit 0.117 by 13 (13 e25251de 21.5 10.5 2 r0.869, 25 25 0 r7.677 .. 5 5 0 r7.775)
-kept	refused: the gather refuses, frame 1	(7 425c95ec sun 0 bf ca0745 ca0745 at (30 10 0) 1 dir (0.218 0.436 -0.873) r15 2048 7 | sun 1 bf 49c9ea 49c9ea at (30 10 0) 1 dir (0.218 0.436 -0.873) r30 2048 7 .. pages 6 3, window 7)
+kept	refused: the gather refuses, frame 1	(7 bbbaa225 sun 0 bf ca0745 ca0745 at (30 10 0) 1 dir (0.218 0.436 -0.873) r15 2048 7 | sun 1 bf 49c9ea 49c9ea at (30 10 0) 1 dir (0.218 0.436 -0.873) r30 2048 7 .. pages 6 3, window 7)
 counts	refused: the gather refuses, frame 1	cubes stand 1, faces baked 1, sun stands 4, moving sun held 1, by matrix 1, hot slots 1, hot spheres 13, engulfed 4, mover frames 1, lights 1, sky held 1, movers 1, live 28
 movers	refused: the gather refuses, frame 2	moved 0 | moving (28 a83ce607 0 11 .. 9), 23 held | came or changed -, 0 of them stand | gone -
 sun	refused: the gather refuses, frame 2	4 from (30 10 0): vp ca0745 texel 14.648 range 30 fit 15 | vp 49c9ea texel 29.297 range 60 fit 30 | vp 77aced texel 58.594 range 120 fit 60 | vp f26f64 texel 117.188 range 240 fit 120
 cubes	refused: the gather refuses, frame 2	1: 0: 1 (20 12 4) 12 lit 0.133 by 13 (13 e25251de 21.5 10.5 2 r0.869, 25 25 0 r7.677 .. 5 5 0 r7.775)
-kept	refused: the gather refuses, frame 2	(6 66837f5b sun 0 bf ca0745 ca0745 at (30 10 0) 1 dir (0.218 0.436 -0.873) r15 2048 8 | sun 1 bf 49c9ea 49c9ea at (30 10 0) 1 dir (0.218 0.436 -0.873) r30 2048 8 .. pages 6 3, window 8)
+kept	refused: the gather refuses, frame 2	(7 b6e4a9c4 sun 0 bf ca0745 ca0745 at (30 10 0) 1 dir (0.218 0.436 -0.873) r15 2048 8 | sun 1 bf 49c9ea 49c9ea at (30 10 0) 1 dir (0.218 0.436 -0.873) r30 2048 8 .. pages 6 3, window 8)
 counts	refused: the gather refuses, frame 2	cubes stand 1, faces baked 1, sun stands 4, by matrix 1, hot slots 1, hot spheres 13, engulfed 4, mover frames 1, lights 1, sky held 1, movers 1, live 28
 movers	refused: the gather refuses, frame 3	moved - | moving (28 a83ce607 0 11 .. 9), 23 held | came or changed -, 0 of them stand | gone -
 clusters	refused: the gather refuses, frame 3	dyn (21.5 10.5 2) r0.707 (3.5 4.5 1.25) r0.957 (3.5 14.5 1.25) r0.957 (23.5 24.5 1.25) r0.957 (25 25 0) r7.071 (13.5 24.5 1.25) r0.957 (15 25 0) r7.071 (3.5 24.5 1.25) r0.957 (5 25 0) r7.071 (23.5 14.5 1.25) r0.957 (25 15 0) r7.071 (13.5 14.5 1.25) r0.957 (15 15 0) r7.071 (5 15 0) r7.071 (23.5 4.5 1.25) r0.957 (25 5 0) r7.071 (13.5 4.5 1.25) r0.957 (15 5 0) r7.071 (5 5 0) r7.071 | events -
@@ -6323,12 +6326,12 @@ kept	refused: the gather refuses, frame 4	(6 cad6e2d8 sun 0 bf ca0745 ca0745 at 
 list	refused: and no longer, frame 1	walked, 28 looked at, 28 cast
 batches	refused: and no longer, frame 1	1 of 28, 28 drawn, 0 masked, 0 posed: 0+28~28 s0 c0 v0/0
 asked	refused: and no longer, frame 1	source 28 in 1, none
-views	refused: and no longer, frame 1	7/7: (7 e51d1462 SunDyn 0 of 2048 set 2 seen (30 10 0) reach 15 dir (0.218 0.436 -0.873) along 135 lod 4.028 1.758 vp ca0745 | SunDyn 1 of 2048 set 2 seen (30 10 0) reach 30 dir (0.218 0.436 -0.873) along 150 lod 8.057 3.516 vp 49c9ea .. CubeDyn 5 of 256 set 2 point seen (20 12 4) reach 12 dir (0 0 -1) along 12 lod 2.148 0.938 vp c66200)
+views	refused: and no longer, frame 1	10/10: (10 28d193ea SunDyn 0 of 2048 set 2 seen (30 10 0) reach 15 dir (0.218 0.436 -0.873) along 135 lod 4.028 1.758 vp ca0745 | SunDyn 1 of 2048 set 2 seen (30 10 0) reach 30 dir (0.218 0.436 -0.873) along 150 lod 8.057 3.516 vp 49c9ea .. CubeDyn 5 of 256 set 2 point seen (20 12 4) reach 12 dir (0 0 -1) along 12 lod 2.148 0.938 vp c66200)
 sun	refused: and no longer, frame 1	4 from (30 10 0): vp ca0745 texel 14.648 range 30 fit 15 moving | vp 49c9ea texel 29.297 range 60 fit 30 moving | vp 77aced texel 58.594 range 120 fit 60 moving | vp f26f64 texel 117.188 range 240 fit 120 moving
 cubes	refused: and no longer, frame 1	1: 0: 1 (20 12 4) 12 page 1 from 0.3 lit 0.183 by 13 (13 e25251de 21.5 10.5 2 r0.869, 25 25 0 r7.677 .. 5 5 0 r7.775)
-flush	refused: and no longer, frame 1	done: sun movers 2048, 4 views of sets 4 clamped: 0+28~28 s0 c0 f0 at 0.2 | mover cubes 256, 3 views of sets 4: 0+28~28 s0 c0 f0 at 0.2; select 4 of at most 1024, of the moving source: 29400c73 | select 3 of at most 1024, of the moving source: 00c62a0d; write caster cut blocks 0+256 dither 1e 1e 1 1, clear sun movers 0+4, clear mover cubes 0+1, clear mover cubes 3+1, clear mover cubes 5+1, read sun cascades sun movers light cubes mover cubes sky view -
+flush	refused: and no longer, frame 1	done: sun movers 2048, 4 views of sets 4 clamped: 0+28~28 s0 c0 f0 at 0.2 | mover cubes 256, 6 views of sets 4: 0+28~28 s0 c0 f0 at 0.2; select 4 of at most 1024, of the moving source: 29400c73 | select 6 of at most 1024, of the moving source: 2dd75110; write caster cut blocks 0+256 dither 1e 1e 1 1, clear sun movers 0+4, clear mover cubes 0+6, read sun cascades sun movers light cubes mover cubes sky view -
 kept	refused: and no longer, frame 1	(7 013ccb6b sun 0 bfm ca0745 ca0745 at (30 10 0) 1 dir (0.218 0.436 -0.873) r15 2048 11 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 1 dir (0.218 0.436 -0.873) r30 2048 11 .. pages 6 3, window 11)
-counts	refused: and no longer, frame 1	cubes stand 1, pages baked 1, faces baked 3, sun stands 4, moving sun baked 4, over half moving 1, hot slots 1, hot spheres 13, engulfed 4, lights 1, views 7, sky held 1, live 28
+counts	refused: and no longer, frame 1	cubes stand 1, pages baked 1, faces baked 6, sun stands 4, moving sun baked 4, over half moving 1, hot slots 1, hot spheres 13, engulfed 4, lights 1, views 10, sky held 1, live 28
 views	refused: and no longer, frame 2	0/0: -
 cubes	refused: and no longer, frame 2	1: 0: 1 (20 12 4) 12 page 1 from 0.3 lit 0.2 by 13 (13 e25251de 21.5 10.5 2 r0.869, 25 25 0 r7.677 .. 5 5 0 r7.775)
 flush	refused: and no longer, frame 2	done: nothing; ; read sun cascades sun movers light cubes mover cubes sky view -
