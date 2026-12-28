@@ -432,6 +432,7 @@ plan	storm sky	u4=Loose; t15=SceneDepth or Tex2D
 plan	storm bolts	u4=Loose; s14=Zero; t15=SceneDepth or Tex2D
 plan	particles	u0=Pass; u4=Loose; s14=Zero; s15=Content; s8=Lights; s9=ClusterCount; s10=ClusterIdx; s11=Movers; t2=LocalShadow or DepthCubeArrayShadow compared; t11=LocalDynShadow or DepthCubeArrayShadow compared; t16=LocalShadow or DepthCubeArray; t17=LocalDynShadow or DepthCubeArray; t1=SunShadow or Depth2DArrayShadow compared; t10=SunDynShadow or Depth2DArrayShadow compared; t29=SunShadow or Tex2DArray; t30=SunDynShadow or Tex2DArray; t0=Diffuse or Tex2D; t15=SceneDepth or Tex2D; t32=VFogVol or Tex3D
 plan	particle motion	as particles
+plan	particle effects	u0=Pass; u4=Loose; s14=Zero; s15=Content; s8=Lights; s9=ClusterCount; s10=ClusterIdx; s11=Movers; t2=LocalShadow or DepthCubeArrayShadow compared; t11=LocalDynShadow or DepthCubeArrayShadow compared; t16=LocalShadow or DepthCubeArray; t17=LocalDynShadow or DepthCubeArray; t1=SunShadow or Depth2DArrayShadow compared; t10=SunDynShadow or Depth2DArrayShadow compared; t29=SunShadow or Tex2DArray; t30=SunDynShadow or Tex2DArray; t0=Diffuse or Tex2D; t13=WaterFbColor or Tex2D; t3=CustomName uFxNoise or Tex3D; t15=SceneDepth or Tex2D; t32=VFogVol or Tex3D
 plan	halos	u4=Loose; s8=Lights; s9=ClusterCount; t0=CustomName uFlare or Tex2D; t15=SceneDepth or Tex2D
 plan	highlight glow	u4=Loose; s8=Lights; t0=Diffuse or Tex2D; t13=CustomName uGlowMask or Tex2D; t15=SceneDepth or Tex2D
 plan	mover motion	u4=Loose; s0=Draw; s1=DrawIdx; s2=Bones; s8=Lights; s9=ClusterCount
@@ -485,6 +486,10 @@ own	particles adding, on	as particles, on
 own	particles adding, on #2	block 2, flags 16: s14=particle records; s15=particle order; t0=texture B / smp Linear/Linear/None/Clamp; t15=vk scene depth copy
 own	particles adding, on #3	block 3, flags 16: s14=particle records; s15=particle order; t0=vk stand-in 2D / smp Linear/Linear/None/Clamp; t15=vk scene depth copy
 own	particles adding, on #4	block 4, flags 16: s14=particle records; s15=particle order; t0=vk stand-in 2D / smp Linear/Linear/None/Clamp; t15=vk scene depth copy
+own	particle effects, on	block 1, flags 16 PASS: s14=particle records; s15=particle order; t0=texture A / smp Linear/Linear/None/Clamp; t15=vk scene depth copy; t13=vk stand-in 2D / smp Linear/Linear/None/Clamp; t3=vk effect noise / smp Linear/Linear/None/Repeat
+own	particle effects, on #2	block 2, flags 16 PASS: s14=particle records; s15=particle order; t0=texture B / smp Linear/Linear/None/Clamp; t15=vk scene depth copy; t13=vk stand-in 2D / smp Linear/Linear/None/Clamp; t3=vk effect noise / smp Linear/Linear/None/Repeat
+own	particle effects bending, on	block 1, flags 16: s14=particle records; s15=particle order; t0=texture A / smp Linear/Linear/None/Clamp; t15=vk scene depth copy; t13=vk stand-in 2D / smp Linear/Linear/None/Clamp; t3=vk effect noise / smp Linear/Linear/None/Repeat
+own	particle effects bending, on #2	block 2, flags 16: s14=particle records; s15=particle order; t0=texture B / smp Linear/Linear/None/Clamp; t15=vk scene depth copy; t13=vk stand-in 2D / smp Linear/Linear/None/Clamp; t3=vk effect noise / smp Linear/Linear/None/Repeat
 own	particle motion, on	block 1, flags 16: s14=particle records; s15=particle order; t0=texture A / smp Linear/Linear/None/Clamp
 own	particle motion adding, on	as particle motion, on
 bind	halo occlusion, on	s8=halo records; s9=vk halo fades; t0=vk scene depth copy
@@ -532,6 +537,10 @@ own	particles adding, off	as particle motion, on
 own	particles adding, off #2	block 2, flags 16: s14=particle records; s15=particle order; t0=texture B / smp Linear/Linear/None/Clamp
 own	particles adding, off #3	block 3, flags 16: s14=particle records; s15=particle order; t0=vk stand-in 2D / smp Linear/Linear/None/Clamp
 own	particles adding, off #4	block 4, flags 16: s14=particle records; s15=particle order; t0=vk stand-in 2D / smp Linear/Linear/None/Clamp
+own	particle effects, off	block 1, flags 16: s14=particle records; s15=particle order; t0=texture A / smp Linear/Linear/None/Clamp; t13=vk stand-in 2D / smp Linear/Linear/None/Clamp; t3=vk effect noise / smp Linear/Linear/None/Repeat
+own	particle effects, off #2	block 2, flags 16: s14=particle records; s15=particle order; t0=texture B / smp Linear/Linear/None/Clamp; t13=vk stand-in 2D / smp Linear/Linear/None/Clamp; t3=vk effect noise / smp Linear/Linear/None/Repeat
+own	particle effects bending, off	as particle effects, off
+own	particle effects bending, off #2	as particle effects, off #2
 own	particle motion, off	as particle motion, on
 own	particle motion adding, off	as particle motion, on
 bind	halo occlusion, off	as halo occlusion, on
@@ -582,6 +591,10 @@ own	particles adding, oit	as particles, on
 own	particles adding, oit #2	as particles adding, on #2
 own	particles adding, oit #3	as particles adding, on #3
 own	particles adding, oit #4	as particles adding, on #4
+own	particle effects, oit	as particle effects, on
+own	particle effects, oit #2	as particle effects, on #2
+own	particle effects bending, oit	as particle effects bending, on
+own	particle effects bending, oit #2	as particle effects bending, on #2
 own	particle motion, oit	as particle motion, on
 own	particle motion adding, oit	as particle motion, on
 bind	halo occlusion, oit	as halo occlusion, on
@@ -632,6 +645,10 @@ own	particles adding, indoors	as particles, on
 own	particles adding, indoors #2	as particles adding, on #2
 own	particles adding, indoors #3	as particles adding, on #3
 own	particles adding, indoors #4	as particles adding, on #4
+own	particle effects, indoors	as particle effects, on
+own	particle effects, indoors #2	as particle effects, on #2
+own	particle effects bending, indoors	as particle effects bending, on
+own	particle effects bending, indoors #2	as particle effects bending, on #2
 own	particle motion, indoors	as particle motion, on
 own	particle motion adding, indoors	as particle motion, on
 bind	halo occlusion, indoors	as halo occlusion, on
@@ -1435,6 +1452,11 @@ fill	particles, on, as staged #4	512 33e90e7a463d2c49	512 33e90e7a463d2c49	parti
 fill	particles adding, on	512 a555eff609331a2b	512 a555eff609331a2b	particles, on	d101 737a 720a 0 0 0 0 0 0 0 0 0 67ab 0 d99e 67ab 0 0 0 f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 720a
 fill	particles adding, on, as staged	512 aa00c027e937f139	512 aa00c027e937f139	particles, on	d101 737a 720a 0 0 0 0 0 0 0 0 0 67ab 0 d88c 67ab 0 0 0 f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 720a
 fill	particles adding, on, as staged #2	512 6c682aa79b749103	512 6c682aa79b749103	particles, on	d101 737a 720a 0 0 0 0 0 0 0 0 0 67ab 0 e00e 67ab 0 0 0 f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 720a
+members	particle effects, on	uView uProj uEye uPrevVP uLit uFxVolume uLocalCubes uLocalSoftWorld uLocalMedia uLightOcc uMaterial uLmMovers uSunMedia uFxHaze uSoftOn uFxBody uFxHeat uFxErode uFxSoot uFxChurn uViz uFogParams uFogColor uFogSky uFogSkyColor uFogSun uFogSunColor uFogOrigin uVFog uVFogVp uEyePos
+fill	particle effects, on	608 084910249ce3d559	608 084910249ce3d559	particle effects, on	d101 737a 720a 0 67ab 1006 2594 0 e00e 0 0 0 e00e 0 67ab 8054 e2db 3890 69b1 c562 0 f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 720a
+fill	particle effects, on, as staged	608 2c8e0f06c282537c	608 2c8e0f06c282537c	particle effects, on	d101 737a 720a 0 67ab 2a4b 2594 0 e00e 0 0 0 e00e 0 67ab a838 011b 07b3 8e44 6846 0 f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 720a
+fill	particle effects bending, on	608 269fea17bbc3c3de	608 269fea17bbc3c3de	particle effects, on	d101 737a 720a 0 0 1006 0 0 0 0 0 0 0 67ab 67ab 8054 e2db 3890 69b1 c562 0 f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 720a
+fill	particle effects bending, on, as staged	608 0f25343946adc4fb	608 0f25343946adc4fb	particle effects, on	d101 737a 720a 0 0 2a4b 0 0 0 0 0 0 0 67ab 67ab a838 011b 07b3 8e44 6846 0 f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 720a
 fill	particle motion, on	512 ff66b50f2d2387a7	512 ff66b50f2d2387a7	particles, on	d101 737a 720a c07a 0 0 0 0 0 0 0 0 0 0 0 0 517a 5829 0 0 0 0 0 0 0 0 0 0 0
 fill	particle motion adding, on	512 28f7d5b4b37b6714	512 28f7d5b4b37b6714	particles, on	d101 737a 720a c07a 0 0 0 0 0 0 0 0 67ab 0 0 0 517a 5829 0 0 0 0 0 0 0 0 0 0 0
 members	halos, on	uView uProj uGain uTextured uViz
@@ -1482,6 +1504,10 @@ fill	particles, off, as staged #4	512 d50211364382a685	512 d50211364382a685	part
 fill	particles adding, off	512 04258fceca97f5d8	512 04258fceca97f5d8	particles, on	d101 737a 720a 0 0 0 0 0 0 0 0 0 67ab 67ab d99e 0 0 0 0 5e1e aab9 565a 9280 43b2 0 fd9f a597 0 720a
 fill	particles adding, off, as staged	512 6404d82f34d60cb0	512 6404d82f34d60cb0	particles, on	d101 737a 720a 0 0 0 0 0 0 0 0 0 67ab 67ab d88c 0 0 0 0 5e1e aab9 565a 9280 43b2 0 fd9f a597 0 720a
 fill	particles adding, off, as staged #2	512 06f26978effb202d	512 06f26978effb202d	particles, on	d101 737a 720a 0 0 0 0 0 0 0 0 0 67ab 67ab e00e 0 0 0 0 5e1e aab9 565a 9280 43b2 0 fd9f a597 0 720a
+fill	particle effects, off	608 450cce57e9fbd304	608 450cce57e9fbd304	particle effects, on	d101 737a 720a 0 0 1006 0 0 0 0 0 0 0 0 0 8054 e2db 3890 69b1 c562 0 5e1e aab9 565a 9280 43b2 0 fd9f a597 0 720a
+fill	particle effects, off, as staged	608 61df01df4c500f7a	608 61df01df4c500f7a	particle effects, on	d101 737a 720a 0 0 2a4b 0 0 0 0 0 0 0 0 0 a838 011b 07b3 8e44 6846 0 5e1e aab9 565a 9280 43b2 0 fd9f a597 0 720a
+fill	particle effects bending, off	608 68472aa66b6e2760	608 68472aa66b6e2760	particle effects, on	d101 737a 720a 0 0 1006 0 0 0 0 0 0 0 67ab 0 8054 e2db 3890 69b1 c562 0 5e1e aab9 565a 9280 43b2 0 fd9f a597 0 720a
+fill	particle effects bending, off, as staged	608 bbf36207f0165ab1	608 bbf36207f0165ab1	particle effects, on	d101 737a 720a 0 0 2a4b 0 0 0 0 0 0 0 67ab 0 a838 011b 07b3 8e44 6846 0 5e1e aab9 565a 9280 43b2 0 fd9f a597 0 720a
 fill	particle motion, off	512 520ddea7fc0bbaad	512 520ddea7fc0bbaad	particles, on	d101 737a 720a c07a 0 0 0 0 0 0 0 0 0 0 0 0 0 5829 0 0 0 0 0 0 0 0 0 0 0
 fill	particle motion adding, off	512 55ba5b674b308815	512 55ba5b674b308815	particles, on	d101 737a 720a c07a 0 0 0 0 0 0 0 0 67ab 0 0 0 0 5829 0 0 0 0 0 0 0 0 0 0 0
 fill	halos, off	144 1f6317ca50016ef0	144 1f6317ca50016ef0	halos, on	d101 737a 72c5 67ab 0
@@ -1525,6 +1551,10 @@ fill	particles, oit, as staged #4	512 33e90e7a463d2c49	512 33e90e7a463d2c49	part
 fill	particles adding, oit	512 a555eff609331a2b	512 a555eff609331a2b	particles, on	d101 737a 720a 0 0 0 0 0 0 0 0 0 67ab 0 d99e 67ab 0 0 0 f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 720a
 fill	particles adding, oit, as staged	512 aa00c027e937f139	512 aa00c027e937f139	particles, on	d101 737a 720a 0 0 0 0 0 0 0 0 0 67ab 0 d88c 67ab 0 0 0 f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 720a
 fill	particles adding, oit, as staged #2	512 6c682aa79b749103	512 6c682aa79b749103	particles, on	d101 737a 720a 0 0 0 0 0 0 0 0 0 67ab 0 e00e 67ab 0 0 0 f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 720a
+fill	particle effects, oit	608 084910249ce3d559	608 084910249ce3d559	particle effects, on	d101 737a 720a 0 67ab 1006 2594 0 e00e 0 0 0 e00e 0 67ab 8054 e2db 3890 69b1 c562 0 f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 720a
+fill	particle effects, oit, as staged	608 2c8e0f06c282537c	608 2c8e0f06c282537c	particle effects, on	d101 737a 720a 0 67ab 2a4b 2594 0 e00e 0 0 0 e00e 0 67ab a838 011b 07b3 8e44 6846 0 f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 720a
+fill	particle effects bending, oit	608 269fea17bbc3c3de	608 269fea17bbc3c3de	particle effects, on	d101 737a 720a 0 0 1006 0 0 0 0 0 0 0 67ab 67ab 8054 e2db 3890 69b1 c562 0 f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 720a
+fill	particle effects bending, oit, as staged	608 0f25343946adc4fb	608 0f25343946adc4fb	particle effects, on	d101 737a 720a 0 0 2a4b 0 0 0 0 0 0 0 67ab 67ab a838 011b 07b3 8e44 6846 0 f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 720a
 fill	particle motion, oit	512 ff66b50f2d2387a7	512 ff66b50f2d2387a7	particles, on	d101 737a 720a c07a 0 0 0 0 0 0 0 0 0 0 0 0 517a 5829 0 0 0 0 0 0 0 0 0 0 0
 fill	particle motion adding, oit	512 28f7d5b4b37b6714	512 28f7d5b4b37b6714	particles, on	d101 737a 720a c07a 0 0 0 0 0 0 0 0 67ab 0 0 0 517a 5829 0 0 0 0 0 0 0 0 0 0 0
 fill	halos, oit	144 997d21946b8d5700	144 997d21946b8d5700	halos, on	d101 737a 70cb 67ab 0
@@ -1568,6 +1598,10 @@ fill	particles, indoors, as staged #4	512 d123b6a5ada3ca68	512 d123b6a5ada3ca68	
 fill	particles adding, indoors	512 c81569d9a9f21309	512 c81569d9a9f21309	particles, on	d101 737a 720a 0 0 0 0 0 0 0 0 0 67ab 0 d99e 67ab 0 0 0 747f c3a3 05ff 2c0d 2bec 374b bb08 453a 1441 720a
 fill	particles adding, indoors, as staged	512 3792f721e2ca3f57	512 3792f721e2ca3f57	particles, on	d101 737a 720a 0 0 0 0 0 0 0 0 0 67ab 0 d88c 67ab 0 0 0 747f c3a3 05ff 2c0d 2bec 374b bb08 453a 1441 720a
 fill	particles adding, indoors, as staged #2	512 d4e00a6935ba503f	512 d4e00a6935ba503f	particles, on	d101 737a 720a 0 0 0 0 0 0 0 0 0 67ab 0 e00e 67ab 0 0 0 747f c3a3 05ff 2c0d 2bec 374b bb08 453a 1441 720a
+fill	particle effects, indoors	608 04d9bb2790e79a20	608 04d9bb2790e79a20	particle effects, on	d101 737a 720a 0 67ab 1006 2594 0 e00e 0 0 0 e00e 0 67ab 8054 e2db 3890 69b1 c562 0 747f c3a3 05ff 2c0d 2bec 374b bb08 453a 1441 720a
+fill	particle effects, indoors, as staged	608 0f10e91597afa091	608 0f10e91597afa091	particle effects, on	d101 737a 720a 0 67ab 2a4b 2594 0 e00e 0 0 0 e00e 0 67ab a838 011b 07b3 8e44 6846 0 747f c3a3 05ff 2c0d 2bec 374b bb08 453a 1441 720a
+fill	particle effects bending, indoors	608 30d0706a86b74b1f	608 30d0706a86b74b1f	particle effects, on	d101 737a 720a 0 0 1006 0 0 0 0 0 0 0 67ab 67ab 8054 e2db 3890 69b1 c562 0 747f c3a3 05ff 2c0d 2bec 374b bb08 453a 1441 720a
+fill	particle effects bending, indoors, as staged	608 37188aa97e2d6841	608 37188aa97e2d6841	particle effects, on	d101 737a 720a 0 0 2a4b 0 0 0 0 0 0 0 67ab 67ab a838 011b 07b3 8e44 6846 0 747f c3a3 05ff 2c0d 2bec 374b bb08 453a 1441 720a
 fill	particle motion, indoors	512 ff66b50f2d2387a7	512 ff66b50f2d2387a7	particles, on	d101 737a 720a c07a 0 0 0 0 0 0 0 0 0 0 0 0 517a 5829 0 0 0 0 0 0 0 0 0 0 0
 fill	particle motion adding, indoors	512 28f7d5b4b37b6714	512 28f7d5b4b37b6714	particles, on	d101 737a 720a c07a 0 0 0 0 0 0 0 0 67ab 0 0 0 517a 5829 0 0 0 0 0 0 0 0 0 0 0
 fill	halos, indoors	144 997d21946b8d5700	144 997d21946b8d5700	halos, on	d101 737a 70cb 67ab 0

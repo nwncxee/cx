@@ -344,6 +344,19 @@ fn particles_allocator_grouping_tint_and_billboard_math() {
     assert!((uv5.u1 - (0.5 - ins_u)).abs() < 1e-6);
     assert!((uv5.v0 - ins_v).abs() < 1e-6);
     assert!((uv5.v1 - (0.5 - ins_v)).abs() < 1e-6);
+    let cell = |c: PartNextCell| ((c.uv & 0xffff) as f32 / 65535.0, (c.uv >> 16) as f32 / 65535.0);
+    // frame 1 of eight was reached at 0.25 s and lasts a quarter: halfway to frame 2, whose cell starts at half the width
+    let half = part_next_cell(1, 0.25, 0.375, 2.0, 0.25, 0.0, 7.0, 4, 2, false);
+    assert_eq!((half.mix, cell(half).1), (0.5, 32768.0 / 65535.0));
+    assert!((cell(half).0 - 0.5).abs() < 1e-4);
+    assert_eq!(part_next_cell(3, 0.75, 1.0, 1.0, 0.25, 0.0, 3.0, 4, 1, false), PartNextCell::default(), "the last frame of a life stays");
+    let again = part_next_cell(3, 0.75, 1.0, 9.0, 0.25, 0.0, 3.0, 4, 1, false);
+    assert_eq!((again.mix, again.uv), (1.0, 0), "a flipbook that goes on starts over");
+    assert!((cell(part_next_cell(2, 0.0, 0.1, 9.0, 0.25, 3.0, 0.0, 4, 1, false)).0 - 0.25).abs() < 1e-4, "one that runs back");
+    for (period, end) in [(0.0, 3.0), (-1.0, 3.0), (f32::NAN, 3.0), (0.25, 0.0), (0.25, f32::NAN)] {
+        assert_eq!(part_next_cell(0, 0.0, 0.1, 1.0, period, 0.0, end, 4, 1, true), PartNextCell::default());
+    }
+
     let uv_wrap = part_uv_frame(3, 0.0, 1.0, 0.5, 0.0, 3.0, 4, 2, true);
     assert_eq!(uv_wrap.next_frame, 0);
     let uv_huge = part_uv_frame(0, 0.0, 1e30, 1e-20, 0.0, 3.0, 0, 0, true);

@@ -127,6 +127,21 @@ internal struct RustAlloyParticleTerms : IRustEffect
     public uint Has;
 }
 
+/// <summary>The groups of particles whose material gives them a look (<c>ParticleEffectTerms</c>). A group's six lanes go beside
+/// them, as <see cref="Db.EffectLook"/> has them.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloyParticleEffectTerms : IRustEffect
+{
+    public static uint Kind => 28;
+    public Matrix4x4 View, Proj;
+    public Vector3 Eye;
+    public int Haze, Lit, Viz, Soft;
+    /// <summary>Written for a lit pass alone (<see cref="Has"/> 1).</summary>
+    public int Cubes;
+    public float SunMedia, LocalMedia;
+    public uint Has;
+}
+
 /// <summary>The particles' velocity (<c>ParticleMotionTerms</c>).</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustAlloyParticleMotionTerms : IRustEffect
@@ -405,7 +420,7 @@ public static unsafe partial class RustHost
         return cxrs_alloy_effect_abi_size(uint.MaxValue) == (nuint)sizeof(RustAlloyEffectCall)
             && Is<RustAlloySkyTerms>() && Is<RustAlloyStormSkyTerms>() && Is<RustAlloyStormBoltTerms>() && Is<RustAlloyBeamTerms>()
             && Is<RustAlloyHaloTerms>() && Is<RustAlloyGlowTerms>() && Is<RustAlloyMaskTerms>() && Is<RustAlloyMoverTerms>()
-            && Is<RustAlloyParticleTerms>() && Is<RustAlloyParticleMotionTerms>()
+            && Is<RustAlloyParticleTerms>() && Is<RustAlloyParticleEffectTerms>() && Is<RustAlloyParticleMotionTerms>()
             && Is<RustAlloyWeatherTerms>() && Is<RustAlloySplashTerms>() && Is<RustAlloySnowDownTerms>() && Is<RustAlloySnowBlurTerms>()
             && Is<RustAlloyWetStepTerms>() && Is<RustAlloyWetScatterTerms>() && Is<RustAlloyShelterTerms>()
             && Is<RustAlloyWeatherNoiseTerms>() && Is<RustAlloyRippleTerms>()

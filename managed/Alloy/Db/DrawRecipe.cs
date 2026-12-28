@@ -105,7 +105,7 @@ internal static unsafe partial class DrawRecipe
         return name.Equals("null", StringComparison.OrdinalIgnoreCase) ? "" : name;
     }
 
-    private static bool States([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] MtrDef? mtr, int texture)
+    internal static bool States([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] MtrDef? mtr, int texture)
         => mtr != null && mtr.Textures[texture].Length > 0 && !mtr.Textures[texture].Equals("null", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Do this mesh's own <c>texture1</c>..<c>texture3</c> reach the map slots? Only with a tangent

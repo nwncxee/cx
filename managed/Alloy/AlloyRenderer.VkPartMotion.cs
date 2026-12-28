@@ -37,7 +37,9 @@ public sealed unsafe partial class AlloyRenderer
         {
             Particles.VkGroup g = Particles.VkGroupAt(gi);
             if (g.Parts == 0 || !Particles.VkFeedsUpscaler(g.Cls, PostChain.Jittered)) continue;
-            bool additive = g.Cls == Particles.VkAdd;
+            // a ball of gas has no card whose texture could say where it covers; its reactive share keeps its history short
+            if (g.Look > 0 && Particles.VkLook(g.Look).Volume.X > 0f) continue;
+            bool additive = g.Cls == Particles.VkAdd || g.Look > 0 && Particles.VkLook(g.Look).Adds;
             ref int at = ref additive ? ref addBlock : ref block;
             if (at < 0) at = VkPartMotionBlock(s, p, additive, prevVp, w, h);
             if (at < 0) { VkWorldAbandon(arena0); return; }

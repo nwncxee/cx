@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
+using CX.Alloy.Db;
 using CX.Engine;
 using CX.Framework;
 using CX.Graphics;
@@ -74,12 +75,13 @@ public sealed unsafe partial class AlloyRenderer
                 & VkBeamEnsure(vk, e.Beam, r.Log) & VkHlPrograms(vk, e.Mask, r.Log);
         VkWxCullLoad(vk, e.Wx);
         VkWxsLoad(vk, e.Surf);
-        ok &= e.Wx.Cull != null && VkWxsHasStages(e.Surf);
+        VkPartFxEnsure(vk, e.Part, r.Log);
+        ok &= e.Part.Fx != null && e.Wx.Cull != null && VkWxsHasStages(e.Surf);
         r.To.Check.Expect(ok, "every effect pass's programs build");
         if (!ok) return;
         foreach ((string name, VkProg? p) in ((string, VkProg?)[])
                  [("rain", e.Wx.Prog[0]), ("snow", e.Wx.Prog[1]), ("splashes", e.Wx.Prog[VkSplashProg]), ("weather motion", e.Wx.Motion), ("rain mesh", e.Wx.MeshState!.Prog[0]), ("snow mesh", e.Wx.MeshState.Prog[1]),
-                  ("storm sky", e.Storm.SkyProg), ("storm bolts", e.Storm.BoltProg), ("particles", e.Part.Prog), ("particle motion", e.Part.Motion), ("halos", e.Halo.Prog), ("highlight glow", e.Glow.Prog),
+                  ("storm sky", e.Storm.SkyProg), ("storm bolts", e.Storm.BoltProg), ("particles", e.Part.Prog), ("particle motion", e.Part.Motion), ("particle effects", e.Part.Fx), ("halos", e.Halo.Prog), ("highlight glow", e.Glow.Prog),
                   ("mover motion", e.Mover.Prog), ("beams", e.Beam.Prog), ("highlight mask", e.Mask.Mask)])
             OraclePlan(r, name, p!);
         foreach ((string name, VkDefStage? s) in ((string, VkDefStage?)[])
@@ -259,6 +261,15 @@ public sealed unsafe partial class AlloyRenderer
                     VkPartWorldBind(s, s.Prog!, s.TexSlot, c, s.BlockAt[g], -1, groups[g].Tex, st.Full);
                     if (!additive) VkPartWorldBind(s, s.Prog!, s.TexSlot, c, s.BlockAt[s.Lit + g], VkArenaPass(), groups[g].Tex, st.Full);
                 }
+            });
+        foreach (bool haze in (bool[])[false, true])
+            OracleGathered(r, $"particle effects{(haze ? " bending" : "")}, {st.Name}", s.Fx!, () =>
+            {
+                Matrix4x4 v = view, p = proj;
+                VkRustRoom(ref s.FxOwn, 2 * EffectLook.Words);
+                for (int i = 0; i < 2 * EffectLook.Words; i++) s.FxOwn[i] = 1f + i * 0.25f;
+                r.To.Check.Expect(VkPartFxBlocks(s, &v, &p, _eyePos, 2, haze, !haze && st.Full, st.Full, r.Viewport, OracleNear, OracleFar), "the effects' blocks are staged");
+                for (int g = 0; g < 2; g++) VkPartFxBind(s, c, s.FxBlockAt[g], !haze && st.Full ? VkArenaPass() : -1, (uint)(g == 0 ? OracleTexA : OracleTexB), st.Full, null);
             });
         foreach (bool additive in (bool[])[false, true])
             OracleGathered(r, $"particle motion{(additive ? " adding" : "")}, {st.Name}", s.Motion!, () =>

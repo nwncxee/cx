@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using CX.Alloy.Db;
 using CX.Engine;
 using CX.Framework;
 using CX.Graphics;
@@ -49,6 +50,15 @@ public sealed unsafe partial class AlloyRenderer
         public float[] Emissive = new float[128];
         public int[] BlockAt = new int[128];
         public int Lit;
+        /// <summary>The program of the groups whose material gives them a look, made when one first draws or is known to come.</summary>
+        public VkProg? Fx;
+        public bool FxTried;
+        public int FxTexSlot = -1, FxDepthSlot = -1, FxSceneSlot = -1, FxNoiseSlot = -1;
+        public ImageId FxNoise;
+        public SamplerId FxNoiseSamp;
+        /// <summary>The lanes of a layer's such groups, one after the other, and where each one's block was staged.</summary>
+        public float[] FxOwn = new float[16 * EffectLook.Words];
+        public int[] FxBlockAt = new int[16];
     }
 
     private static VkPartState _vkPart = new();
@@ -64,6 +74,8 @@ public sealed unsafe partial class AlloyRenderer
         s.PrewarmStep = 0;
         VkProgFree(vk, s.Motion); s.Motion = null;
         s.MotionTried = false;
+        VkProgFree(vk, s.Fx); s.Fx = null;
+        s.FxTried = false;
     }
 
     /// <summary>Class <paramref name="cls"/>'s depth: every class tests the scene's target and only punch-through
@@ -88,6 +100,7 @@ public sealed unsafe partial class AlloyRenderer
         Matrix4x4 v = view, p = proj;
         int at = Particles.StageVk(&v, lightingOn, out Vector3 eye, out bool lit, out int groups);
         if (at == 0) return true;
+        if (!s.FxTried && VkPartAnyLook(groups)) VkPartFxEnsure(vk, s, log);
         ReadOnlySpan<byte> recs = MemoryMarshal.AsBytes(Particles.VkRecords);
         ReadOnlySpan<byte> idx = MemoryMarshal.AsBytes(Particles.VkIndices(at));
         if (!HeldBuffer.Doubled(vk, ref s.Recs, ref s.RecCap, Math.Max(recs.Length, 64), BufferUse.Storage, MemoryKind.Upload, "vk particle records")
@@ -120,6 +133,8 @@ public sealed unsafe partial class AlloyRenderer
                                      int* viewport, float near, float far, int groups, out bool full)
     {
         full = false;
+        if (!VkPartHaze(cl, s, c, v, p, eye, soft, viewport, near, far, groups, out full)) return false;
+        if (full) return true;
         ReadOnlySpan<ColorAttachment> scene = [new(c.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default), VkReactiveAttach(c)];
         // the additive meshes' pass opened the layer this frame when it ran
         LoadOp glowOpen = c.GlowSeq == FrameSeq ? LoadOp.Load : LoadOp.Clear;
@@ -141,7 +156,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Does group <paramref name="g"/> draw into the layer, the additive one or the scene's?</summary>
     private static bool VkPartInLayer(VkPartState s, in Particles.VkGroup g, bool additive)
-        => g.Parts != 0 && Particles.VkInGlow(g.Cls) == additive && s.ClassLive[g.Cls];
+        => g.Parts != 0 && Particles.VkInGlow(g.Cls) == additive && (g.Look > 0 ? s.Fx != null : s.ClassLive[g.Cls]);
 
     /// <summary>This frame's groups of one layer as world batches: the additive class alone (<paramref name="additive"/>),
     /// which draws into the glow layer, or every other class, which draws into the scene. A bind is listed when a
@@ -158,33 +173,35 @@ public sealed unsafe partial class AlloyRenderer
         VkRustRoom(ref s.Emissive, 2 * groups);
         VkRustRoom(ref s.BlockAt, 2 * groups);
         s.Lit = groups;
-        int unlitN = 0, litN = 0;
+        int unlitN = 0, litN = 0, fxN = 0;
         for (int gi = 0; gi < groups; gi++)
         {
             Particles.VkGroup g = Particles.VkGroupAt(gi);
             if (!VkPartInLayer(s, in g, additive)) continue;
-            if (lit && g.Cls == Particles.VkBlend) s.Emissive[s.Lit + litN++] = g.Emissive;
+            if (g.Look > 0) VkPartFxOwn(s, fxN++, g.Look);
+            else if (lit && g.Cls == Particles.VkBlend) s.Emissive[s.Lit + litN++] = g.Emissive;
             else s.Emissive[unlitN++] = g.Emissive;
         }
         if (!VkPartBlocks(s, v, p, eye, 0, unlitN, false, additive, soft, viewport, near, far)
-            || !VkPartBlocks(s, v, p, eye, s.Lit, litN, true, additive, soft, viewport, near, far)) return -1;
-        unlitN = litN = 0;
+            || !VkPartBlocks(s, v, p, eye, s.Lit, litN, true, additive, soft, viewport, near, far)
+            || !VkPartFxBlocks(s, v, p, eye, fxN, false, lit, soft, viewport, near, far)) return -1;
+        unlitN = litN = fxN = 0;
         for (int gi = 0; gi < groups; gi++)
         {
             Particles.VkGroup g = Particles.VkGroupAt(gi);
             if (!VkPartInLayer(s, in g, additive)) continue;
             int cls = g.Cls;
-            bool groupLit = lit && cls == Particles.VkBlend;
-            int loose = s.BlockAt[groupLit ? s.Lit + litN++ : unlitN++];
+            bool groupLit = lit && cls == Particles.VkBlend, fx = g.Look > 0;
+            int loose = fx ? s.FxBlockAt[fxN++] : s.BlockAt[groupLit ? s.Lit + litN++ : unlitN++];
             int pass = groupLit ? VkArenaPass() : -1;
             if (groupLit && pass < 0) return -1;
             if (loose != prevLoose || pass != prevPass || (long)g.Tex != prevTex)
             {
-                bound = VkPartWorldBind(s, s.Prog!, s.TexSlot, c, loose, pass, g.Tex, soft);
+                bound = fx ? VkPartFxBind(s, c, loose, pass, g.Tex, soft, null) : VkPartWorldBind(s, s.Prog!, s.TexSlot, c, loose, pass, g.Tex, soft);
                 prevLoose = loose; prevPass = pass; prevTex = g.Tex;
             }
             if (!bound) continue;
-            VkWorldDirect(g.Start * 6, g.Parts * 6, g.Cull, VkPartDepth(cls), VkPartTargets(cls), VkPartBlend(cls), VkPartCut(cls));
+            VkWorldDirect(g.Start * 6, g.Parts * 6, g.Cull, VkPartDepth(cls), VkPartTargets(cls), fx ? VkPartFxBlend : VkPartBlend(cls), VkPartCut(cls));
             punched |= VkPartDepth(cls).Write;
             drew++;
         }
@@ -235,16 +252,19 @@ public sealed unsafe partial class AlloyRenderer
     {
         Span<ImageBinding> own = stackalloc ImageBinding[2];
         int n = 0;
-        if (texSlot >= 0)
-        {
-            ImageId img = tex != 0 ? VkTextures.Image((int)tex) : default;
-            SamplerId ownSamp = img.IsNull ? default : VkTextures.SamplerId((int)tex);
-            if (img.IsNull) { s.NoTex++; VkPartNoTex(s, tex); img = VkTextures.Image(OwnedTextures.WhiteTid()); }
-            own[n++] = new ImageBinding((uint)texSlot, img.IsNull ? c.Tex2D : img, VkPartSampler(Particles.OwnedSampler, s.Samp, ownSamp));
-        }
+        if (texSlot >= 0) own[n++] = VkPartTex(s, texSlot, c, tex);
         if (soft && s.DepthSlot >= 0) own[n++] = new ImageBinding((uint)s.DepthSlot, c.DepthRead);
         ReadOnlySpan<BufferBinding> storage = [new(Particles.BindRecs, s.Recs), new(Particles.BindIdx, s.Idx)];
         return VkWorldOwnBind(p, loose, storage, pass, 0, own[..n]);
+    }
+
+    /// <summary>A group's texture at <paramref name="slot"/>, or the white stand-in, counted.</summary>
+    private static ImageBinding VkPartTex(VkPartState s, int slot, VkColourState c, uint tex)
+    {
+        ImageId img = tex != 0 ? VkTextures.Image((int)tex) : default;
+        SamplerId own = img.IsNull ? default : VkTextures.SamplerId((int)tex);
+        if (img.IsNull) { s.NoTex++; VkPartNoTex(s, tex); img = VkTextures.Image(OwnedTextures.WhiteTid()); }
+        return new ImageBinding((uint)slot, img.IsNull ? c.Tex2D : img, VkPartSampler(Particles.OwnedSampler, s.Samp, own));
     }
 
     /// <summary>The binding of program <paramref name="p"/>'s sampler <paramref name="name"/>, -1 when it declares none.</summary>
@@ -267,8 +287,10 @@ public sealed unsafe partial class AlloyRenderer
         if (!Particles.VkOn) return true;
         VkPartState s = _vkPart;
         if (s.Dev != vk) _vkPart = s = new VkPartState { Dev = vk };
-        if (s.Tried) return true;
-        return VkPartAdvance(vk, s, deadlineTicks, log);
+        if (!s.Tried && !VkPartAdvance(vk, s, deadlineTicks, log)) return false;
+        // or the first spell with an effect material would wait for its program
+        if (!s.FxTried && s.Prog != null) VkPartFxEnsure(vk, s, log);
+        return true;
     }
 
     /// <summary>The program, its three pipelines and the un-mipmapped clamp sampler, made once per device. A refusal is

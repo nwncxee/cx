@@ -1,6 +1,6 @@
 use alloc::boxed::Box;
 use cx_core::alloy::sims::emitter_pool::{
-    draw_key_before, round_block_size, sort_draw_keys, DrawKey, EmitterPool, FindOutcome,
+    draw_key_before, order_round_gas, round_block_size, sort_draw_keys, DrawKey, EmitterPool, FindOutcome,
     GrowOutcome, FIND_FULL, RESERVE_FAIL,
 };
 use cx_core::alloy::db::mesh_bvh::f32_bits_to_ord;
@@ -258,6 +258,15 @@ pub unsafe extern "C" fn cxrs_emitter_sort_draw_keys(keys: *mut DrawKey, count: 
     sort_draw_keys(slice);
 }
 
+/// [`order_round_gas`] over `count` keys; 1 where there is gas among them.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_emitter_order_round_gas(keys: *mut DrawKey, count: usize) -> i32 {
+    if keys.is_null() || count == 0 {
+        return 0;
+    }
+    order_round_gas(unsafe { core::slice::from_raw_parts_mut(keys, count) }) as i32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -317,6 +326,11 @@ mod tests {
             cxrs_emitter_sort_draw_keys(keys.as_mut_ptr(), 2);
             assert_eq!(keys[0].slot, 1);
             assert_eq!(keys[1].slot, 0);
+            assert_eq!(cxrs_emitter_order_round_gas(keys.as_mut_ptr(), 2), 0);
+            keys[0]._pad0 = 1;
+            assert_eq!(cxrs_emitter_order_round_gas(keys.as_mut_ptr(), 2), 1);
+            assert_eq!(keys[1].slot, 1, "the gas is drawn over what is behind it");
+            assert_eq!(cxrs_emitter_order_round_gas(core::ptr::null_mut(), 2), 0);
         }
     }
 }

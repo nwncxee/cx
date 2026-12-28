@@ -130,6 +130,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             ("halos", ProgEffect.Halos), ("highlight glow", ProgEffect.HighlightGlow), ("beams", ProgEffect.Beams),
             ("particles", ProgEffect.Particles), ("particle velocity", ProgEffect.ParticleMotion),
+            ("particle effects", ProgEffect.ParticleEffect),
             ("rain", ProgEffect.Rain), ("rain mesh", ProgEffect.RainMesh),
             ("snow", ProgEffect.Snow), ("snow mesh", ProgEffect.SnowMesh),
             ("splashes", ProgEffect.Splashes), ("weather velocity", ProgEffect.RainMotion),

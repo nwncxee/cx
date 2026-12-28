@@ -1,0 +1,6 @@
+#include "cx_part_vhead.glsl"
+#include "cx_partfx_vhead.glsl"
+#include "cx_localshadow.glsl"
+#include "cx_lightfrag.glsl"
+#include "cx_sunshadow.glsl"
+#include "cx_part_vmain.glsl"

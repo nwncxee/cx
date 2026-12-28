@@ -58,8 +58,8 @@ internal static unsafe partial class Particles
     /// alpha-over, so a glow behind a dust cloud brightens; <c>particles.batch=0</c> is the A/B.</summary>
     private const int ClsPunch = 0, ClsBlend = 1, ClsAdd = 2, ClsCount = 3;
 
-    /// <summary>One particle RECORD, in floats: seven <c>vec4</c>s, std430, <c>{pos.xyz, col} {far.xyz,
-    /// colFar} {right.xyz, soft} {up.xyz, type} {centre.xyz, tinted} {u0,u1,v0,v1} {prev.xyz, -}</c>, the two
+    /// <summary>One particle RECORD, in floats: eight <c>vec4</c>s, std430, <c>{pos.xyz, col} {far.xyz,
+    /// colFar} {right.xyz, soft} {up.xyz, type} {centre.xyz, tinted} {u0,u1,v0,v1} {prev.xyz, next cell} {fx}</c>, the two
     /// colours as <c>uintBitsToFloat</c>. All WORLD space -- the build transforms the centre and the two
     /// axes, cheaper than the corners -- and <c>prev</c> is where that centre was LAST frame.</summary>
     private static readonly int RecFloats = sizeof(ParticleRec) / sizeof(float);
@@ -78,7 +78,7 @@ internal static unsafe partial class Particles
     private const int MaxGroups = SceneDb.MaxParts;
     /// <summary>Record-buffer growth, in records: start here and double until the frame fits.</summary>
     private const int MinRecs = 1024;
-    /// <summary>The record buffer's hard sanity ceiling (~1.8 GB at 112 B/rec), never hit under normal scenes.</summary>
+    /// <summary>The record buffer's hard sanity ceiling (~2 GB at 128 B/rec), never hit under normal scenes.</summary>
     internal const int MaxRecs = 1 << 24;
 
     /// <summary>One captured emitter. Only the identity and the transform are held; everything the build
@@ -100,7 +100,8 @@ internal static unsafe partial class Particles
         /// that spawned after the last capture and has therefore never been built -- keeps its vanilla
         /// draw.</summary>
         public int IssuedGen;
-        /// <summary>The emitter material's <c>fEmissive</c>, read when the slot is allocated and again on a later
+        /// <summary>The emitter material's <c>fEmissive</c>, or, below zero, the look the material gives its particles
+        /// (<see cref="LookAt"/>): read when the slot is allocated and again on a later
         /// capture only while that material has not been answered for (<see cref="EmissiveSettled"/>).</summary>
         public float Emissive;
         /// <summary>The material behind <see cref="Emissive"/> was read or is known absent: nothing left to wait for.</summary>
@@ -134,6 +135,9 @@ internal static unsafe partial class Particles
         public int[] Order = new int[InitialEmitters];
         public int OrderN;
         public int OrderGen = -1;
+        /// <summary>An entry of <see cref="Order"/> has a ball of gas before it; of this pass where there is one, and the keys it was sorted by.</summary>
+        public bool[] Behind = new bool[InitialEmitters];
+        public EmitterSim.NativeDrawKey[] Keys = new EmitterSim.NativeDrawKey[InitialEmitters];
 
         // per-pass staging: resolved once in Classify, consumed by the group builder and the writer.
         public int[] SSlot = new int[InitialEmitters], STex = new int[InitialEmitters],
@@ -150,6 +154,8 @@ internal static unsafe partial class Particles
                      GTex = new int[InitialGroups], GCls = new int[InitialGroups],
                      GCull = new int[InitialGroups];
         public float[] GEmis = new float[InitialGroups];
+        /// <summary>Every look an emitter here draws with, each once (<see cref="Looks.Number"/>).</summary>
+        public readonly Looks Looks = new();
         public IntPtr[] GTexObj = new IntPtr[InitialGroups];
         public bool[] GDb = new bool[InitialGroups];
         public RustP18PartGroupDesc[] GDesc = new RustP18PartGroupDesc[InitialGroups];
@@ -193,7 +199,7 @@ internal static unsafe partial class Particles
     private static int _sorted;
     // Why an emitter was declined, split -- "particles are still vanilla" has five different fixes behind
     // it and only the split says which.
-    private static int _decFade, _decEmpty, _decShader, _decTex, _decFull, _reclaimed, _emissive;
+    private static int _decFade, _decEmpty, _decShader, _decTex, _decFull, _reclaimed, _emissive, _effects;
     /// <summary>Light records the emitter tint walked this period -- the cost of sampling the rig per tinted
     /// emitter, and the trip-wire for the walk's ponytail (<see cref="SceneTint"/>).</summary>
     private static int _tintLights;
@@ -293,7 +299,7 @@ internal static unsafe partial class Particles
         }
         if ((uint)part < (uint)st.SlotOfPart.Length) st.SlotOfPart[part] = s + 1;
         ref Emit e = ref st.Tab[s];
-        if (!e.EmissiveSettled) e.Emissive = EmissiveOfPart(part, out e.EmissiveSettled);
+        if (!e.EmissiveSettled) e.Emissive = DrawnOfPart(part, out e.EmissiveSettled);
         e.Ptr = em;
         e.Part = part;
         e.DbTex = dbTex;
@@ -361,7 +367,7 @@ internal static unsafe partial class Particles
                 Span<ParticleRec> block = _recs.Span.Slice(e.RecBase, e.RecCap);
                 int wrote = BuildEmitter(ref e, in st.SEmitter[k], block, st.SCount[k],
                                          camFwd, camQ, axisY, axisX, eye,
-                                         lit && st.SCls[k] == ClsBlend);
+                                         lit && st.SCls[k] == ClsBlend, LookAt(st.SEmis[k]));
                 st.Wrote[i] = wrote;
                 if (wrote == 0) continue;
                 // Vulkan uploads packed particle records wholesale, so per-emitter FNV hashing is skipped here while keeping
@@ -397,7 +403,7 @@ internal static unsafe partial class Particles
     private static int Classify()
     {
         PartTableState st = _st;
-        bool hdr = PostChain.Armed;
+        bool hdr = PostChain.Armed, effects = hdr && EffectsDraw, gas = effects && OrderRoundGas();
         int n = 0;
         for (int i = 0; i < st.OrderN; i++)
         {
@@ -417,8 +423,21 @@ internal static unsafe partial class Particles
             // refusing to arm, forces the neutral value.
             st.STexObj[n] = texObj;
             st.SDb[n] = e.Part >= 0;
-            st.SEmis[n] = hdr ? st.Tab[s].Emissive : 1f;
-            if (st.SEmis[n] != 1f) _emissive++;
+            float drawn = hdr ? st.Tab[s].Emissive : 1f;
+            if (drawn < 0f)
+            {
+                // A look is drawn in the scene, back to front with the smoke, whatever class its emitter was of. Its number
+                // stands where the emissive would, so a group is of one look.
+                if (effects) { st.SCls[n] = ClsBlend; _effects++; }
+                else drawn = 1f;
+            }
+            else if (gas && cls == ClsAdd && st.Behind[i] && GlowNumber(drawn) is > 0 and int glow)
+            {
+                // the glow layer goes over the whole scene, so what a ball of gas stands before is added to the scene instead
+                (st.SCls[n], drawn) = (ClsBlend, -glow);
+            }
+            else if (drawn != 1f) _emissive++;
+            st.SEmis[n] = drawn;
             st.STaken[n] = false;
             n++;
         }
@@ -447,7 +466,8 @@ internal static unsafe partial class Particles
         // CX-120: the texture is a TexRegistry GL name, resolved by the simulation when it took the
         // emitter's slot. Zero means the atlas has not landed yet -- the registry marks its dependents
         // dirty at arrival, so the emitter draws from the frame it does.
-        if (slot.DbTex == 0) { _decTex++; return false; }
+        // A ball of gas is drawn without one, and does not wait.
+        if (slot.DbTex == 0 && !(slot.Emissive < 0f && PostChain.Armed && EffectsDraw && IsGas(LookAt(slot.Emissive)))) { _decTex++; return false; }
         tex = (int)slot.DbTex;
         texObj = (IntPtr)slot.DbTex;
 
@@ -534,7 +554,7 @@ internal static unsafe partial class Particles
     /// <para>Allocation-free by construction -- this runs inside the colour bracket.</para></summary>
     private static int BuildEmitter(ref Emit e, in Emitter emv, Span<ParticleRec> dst, int count,
                                     Vector3 camFwd, Vector4 camQ, Vector3 axisY, Vector3 axisX,
-                                    Vector3 eye, bool drawsLit)
+                                    Vector3 eye, bool drawsLit, int look = 0)
     {
         IntPtr em = e.Ptr;
         int type = emv.Type;
@@ -607,6 +627,8 @@ internal static unsafe partial class Particles
         float fps = emv.Fps;
         float period = fps > 0f ? 1f / fps : 0f;
         float frameStart = emv.FrameStart, frameEnd = emv.FrameEnd;
+        Db.EffectLook drawn = look > 0 ? _st.Looks[look] : default;
+        bool fades = grid && period > 0f && drawn.Frames != 0;
 
         // #148: softness, hoisted with everything else the engine hoists. S is the largest half-extent the
         // emitter can REACH, so an end size only counts when the engine would actually interpolate to it --
@@ -614,7 +636,7 @@ internal static unsafe partial class Particles
         float sMax = MathF.Max(wStart, hStart);
         if (splat || sx0 != sx1) sMax = MathF.Max(sMax, wEnd);
         if (splat || sy0 != 0f || sy1 != 0f) sMax = MathF.Max(sMax, hEnd);
-        float soft = SoftnessFor(splat, type, sMax);
+        float soft = drawn.Soft > 0f && !splat ? 1f / drawn.Soft : SoftnessFor(splat, type, sMax);
 
         // the world-Z flip render type 4 stands its quads up with: the engine picks it off the sign of the
         // camera's own Y axis in Z, once per emitter
@@ -754,6 +776,15 @@ internal static unsafe partial class Particles
             if (grid) Frame(pt, period, frameStart, frameEnd, du, dv, gx, gx * gy,
                             out u0, out u1, out v0, out v1);
 
+            RustP18PartNextCell next = default;
+            float share = look > 0 && life > 0f ? Math.Clamp(pt.Age / life, 0f, 1f) : 0f;
+            if (look > 0)
+            {
+                float size = drawn.Size.X + (drawn.Size.Y - drawn.Size.X) * share;
+                (right, up) = (right * size, up * size);
+            }
+            if (fades) next = RustHost.P18EnvPartNextCell(pt.Frame, pt.FrameTime, pt.Age, life, period, frameStart, frameEnd, gx, gy, Guard.V);
+
             // #261: the record is WORLD space. Transforming the centre and the two axes is exactly
             // equivalent to transforming the four corners for an affine matrix -- and the vertex stage's
             // hemispherical normal, which used to be four CPU normalisations per particle, falls out of the
@@ -770,11 +801,17 @@ internal static unsafe partial class Particles
             ref ParticleRec rec = ref recs[written++];
             Put(ref rec, pos, col, far, colFar, right, soft, up, vizType, centre, litTinted, u0, u1, v0, v1,
                 PrevCentre(fresh, rec.Centre, centre));
+            rec.NextCell = BitConverter.UInt32BitsToSingle(next.Uv);
+            rec.Fx = look > 0 ? new Vector4(share, pt.Age, OwnNumber(parts[i]), next.Mix) : default;
         }
         return written;
     }
 
-    /// <summary>One record, in the <see cref="RecFloats"/> layout. The two colours ride the <c>w</c> slots
+    /// <summary>A number in 0..1 that a particle keeps while it lives, by where it lies: the pool moves none.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static float OwnNumber(IntPtr particle) => ((uint)((ulong)particle >> 4) * 2654435761u >> 8) * (1f / (1 << 24));
+
+    /// <summary>One record but for its look's lanes, in the <see cref="RecFloats"/> layout. The two colours ride the <c>w</c> slots
     /// as raw bits, which is what <c>uintBitsToFloat</c> undoes in the stage.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void Put(ref ParticleRec p, in Vector3 pos, uint col, in Vector3 far, uint colFar,
@@ -787,7 +824,7 @@ internal static unsafe partial class Particles
         p.Up = up; p.Type = type;
         p.Centre = centre; p.CentreW = tinted;
         p.U0 = u0; p.U1 = u1; p.V0 = v0; p.V1 = v1;
-        p.Prev = prev; p.PrevW = 0f;
+        p.Prev = prev;
     }
 
     /// <summary>The <c>fEmissive</c> of part <paramref name="part"/>'s emitter: <c>PartEmitter::Initialize</c> @0x4aaaa0 loads
@@ -815,7 +852,8 @@ internal static unsafe partial class Particles
     {
         PartTableState st = _st;
         for (int i = 0; i < st.TabN; i++)
-            if (st.Tab[i].Part >= 0 && names.Contains(MaterialOfPart(st.Tab[i].Part))) st.Tab[i].EmissiveSettled = false;
+            if (st.Tab[i].Part >= 0 && names.Contains(MaterialOfPart(st.Tab[i].Part)))
+                st.Tab[i].EmissiveSettled = false;
     }
 
     /// <summary><paramref name="mtr"/>'s float <c>fEmissive</c> (the last one stated wins), or 1.0 when it states none,
@@ -883,6 +921,7 @@ internal static unsafe partial class Particles
         if (cap <= st.Tab.Length) return;
         st.Tab = GrowArr(st.Tab, st.TabN, cap);
         st.Order = GrowArr(st.Order, st.OrderN, cap);
+        st.Behind = new bool[cap]; st.Keys = new EmitterSim.NativeDrawKey[cap];
         st.SSlot = new int[cap]; st.STex = new int[cap]; st.SCls = new int[cap];
         st.SCull = new int[cap]; st.SCount = new int[cap]; st.SEmis = new float[cap];
         st.STexObj = new IntPtr[cap]; st.STaken = new bool[cap]; st.SDb = new bool[cap];
@@ -1013,6 +1052,7 @@ internal static unsafe partial class Particles
             st.Tab[i].IssuedGen = -1;
         }
         st.TabN = 0; st.OrderN = 0; st.OrderGen = -1; st.DrawN = 0;
+        st.Looks.Clear();
         st.RecFreeN = 0;
         _recTop = 0;
     }
@@ -1031,13 +1071,13 @@ internal static unsafe partial class Particles
     internal static string Describe()
         => $"{(_off ? "UNAVAILABLE" : Enabled.V ? "on" : "off")} soft {(Soft.V ? 1 : 0)} lit {(Lit.V ? 1 : 0)} shadows {(Shadows.V ? 1 : 0)} " +
            $"viz {Viz.V} grid {(Grid.V ? 1 : 0)} guard {(Guard.V ? 1 : 0)} diag {(Diag.V ? 1 : 0)} " +
-           $"sort {(Sort.V ? 1 : 0)} (batch {(Batch.Boot ? 1 : 0)} -- restarts)";
+           $"effects {(EffectsDraw ? 1 : "REFUSED")} sort {(Sort.V ? 1 : 0)} (batch {(Batch.Boot ? 1 : 0)} -- restarts)";
 
     internal static void ResetPeriod()
     {
         _captured = 0; _declined = 0; _emitters = 0; _groups = 0; _suppressed = 0;
         _decFade = 0; _decEmpty = 0; _decShader = 0; _decTex = 0; _decFull = 0;
-        _reclaimed = 0; _overflow = 0; _emissive = 0;
+        _reclaimed = 0; _overflow = 0; _emissive = 0; _effects = 0;
         for (int i = 0; i < 7; i++) _cType[i] = 0;
         for (int i = 0; i < ClsCount; i++) _cCls[i] = 0;
         _cSplat = 0; _cTinted = 0; _cGrid = 0;
@@ -1058,6 +1098,7 @@ internal static unsafe partial class Particles
           + (Soft.V ? "" : ", soft OFF")
           + (Lit.V ? "" : ", unlit")
           + (_emissive == 0 ? "" : $", {_emissive} emissive")
+          + (_effects == 0 ? "" : $", {_effects} by an effect material")
           + (_reclaimed == 0 ? "" : $", {_reclaimed} table slots reclaimed from unwalked emitters")
           + (Sort.V ? $", {_sorted} groups depth-sorted" : ", index unsorted (/particles sort 0)")
           + (_st.RecFreeN == 0 ? "" : $", {_st.RecFreeN} free record span(s)")

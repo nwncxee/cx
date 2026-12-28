@@ -1,0 +1,1 @@
+sleep:18000;shot:@SHOTS@/1-night.png;sleep:700;shot:@SHOTS@/2-night.png;sleep:9500;shot:@SHOTS@/3-day.png;sleep:9500;shot:@SHOTS@/4-close.png;sleep:700;shot:@SHOTS@/5-close.png

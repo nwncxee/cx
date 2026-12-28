@@ -275,6 +275,68 @@ What it does not do:
 - A custom `customShaderVS` / `customShaderFS` pair in the same `.mtr` is not used while the material draws as glass.
 - Scripts can change `CxRoughness` with `SetMaterialShaderUniform…`, but none of the other lines here.
 
+## Spell effects, fire and smoke
+
+One line gives the particles of an emitter a modern look under Alloy: `parameter int CxEffect 1`. They are then drawn with real brightness, can hide what is behind them, and fade from one flipbook frame to the next. With [`CxEffectVolume`](#balls-of-gas) a particle stops being a flat card and becomes a ball of burning gas or smoke. An emitter without such a material never changes, so stock effects look as they did.
+
+**To use it,** give the emitter in your model the name of your `.mtr` as its `texture`, and name the picture in the `.mtr` with `texture0`. The vanilla game reads that line too, so players without CX see the emitter with an ordinary flipbook. Work on a model of your own: a `.mtr` named after a stock texture changes every effect that uses it.
+
+The emitter still decides how many particles there are, how they move, and how long they live. The light an effect throws on the room is the light in its model.
+
+| Line | Range | Default | What it does |
+| --- | --- | --- | --- |
+| `parameter int CxEffect 1` | `0`, `1` | `0` | Turns the look on. |
+| `parameter float CxEffectGlow 6` | `0`–`64` | `1`, smoke `0` | How brightly it shines. Above about `2` it blooms. |
+| `parameter float CxEffectCover 0.8` | `0`–`1` | `0`, smoke and gas `1` | How much it hides what is behind it. Fire needs some of this to be visible by day. |
+| `parameter float CxEffectHeat 3300 1400` | `500`–`12000` kelvin | off | Colours the glow by temperature, at a particle's birth and at its death. `1200` is dull red, `3000` yellow-white, `10000` blue-white. |
+| `parameter float CxEffectSoot 0.05 0.04 0.04` | `0`–`1` each | near black, smoke its texture | Colour of what covers (linear RGB). The room lights it. |
+| `parameter float CxEffectErode 0.8 3 0.5 0.2` | amount, grain, speed, edge | off | Eats holes into it as it ages, instead of only fading it. A ball of gas uses only the amount. |
+| `parameter float CxEffectChurn 0.05 3 1` | amount, grain, speed | off | Stirs the texture, so the same flipbook does not look the same twice. For a ball of gas the speed is how fast it boils upwards. |
+| `parameter float CxEffectHaze 0.2` | `0`–`1` metre | `0` | Bends the view behind it, like hot air. It fades out within 6 metres of the camera, so it never swings the view. |
+| `parameter float CxEffectSize 2 1.5` | `0.05`–`8` | `1` | Times the emitter's size, at birth and at death. |
+| `parameter float CxEffectSoft 3` | `0`–`10` metres | the emitter's | How far it fades where it meets the ground or a wall. Not for a ball of gas, which meets them as a solid does. |
+| `parameter int CxEffectFrames 0` | `0`, `1` | `1` | `0` switches the fade between flipbook frames off. |
+| `parameter float CxEffectVolume 14 2.6 0.2 7` | thickness, lumps, roll, burst | off | Each particle is a [ball of gas](#balls-of-gas). |
+
+"Smoke" above means an emitter whose blend is `Normal`. Everything else counts as light.
+
+```text
+// A flame that glows, hides what is behind it and shimmers
+texture0 fxpa_flame00
+parameter int   CxEffect 1
+parameter float CxEffectGlow 5
+parameter float CxEffectHeat 2600 1100
+parameter float CxEffectCover 0.5
+parameter float CxEffectHaze 0.12
+```
+
+### Balls of gas
+
+`CxEffectVolume` fills a sphere around each particle with lumpy gas. It is in the room: crates and walls stand in it, it looks different from every side, the sun and the lamps light it, and its fire lights its own smoke. No texture is read, so `texture0` is only what players without CX see.
+
+| Number | Range | Default | What it does |
+| --- | --- | --- | --- |
+| thickness | `0`–`64` | — | How much it hides across its radius. `3` is thin smoke, `14` a dense blast. `0` leaves the particle a card. |
+| lumps | `0.1`–`16` | `2` | How many there are across it. |
+| roll | `-4`–`4` turns | `0` | How far it rolls over itself in its life, up through the middle and down the sides. |
+| burst | `0`–`32` | `0` | How suddenly it swells to its size. `0` has it full-sized at birth, `7` is an explosion. |
+
+```text
+// One particle that is a whole explosion: fire that cools into smoke
+texture0 fxpa_explode1
+parameter int   CxEffect 1
+parameter float CxEffectVolume 14 2.6 0.2 7
+parameter float CxEffectGlow 7
+parameter float CxEffectHeat 3300 2500
+parameter float CxEffectSoot 0.13 0.12 0.1
+parameter float CxEffectErode 1
+```
+
+- **Its size** is the emitter's: `sizeStart 3` is a ball about 3 metres across, times `CxEffectSize`.
+- **Use few and large ones.** Each is worked out pixel by pixel, so one ball of 5 metres looks better and costs less than thirty small ones on top of each other.
+- **Order:** within one model, `renderorder` on the emitters says what is drawn over what, the highest last. Other emitters stand in front of or behind the whole effect by their distance.
+- **Close to the camera** the gas thins out, so that a player who stands in it still sees something.
+
 ## Giving a material to one part of a model
 
 A `.mtr` belongs to a texture name, so it changes every mesh that uses the texture. Often you want less than that: the window of a house but not its wall, or the globe of a lantern but not its frame. A file called `cx_materials.2da` in your hak or NWSync content does it without touching a model. The vanilla game never reads it.

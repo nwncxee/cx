@@ -831,6 +831,7 @@ def programs(g):
         "grass motion vectors": (define(define(g["cx_grass_vs"], "CX_GRASS_UNLIT 1"), "CX_MOTION 1"), define(g["cx_grassdepth_f"], "CX_MOTION 1")),
         "grass blade motion vectors": (define(define(g["cx_gblade_vs"], "CX_GRASS_UNLIT 1"), "CX_MOTION 1"), define(g["cx_gblade_df"], "CX_MOTION 1")),
         "particles": (g["cx_part_v"], g["cx_part_f"]),
+        "particle effects": (g["cx_partfx_v"], g["cx_partfx_f"]),
         "clustered light build": (g["cx_cluster_cs"],),
         "deferred lights": (g["cx_deferred_cs"],),
         "deferred sun": (g["cx_defsun_cs"],),

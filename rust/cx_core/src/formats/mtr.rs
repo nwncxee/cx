@@ -519,6 +519,7 @@ fn name(s: &[u8], minus: bool) -> Option<f32> {
     }
 }
 
+pub mod effect;
 mod over;
 #[cfg(test)]
 mod tests;

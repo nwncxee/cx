@@ -61,6 +61,7 @@ fn spec(id: Id) -> Spec {
         Id::Beams => named("beams", Fall::Never),
         Id::Particles => named("particles", Fall::Never),
         Id::ParticleMotion => named("particle velocity", Fall::Never),
+        Id::ParticleEffect => named("particle effects", Fall::Never),
         Id::Rain => weather("rain's", "rain"),
         Id::Snow => weather("snow's", "snow"),
         Id::RainMesh => weather("rain mesh's", "rain mesh"),
