@@ -145,10 +145,8 @@ public static unsafe partial class RustHost
         nint hooks, nint frames, byte enabled, int stage, nuint frameEdgeCb);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p18_scene_inputs_try_begin_pass();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern void cxrs_p18_scene_inputs_mark_pass_done();
+    private static extern int cxrs_p18_scene_inputs_begin(
+        byte hasFollow, Vector3* followPos, Vector3* groundPos, RustP18FocusUpdateOut* outRes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern void cxrs_p18_scene_inputs_frame_edge();
@@ -162,15 +160,24 @@ public static unsafe partial class RustHost
             hooks.RustHandle, FrameRegistry.Global.RustHandle,
             enabled ? (byte)1 : (byte)0, stage, unchecked((nuint)frameEdgeCb)) != 0;
 
-    internal static int P18SceneInputsTryBeginPass() => cxrs_p18_scene_inputs_try_begin_pass();
-    internal static void P18SceneInputsMarkPassDone() => cxrs_p18_scene_inputs_mark_pass_done();
+    /// <summary>The shadow slot of a frame begins: how far it goes, below 0 for not at all, and from 2 on the frame's focus.</summary>
+    internal static int P18SceneInputsBegin(Vector3? follow, Vector3 groundPos, out RustP18FocusUpdateOut focus)
+    {
+        Vector3 at = follow.GetValueOrDefault();
+        RustP18FocusUpdateOut res = default;
+        int stage = cxrs_p18_scene_inputs_begin(follow.HasValue ? (byte)1 : (byte)0, &at, &groundPos, &res);
+        focus = res;
+        return stage;
+    }
+
     internal static void P18SceneInputsFrameEdge() => cxrs_p18_scene_inputs_frame_edge();
 
-    internal static RustP18FocusUpdateOut P18SceneInputsUpdateFocus(
-        bool hasFollow, Vector3 followPos, Vector3 groundPos)
+    /// <summary>The frame's focus alone, for a check.</summary>
+    internal static RustP18FocusUpdateOut P18SceneInputsUpdateFocus(Vector3? follow, Vector3 groundPos)
     {
+        Vector3 at = follow.GetValueOrDefault();
         RustP18FocusUpdateOut res = default;
-        cxrs_p18_scene_inputs_update_focus(hasFollow ? (byte)1 : (byte)0, &followPos, &groundPos, &res);
+        cxrs_p18_scene_inputs_update_focus(follow.HasValue ? (byte)1 : (byte)0, &at, &groundPos, &res);
         return res;
     }
 

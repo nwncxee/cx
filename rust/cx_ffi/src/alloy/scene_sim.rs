@@ -30,8 +30,8 @@ use cx_core::alloy::scene::{
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
 use cx_host::services::alloy::scene_inputs::{
-    SceneInputsFrameEdgeCb, SceneInputsRustService, scene_inputs_mark_pass_done, scene_inputs_on_frame_edge,
-    scene_inputs_try_begin_pass, scene_inputs_update_focus, set_frame_edge_callback,
+    SceneInputsFrameEdgeCb, SceneInputsRustService, scene_inputs_begin, scene_inputs_on_frame_edge,
+    scene_inputs_update_focus, set_frame_edge_callback,
 };
 
 use crate::bytes_from_raw;
@@ -113,14 +113,25 @@ pub unsafe extern "C" fn cxrs_p18_scene_inputs_init(
     unsafe { init_rust_service(&mut svc, hooks, frames) }
 }
 
+/// The shadow slot of a frame begins, with its focus in `out` when the answer is 2 or more: see [`scene_inputs_begin`].
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_scene_inputs_try_begin_pass() -> i32 {
-    scene_inputs_try_begin_pass()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_scene_inputs_mark_pass_done() {
-    scene_inputs_mark_pass_done();
+pub unsafe extern "C" fn cxrs_p18_scene_inputs_begin(
+    has_follow: u8,
+    follow_pos: *const Vec3F,
+    ground_pos: *const Vec3F,
+    out: *mut FocusUpdateOut,
+) -> i32 {
+    if !ptr_ok(follow_pos) || !ptr_ok(ground_pos) || !mut_ptr_ok(out) {
+        return -1;
+    }
+    // SAFETY: each pointer was just checked, and is to one of its kind.
+    unsafe {
+        let (stage, focus) = scene_inputs_begin((has_follow != 0).then(|| *follow_pos), *ground_pos);
+        if let Some(focus) = focus {
+            *out = focus;
+        }
+        stage
+    }
 }
 
 /// The frame's edge, for a check that has no present to hang it on.
@@ -129,6 +140,7 @@ pub extern "C" fn cxrs_p18_scene_inputs_frame_edge() {
     scene_inputs_on_frame_edge();
 }
 
+/// The frame's focus alone, for a check.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p18_scene_inputs_update_focus(
     has_follow: u8,
@@ -139,12 +151,8 @@ pub unsafe extern "C" fn cxrs_p18_scene_inputs_update_focus(
     if !ptr_ok(follow_pos) || !ptr_ok(ground_pos) || !mut_ptr_ok(out) {
         return 0;
     }
-    let res = scene_inputs_update_focus(
-        has_follow != 0,
-        unsafe { *follow_pos },
-        unsafe { *ground_pos },
-    );
-    unsafe { *out = res };
+    // SAFETY: as above.
+    unsafe { *out = scene_inputs_update_focus((has_follow != 0).then(|| *follow_pos), *ground_pos) };
     1
 }
 
@@ -972,6 +980,8 @@ mod tests {
             assert_eq!(cxrs_p18_scene_inputs_update_focus(1, ba.ptr::<Vec3F>(), &v, &mut fout), 0);
             assert_eq!(cxrs_p18_scene_inputs_update_focus(1, &v, &v, ba.mut_ptr::<FocusUpdateOut>()), 0);
             assert_eq!(cxrs_p18_scene_inputs_update_focus(1, &v, &v, &mut fout), 1);
+            assert_eq!(cxrs_p18_scene_inputs_begin(1, ptr::null(), &v, &mut fout), -1);
+            assert_eq!(cxrs_p18_scene_inputs_begin(1, &v, &v, ba.mut_ptr::<FocusUpdateOut>()), -1);
 
             // 2. FrameDelta, FrameRead, TileFadeRamp, Unseen, Target*, AreaGrid.
             assert_eq!(cxrs_p18_scene_frame_delta(f32::NAN, 0.0001), 0.0001);

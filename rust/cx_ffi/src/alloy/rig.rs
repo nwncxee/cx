@@ -8,6 +8,7 @@ use alloc::boxed::Box;
 
 use cx_core::alloy::db::rig::{Candidate, Counts, Did, Fact, Head, Pass, Ref, Rest, Rig, Scene, View};
 use cx_host::services::alloy::rig::live;
+use cx_host::services::alloy::scene_inputs::scene_inputs_end;
 
 use crate::{laid_out, layout};
 
@@ -67,6 +68,20 @@ pub unsafe extern "C" fn cxrs_rig_walk(t: *mut Rig, pass: *const Pass, did: *mut
 pub unsafe extern "C" fn cxrs_rig_fade(t: *mut Rig, frames: i32) {
     // SAFETY: see the module's.
     unsafe { (*t).fade(frames) };
+}
+
+/// The rows have their cubes, `n` at `cubes`, with which the shadow slot of the frame is done; how many have one: see [`Rig::bind`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_rig_bind(t: *mut Rig, cubes: *const i64, n: i32) -> i32 {
+    // SAFETY: see the module's; `cubes` has `n` ids, which nobody writes during the call.
+    let bound = unsafe {
+        (*t).bind(match usize::try_from(n) {
+            Ok(n) if n != 0 => core::slice::from_raw_parts(cubes, n),
+            _ => &[],
+        })
+    };
+    scene_inputs_end();
+    bound
 }
 
 /// Part `part` is a light, and has `rest` while no animation drives it: see [`Rig::file`].
@@ -190,6 +205,9 @@ mod tests {
 
             (*view.facts, *view.facts.add(1), pass.flags) = (known, known, 0);
             assert_eq!(((*view.looked_at).tile, (*view.looked_at.add(1)).tile, walk(&pass).how), (1, 0, how::KEPT));
+            let cubes = [0, part as i64 + 1, 4 + lit as i64];
+            assert_eq!((cxrs_rig_bind(t, cubes.as_ptr(), 3), *view.slot, *view.slot.add(1)), (2, 2, 1));
+            assert_eq!((cxrs_rig_bind(t, null(), 0), *view.slot), (0, -1));
             cxrs_rig_drop(t, part as i32);
             pass.flags = flags::WHOLE;
             assert_eq!((walk(&pass).how, (*view.head).live, (*view.head).ghosts), (how::WHOLE, 1, 1));

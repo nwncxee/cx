@@ -596,3 +596,35 @@ fn a_walk_leaves_no_row_a_cube() {
         assert_eq!((w.frame(&mut rig, &p).how, &rig.rows.slot[..2]), (did, &[-1, -1][..]));
     }
 }
+
+#[test]
+fn a_cube_is_bound_to_its_light() {
+    let mut w = World::new();
+    let mut rig = Rig::over(w.scene());
+    let (torch, wall) = (w.object(0), w.object(STATIC));
+    let (a, l) = (w.lamp(&mut rig, torch, 3.0), w.row(wall, 9.0));
+    let b = w.lamp(&mut rig, torch, 4.0);
+    let (a_id, b_id) = (a as i64 + 1, b as i64 + 1);
+    let p = pass();
+    let slots = |rig: &Rig| rig.rows.id[..rig.head.count as usize].iter().copied().zip(rig.rows.slot.iter().copied()).collect::<Vec<_>>();
+    w.frame(&mut rig, &p);
+    // the first of two that say the same has it, and a cube of nobody is nobody's
+    assert_eq!(rig.bind(&[0, b_id, 77, lit_id(l), b_id]), 2);
+    assert_eq!(slots(&rig), [(lit_id(l), 3), (a_id, -1), (b_id, 1)]);
+    rig.rows.slot[1] = 9;
+    assert_eq!((w.frame(&mut rig, &p).how, rig.bind(&[0, b_id, 77, lit_id(l), b_id])), (how::KEPT, 2));
+    assert_eq!(slots(&rig)[1], (a_id, 9), "nothing is written while the rows and the cubes stand");
+    rig.head.scene = 0;
+    assert_eq!((rig.bind(&[0, b_id, 77, lit_id(l), b_id]), slots(&rig)[1]), (2, (a_id, -1)));
+    rig.head.scene = p.scene;
+    assert_eq!((rig.bind(&[a_id]), slots(&rig)), (1, vec![(lit_id(l), -1), (a_id, 0), (b_id, -1)]));
+    // the rows are others: a light went, and one is fading
+    rig.drop_part(a as i32);
+    w.frame(&mut rig, &Pass { fade: 3, ..p });
+    assert_eq!((rig.bind(&[a_id]), slots(&rig)), (1, vec![(lit_id(l), -1), (b_id, -1), (a_id, 0)]));
+    assert_eq!((rig.bind(&[]), slots(&rig)[2]), (0, (a_id, -1)));
+    // many of one cell, and more than there may be
+    let many = (1..200).map(|k| k * 256).chain([b_id]).collect::<Vec<_>>();
+    assert_eq!((rig.bind(&many), slots(&rig)[1]), (0, (b_id, -1)));
+    assert_eq!((rig.bind(&many[100..]), slots(&rig)[1]), (1, (b_id, 99)));
+}

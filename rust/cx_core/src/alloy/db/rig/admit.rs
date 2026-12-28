@@ -407,6 +407,7 @@ impl Rig {
         self.flames.clear();
         self.candidates.clear();
         self.dark_flame = false;
+        self.bound = None;
         let h = &mut *self.head;
         (h.count, h.live, h.casters, h.scene, h.in_place) = (0, 0, 0, p.scene, 0);
     }

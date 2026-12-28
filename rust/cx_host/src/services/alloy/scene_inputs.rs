@@ -155,74 +155,76 @@ pub fn scene_inputs_stage() -> i32 {
     state().lock().stage
 }
 
-/// Gate `DbShadowSlot`: returns configured `stage` if enabled and not yet run this frame,
-/// or `-1` if disabled / already executed this frame.
-pub fn scene_inputs_try_begin_pass() -> i32 {
+/// The shadow slot of a frame begins: how far it goes (`stage`, or -1 when the shadows are off or this frame has had its slot), and from 2
+/// on the frame's focus. One that goes no further than the focus is done with it; any other is done with [`scene_inputs_end`].
+pub fn scene_inputs_begin(follow: Option<Vec3F>, ground: Vec3F) -> (i32, Option<FocusUpdateOut>) {
     let mut g = state().lock();
     if !g.enabled || g.pass_done_this_frame {
-        return -1;
+        return (-1, None);
     }
-    if g.stage < 2 {
-        g.pass_done_this_frame = true;
-    }
-    g.stage
+    g.pass_done_this_frame = g.stage < 3;
+    let focus = (g.stage >= 2).then(|| g.update_focus(follow, ground));
+    (g.stage, focus)
 }
 
-/// Mark `DbShadowSlot` completed for the current frame.
-pub fn scene_inputs_mark_pass_done() {
+/// The shadow slot of this frame is done.
+pub fn scene_inputs_end() {
     state().lock().pass_done_this_frame = true;
 }
 
-/// Compute or return the cached per-frame shadow focus, tracking source transitions and vertical jumps.
-pub fn scene_inputs_update_focus(
-    has_db_follow: bool,
-    follow_pos: Vec3F,
-    ground_pos: Vec3F,
-) -> FocusUpdateOut {
-    let mut g = state().lock();
-    if g.have_focus {
-        return FocusUpdateOut {
-            focus: g.focus,
-            source: g.focus_source,
-            prev_source: g.focus_source,
-            prev_frames: g.focus_frames,
-            cur_frames: g.focus_frames,
-            prev_z: g.last_focus_z,
-            transitioned: 0,
-            jumped: 0,
-            _pad: [0; 2],
+/// The frame's focus without its slot, for a check.
+pub fn scene_inputs_update_focus(follow: Option<Vec3F>, ground: Vec3F) -> FocusUpdateOut {
+    state().lock().update_focus(follow, ground)
+}
+
+impl SceneInputsState {
+    /// Compute or return the cached per-frame shadow focus, tracking source transitions and vertical jumps.
+    fn update_focus(&mut self, follow: Option<Vec3F>, ground: Vec3F) -> FocusUpdateOut {
+        let g = self;
+        if g.have_focus {
+            return FocusUpdateOut {
+                focus: g.focus,
+                source: g.focus_source,
+                prev_source: g.focus_source,
+                prev_frames: g.focus_frames,
+                cur_frames: g.focus_frames,
+                prev_z: g.last_focus_z,
+                transitioned: 0,
+                jumped: 0,
+                _pad: [0; 2],
+            };
+        }
+
+        let next_src = scene_select_focus_source(follow.is_some());
+        let raw_pos = follow.unwrap_or(ground);
+        let focus = if v3_finite(raw_pos) {
+            raw_pos
+        } else {
+            Vec3F::default()
         };
-    }
 
-    let next_src = scene_select_focus_source(has_db_follow);
-    let raw_pos = if has_db_follow { follow_pos } else { ground_pos };
-    let focus = if v3_finite(raw_pos) {
-        raw_pos
-    } else {
-        Vec3F::default()
-    };
+        let meta = scene_step_focus_meta(g.focus_source, g.focus_frames, next_src);
+        let prev_z = g.last_focus_z;
+        let jumped = abs_f32(focus.z - prev_z) > 1.0;
+        if jumped {
+            g.last_focus_z = focus.z;
+        }
+        g.focus = focus;
+        g.focus_source = meta.source;
+        g.focus_frames = meta.cur_frames;
+        g.have_focus = true;
 
-    let meta = scene_step_focus_meta(g.focus_source, g.focus_frames, next_src);
-    let prev_z = g.last_focus_z;
-    let jumped = abs_f32(focus.z - prev_z) > 1.0;
-    if jumped {
-        g.last_focus_z = focus.z;
-    }
-    g.focus = focus;
-    g.focus_source = meta.source;
-    g.focus_frames = meta.cur_frames;
-    g.have_focus = true;
-
-    FocusUpdateOut {
-        focus,
-        source: meta.source,
-        prev_source: meta.prev_source,
-        prev_frames: meta.prev_frames,
-        cur_frames: meta.cur_frames,
-        prev_z,
-        transitioned: meta.transitioned,
-        jumped: u8::from(jumped),
-        _pad: [0; 2],
+        FocusUpdateOut {
+            focus,
+            source: meta.source,
+            prev_source: meta.prev_source,
+            prev_frames: meta.prev_frames,
+            cur_frames: meta.cur_frames,
+            prev_z,
+            transitioned: meta.transitioned,
+            jumped: u8::from(jumped),
+            _pad: [0; 2],
+        }
     }
 }
 
@@ -284,39 +286,39 @@ mod tests {
         assert_eq!(rt.frames.ordered_names(FRAME_PHASE_PRE_PRESENT), ["SceneInputs.frameEdge"]);
 
         // Frame 1: target focus.
-        assert_eq!(scene_inputs_try_begin_pass(), 4);
-        let f1 = scene_inputs_update_focus(
-            true,
-            Vec3F { x: 1.0, y: 2.0, z: 3.0 },
-            Vec3F { x: 9.0, y: 9.0, z: 0.0 },
-        );
+        let (stage, f1) = scene_inputs_begin(Some(Vec3F { x: 1.0, y: 2.0, z: 3.0 }), Vec3F { x: 9.0, y: 9.0, z: 0.0 });
+        let f1 = f1.expect("a focus");
+        assert_eq!(stage, 4);
         assert_eq!(f1.source, SCENE_FOCUS_TARGET);
         assert_eq!(f1.transitioned, 1);
         assert_eq!(f1.jumped, 1); // 0 -> 3 > 1
         assert_eq!(f1.cur_frames, 1);
 
         // Cached within the same frame.
-        let f1b = scene_inputs_update_focus(false, Vec3F::default(), Vec3F { x: 50.0, y: 50.0, z: 50.0 });
+        let f1b = scene_inputs_begin(None, Vec3F { x: 50.0, y: 50.0, z: 50.0 }).1.expect("a focus");
         assert_eq!(f1b.focus, f1.focus);
         assert_eq!(f1b.transitioned, 0);
 
-        scene_inputs_mark_pass_done();
-        assert_eq!(scene_inputs_try_begin_pass(), -1);
+        scene_inputs_end();
+        assert!(matches!(scene_inputs_begin(None, Vec3F::default()), (-1, None)));
 
         // PrePresent edge re-arms pass & focus; switch to ground source.
         rt.seal_frames();
         rt.frames.run_phase(FRAME_PHASE_PRE_PRESENT, None);
-        assert_eq!(scene_inputs_try_begin_pass(), 4);
-        let f2 = scene_inputs_update_focus(
-            false,
-            Vec3F::default(),
-            Vec3F { x: 5.0, y: 6.0, z: 3.2 },
-        );
+        let f2 = scene_inputs_begin(None, Vec3F { x: 5.0, y: 6.0, z: 3.2 }).1.expect("a focus");
         assert_eq!(f2.source, SCENE_FOCUS_GROUND);
         assert_eq!(f2.prev_source, SCENE_FOCUS_TARGET);
         assert_eq!(f2.prev_frames, 1);
         assert_eq!(f2.transitioned, 1);
         assert_eq!(f2.jumped, 0);
+
+        // A slot that ends with its focus is done with it, and one that ends before has none.
+        for (stage, focus) in [(2, true), (1, false)] {
+            scene_inputs_on_frame_edge();
+            state().lock().stage = stage;
+            let (did, f) = scene_inputs_begin(None, Vec3F::default());
+            assert_eq!((did, f.is_some(), scene_inputs_begin(None, Vec3F::default()).0), (stage, focus, -1));
+        }
         reset_for_test();
     }
 }

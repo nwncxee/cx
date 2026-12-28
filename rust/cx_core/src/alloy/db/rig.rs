@@ -401,6 +401,9 @@ pub struct Rig {
     knows: bool,
     asked: bool,
     fades: Fades,
+    /// The cubes the rows were bound to last, and to how many rows that came; `None` once the rows are others.
+    bound: Option<i32>,
+    cubes: Vec<i64>,
     audit: audit::Audit,
 }
 
@@ -484,6 +487,8 @@ impl Rig {
                 knows: false,
                 asked: false,
                 fades: Fades::default(),
+                bound: None,
+                cubes: Vec::new(),
                 audit: audit::Audit::default(),
                 of,
             }
@@ -590,9 +595,45 @@ impl Rig {
         self.head.ghosts = 0;
     }
 
+    /// Gives each row the place of its light among `cubes`, below 0 for none; how many have one. A light is among them once.
+    pub fn bind(&mut self, cubes: &[i64]) -> i32 {
+        // rows that a check puts in place of these are of no scene
+        if let Some(bound) = self.bound.filter(|_| self.head.scene != 0 && self.cubes == cubes) {
+            return bound;
+        }
+        const CELLS: usize = 256;
+        let cell = |id: i64| ((id as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 56) as usize;
+        // by cell, a place among the cubes and 1; half of them stay free, so that a search ends
+        let mut at = [0u8; CELLS];
+        let find = |at: &[u8; CELLS], id: i64| {
+            let mut c = cell(id);
+            while at[c] != 0 && cubes[at[c] as usize - 1] != id {
+                c = (c + 1) % CELLS;
+            }
+            c
+        };
+        for (k, id) in cubes.iter().enumerate().take(CELLS / 2).filter(|(_, id)| **id != 0) {
+            let c = find(&at, *id);
+            if at[c] == 0 {
+                at[c] = k as u8 + 1;
+            }
+        }
+        let n = usize::try_from(self.head.count).unwrap_or(0).min(ROWS);
+        let mut bound = 0;
+        for (slot, id) in self.rows.slot[..n].iter_mut().zip(&self.rows.id[..n]) {
+            *slot = i32::from(at[find(&at, *id)]) - 1;
+            bound += i32::from(*slot >= 0);
+        }
+        self.cubes.clear();
+        self.cubes.extend_from_slice(cubes);
+        self.bound = Some(bound);
+        bound
+    }
+
     /// Lets the lights fade that the last walk did not find any more, over `frames`, and puts them behind the rows.
     pub fn fade(&mut self, frames: i32) {
         self.asked = false;
+        self.bound = None;
         let n = usize::try_from(self.head.count).unwrap_or(0).min(ROWS);
         self.head.ghosts = self.fades.step(&self.rows, n, frames) as i32;
         for k in 0..self.head.ghosts as usize {

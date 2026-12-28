@@ -67,29 +67,9 @@ public sealed unsafe partial class SceneInputs : IExtenderService
     /// <summary>At least one departed light is still fading out; <see cref="DbLights"/> must keep walking until it retires.</summary>
     internal static bool HasFadingLights => LightRig.Now.Ghosts > 0;
 
-    /// <summary>Cached O(1) lookup tables for <see cref="BindLightCubes"/>.</summary>
-    private sealed class SceneInputsState
-    {
-        public const int CubeCap = 256, CubeMask = CubeCap - 1;
-        public readonly IntPtr[] CachedCubeIds = new IntPtr[CasterPass.MaxCubes];
-        public readonly IntPtr[] CubeKeys = new IntPtr[CubeCap];
-        public readonly int[] CubeSlots = new int[CubeCap];
-        public readonly int[] CubeStamps = new int[CubeCap];
-        public int CachedCubeCount = -1;
-        public int CubeStamp;
-    }
-
-    private static readonly SceneInputsState _st = new();
-
-    private static int HashPtr(IntPtr id)
-    {
-        ulong x = (ulong)id.ToInt64() * 11400714819323198485UL;
-        return (int)(x >> 32);
-    }
-
     /// <summary>World edge: the last set and its ghosts are the departed area's lights, at its positions; none
     /// of them may fade out inside the next one.</summary>
-    internal static void Revoke() { LightRig.Revoke(); _st.CachedCubeCount = -1; }
+    internal static void Revoke() => LightRig.Revoke();
 
     /// <summary>The fade bookkeeping, headless. Verified against the Rust departed-light ghost state machine.</summary>
     internal static void FadeSelfCheck(ExtenderLog log)
@@ -178,73 +158,11 @@ public sealed unsafe partial class SceneInputs : IExtenderService
     /// bake, so the mapping and the cube contents describe the same frame.</summary>
     private static void BindLightCubes(bool fresh)
     {
-        int lightCount = FrameInputs.LightCount;
-        if (!fresh || CasterPass.CubeCount <= 0)
-        {
-            FrameInputs.AreaLightSlot.AsSpan(0, lightCount).Fill(-1);
-            FrameInputs.LightsWithCube = 0;
-            return;
-        }
-        SceneInputsState st = _st;
-        Span<IntPtr> cubeIds = CasterPass.CubeLightId.AsSpan();
-        int cubeCount = Math.Min(CasterPass.CubeCount, st.CachedCubeIds.Length);
-        if (st.CachedCubeCount != cubeCount
-            || !cubeIds[..cubeCount].SequenceEqual(st.CachedCubeIds.AsSpan(0, cubeCount)))
-        {
-            st.CachedCubeCount = cubeCount;
-            cubeIds[..cubeCount].CopyTo(st.CachedCubeIds);
-            int stamp = ++st.CubeStamp;
-            if (stamp == 0)
-            {
-                Array.Clear(st.CubeStamps);
-                stamp = st.CubeStamp = 1;
-            }
-            IntPtr[] keys = st.CubeKeys;
-            int[] slots = st.CubeSlots;
-            int[] stamps = st.CubeStamps;
-            for (int c = 0; c < cubeCount; c++)
-            {
-                IntPtr id = cubeIds[c];
-                if (id == IntPtr.Zero) continue;
-                int idx = HashPtr(id) & SceneInputsState.CubeMask;
-                while (stamps[idx] == stamp)
-                {
-                    if (keys[idx] == id) goto nextCube;
-                    idx = (idx + 1) & SceneInputsState.CubeMask;
-                }
-                stamps[idx] = stamp;
-                keys[idx] = id;
-                slots[idx] = c;
-            nextCube:;
-            }
-        }
-        int curStamp = st.CubeStamp;
-        IntPtr[] cKeys = st.CubeKeys;
-        int[] cSlots = st.CubeSlots;
-        int[] cStamps = st.CubeStamps;
-        Col<IntPtr> areaIds = FrameInputs.AreaLightId;
-        Col<int> areaSlots = FrameInputs.AreaLightSlot;
-        int bound = 0;
-        for (int i = 0; i < lightCount; i++)
-        {
-            IntPtr id = areaIds[i];
-            int slot = -1;
-            if (id != IntPtr.Zero)
-            {
-                int idx = HashPtr(id) & SceneInputsState.CubeMask;
-                while (cStamps[idx] == curStamp)
-                {
-                    if (cKeys[idx] == id) { slot = cSlots[idx]; break; }
-                    idx = (idx + 1) & SceneInputsState.CubeMask;
-                }
-            }
-            areaSlots[i] = slot;
-            if (slot >= 0) bound++;
-        }
+        int cubes = fresh ? Math.Clamp(CasterPass.CubeCount, 0, CasterPass.MaxCubes) : 0;
         // A cube nothing binds to is written every frame and read by no one, and the receiver's -1 path
         // returns "lit" in silence -- so rendered-cube counts alone cannot tell a working shadow from an
         // absent one. This is the number that can.
-        FrameInputs.LightsWithCube = bound;
+        FrameInputs.LightsWithCube = LightRig.Bind(CasterPass.CubeLightId.AsSpan()[..cubes]);
     }
 
     /// <summary>The cubes bound to the lights as the shadow slot does it, for a check that has no slot and no maps.</summary>
@@ -255,18 +173,17 @@ public sealed unsafe partial class SceneInputs : IExtenderService
     {
         RustHost.P18SceneInputsFrameEdge();
         _dbCamera = camera;
-        return ShadowFocus();
+        Vector3? follow = DbFollowFocus();
+        return Focused(RustHost.P18SceneInputsUpdateFocus(follow, Ground(follow)));
     }
 
+    /// <summary>Where the camera looks at the ground: the map centre of a frame whose camera follows nobody.</summary>
+    private static Vector3 Ground(Vector3? follow)
+        => follow.HasValue ? Vector3.Zero : ShadowMath.CameraGroundFocus(FrameInputs.CameraPos, FrameInputs.CameraRot, _focusDist);
+
     /// <summary>The map centre for this frame -- computed once and cached inside <c>SceneInputsRustService</c>.</summary>
-    private static Vector3 ShadowFocus()
+    private static Vector3 Focused(in RustP18FocusUpdateOut res)
     {
-        Vector3? follow = DbFollowFocus();
-        Vector3 ground = follow.HasValue
-            ? Vector3.Zero
-            : ShadowMath.CameraGroundFocus(FrameInputs.CameraPos, FrameInputs.CameraRot, _focusDist);
-        RustP18FocusUpdateOut res = RustHost.P18SceneInputsUpdateFocus(
-            follow.HasValue, follow.GetValueOrDefault(), ground);
         if (res.Transitioned != 0)
         {
             _log?.Info($"SceneInputs: focus source -> {FocusName(res.Source)} at ({res.Focus.X:F1},{res.Focus.Y:F1},{res.Focus.Z:F1}) " +
@@ -290,18 +207,18 @@ public sealed unsafe partial class SceneInputs : IExtenderService
     internal static void DbShadowSlot(DbId camera)
     {
         _dbCamera = camera;
-        int stage = RustHost.P18SceneInputsTryBeginPass();
+        Vector3? follow = DbFollowFocus();
+        int stage = RustHost.P18SceneInputsBegin(follow, Ground(follow), out RustP18FocusUpdateOut focus);
         if (stage < 2) return;
-        ShadowFocus();
-        if (stage < 3) { RustHost.P18SceneInputsMarkPassDone(); return; }
+        Focused(in focus);
+        if (stage < 3) return;
         // Net of Pose: the bake poses every owned skinmesh first and Pose has its own row.
         long tBake = FrameZones.Now, pose0 = FrameZones.Ticks(FrameZones.Zone.Pose);
         if (stage >= 4) CasterPass.OnPassSlot();
         FrameZones.Add(FrameZones.Zone.Bake, tBake, FrameZones.Ticks(FrameZones.Zone.Pose) - pose0);
         // AFTER the bake, so a light and the cube it points at come from the SAME bake: binding before it
-        // would map this frame's lights onto last frame's slot assignment.
+        // would map this frame's lights onto last frame's slot assignment. The slot is done with it.
         BindLightCubes(CasterPass.CubesFresh);
-        RustHost.P18SceneInputsMarkPassDone();
     }
 
     /// <summary>The current CNWCArea, or the null view while the chain is unavailable. Walks the engine's own
