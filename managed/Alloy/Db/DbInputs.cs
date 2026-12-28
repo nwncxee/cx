@@ -125,21 +125,20 @@ internal static partial class DbInputs
     /// by a creature, driven by a multi-key light track, or still blending an animation in.</summary>
     private static bool TileLitStatic(int lit)
     {
+        int part = PartOfLit(lit);
+        return TileLitStatic(lit, part, HeldLit(lit, part));
+    }
+
+    /// <summary>Is a light of the table carried? One that is a tile's own never is.</summary>
+    private static bool HeldLit(int lit, int part) => SceneDb.LitTile[lit].IsNull && Carried(SceneDb.LitObj[lit], part);
+
+    /// <inheritdoc cref="TileLitStatic(int)"/>
+    private static bool TileLitStatic(int lit, int lp, bool held)
+    {
         if (!SceneDb.LitTile[lit].IsNull)
-        {
-            if (SceneDb.LitDynamic[lit]) return false;
-            int tlp = PartOfLit(lit);
-            return tlp < 0 || !HasAnimatedLight(tlp) && DbAnim.Settled(SceneDb.PartObj[tlp]);
-        }
-        DbId obj = SceneDb.LitObj[lit];
-        if (SceneDb.Objects.Valid(obj) && CarriedByDynamicOwner(obj)) return false;
-        int lp = PartOfLit(lit);
-        if (lp >= 0)
-        {
-            if (HasAnimatedLight(lp)) return false;
-            obj = SceneDb.PartObj[lp];
-            if (SceneDb.Objects.Valid(obj) && CarriedByDynamicOwner(obj)) return false;
-        }
+            return !SceneDb.LitDynamic[lit] && (lp < 0 || !HasAnimatedLight(lp) && DbAnim.Settled(SceneDb.PartObj[lp]));
+        if (held || lp >= 0 && HasAnimatedLight(lp)) return false;
+        DbId obj = lp >= 0 ? SceneDb.PartObj[lp] : SceneDb.LitObj[lit];
         if (SceneDb.Objects.Valid(obj) && !DbAnim.Settled(obj))
         {
             if (SceneDb.ObjScene[obj.Index].Value == FrameInputs.LightScene
@@ -289,10 +288,13 @@ internal static partial class DbInputs
     /// a creature, VFX (<see cref="HitTest.ClassEffect"/>), or door (<see cref="HitTest.ClassDoor"/>) and that no
     /// multi-key light or varying position track drives, once its object's runs have settled -- a placeable's lamp
     /// included, Static flag or not.</summary>
-    private static bool ObjLitStatic(int p)
+    private static bool ObjLitStatic(int p) => ObjLitStatic(p, Carried(SceneDb.PartObj[p], p));
+
+    /// <inheritdoc cref="ObjLitStatic(int)"/>
+    private static bool ObjLitStatic(int p, bool held)
     {
         DbId o = SceneDb.PartObj[p];
-        if (!SceneDb.Objects.Valid(o) || CarriedByDynamicOwner(o) || HasAnimatedLight(p)) return false;
+        if (held || !SceneDb.Objects.Valid(o) || HasAnimatedLight(p)) return false;
         if (!DbAnim.Settled(o))
         {
             NodeDef? nd = NodeOf(p);

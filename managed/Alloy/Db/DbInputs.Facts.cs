@@ -44,8 +44,8 @@ internal static partial class DbInputs
     {
         if (!SceneDb.Lights.LiveAt(lit)) return default;
         int part = PartOfLit(lit);
-        bool casts = SceneDb.LitShadow[lit] && !SceneDb.LitAmbientOnly[lit] && SceneDb.LitTile[lit].IsNull;
-        return Fact(TileLitStatic(lit), casts && Carried(SceneDb.LitObj[lit], part), part);
+        bool held = HeldLit(lit, part);
+        return Fact(TileLitStatic(lit, part, held), held && SceneDb.LitShadow[lit] && !SceneDb.LitAmbientOnly[lit], part);
     }
 
     private static LightRig.Fact FactOfFiled(int k)
@@ -59,7 +59,8 @@ internal static partial class DbInputs
             return new() { Flags = LightRig.Is.Known };
         }
         LightDef def = nd.Light ?? DefaultLight;
-        return Fact(ObjLitStatic(p), def is { Shadow: true, AmbientOnly: false } && Carried(SceneDb.PartObj[p], p), p);
+        bool held = Carried(SceneDb.PartObj[p], p);
+        return Fact(ObjLitStatic(p, held), held && def is { Shadow: true, AmbientOnly: false }, p);
     }
 
     private static LightRig.Fact Fact(bool still, bool carried, int part)
