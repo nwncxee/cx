@@ -894,6 +894,49 @@ fn too_many_that_change_their_batch_are_staged_anew() {
     assert!(w.list.changes.more && w.list.changes.records.len() == TRACKED);
 }
 
+/// A leaf is hidden while its texture arrives: it comes back with the holes it has, and is no event before.
+#[test]
+fn a_texture_that_arrives_cuts_one_that_is_off() {
+    let mut w = World::new();
+    w.order = (0..12).collect();
+    let id = w.texture(2, 5, COV_CUTOUT, 200, 0);
+    w.cls[2] = CUTOUT;
+    w.textures.name[5].set(0);
+    w.frame();
+    w.stage();
+    w.casts[2] = 0;
+    w.next(&[2]);
+    w.stage();
+    w.textures.name[5].set(905);
+    w.list.arrived(id);
+    w.next(&[]);
+    assert_eq!((w.who()[2].clone(), w.stage().whole), (vec![], 0));
+    w.casts[2] = 1;
+    w.next(&[2]);
+    w.stage();
+    assert_eq!((w.who()[2].clone(), w.batches().last().cloned()), (vec![2], Some((masked(0), 0, vec![2]))));
+}
+
+/// The range of its mesh is given to another while it is off: it comes back with the one it has now.
+#[test]
+fn a_mesh_that_moved_while_its_caster_was_off() {
+    let mut w = World::standing(3);
+    w.casts[1] = 0;
+    w.next(&[1]);
+    w.stage();
+    w.meshes.row_made(2).write(&Seen { id: 2, first: [900, 0, 0], base: 77, count: [45, 0, 0], ..Seen::default() });
+    w.pass.generation += 1;
+    w.admits(&[1]);
+    w.next(&[1]);
+    w.stage();
+    w.casts[1] = 1;
+    let did = w.next(&[1]);
+    w.stage();
+    let d = w.list.row_of[..3].iter().position(|i| w.list.rows[*i as usize].slot == 1).expect("it is staged");
+    let r = w.list.source[d];
+    assert_eq!((did.how, did.came, r.index_count, r.first_index, r.base_vertex), (how::REFRESHED, 1, 45, 900, 77));
+}
+
 #[test]
 fn who_comes_behind_fills_the_last_batch() {
     let mut w = World::standing(1);

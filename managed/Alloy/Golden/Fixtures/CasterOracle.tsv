@@ -46,6 +46,9 @@
 #
 # Changed on purpose: whoever went is a ghost where the rows of the last frame had it, and one whose seat was given on in a collect is
 # new, where the seat was asked and spoke of the other. The maps the first stood in are baked, and those the second stands in.
+#
+# Changed on purpose: a caster that was off is looked at whole when it is back, so its cut and its place in the arena are what they are by
+# then.
 list	casters of each kind: meshes of every look on six kinds of object, one in a panel, frame 1	collected, 60 looked at, 60 cast, another list, numbered anew, everything baked again, another view
 casters	casters of each kind: meshes of every look on six kinds of object, one in a panel, frame 1	(60 e4796416 0=12 (21.15 11.15 3.25) r1.626 6@78+52 v0/0/-1 - c0 o1 m | 1=80 (41.15 11.15 3.25) r1.626 6@78+52 v0/0/-1 - c0 o5 cm .. 59=40 (30.8 10.8 1.5) r1.131 6@36+24 v0/0/-1 t4 c0 o3 bm)
 movers	casters of each kind: meshes of every look on six kinds of object, one in a panel, frame 1	moved (60 b23e3469 0 1 .. 59) | moving (60 b23e3469 0 1 .. 59) | came or changed (60 b23e3469 0 1 .. 59), 60 of them stand | gone -
@@ -6511,7 +6514,7 @@ kept	passes of a frame: and is, frame 4	(6 ffe110a7 sun 0 bf ca0745 ca0745 at (3
 cubes	passes of a frame: and is, frame 5	1: 0: 1 (20 12 4) 12 lit 0.45 by 1 20 12 4 r12
 kept	passes of a frame: and is, frame 5	(6 14041537 sun 0 bf ca0745 ca0745 at (30 10 0) 1 dir (0.218 0.436 -0.873) r15 2048 27 | sun 1 bf 49c9ea 49c9ea at (30 10 0) 1 dir (0.218 0.436 -0.873) r30 2048 27 .. pages 6 3, window 27)
 list	passes of a frame: folded twice, frame 1	walked, 1 looked at, 28 cast
-casters	passes of a frame: folded twice, frame 1	(28 94cd21bb 0=27 (25.5 10.5 2) r0.707 6@18+12 v0/0/-1 t1 c0 o19 cm | 1=2 (3.5 4.5 1.5) r0.707 6@12+8 v0/0/-1 t2 c0 o2 m! .. 27=25 (23.5 24.5 1) r0.707 6@6+4 v0/0/-1 t1 c0 o18 m!)
+casters	passes of a frame: folded twice, frame 1	(28 76c037bb 0=27 (25.5 10.5 2) r0.707 6@18+12 v0/0/-1 t1 c0 o19 ocm | 1=2 (3.5 4.5 1.5) r0.707 6@12+8 v0/0/-1 t2 c0 o2 m! .. 27=25 (23.5 24.5 1) r0.707 6@6+4 v0/0/-1 t1 c0 o18 m!)
 movers	passes of a frame: folded twice, frame 1	moved 0 | moving 0 | came or changed 0, 1 of them stand | gone -
 clusters	passes of a frame: folded twice, frame 1	dyn (25.5 10.5 2) r0.707 | events (25.5 10.5 2) r0.707
 draws	passes of a frame: folded twice, frame 1	(28 ab623611 0=27:6@18+12/0/0m | 25=22:0@6+4/0/0m .. 27=25:0@6+4/0/0m)
@@ -7811,7 +7814,7 @@ flush	between two bakes: one is hidden, frame 3	done: nothing; ; read sun cascad
 kept	between two bakes: one is hidden, frame 3	(5 8ee35957 sun 0 bfm ca0745 ca0745 at (30 10 0) 5 dir (0.218 0.436 -0.873) r15 2048 67 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 6 dir (0.218 0.436 -0.873) r30 2048 67 .. pages 6 3, window 67)
 counts	between two bakes: one is hidden, frame 3	cubes stand 2, sun stands 4, moving frames 1, moving draws 9, hot slots 2, hot spheres 5, lights 2, sky held 1, live 46
 list	between two bakes: and shown as the list is made anew, frame 1	walked, 11 looked at, 46 cast
-casters	between two bakes: and shown as the list is made anew, frame 1	(46 225b3bc6 0=27 (20.5 10.5 2) r0.707 6@18+12 v0/0/-1 t1 c0 o19 ocm | 1=29 (6.5 11.5 2) r0.707 6@18+12 v0/0/-1 t2 c0 o20 ! .. 45=28 (24.5 9.5 2) r0.707 6@18+12 v0/0/-1 t2 c0 o20 ocm)
+casters	between two bakes: and shown as the list is made anew, frame 1	(46 c3b44804 0=27 (20.5 10.5 2) r0.707 6@18+12 v0/0/-1 t1 c0 o19 ocm | 1=29 (6.5 11.5 2) r0.707 6@18+12 v0/0/-1 t2 c0 o20 ! .. 45=28 (24.5 9.5 2) r0.707 6@18+12 v0/0/-1 t2 c0 o20 ocm)
 movers	between two bakes: and shown as the list is made anew, frame 1	moved 38 4 | moving 3 37 18 24 0 8 11 44 45 | came or changed 38 4, 2 of them stand | gone -
 clusters	between two bakes: and shown as the list is made anew, frame 1	dyn (12.5 25.5 1.5) r1.207 (3.5 4.5 1.25) r0.957 (3.5 14.5 1.25) r0.957 (20.5 10.5 2) r0.707 (24.5 9.5 1.5) r1.207 | events (15.5 11.5 1.5) r1.207
 batches	between two bakes: and shown as the list is made anew, frame 1	2 of 46, 46 drawn, 4 masked, 0 posed: 0+42~9 s0 c0 v0/0 | 42+4~2 s1 c0 v0/0
@@ -7835,7 +7838,7 @@ kept	between two bakes: and shown as the list is made anew, frame 3	(5 5428eec1 
 counts	between two bakes: and shown as the list is made anew, frame 3	cubes stand 2, sun stands 4, masked draws 4, moving frames 1, moving draws 9, hot slots 2, hot spheres 5, lights 2, sky held 1, live 46
 kept	between two bakes: and shown as the list is made anew, frame 4	(5 c3a67655 sun 0 bfm ca0745 ca0745 at (30 10 0) 6 dir (0.218 0.436 -0.873) r15 2048 71 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 7 dir (0.218 0.436 -0.873) r30 2048 71 .. pages 6 3, window 71)
 list	between two bakes: another is hidden, frame 1	walked, 11 looked at, 46 cast
-casters	between two bakes: another is hidden, frame 1	(46 3f512b68 0=27 (20.5 10.5 2) r0.707 6@18+12 v0/0/-1 t1 c0 o19 ocm | 1=29 (6.5 11.5 2) r0.707 6@18+12 v0/0/-1 t2 c0 o20 ! .. 45=28 (24.5 9.5 2) r0.707 6@18+12 v0/0/-1 t2 c0 o20 ocm)
+casters	between two bakes: another is hidden, frame 1	(46 7e5e2492 0=27 (20.5 10.5 2) r0.707 6@18+12 v0/0/-1 t1 c0 o19 ocm | 1=29 (6.5 11.5 2) r0.707 6@18+12 v0/0/-1 t2 c0 o20 ! .. 45=28 (24.5 9.5 2) r0.707 6@18+12 v0/0/-1 t2 c0 o20 ocm)
 movers	between two bakes: another is hidden, frame 1	moved - | moving 3 37 18 24 0 8 11 44 45 | came or changed -, 0 of them stand | gone (18.5 11.5 1) r0.707 (18.5 11.5 2) r0.707
 draws	between two bakes: another is hidden, frame 1	(46 bf9a690f 0=27:6@18+12/0/0m | 23=9:6@0+0/0/0 .. 43=30:0@18+12/1/42m)
 asked	between two bakes: another is hidden, frame 1	source 46 in 2, 16 26 | moving source 9: 33:6@18+12/0/0m 32:6@6+4/0/0m 1:6@6+4/0/0m 10:6@6+4/0/0m 27:6@18+12/0/0m 2:6@12+8/0/0m 11:6@12+8/0/0m 29:6@6+4/0/0m 28:6@18+12/0/0m
@@ -7875,7 +7878,7 @@ kept	between two bakes: its picture gets holes, frame 3	(5 94d1da19 sun 0 bfm ca
 counts	between two bakes: its picture gets holes, frame 3	cubes stand 2, sun stands 4, masked draws 4, moving frames 1, moving draws 9, hot slots 2, hot spheres 5, lights 2, sky held 1, live 46
 kept	between two bakes: its picture gets holes, frame 4	(5 184a4721 sun 0 bfm ca0745 ca0745 at (30 10 0) 9 dir (0.218 0.436 -0.873) r15 2048 78 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 10 dir (0.218 0.436 -0.873) r30 2048 78 .. pages 6 3, window 78)
 list	between two bakes: it is shown, frame 1	walked, 11 looked at, 46 cast
-casters	between two bakes: it is shown, frame 1	(46 225b3bc6 0=27 (20.5 10.5 2) r0.707 6@18+12 v0/0/-1 t1 c0 o19 ocm | 1=29 (6.5 11.5 2) r0.707 6@18+12 v0/0/-1 t2 c0 o20 ! .. 45=28 (24.5 9.5 2) r0.707 6@18+12 v0/0/-1 t2 c0 o20 ocm)
+casters	between two bakes: it is shown, frame 1	(46 2b544ba3 0=27 (20.5 10.5 2) r0.707 6@18+12 v0/0/-1 t1 c0 o19 ocm | 1=29 (6.5 11.5 2) r0.707 6@18+12 v0/0/-1 t2 c0 o20 ! .. 45=28 (24.5 9.5 2) r0.707 6@18+12 v0/0/-1 t2 c0 o20 ocm)
 movers	between two bakes: it is shown, frame 1	moved 39 5 | moving 3 45 37 18 24 0 8 11 44 | came or changed 39 5, 2 of them stand | gone -
 clusters	between two bakes: it is shown, frame 1	dyn (12.5 25.5 1.5) r1.207 (24.5 9.5 1.5) r1.207 (3.5 4.5 1.25) r0.957 (3.5 14.5 1.25) r0.957 (20.5 10.5 2) r0.707 | events (18.5 11.5 1.5) r1.207
 draws	between two bakes: it is shown, frame 1	(46 73332dd8 0=27:6@18+12/0/0m | 23=9:6@0+0/0/0 .. 43=30:0@18+12/1/42m)
@@ -7898,7 +7901,7 @@ kept	between two bakes: it is shown, frame 3	(5 6c78d3d9 sun 0 bfm ca0745 ca0745
 counts	between two bakes: it is shown, frame 3	cubes stand 2, sun stands 4, masked draws 4, moving frames 1, moving draws 9, hot slots 2, hot spheres 5, lights 2, sky held 1, live 46
 kept	between two bakes: it is shown, frame 4	(5 32f15bd9 sun 0 bfm ca0745 ca0745 at (30 10 0) 10 dir (0.218 0.436 -0.873) r15 2048 82 | sun 1 bfm 49c9ea 49c9ea at (30 10 0) 11 dir (0.218 0.436 -0.873) r30 2048 82 .. pages 6 3, window 82)
 list	between two bakes: a seat is given on as the list is made anew, frame 1	admitted, 13 looked at, 48 cast, everything baked again
-casters	between two bakes: a seat is given on as the list is made anew, frame 1	(48 70ec41b5 0=27 (20.5 10.5 2) r0.707 6@18+12 v0/0/-1 t1 c0 o19 ocm | 1=29 (6.5 11.5 2) r0.707 6@18+12 v0/0/-1 t2 c0 o20 ! .. 47=38 (9.5 10.5 2) r0.707 6@18+12 v0/0/-1 t2 c0 o25 m)
+casters	between two bakes: a seat is given on as the list is made anew, frame 1	(48 6bc771cb 0=27 (20.5 10.5 2) r0.707 6@18+12 v0/0/-1 t1 c0 o19 ocm | 1=29 (6.5 11.5 2) r0.707 6@18+12 v0/0/-1 t2 c0 o20 ! .. 47=38 (9.5 10.5 2) r0.707 6@18+12 v0/0/-1 t2 c0 o25 m)
 movers	between two bakes: a seat is given on as the list is made anew, frame 1	moved 46 47 | moving 3 45 37 18 24 0 8 11 44 46 47 | came or changed 47 46, 0 of them stand | gone (21.5 11.5 2) r0.707 (21.5 11.5 1) r0.707
 clusters	between two bakes: a seat is given on as the list is made anew, frame 1	dyn (12.5 25.5 1.5) r1.207 (24.5 9.5 1.5) r1.207 (3.5 4.5 1.25) r0.957 (3.5 14.5 1.25) r0.957 (20.5 10.5 2) r0.707 (9.5 10.5 1.5) r1.207 | events (9.5 10.5 1.5) r1.207
 batches	between two bakes: a seat is given on as the list is made anew, frame 1	2 of 48, 48 drawn, 4 masked, 0 posed: 0+44~11 s0 c0 v0/0 | 44+4~2 s1 c0 v0/0

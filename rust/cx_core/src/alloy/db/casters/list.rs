@@ -172,21 +172,25 @@ impl Casters {
         self.start();
         self.head.counts.visited += self.visits.len() as i64;
         self.head.counts.touched += i64::from(p.touched_count);
+        let mut restage = false;
         for k in 0..self.visits.len() {
             let i = self.visits[k] as usize;
             let slot = self.rows[i].slot as usize;
+            if self.rows[i].off != 0 {
+                restage |= self.look_again(p, i, did);
+                continue;
+            }
             self.note(i);
             if !self.may_cast(p, i, slot) {
                 self.turn_off(i);
                 continue;
             }
-            let back = self.rows[i].off != 0;
-            self.rows[i].off = 0;
             self.rows[i].sphere = self.sphere(p, slot);
             let (turned, sways) = (self.turned(p, slot), Self::sways(p, slot));
-            self.classify(p, i, slot, back, turned, sways, did);
+            self.classify(p, i, slot, false, turned, sways, did);
         }
-        if self.settle_events(p, self.head.events as usize) {
+        restage |= self.settle_events(p, self.head.events as usize);
+        if restage {
             self.restage();
         }
         self.account(p);
@@ -264,7 +268,8 @@ impl Casters {
         true
     }
 
-    /// Takes over what changed of a row, for a list that admits. True when it belongs into another batch, or its mesh lies elsewhere.
+    /// Takes over what changed of a row, for a list that admits and for one that comes back: while it was off nobody told it that its
+    /// mesh was moved or its texture arrived. True when it belongs into another batch, or its mesh lies elsewhere.
     fn look_again(&mut self, p: &Pass, i: usize, did: &mut Did) -> bool {
         let slot = self.rows[i].slot as usize;
         self.note(i);
@@ -293,6 +298,12 @@ impl Casters {
             (r.texture, r.cut, r.cls, r.faded, r.content) = (texture, Self::cut_of(&f), f.cls, f.faded.into(), f.content);
             (r.object, r.skinned, r.creature) = (object, f.skinned.into(), (f.skinned || creature).into());
             restage = moved || other && self.key_of(p, i, false) != before;
+        }
+        if back && !restage && (self.head.staged_rows < 0 || (i as i32) < self.head.staged_rows) {
+            let staged = usize::try_from(self.rows[i].staged).ok().map(|d| self.key[d]);
+            if self.key_of(p, i, false).map(|k| k.key) != staged {
+                restage = !self.staging_stands() || !self.changes.move_mask(i as i32);
+            }
         }
         self.classify(p, i, slot, back, f.turned, f.cloth, did);
         restage
