@@ -158,6 +158,20 @@ internal static class DbEmitterChannels
         check.Expect(Value(p, Ctl.EmBirthRate, new Vector4(7f, 0f, 0f, 0f)).X == 7f,
                      "...and the part index reads unwritten again, not the dead emitter's rate");
 
+        // A node that states no emitter of its own is no emitter, and its tracks are played all the same.
+        ModelDef bare = EmitterModel();
+        bare.Nodes[1].Emitter = null;
+        SceneDb.PartModel[p] = bare;
+        DbInputs.PartCreated(p);
+        Write(p, Ctl.EmBirthRate, new Vector4(30f, 0f, 0f, 0f), 1f);
+        check.Expect(!EmitterTable.Has(p) && Blocks == 1, "a node without an emitter is driven and not filed");
+        DbInputs.PartDestroyed(p);
+        SceneDb.PartModel[p] = m;
+        DbInputs.PartCreated(p);
+        check.Expect(EmitterTable.Has(p) && Value(p, Ctl.EmBirthRate, new Vector4(7f, 0f, 0f, 0f)).X == 7f,
+                     "...and the emitter that has its row next does not start at its rate");
+        DbInputs.PartDestroyed(p);
+
         // the ceiling, over the emitter population a real area has
         const int Crowd = 300;
         var crowd = new DbId[Crowd];

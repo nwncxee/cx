@@ -441,7 +441,12 @@ internal static partial class DbInputs
         // Its two pieces of state -- the block an animation drives, which goes in the same call, and the simulation's own slot (its
         // particles AND its texture reference) -- are keyed by this row, and the database will re-tenant it: released on the edge,
         // not by a stale sweep.
-        if (!EmitterTable.Has(p)) return;
+        if (!EmitterTable.Has(p))
+        {
+            // the tracks of a node that states no emitter drive a block too
+            if (EmitterTable.BlockOf(p) >= 0) EmitterTable.Forget(p);
+            return;
+        }
         EmitterTable.Drop(p);
         EmitterSim.ForgetDbPart(p);
     }
