@@ -66,7 +66,7 @@ public static class Settings
     /// switch now, and <c>chat.complete</c> (0/1) maps into <c>chat.tab</c> (off/complete names). A file that also
     /// sets the live key keeps its own value. Photo mode was the free camera: each <c>free.*</c> key carries on as the
     /// <c>photo.*</c> key of the same name.</summary>
-    private static readonly (string From, string To)[] RetiredInto = [("vfog.mist", "air.enabled"), ("chat.complete", "chat.tab"), .. FreeIntoPhoto()];
+    internal static readonly (string From, string To)[] RetiredInto = [("vfog.mist", "air.enabled"), ("chat.complete", "chat.tab"), .. FreeIntoPhoto()];
 
     private static IEnumerable<(string From, string To)> FreeIntoPhoto()
     {

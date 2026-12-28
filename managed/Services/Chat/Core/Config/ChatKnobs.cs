@@ -58,7 +58,8 @@ internal static class ChatKnobs
         HistRecall = G.Toggle("histrecall", "Up-arrow history", false,
                               help: "Pressing Up while typing brings back lines you sent earlier, and Down walks forward again. Turn this off if you hit the arrow keys by accident.").AllowServer();
         HistSave = G.Toggle("histsave", "Save chat history", true,
-                            help: "Keeps your sent lines in Up-arrow history across restarts (saved in cx-chat-history.txt). Turning this off deletes the saved history.");
+                            help: "Keeps your sent lines in Up-arrow history across restarts (saved in cx-chat-history.txt). Turning this off deletes the saved history.")
+                    .Share(Sharing.Never);   // off deletes the file, which undoing a paste could not bring back
         HistSearch = G.Toggle("histsearch", "Prefix-search history", true, Tier.Advanced,
                               help: "Pressing Up with text already typed only recalls earlier messages starting with that text.").AllowServer();
         HistSearch.ShowIf = static () => HistRecall.V;
@@ -115,9 +116,10 @@ internal static class ChatKnobs
 
         VoicePlacement = new CX.Ui.WindowPlacement(G, prefix: "voice", hasW: true, defaultW: 0f, minW: 0f);
         VoiceX = VoicePlacement.X; VoiceY = VoicePlacement.Y; VoiceW = VoicePlacement.W!; VoicePlaced = VoicePlacement.Placed;
-        VoiceBottom = G.Slider("voicebottom", "voicebottom", 0f, CX.Ui.WindowPlacement.RectMax, 1f, 0f, tier: Tier.Hidden);
+        VoiceBottom = G.Slider("voicebottom", "voicebottom", 0f, CX.Ui.WindowPlacement.RectMax, 1f, 0f, tier: Tier.Hidden).Share(Sharing.Always);
 
         Windows = G.Bag("w");
+        Windows.Shared = true;
     }
 
     /// <summary>The values <see cref="Tab"/> stores: nothing, name completion, or channel cycling.</summary>
@@ -160,6 +162,7 @@ internal static class SnippetKnobs
             parent: "chat.enabled", order: 212, title: "Text shortcuts");
         Enabled = G.Master!.AllowServerDisableOnly();
         List = G.List("list", "Shortcuts", hint: "Add one:  ;bow *bows deeply*",
-                      help: "Enter a trigger word, a space, and its replacement text. Press Enter to add another, or click × to remove one.");
+                      help: "Enter a trigger word, a space, and its replacement text. Press Enter to add another, or click × to remove one.")
+                .Share(Sharing.Never);   // Enter expands and sends in one step, so a stranger's shortcut could run any command unseen
     }
 }

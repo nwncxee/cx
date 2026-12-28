@@ -252,6 +252,7 @@ public sealed unsafe partial class QuickbarService
         }
         FrameRegistry.Global.Register(FramePhase.Start, 51, BuildModels, "Quickbar.models", log);
         _cx.Armed = true;
+        SettingsShare.Applied += static _ => Relayout();
         RustHost.QuickbarSetCxArmed(true);
         log.Info($"QuickbarService: CX quickbar armed ({(QuickbarKnobs.Cx ? "drawing the quickbar" : "off -- quickbar.replace")})");
     }

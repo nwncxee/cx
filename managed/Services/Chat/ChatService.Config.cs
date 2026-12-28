@@ -82,6 +82,42 @@ public sealed unsafe partial class ChatService
                      + "-- chat follows the shared look (ui.look / ui.palette); they leave the file on the next save");
     }
 
+    /// <summary>The player's layout before anything is loaded into it: Main with a single All tab.</summary>
+    private static ChatLayout NewLayout()
+        => new(new ChatWindow(ChatWindow.DefaultX, ChatWindow.DefaultY, ChatWindow.DefaultW, ChatWindow.DefaultH,
+            [new Tab("All", 0xffffffff)])) { Persists = true };
+
+    /// <summary>A pasted setup replaced <paramref name="parts"/>. With the chat windows among them, rebuild those from
+    /// the bag, first dropping any drag, typed line or open gear panel that points at the old ones.</summary>
+    private static void ReloadConfig(SetupParts parts)
+    {
+        if (_layout is not { Persists: true } old) return;
+        if ((parts & SetupParts.Chat) == 0) { DirtyAll(); Rebuild(); return; }
+        CloseActiveInput();
+        CancelPointer(old, out _);
+        _editPress = _editDrag = _anyTabDrag = false;
+        _hoverIndex = -1;
+        _settings.Reset();
+        _layout = Rebuilt(old, ChatConfig.From(ChatKnobs.Windows.Pairs));
+        SyncWindowFaces();
+        DirtyAll();
+        Rebuild();
+    }
+
+    /// <summary>A new layout holding <paramref name="config"/>'s windows, with the open tells of <paramref name="old"/>
+    /// moved into its Main window and still tied to the server they came from.</summary>
+    internal static ChatLayout Rebuilt(ChatLayout old, ChatConfig config)
+    {
+        ChatLayout fresh = NewLayout();
+        ApplyConfig(fresh, config);
+        foreach (ChatWindow win in old.Windows)
+            foreach (Tab tab in win.Tabs)
+                if (tab.Ephemeral) fresh.Main.AddTab(tab);
+        if (old.World is string world) fresh.EnterWorld(world);
+        fresh.WorldPending = old.WorldPending;
+        return fresh;
+    }
+
     /// <summary>Apply a parsed <see cref="ChatConfig"/> onto <paramref name="layout"/>: restores window rects,
     /// look fields and non-ephemeral tabs with their text filters. Any Tell-only tab (or non-Main window holding only Tell tabs) left by
     /// an older <c>cx.cfg</c> is dropped on load.</summary>

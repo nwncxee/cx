@@ -180,7 +180,7 @@ public sealed unsafe class ChatLogService : IExtenderService
     /// <summary>What the player reads about their own logs folder; null when there is nothing to say.</summary>
     internal static string? DirLine(ChatLogDirState state, bool announce) => state switch
     {
-        ChatLogDirState.NotAbsolute => "Chat logs: the folder in \"Save logs to folder\" is not a full path. Logs go to the game's logs folder.",
+        ChatLogDirState.NotAbsolute => "Chat logs: the folder in \"Save logs to folder\" is not a full path on a drive of this computer. Logs go to the game's logs folder.",
         ChatLogDirState.Unavailable => "Chat logs: your logs folder cannot be written to right now. Logs go to the game's logs folder.",
         ChatLogDirState.Ready when announce => "Chat logs are now saved to your folder. \"Copy existing logs there\" brings the older ones over.",
         ChatLogDirState.Unset when announce => "Chat logs are now saved to the game's logs folder.",

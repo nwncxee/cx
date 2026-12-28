@@ -50,6 +50,8 @@ public sealed class WindowPlacement
         AnchorPoint = g.Text(prefix + "ap", prefix + "ap", "", Tier.Hidden);
         OffX = g.Slider(prefix + "ox", prefix + "ox", -RectMax, RectMax, 1f, 0f, tier: Tier.Hidden);
         OffY = g.Slider(prefix + "oy", prefix + "oy", -RectMax, RectMax, 1f, 0f, tier: Tier.Hidden);
+        foreach (Knob? k in new Knob?[] { X, Y, W, H, Placed, AnchorMode, AnchorPoint, OffX, OffY })
+            k?.Share(Sharing.Always);
     }
 
     /// <summary>True once the player has explicitly moved or bounds-saved this window.</summary>

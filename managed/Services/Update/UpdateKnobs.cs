@@ -22,7 +22,7 @@ internal sealed class UpdateKnobs
         Group = g;
         g.Section("Updates");
         Consent = g.Dropdown("updates", "Check for CX updates", [Ask, Yes, No], Ask, ["Not answered yet", "Yes", "No"],
-                             help: "Checks once per launch if a newer CX release is out and shows a badge on the main-menu gear icon. Never downloads or installs anything automatically.");
+                             help: "Checks once per launch if a newer CX release is out and shows a badge on the main-menu gear icon. Never downloads or installs anything automatically.").Share(Sharing.Never);
         Consent.Changed = () => Owner?.ConsentChanged();
         Found = g.Text("updatefound", "updatefound", "", Tier.Hidden);
         Seen = g.Text("updateseen", "updateseen", "", Tier.Hidden);

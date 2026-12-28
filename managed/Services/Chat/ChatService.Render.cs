@@ -24,11 +24,9 @@ public sealed unsafe partial class ChatService
     {
         // Tabs are pure receive-filters; the send channel is the dropdown (window-level).
         // Default is a single All tab; the player adds per-channel tabs via the settings window.
-        _layout = new ChatLayout(new ChatWindow(ChatWindow.DefaultX, ChatWindow.DefaultY, ChatWindow.DefaultW, ChatWindow.DefaultH,
-        [
-            new Tab("All",  0xffffffff),
-        ])) { Persists = true };
+        _layout = NewLayout();
         LoadConfig();   // the bag bound pre-main: rects, toggles, tabs are there at Initialize
+        SettingsShare.Applied += ReloadConfig;
         _store.AddObserver(OnIngest);  // new line -> slide-in/hold + rebuild (cold network thread)
         // The chatbox is the extender's one text surface, so it is where any service's on-screen notice
         // lands -- an Alloy dropout above all. Set here rather than published as a chat API: Notice is the
