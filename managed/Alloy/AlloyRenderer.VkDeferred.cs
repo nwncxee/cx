@@ -195,7 +195,7 @@ public sealed unsafe partial class AlloyRenderer
             Escape = budget ? (byte)0 : (byte)1, CubesFresh = CasterPass.CubesFresh ? (byte)1 : (byte)0,
         };
         ReadOnlySpan<float> rig = AlloyLights.Staged;
-        float[] dynPage = CasterPass.CubeDynPage;
+        ReadOnlySpan<float> dynPage = CasterPass.CubeDynPage.AsSpan();
         RustAlloyDeferredBegin b;
         int evictions = 0;
         bool lastTry = false;
@@ -513,7 +513,7 @@ public sealed unsafe partial class AlloyRenderer
     internal static bool VkMoverDebtActive()
     {
         ReadOnlySpan<float> rig = AlloyLights.Staged;
-        float[] dynPage = CasterPass.CubeDynPage;
+        ReadOnlySpan<float> dynPage = CasterPass.CubeDynPage.AsSpan();
         fixed (float* pr = rig, pd = dynPage)
             return RustHost.cxrs_alloy_deferred_debt_owed(pr, (nuint)rig.Length, CasterPass.CubeCount, pd, (nuint)dynPage.Length,
                                                           LightmapBake.MoverMode, CasterPass.CubesFresh ? (byte)1 : (byte)0) != 0;

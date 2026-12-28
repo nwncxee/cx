@@ -151,6 +151,7 @@ internal static partial class RecipeOracle
             MtrFeed.Pump();
             FoldOnly();
             if (_draws != null) _draws.Pass(); else _stage?.Pass();
+            _bakes?.Flush();
             Step(name);
             FrameGoes();
         }

@@ -3,7 +3,7 @@
 
 use core::sync::atomic::Ordering::Relaxed;
 
-use super::{At, BLENDED, CUTOUT, NO_SHADOW, NO_SHADOW_BIT, Out, SKY, Stage, Todo, Wrote, facts, stamp_caster, touch, write_frame};
+use super::{caster_fades, At, BLENDED, CUTOUT, NO_SHADOW, NO_SHADOW_BIT, Out, SKY, Stage, Todo, Wrote, facts, stamp_caster, touch, write_frame};
 use crate::alloy::db::db_table::INDEX_MASK;
 use crate::alloy::db::stage::{Columns, Pass};
 use crate::alloy::renderer_scene::move_levels;
@@ -85,11 +85,12 @@ impl Stage {
             let bends_anew = r.feat[1] != f.feat[1];
             // folded twice in a frame, it keeps the past that its pose has; who jumped has none, and no pass could tell it from here
             let roll = gate.rec_frame.load(Relaxed) != p.frame;
+            let fades = caster_fades(c.fading.add(i).read() != 0, s.part_fade.add(at.part).read(), r.alpha, f.alpha);
             let written = write_frame(r, &f, roll, stale || went.teleported != 0, moved);
             if stale || written || other {
                 out.send(i);
             }
-            stamp_caster(p, c, i, &f.model, caster_moved || enrolled, moved);
+            stamp_caster(p, c, i, &f.model, caster_moved || enrolled || fades, moved);
             if moved {
                 c.moved_at.add(i).write(p.frame);
             }

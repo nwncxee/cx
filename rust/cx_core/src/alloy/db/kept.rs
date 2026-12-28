@@ -15,6 +15,15 @@ impl<T> Kept<T> {
         Self(alloc::boxed::Box::into_raw(alloc::boxed::Box::new(v)))
     }
 
+    /// A row of zeros, which is never on the stack.
+    ///
+    /// # Safety
+    /// All zeros is a value of `T`.
+    pub unsafe fn zeros() -> Self {
+        // SAFETY: as said.
+        Self(alloc::boxed::Box::into_raw(unsafe { alloc::boxed::Box::new_zeroed().assume_init() }))
+    }
+
     pub fn lent(&self) -> *mut T {
         self.0
     }

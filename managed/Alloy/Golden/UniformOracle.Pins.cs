@@ -28,6 +28,14 @@ internal sealed class UniformPins : IDisposable
     internal void Hold<T>(T now, Action<T> set, T value) { _undo.Add(() => set(now)); set(value); }
 
     /// <summary>Fills <paramref name="a"/> from <paramref name="value"/>, and what it held back at the end.</summary>
+    internal void Fill<T>(Col<T> a, Func<int, T> value) where T : unmanaged
+    {
+        T[] was = a.AsSpan().ToArray();
+        _undo.Add(() => was.CopyTo(a.AsSpan()));
+        for (int i = 0; i < a.Length; i++) a[i] = value(i);
+    }
+
+    /// <summary>Fills <paramref name="a"/> from <paramref name="value"/>, and what it held back at the end.</summary>
     internal void Fill<T>(T[] a, Func<int, T> value)
     {
         T[] was = [.. a];
@@ -99,12 +107,12 @@ public sealed unsafe partial class CasterPass
         p.Hold(_cascades, v => _cascades = v, 3);
         p.Hold(_mapSize, v => _mapSize = v, 1536);
         p.Hold(_cubeSize, v => _cubeSize = v, 384);
-        p.Hold(_coverC, v => _coverC = v, new Vector3(41f, 37f, 2.5f));
+        p.Hold(CoverCentre, v => CoverCentre = v, new Vector3(41f, 37f, 2.5f));
         p.Hold(CoverVp, v => CoverVp = v, AlloyCamera.Ortho(21f, 61f, 17f, 57f, -25f, 25f));
         p.Hold(CascadeCount, v => CascadeCount = v, fresh ? 3 : 0);
         p.Hold(CubeCount, v => CubeCount = v, fresh ? 5 : 0);
         p.Hold(SunFocusLive, v => SunFocusLive = v, new Vector3(12f, 14f, 1.5f));
-        p.Fill(CascadeVp, i => 0.01f * (i + 1));
+        p.Fill(new Col<float>(System.Runtime.CompilerServices.Unsafe.AsPointer(ref CascadeVp[0]), MaxCascades * 16), i => 0.01f * (i + 1));
         p.Fill(CascadeTexel, i => 0.013f * (i + 1));
         p.Fill(CascadeRange, i => 30f + 11f * i);
         p.Fill(SunDynMask, i => i == 1 ? 0f : 1f);

@@ -148,11 +148,11 @@ jobs:
     runs-on: ubuntu-24.04
     # A crash guard: tools/miri.py caps what each test may cost, on a clock that counts work and not time.
     timeout-minutes: 15
-    # The tests take longer than one machine should: a part each, and one that fails leaves the other to say what it finds.
+    # The tests take longer than one machine should: a part each, and one that fails leaves the others to say what they find.
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2]
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -172,7 +172,7 @@ jobs:
           # the lock's checksums, and --locked keeps the run on that lock. Not --offline: cargo-miri builds its
           # own sysroot and fetches std's dependencies for it.
           cargo +nightly-2026-04-14 fetch --locked --manifest-path rust/Cargo.toml
-          tools/miri.py --part ${{ matrix.part }}/2
+          tools/miri.py --part ${{ matrix.part }}/3
 
   rust-verus:
     needs: changes

@@ -6,7 +6,7 @@ use alloc::vec;
 // ===========================================================================
 
 #[test]
-fn caster_view_stale_charge_and_consume_invariants() {
+fn caster_view_stale_and_charge_invariants() {
     assert!(caster_view_stale(true, false, false, false));
     assert!(caster_view_stale(false, true, false, false));
     assert!(caster_view_stale(false, false, true, false));
@@ -26,13 +26,6 @@ fn caster_view_stale_charge_and_consume_invariants() {
     assert_eq!(caster_charge_bake_index(CASTER_WHY_CUBE, false, true), 4);
     assert_eq!(caster_charge_bake_index(CASTER_WHY_CUBE, false, false), 5);
 
-    // ShouldConsumeInvalidate matching CasterPass.SelfCheck.
-    assert!(caster_should_consume_invalidate(true, false, false, false, false, true, false));
-    assert!(caster_should_consume_invalidate(true, false, false, false, false, false, true));
-    assert!(!caster_should_consume_invalidate(false, false, false, false, false, true, false));
-    assert!(!caster_should_consume_invalidate(true, false, false, false, false, false, false));
-    assert!(!caster_should_consume_invalidate(true, true, false, false, false, true, false));
-    assert!(!caster_should_consume_invalidate(true, false, false, true, false, true, false));
 }
 
 #[test]
@@ -170,18 +163,6 @@ fn caster_combined_mode_select_dyn_bakes_and_admit() {
     assert_eq!(caster_local_cube_pages_for_heap(9, 0, 48, 1024, 4096), 10);
     assert_eq!(caster_local_cube_pages_for_heap(9, 0, 48, 1024, 8192), 12);
 
-    // StaticEventPrefix keeps [0..first_fresh) intact and partitions fresh dynamic arrivals to the tail.
-    let mut events = [0, 1, 2, 1, 3];
-    let dyn_set = [1u8, 1, 0, 0];
-    let prefix = caster_static_event_prefix(&mut events, 5, 1, &dyn_set);
-    assert_eq!(prefix, 3);
-    assert_eq!(events[0], 0);
-    assert_eq!(dyn_set[events[1] as usize], 0);
-    assert_eq!(dyn_set[events[2] as usize], 0);
-    assert_eq!(events[3], 1);
-    assert_eq!(events[4], 1);
-    assert_eq!(caster_static_event_prefix(&mut events, 5, 5, &dyn_set), 5);
-
     // Staging stamp + VkFlush gating & per-slot cube bake frame verification.
     let prev = CasterStagingStamp {
         frame: 10,
@@ -244,6 +225,11 @@ fn caster_geometry_nan_safety_and_batch_keys() {
     assert!(!caster_face_culls(3.0, 1.0, 0.0)); // diagonal (1,1,1)
     assert!(caster_face_culls(100.0, -10.0, 0.0));
     assert!(caster_face_culls(101.0, 1.0, 0.0));
+    // Nothing within the face's 90 degrees may be culled.
+    for (a, b, c) in (1..=12).flat_map(|a| (-12..=12).flat_map(move |b| (-12..=12).map(move |c| (a, b, c)))) {
+        let [dx, dy, dz] = [a as f32, (b * a) as f32 / 12.0, (c * a) as f32 / 12.0];
+        assert!(!caster_face_culls(dx * dx + dy * dy + dz * dz, dx, 0.0), "({dx}, {dy}, {dz})");
+    }
     assert_eq!(caster_faces_of([0.0; 3], 10.0, 20.0, 0.0, 0.0, 1.0), 0);
     assert_eq!(caster_faces_of([0.0; 3], 10.0, 5.0, 0.0, 0.0, 0.1), 1);
     assert_eq!(caster_faces_of([0.0; 3], 10.0, 0.0, -5.0, 0.0, 0.1), 8);
@@ -276,6 +262,92 @@ fn caster_geometry_nan_safety_and_batch_keys() {
     assert_eq!(runs, 2);
     assert_eq!((first[0], count[0]), (0, 3));
     assert_eq!((first[1], count[1]), (7, 2));
+}
+
+#[test]
+fn a_cube_is_keyed_by_who_where_and_how_far() {
+    let at = |x: f32| [x, 0.0, 0.0];
+    assert!(!caster_cube_key_changed(true, 1, [0.0; 3], 10.0, 1, [0.0; 3], 6.0));
+    assert!(caster_cube_key_changed(true, 1, [0.0; 3], 10.0, 1, [0.0; 3], 4.9));
+    assert!(caster_cube_key_changed(true, 1, [0.0; 3], 10.0, 1, [0.0; 3], 10.1));
+    assert!(caster_cube_key_changed(false, 1, at(0.0), 10.0, 1, at(0.0), 10.0));
+    assert!(caster_cube_key_changed(true, 1, at(0.0), 10.0, 2, at(0.0), 10.0));
+    assert_eq!(caster_cube_bake_far(false, 1, 10.0, 1, 10.0), 10.0);
+    assert!((caster_cube_bake_far(true, 1, 10.0, 1, 11.0) - 13.75).abs() < 1e-4);
+    assert_eq!(caster_cube_bake_far(true, 1, 13.75, 1, 11.0), 13.75);
+    assert_eq!(caster_cube_bake_far(true, 1, 13.75, 1, 5.0), 5.0);
+    // The room round a mover's ball is an angle: twice as far from the light, twice as much more.
+    let pad = |d: f32| caster_hot_pad(d, 256);
+    assert!((pad(10.0) - pad(0.0) - 2.0 * (pad(5.0) - pad(0.0))).abs() < 1e-5 && pad(0.0) > 0.0);
+}
+
+/// Nothing the sun's cull would take may lie outside the fit: a mover the cascade draws would never have it baked again.
+#[test]
+fn a_fit_holds_whoever_stands_up_the_light() {
+    let n = 0.98f32.sqrt();
+    let d = [0.3 / n, -0.5 / n, -0.8 / n];
+    let fit = |t: f32, r: f32| caster_in_fit(d[0] * t, d[1] * t, d[2] * t, r, d, 10.0, 20.0);
+    assert!(fit(0.0, 0.0) && fit(19.0, 0.0) && fit(-19.0, 0.0));
+    assert!(!fit(30.0, 0.0) && fit(30.0, 11.0));
+    assert!(!caster_in_fit(0.0, 40.0, 0.0, 0.0, d, 10.0, 20.0));
+}
+
+fn dyn_input(i: i32) -> CasterDynBakeInput {
+    CasterDynBakeInput { rank: i, slot: i, page: i, bake_mask: CASTER_ALL_FACES, valid: 1, ..Default::default() }
+}
+
+fn select(cands: &[CasterDynBakeInput], held: &[u8], full: i32, frame: i32, cap: i32) -> (i32, [u8; 20]) {
+    let mut act = [9; 20];
+    let n = caster_select_dyn_bakes(cands, held, full, frame, cap, CASTER_DYN_FULL_NEAR, CASTER_DYN_HOLD_MAX, &mut act[..cands.len()]);
+    (n, act)
+}
+
+#[test]
+fn pages_past_the_budget_wait_and_none_for_ever() {
+    let mut held = [0u8; CASTER_MAX_CUBES];
+    let all: [_; 20] = core::array::from_fn(|i| dyn_input(i as i32));
+    // The near ones are baked though the budget is less.
+    let (n, act) = select(&all[..16], &held, 16, 0, 2);
+    assert_eq!((n, &act[..5]), (4, &[DYN_ACT_BAKE, DYN_ACT_BAKE, DYN_ACT_BAKE, DYN_ACT_BAKE, DYN_ACT_HOLD_BUDGET][..]));
+    assert!(act[4..16].iter().all(|a| *a == DYN_ACT_HOLD_BUDGET));
+    // One never baked and one that has to be do not wait, and count.
+    let mut twelve = all;
+    (twelve[11].forced, twelve[10].valid) = (1, 0);
+    let (n, act) = select(&twelve[..12], &held, 12, 0, 8);
+    let baked = |i: usize| act[i] == DYN_ACT_BAKE;
+    assert_eq!((n, [0, 3, 4, 5, 6, 9, 10, 11].map(baked)), (8, [true, true, true, true, false, false, true, true]));
+    let mut ten = all;
+    for (i, c) in ten[..10].iter_mut().enumerate() {
+        (c.forced, c.valid) = ((i % 2 == 0).into(), (i % 2 == 0).into());
+    }
+    assert_eq!(select(&ten[..10], &held, 12, 0, 8).0, 10);
+    // A page nothing happened in costs nothing; and without a budget all are baked.
+    let mut clean = all;
+    clean[..4].iter_mut().for_each(|c| c.bake_mask = 0);
+    let (n, act) = select(&clean[..12], &held, 12, 0, 8);
+    assert_eq!((n, act[0], act[3], act[4], act[11]), (8, DYN_ACT_SKIP_CLEAN, DYN_ACT_SKIP_CLEAN, DYN_ACT_BAKE, DYN_ACT_BAKE));
+    assert_eq!(select(&all[..16], &held, 16, 0, 0).0, 16);
+    // A far one waits for its turn, unless it already waited for the budget.
+    let far = [CasterDynBakeInput { rank: 20, slot: 0, page: 20, ..dyn_input(0) }];
+    assert_eq!((select(&far, &held, 12, 1, 8).0, select(&far, &held, 12, 1, 8).1[0]), (0, DYN_ACT_HOLD_CADENCE));
+    held[20] = 1;
+    assert_eq!((select(&far, &held, 12, 1, 8).0, select(&far, &held, 12, 1, 8).1[0]), (1, DYN_ACT_BAKE));
+    held[20] = 0;
+    // Twenty lights in a crowd over twelve frames.
+    let mut baked = [0; 20];
+    for f in 0..12 {
+        let (n, act) = select(&all, &held, 12, f, CASTER_DYN_BAKE_CAP);
+        assert!(n <= CASTER_DYN_BAKE_CAP);
+        for (i, a) in act.into_iter().enumerate() {
+            match a {
+                DYN_ACT_BAKE => (baked[i], held[i]) = (baked[i] + 1, 0),
+                DYN_ACT_HOLD_BUDGET => held[i] += 1,
+                _ => {}
+            }
+        }
+        assert!(held.iter().all(|h| i32::from(*h) <= CASTER_DYN_HOLD_MAX));
+    }
+    assert!(baked[..4].iter().all(|n| *n == 12) && baked[4..].iter().all(|n| *n >= 2), "{baked:?}");
 }
 
 // ===========================================================================

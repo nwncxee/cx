@@ -21,7 +21,7 @@ public sealed unsafe partial class CasterPass
 {
     /// <summary>Which depth array a queued view bakes into. The queue keys on a GL name, which Vulkan has none of;
     /// this is the key both flushes read, resolved from that name at the one place a view is queued.</summary>
-    private enum CasterMap : byte { SunStatic, SunDyn, Cubes, CubeDyn, Sky, Bake }
+    internal enum CasterMap : byte { SunStatic, SunDyn, Cubes, CubeDyn, Sky, Bake }
 
     // The main arrays can be static or combined. Their labels must not imply a static-only bake.
     private static ReadOnlySpan<byte> ShadowTargetLabel(CasterMap map) => map switch
@@ -91,9 +91,6 @@ public sealed unsafe partial class CasterPass
         public int CoverReadSize, CoverReadWindow, CoverReadGen;
         public Matrix4x4 CoverReadVp, CoverPendingVp;
         public bool CoverWriting;
-        /// <summary>A still caster reached the cover view since its last bake, and the frame that bake ran.</summary>
-        public bool CoverArrived;
-        public int CoverBakedAt;
         /// <summary>The cover layer was freshly baked this frame and awaits its static water roof stamp.</summary>
         public bool CoverWaterPending;
         /// <summary>The lightmap bake's scratch cubes: the count and face size it last asked for, and what the array was made at.</summary>
@@ -173,12 +170,10 @@ public sealed unsafe partial class CasterPass
         {
             _vk.GrassStatic = _vk.GrassDyn = 0;
             VkHandOver(cl);
-            RustHost.P18PassLightCasterMarkVkFlushFailed();
+            CasterBakes.Recorded(-1);
             if (n > 0)
             {
-                CascadeCount = 0; CubeCount = 0; SkyRelease();
-                Array.Clear(SunDynMask); Array.Clear(CubeDynPage);
-                _invalidate = true; _sunScanned = false; _cubeScanned = false;
+                MapsLost(); SkyRelease();
             }
             return true;
         }
@@ -201,14 +196,12 @@ public sealed unsafe partial class CasterPass
         VkHandOver(cl);
         if (ok)
         {
-            RustHost.P18PassLightCasterMarkVkFlushed(_frameSeq);
+            CasterBakes.Recorded(_frameSeq);
             return true;
         }
-        RustHost.P18PassLightCasterMarkVkFlushFailed();
+        CasterBakes.Recorded(-1);
         _layerFlushFails++;
-        CascadeCount = 0; CubeCount = 0; SkyRelease();
-        Array.Clear(SunDynMask); Array.Clear(CubeDynPage);
-        _invalidate = true; _sunScanned = false; _cubeScanned = false;
+        MapsLost(); SkyRelease();
         return false;
     }
 
@@ -220,7 +213,7 @@ public sealed unsafe partial class CasterPass
     /// remake; a new device starts the bake's state over.</summary>
     internal static ImageId VkSunArrayForCheck(VkBackend vk, int size, int layers)
     {
-        if (_vk.Dev != vk) _vk = new CasterVkState { Dev = vk };
+        if (_vk.Dev != vk) { _vk = new CasterVkState { Dev = vk }; CoverForgotten(); }
         CasterVkState s = _vk;
         return VkArray(ref s.Cascades, ref s.SunSize, ref s.SunLayers, ImageKind.Tex2DArray, size, layers, "vk sun cascades", copySrc: true);
     }
@@ -243,6 +236,7 @@ public sealed unsafe partial class CasterPass
             foreach (ImageId i in (ReadOnlySpan<ImageId>)[_vk.Cascades, _vk.SunDyn, _vk.Cubes, _vk.PriorCubes, _vk.CubeDyn, _vk.PriorCubeDyn, _vk.Sky, _vk.Bake]) vk.Destroy(i);
         }
         _vk = new CasterVkState();
+        CoverForgotten();
     }
 
     /// <summary>Times the bake's arrays moved back to device memory, summed.</summary>
@@ -275,7 +269,7 @@ public sealed unsafe partial class CasterPass
     private static bool VkBegin(ExtenderLog log)
     {
         if (AlloyDevice.Vulkan(log) is not VkBackend vk) return false;
-        if (_vk.Dev != vk) _vk = new CasterVkState { Dev = vk };
+        if (_vk.Dev != vk) { _vk = new CasterVkState { Dev = vk }; CoverForgotten(); }
         var s = _vk;
         if (s.Failed) return false;
         if (s.Plain == null && !VkMakePrograms(vk, log)) { s.Failed = true; return false; }
@@ -285,7 +279,7 @@ public sealed unsafe partial class CasterPass
         {
             // Previous resize bracket was never consumed by the colour pass; re-bake static cube slots.
             s.CubeCopyPending = false;
-            Array.Clear(_cubeBaked);
+            for (int j = 0; j < MaxCubes; j++) CasterBakes.CubeOf[j].Baked = false;
             _invalidate = true;
         }
         if (!s.PriorCubes.IsNull)
@@ -302,11 +296,7 @@ public sealed unsafe partial class CasterPass
         if (s.NewWorld)
         {
             s.NewWorld = false;
-            for (int j = 0; j < MaxCubes; j++) FreeCubeSlot(j);
-            Array.Clear(_cubeRoam);
-            Array.Clear(_dynPageValid);
-            Array.Clear(CubeDynPage);
-            CubeCount = 0;
+            CasterBakes.Happened(CasterBakes.Edge.World);
             _invalidate = true;
             if (!s.SunDyn.IsNull)
             {
@@ -314,8 +304,7 @@ public sealed unsafe partial class CasterPass
                 s.SunDyn = default;
                 s.DynSize = s.DynLayers = 0;
                 s.SunDynIdle = 0;
-                Array.Clear(_sunDynValid);
-                Array.Clear(SunDynMask);
+                SunMoversGone();
             }
             if (!s.CubeDyn.IsNull)
             {
@@ -348,8 +337,7 @@ public sealed unsafe partial class CasterPass
                 s.SunDyn = default;
                 s.DynSize = s.DynLayers = 0;
                 s.SunDynIdle = 0;
-                Array.Clear(_sunDynValid);
-                Array.Clear(SunDynMask);
+                SunMoversGone();
             }
         }
         else s.SunDynIdle = 0;
@@ -365,7 +353,7 @@ public sealed unsafe partial class CasterPass
             Span<int> done = stackalloc int[Math.Min(s.PendingContent.Count, 32)];
             int nd = 0;
             foreach (int feat in s.PendingContent)
-                if (ContentPrograms.Compiled(feat, ContentVariant.CasterLayer) && nd < done.Length) done[nd++] = feat;
+                if ((vk.Fake?.Twin is { } twin ? twin(feat) != null : ContentPrograms.Compiled(feat, ContentVariant.CasterLayer)) && nd < done.Length) done[nd++] = feat;
             for (int i = 0; i < nd; i++) s.PendingContent.Remove(done[i]);
             if (nd > 0) _invalidate = true;
         }
@@ -583,10 +571,10 @@ public sealed unsafe partial class CasterPass
         for (int k = 0; k < n; k++)
         {
             bool dup = false;
-            for (int t = 0; t < nt && !dup; t++) dup = seen[t] == _qMap[k];
+            for (int t = 0; t < nt && !dup; t++) dup = seen[t] == CasterBakes.Targets[k].Map;
             if (dup) continue;
             if (nt >= seen.Length) return false;
-            seen[nt++] = _qMap[k];
+            seen[nt++] = CasterBakes.Targets[k].Map;
         }
         for (int t = 0; t < nt; t++)
         {
@@ -630,8 +618,8 @@ public sealed unsafe partial class CasterPass
         {
             int needPages = 0;
             for (int k = 0; k < n; k++)
-                if (_qMap[k] == CasterMap.CubeDyn)
-                    needPages = Math.Max(needPages, _qLayer[k] / CubeFaces + 1);
+                if (CasterBakes.Targets[k].Map == CasterMap.CubeDyn)
+                    needPages = Math.Max(needPages, CasterBakes.Targets[k].Layer / CubeFaces + 1);
             if (needPages > 0 && !VkReserveCubeDyn(cl, needPages)) return false;
         }
         ImageId img = VkMapOf(map);
@@ -640,9 +628,10 @@ public sealed unsafe partial class CasterPass
         bool clamp = map is CasterMap.SunStatic or CasterMap.SunDyn or CasterMap.Sky;
         for (int k = 0; k < n; k++)
         {
-            if (_qMap[k] != map) continue;
-            size = _qSize[k];
-            _clrLayer[views++] = _qLayer[k];
+            CasterBakes.Target t = CasterBakes.Targets[k];
+            if (t.Map != map) continue;
+            size = t.Size;
+            _clrLayer[views++] = t.Layer;
         }
         if (!VkClearLayers(cl, img, _clrLayer.AsSpan(0, views))) return false;
         _vk.Baked += views;
@@ -659,7 +648,7 @@ public sealed unsafe partial class CasterPass
             int vn = 0, sets = 0;
             fixed (CasterViewRec* vs = _viewStage)
                 while (k2 < n && vn < chunk)
-                { if (_qMap[k2] == map) { sets |= 1 << _qSet[k2]; StageView(vs, vn++, k2); } k2++; }
+                { if (CasterBakes.Targets[k2].Map == map) { sets |= 1 << CasterBakes.Targets[k2].Set; vs[vn++] = CasterBakes.Views[k2]; } k2++; }
             if (vn == 0) break;
             bool ok;
             fixed (CasterViewRec* vs = _viewStage)
@@ -672,14 +661,10 @@ public sealed unsafe partial class CasterPass
         return true;
     }
 
-    /// <summary>The live GPU texture name for masked batch <paramref name="g"/>: a DB batch re-reads its
-    /// registry slot so a reset, preview replacement or retirement cannot submit a dead GL name.</summary>
-    internal static int ResolveBatchTex(int g)
-    {
-        TexId id = _gTexId[g];
-        if (!id.IsNull) return TexRegistry.TryDrawable(id, out uint live, out _) ? (int)live : 0;
-        return _gTex[g];
-    }
+    /// <summary>The live GPU texture name for a masked batch of registry slot <paramref name="id"/>: re-read, so a reset, preview
+    /// replacement or retirement cannot submit a dead GL name. <paramref name="staged"/> for a batch without one.</summary>
+    internal static int ResolveBatchTex(TexId id, int staged)
+        => id.IsNull ? staged : TexRegistry.TryDrawable(id, out uint live, out _) ? (int)live : 0;
 
     /// <summary>Stage loose and <c>CxEngine</c> UBO slices for every content caster twin in the current staging,
     /// ahead of the layered render passes.</summary>
@@ -690,10 +675,16 @@ public sealed unsafe partial class CasterPass
         s.NBinds = s.NSampled = s.NImages = 0;
         for (int g = 0; g < _gGroups; g++)
         {
-            if (!IsContentStage(_gStage[g])) continue;
-            int feat = _gContent[g], dither = ContentDitherFor(_gCut[g]);
+            if (!IsContentStage(_gBatch[g].Stage)) continue;
+            int feat = _gBatch[g].Content, dither = ContentDitherFor(_gBatch[g].Cut);
             var key = (feat, dither);
             if (s.PreparedContent.ContainsKey(key)) continue;
+            if (vk.Fake?.Twin is { } twin)
+            {
+                if (twin(feat) == true) s.PreparedContent[key] = new PreparedContent(default, default, ContentPrograms.Epoch(feat), "", 0, 0, s.NBinds++);
+                else if (twin(feat) == null) s.PendingContent.Add(feat);
+                continue;
+            }
             if (AlloyRenderer.VkContentCasterPrepare(cl, feat, dither, _mapSize, out ShaderId vs, out ShaderId fs,
                                                      out int epoch, out string label, out int looseAt, out int engAt, out bool compiling))
                 s.PreparedContent[key] = new PreparedContent(vs, fs, epoch, label, looseAt, engAt, VkContentBind(vk, s, feat, looseAt, engAt));
@@ -754,20 +745,20 @@ public sealed unsafe partial class CasterPass
         RustAlloyCasterBatch[] bs = s.Batches;
         for (int g = 0; g < n; g++)
         {
-            int fmt = _gVao[g] - AlloyRenderer.DbVaoBase;
+            int fmt = _gBatch[g].Vao - AlloyRenderer.DbVaoBase;
             bool hasFmt = (uint)fmt < MeshArena.Formats && !MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull;
             int stage = StageOf(g);
-            CasterCut cut = _gCut[g];
+            CasterCut cut = _gBatch[g].Cut;
             ref RustAlloyCasterBatch b = ref bs[g];
             b = new RustAlloyCasterBatch
             {
-                Start = _gStart[g], Len = _gLen[g], DynN = _gDynN[g], Bind = -1, AlphaCut = Threshold(cut),
+                Start = _gBatch[g].Start, Len = _gBatch[g].Len, DynN = _gBatch[g].Moving, Bind = -1, AlphaCut = Threshold(cut),
                 Fmt = hasFmt ? (sbyte)fmt : (sbyte)-1, Stage = (byte)stage, Cut = (byte)cut,
             };
             // a twin is asked for only where it would draw, so an idle batch starts no link
-            if (IsContentStage(stage) && hasFmt && !BatchIdle(g, sets)
-                && s.PreparedContent.TryGetValue((_gContent[g], ContentDitherFor(cut)), out PreparedContent pc) && pc.Bind >= 0
-                && VkTryDrawCaster(_gContent[g], in pc, fmt, clamp, out PipelineId twin))
+            if (IsContentStage(stage) && hasFmt && (_gBatch[g].Sets & sets) != 0
+                && s.PreparedContent.TryGetValue((_gBatch[g].Content, ContentDitherFor(cut)), out PreparedContent pc) && pc.Bind >= 0
+                && VkTryDrawCaster(_gBatch[g].Content, in pc, fmt, clamp, out PipelineId twin))
             {
                 b.Twin = 1;
                 b.Pipe = twin;
@@ -789,6 +780,7 @@ public sealed unsafe partial class CasterPass
             f.Layouts[k] = s.Layouts[k];
             f.Vertices[k] = MeshArena.VkVbo((MeshArena.Fmt)k);
         }
+        if (vk.Fake is { } fake) return fake.Casters?.Invoke(f, bs[..n]) == true;
         RustAlloyCasterOut o = default;
         byte rec;
         fixed (RustAlloyCasterBatch* pb = bs)
@@ -979,13 +971,11 @@ public sealed unsafe partial class CasterPass
         near = MathF.Max(near, CubeNear);
         if (!_gStaged || !VkArmed || !(far > near)) return false;
         _vk.BakeWant = cubes; _vk.BakeSizeWant = size;
-        for (int f = 0; f < CubeFaces; f++)
-        {
-            Matrix4x4 vp = ShadowMath.PointLightFaceViewProj(pos, f, near, far);
-            if (!RenderView(CasterMap.Bake, size, slot * CubeFaces + f, &vp, ShadowMath.CubeFaceForward(f), pos, far, 0f, true,
-                            CasterGather.SetStatic, false, false)) return false;
-        }
-        return true;
+        CasterBakes.Ask ask = _reuse.By;
+        Say(ref ask, CasterBakes.Asks.Armed, true);
+        bool baked = CasterBakes.BakeLightmap(&ask, pos, near, far, size, slot);
+        BakeAnswers();
+        return baked;
     }
 
     /// <summary>Grow in tiers so a single new torch cannot force a new allocation every frame.
@@ -1017,7 +1007,7 @@ public sealed unsafe partial class CasterPass
         {
             for (int j = 0; j < s.CubePages; j++)
             {
-                if (!_cubeBaked[j]) continue;
+                if (!CasterBakes.CubeOf[j].Baked) continue;
                 copiedAny = true;
                 for (int face = 0; face < CubeFaces; face++)
                 {
@@ -1026,7 +1016,7 @@ public sealed unsafe partial class CasterPass
                 }
             }
         }
-        else { Array.Clear(_cubeBaked); RustHost.P18PassLightCasterClearCubeBaked(); }
+        else for (int j = 0; j < MaxCubes; j++) (CasterBakes.CubeOf[j].Baked, CasterBakes.CubeOf[j].BakedAt) = (false, -1);
         s.CubeCopyPending |= copiedAny;
         s.PriorCubes = s.Cubes;
         s.Cubes = next;
@@ -1063,9 +1053,9 @@ public sealed unsafe partial class CasterPass
         if (sameSize)
         {
             int copyPages = Math.Min(s.CubeDynPages, count);
-            for (int p = 0; p < copyPages && p < _dynPageValid.Length; p++)
+            for (int p = 0; p < copyPages && p < MaxCubes; p++)
             {
-                if (!_dynPageValid[p]) continue;
+                if (!CasterBakes.PageOf[p].Baked) continue;
                 for (int face = 0; face < CubeFaces; face++)
                 {
                     var r = new ImageRegion(0, 0, 0, p * CubeFaces + face);
@@ -1073,7 +1063,7 @@ public sealed unsafe partial class CasterPass
                 }
             }
         }
-        else Array.Clear(_dynPageValid);
+        else for (int p = 0; p < MaxCubes; p++) CasterBakes.PageOf[p].Baked = false;
         if (!s.PriorCubeDyn.IsNull) s.Dev.Destroy(s.PriorCubeDyn);
         s.PriorCubeDyn = s.CubeDyn;
         s.CubeDyn = next;

@@ -70,7 +70,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         VkClusterState c = VkClusterOn(vk);
         ref readonly RustAlloyTableTerms t = ref AlloyLights.Terms;
-        float[] spheres = CasterPass.CubeDynSphere;
+        ReadOnlySpan<float> spheres = CasterPass.CubeDynSphere.AsSpan();
         var f = new RustAlloyClusterFrame
         {
             Clusters = AlloyLights.Clusters, HeadWords = AlloyLights.ClusterHeadWords, Cap = AlloyLights.ClusterCap,
@@ -100,7 +100,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         var d = new RustAlloyDispatchTerms { Kind = RustHost.DispatchTable };
         fixed (RustAlloyTableTerms* pt = &t)
-        fixed (float* pd = CasterPass.CubeDynPage)
+        fixed (float* pd = CasterPass.CubeDynPage.AsSpan())
         {
             var c = new RustAlloyDispatchCall { Terms = &d, Table = pt, Slots = pd, NSlots = CasterPass.MaxCubes };
             return VkDispatchCall(b, ref c, null, out RustAlloyStaged at) ? at.Loose : -1;
@@ -137,7 +137,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The build a ready begin left pending, into <paramref name="cl"/>: the block at <paramref name="ubo"/>,
     /// the records in <paramref name="lights"/>, the table the begin answered; false when nothing was recorded.</summary>
-    private static bool VkClusterRecord(CommandList cl, BufferBinding ubo, BufferId lights, float[] spheres, int spheresGen)
+    private static bool VkClusterRecord(CommandList cl, BufferBinding ubo, BufferId lights, ReadOnlySpan<float> spheres, int spheresGen)
     {
         RustAlloyLightGridView v = _vkcl.Grid;
         ReadOnlySpan<BufferBinding> ssbo =

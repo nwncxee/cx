@@ -59,11 +59,7 @@ fn caster_stage_copy_audit_and_idle() {
         CasterSrcRecPod { index_count: 30, set_flag: 1, ..Default::default() },
         CasterSrcRecPod { index_count: 20, set_flag: 0, ..Default::default() },
     ];
-    let g_at = [0, 1, -1];
-    let movers = [0, 2, -5, 999];
-    let mut dst = [CasterSrcRecPod::default(); 2];
-    let m = caster_stage_copy_dyn_src(&movers, &g_at, &src, &mut dst);
-    assert_eq!(m, 1);
+    let dst = [src[0], CasterSrcRecPod::default()];
     let audit = caster_stage_audit_dyn_src(&src, 2, &dst, 1);
     assert_eq!(audit, CasterAuditOut { want: 1, dyn_count: 1, extra: 0 });
 

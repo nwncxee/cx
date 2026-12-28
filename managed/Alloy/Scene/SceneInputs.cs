@@ -230,13 +230,13 @@ public sealed unsafe partial class SceneInputs : IExtenderService
             return;
         }
         SceneInputsState st = _st;
-        IntPtr[] cubeIds = CasterPass.CubeLightId;
+        Span<IntPtr> cubeIds = CasterPass.CubeLightId.AsSpan();
         int cubeCount = Math.Min(CasterPass.CubeCount, st.CachedCubeIds.Length);
         if (st.CachedCubeCount != cubeCount
-            || !cubeIds.AsSpan(0, cubeCount).SequenceEqual(st.CachedCubeIds.AsSpan(0, cubeCount)))
+            || !cubeIds[..cubeCount].SequenceEqual(st.CachedCubeIds.AsSpan(0, cubeCount)))
         {
             st.CachedCubeCount = cubeCount;
-            cubeIds.AsSpan(0, cubeCount).CopyTo(st.CachedCubeIds);
+            cubeIds[..cubeCount].CopyTo(st.CachedCubeIds);
             int stamp = ++st.CubeStamp;
             if (stamp == 0)
             {

@@ -131,7 +131,9 @@ public static partial class SceneDb
         string staged = StageTable.Audited();
         if (staged.Length != 0) all += " | staged:" + staged;
         string drawn = BatchTable.Audited();
-        return drawn.Length == 0 ? all : all + " | batches:" + drawn;
+        if (drawn.Length != 0) all += " | batches:" + drawn;
+        string cast = CasterTable.Audited();
+        return cast.Length == 0 ? all : all + " | casters:" + cast;
     }
 
     /// <summary><see cref="TableStats"/> without the audit's part.</summary>
@@ -706,7 +708,7 @@ public static partial class SceneDb
     /// engine kept it on the gob (<c>gob+0x480</c>), so a body piece appended AFTER the call still drew
     /// env-mapped: <c>CNWCCreatureAppearance::CreateBodyParts</c> @0x834440 sets appearance.2da's ENVMAP before
     /// it grafts a single part. A graft takes it from here (<c>ObjectSlots.Append</c>).</summary>
-    public static readonly string?[] ObjEnvMap = new string?[MaxObjects];
+    public static readonly string?[] ObjEnvMap = GC.AllocateArray<string?>(MaxObjects, pinned: true);
     /// <summary>Per part, the PLT rows a <c>ReplaceTexture</c> that swapped THIS part's texture carried (same
     /// layout as <see cref="ObjPltRow"/>). The engine's colour lives on the layered texture, so one creature
     /// wears a different scheme per body part; a part with <see cref="PartPltOwn"/> clear reads its object's

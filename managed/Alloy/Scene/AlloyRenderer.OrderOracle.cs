@@ -16,10 +16,10 @@ public sealed unsafe partial class AlloyRenderer
     internal sealed partial class StageForCheck
     {
         /// <summary>Takes what a pass of the renderer's own staged, as the uploads after it do, and holds it to what the GPU has then.</summary>
-        internal void Took(bool again)
+        internal void Took(bool again, bool drew = true)
         {
             (_again, _begun) = (again, false);
-            _routed = _stageDispatch.Routed;
+            _routed = drew || !Baking ? _stageDispatch.Routed : 0;
             foreach (var _ in Rows(null, "")) { }
         }
 
@@ -107,6 +107,9 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>From now on the audit looks at a share a frame, as in the game, and what it finds is for the check to ask.</summary>
         internal static void AuditAsTheGame() => _passState.AuditAll = false;
 
+        /// <summary>What a frame does between the draw order and its first pass: the shadow slot.</summary>
+        internal Action? BehindOrder;
+
         /// <summary>From now on a worker that hung wakes in each pass between the cut and the batches (<see cref="Wakes"/>), or no longer does.</summary>
         internal bool Haunted;
 
@@ -158,7 +161,8 @@ public sealed unsafe partial class AlloyRenderer
             var rows = new List<(string, string)>();
             _passes.Add((v.Name, rows));
             rows.Add(("order", Order(live)));
-            if (live == 0) { if (Batching) rows.Clear(); _stage.Took(again); _from = Counts(); return; }   // as the world's pass, which ends here
+            if (live == 0) { if (Batching) rows.Clear(); _stage.Took(again, drew: false); _from = Counts(); return; }   // as the world's pass, which ends here
+            if (!again) BehindOrder?.Invoke();
             PoseSkinned();
             _eyePos = v.Eye;
             (_capturing, _planar, _mirrorZ) = (v.Mirror || v.Probe, v.Mirror, v.Mirror ? -v.Eye.Z : 0f);

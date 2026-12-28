@@ -334,9 +334,6 @@ public sealed unsafe partial class AlloyRenderer
     private static DbId RunRoot(int i) => SceneDb.ObjRunRoot[SceneDb.PartObj[_oDbPart[i]].Index];
 
     private static bool CreaturePart(int i) => CreatureObj(i) >= 0;
-    /// <summary>The creature object slot <paramref name="i"/> is a part of (its <see cref="SceneDb"/> index), or
-    /// -1 when it is no creature's: what lets every part of one body be treated as one caster.</summary>
-    internal static int SlotCreatureObj(int i) => (uint)i < (uint)_oGob.Length ? CreatureObj(i) : -1;
     private static int CreatureObj(int i)
     {
         // Up the ATTACHMENT chain: a creature's body parts, its hat and its held weapon are each their own object

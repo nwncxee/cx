@@ -157,6 +157,9 @@ internal static class AlloyGate
         Report(was, wasWhy);
     }
 
+    /// <summary>The verdict becomes <paramref name="to"/> without being asked for; answers what it was.</summary>
+    internal static AlloyStand StandForCheck(AlloyStand to) { (AlloyStand was, _stand) = (_stand, to); return was; }
+
     private static void SyncStand() => RustHost.SceneWalkSetAlloy(_stand == AlloyStand.Alloy);
 
     /// <summary>Log and, for a capability verdict, tell the player. Reference compare, not value: every

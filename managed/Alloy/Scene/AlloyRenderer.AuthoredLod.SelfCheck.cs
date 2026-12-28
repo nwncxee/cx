@@ -33,12 +33,11 @@ public sealed unsafe partial class AlloyRenderer
             _dSph[i] = new Sphere { Center = new Vector3(100f, 0f, 0f), Radius = 1f };
 
             check.Expect(RowLevel(i) == 2, "a far slot with no .lod does not earn the coarsest generated level");
-            check.Expect(DbCasterLevels(i, out uint c1, out _, out uint c2, out _) && c1 == 6 && c2 == 3,
+            check.Expect(CasterSays(i) is { Count1: 6, Count2: 3 },
                          "a caster with no .lod does not stage the fixture's two generated runs");
             SceneDb.ObjSeamLodModel1[obj.Index] = new ModelDef { Name = "cxtest_lod1" };
             check.Expect(RowLevel(i) == 0, "a slot whose model ships a .lod earns a generated level");
-            DbCasterLevels(i, out uint a1, out _, out uint a2, out _);
-            check.Expect(a1 == 0 && a2 == 0, "a caster whose model ships a .lod stages a generated run");
+            check.Expect(CasterSays(i) is { Count1: 0, Count2: 0 }, "a caster whose model ships a .lod stages a generated run");
 
             SceneDb.ObjSeamLodModel1[obj.Index] = null;
 
@@ -89,7 +88,7 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>Off-device: verifies character/player classification, <c>CullBoxFlags</c> mutual exclusion with
-    /// small-prop culling, <c>RowLevel</c>, and <c>DbCasterLevels</c> across NPCs, rigid attachments (backpacks),
+    /// small-prop culling, <c>RowLevel</c>, and the levels the caster list stages across NPCs, rigid attachments (backpacks),
     /// <c>SeamFlag.Character</c>-only objects, and the player character.</summary>
     internal static void CharacterLodSelfCheck(Checker check, int range)
     {
@@ -161,7 +160,7 @@ public sealed unsafe partial class AlloyRenderer
             SceneDb.ObjAttachTo[backpack.Index] = npc;
             SceneDb.PartObj[part.Index] = npc;
             check.Expect(CullBoxFlags(i, 0.5f) == (float)CullPass.BoxFlagCharacter && RowLevel(i) == 1
-                         && DbCasterLevels(i, out uint nc1, out _, out uint nc2, out _) && nc1 == 6 && nc2 == 3,
+                         && CasterSays(i) is { Count1: 6, Count2: 3 },
               "an NPC uses BoxFlagCharacter, character LOD thresholds, and stages shadow LODs when lod.chars=1");
             SceneDb.PartObj[part.Index] = backpack;
             check.Expect(CullBoxFlags(i, 0.5f) == (float)CullPass.BoxFlagCharacter && RowLevel(i) == 1,
@@ -180,22 +179,22 @@ public sealed unsafe partial class AlloyRenderer
             SceneDb.PartObj[part.Index] = player;
             float wantPlayer = (float)(CullPass.BoxFlagCharacter | CullPass.BoxFlagPlayer);
             check.Expect(CullBoxFlags(i, 0.5f) == wantPlayer && RowLevel(i) == 0
-                         && !DbCasterLevels(i, out uint pc1, out _, out uint pc2, out _) && pc1 == 0 && pc2 == 0,
+                         && CasterSays(i) is { Count1: 0, Count2: 0 },
               "the player keeps full detail and skips coarse shadow LODs when lod.playerfull=1");
             SceneDb.PartObj[part.Index] = ppack;
             check.Expect(CullBoxFlags(i, 0.5f) == wantPlayer && RowLevel(i) == 0
-                         && !DbCasterLevels(i, out uint ppc1, out _, out uint ppc2, out _) && ppc1 == 0 && ppc2 == 0,
+                         && CasterSays(i) is { Count1: 0, Count2: 0 },
               "the player's attached backpack inherits player flags and stays at full detail");
 
             // PlayerFull=false: player uses character thresholds and stages shadow LODs.
             Lod.PlayerFull.V = false;
-            check.Expect(RowLevel(i) == 1 && DbCasterLevels(i, out uint pf1, out _, out uint pf2, out _) && pf1 == 6 && pf2 == 3,
+            check.Expect(RowLevel(i) == 1 && CasterSays(i) is { Count1: 6, Count2: 3 },
               "lod.playerfull=0 lets the player's gear follow character LOD thresholds");
 
             // Chars=false: both NPC and player stay at full detail and skip shadow LODs.
             Lod.Chars.V = false;
             SceneDb.PartObj[part.Index] = npc;
-            check.Expect(RowLevel(i) == 0 && !DbCasterLevels(i, out uint oc1, out _, out uint oc2, out _) && oc1 == 0 && oc2 == 0,
+            check.Expect(RowLevel(i) == 0 && CasterSays(i) is { Count1: 0, Count2: 0 },
               "lod.chars=0 holds NPCs at full detail in both colour and shadow");
         }
         finally

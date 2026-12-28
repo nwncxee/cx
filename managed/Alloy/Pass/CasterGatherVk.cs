@@ -53,11 +53,13 @@ internal static unsafe partial class CasterGatherVk
     /// bakes empty views rather than the previous frame's world.</summary>
     internal static void Stand()
     {
+        if (_s.Dev?.Fake != null) { (_s.View.Active, _s.View.DynamicReady) = (0, 0); return; }
         fixed (RustAlloyGatherView* v = &_s.View) RustHost.cxrs_alloy_caster_gather_stand(0, v);
     }
 
     internal static void StandDynamic()
     {
+        if (_s.Dev?.Fake != null) { _s.View.DynamicReady = 0; return; }
         fixed (RustAlloyGatherView* v = &_s.View) RustHost.cxrs_alloy_caster_gather_stand(1, v);
     }
 
@@ -132,6 +134,7 @@ internal static unsafe partial class CasterGatherVk
     private static bool Run(VkBackend vk, CommandList cl, RustAlloyGatherArgs a, void* data, long dataLen,
                             ReadOnlySpan<int> dirty, out RustAlloyGatherOut o)
     {
+        if (vk.Fake is { } fake) return RunForCheck(fake, a, (nint)data, dirty, out o);
         RustAlloyGatherOut r = default;
         int evictions = 0;
         bool lastTry = false;
@@ -245,4 +248,17 @@ internal static unsafe partial class CasterGatherVk
         CasterGather.LayerDispatches++; CasterGather.LayerViews += viewN;
         return true;
     }
+
+    /// <summary>The cull on a device with no GPU behind it: whoever checks is handed what Rust would be.</summary>
+    private static bool RunForCheck(VkBackend.HeadlessIds fake, in RustAlloyGatherArgs a, nint data, ReadOnlySpan<int> dirty, out RustAlloyGatherOut o)
+    {
+        o = default;
+        if (fake.Gather?.Invoke(a, data, dirty.ToArray()) != true) return false;
+        if (a.Op == RustHost.GatherOpBegin) _s.View.Active = 1;
+        if (a.Op == RustHost.GatherOpDynamic) _s.View.DynamicReady = 1;
+        return true;
+    }
+
+    /// <summary>The cull is <paramref name="vk"/>'s from here on, already checked; null is nobody's.</summary>
+    internal static void SeatForCheck(VkBackend? vk) => _s = new GatherVkState { Dev = vk, Checked = vk != null };
 }

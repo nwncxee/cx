@@ -430,26 +430,6 @@ pub struct CasterStagingStamp {
     pub _pad2: u8,
 }
 
-/// Snapshot of `CasterPassRustService` telemetry and freshness stamps.
-#[repr(C)]
-#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
-pub struct CasterTelemetrySnapshot {
-    pub armed: u8,
-    pub _pad0: u8,
-    pub _pad1: u8,
-    pub _pad2: u8,
-    pub frame_seq: i32,
-    pub cascade_stamp: i32,
-    pub cube_stamp: i32,
-    pub cover_stamp: i32,
-    pub dyn_pages_used: i32,
-    pub bake_why: [i64; CASTER_WHY_LEN],
-    pub cube_dyn_skipped: i64,
-    pub sun_dyn_skipped: i64,
-    pub cube_dyn_baked_faces: i64,
-    pub cube_dyn_baked_pages: i64,
-}
-
 /// Hold-step verdict for `LightmapBake.Hold`.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]

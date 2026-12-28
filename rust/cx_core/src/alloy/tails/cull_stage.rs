@@ -438,55 +438,6 @@ pub const fn caster_stage_inc_can_tombstone(
         && (cur_n as i64) + (add_n as i64) <= (max_casters as i64)
 }
 
-/// Batched verbatim copy of dynamic movers into `dst` (`CasterPass.CopyDynamicSource`).
-/// Returns `-1` when staged movers exceed `dst.len()`, otherwise `0..=dst.len()`.
-/// Fixes C# potential OOB when `mover_idx[q]` or `g_at[live]` is negative or out of bounds.
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(copied =>
-    requires
-        dst.len() <= i32::MAX as usize,
-    ensures
-        copied == -1 || (0 <= copied && (copied as usize) <= old(dst).len()),
-        final(dst).len() == old(dst).len(),
-))]
-pub fn caster_stage_copy_dyn_src(
-    mover_idx: &[i32],
-    g_at: &[i32],
-    src: &[CasterSrcRecPod],
-    dst: &mut [CasterSrcRecPod],
-) -> i32 {
-    let mut m: usize = 0;
-    let mut q: usize = 0;
-    let n = mover_idx.len();
-    let cap = dst.len();
-    while q < n {
-        #[cfg(verus_keep_ghost)]
-        verus_builtin_macros::verus_proof_expr!({
-            verus_builtin::invariant([
-                q <= n,
-                n == mover_idx.len(),
-                m <= cap,
-                cap == dst.len(),
-                dst.len() == old(dst).len(),
-                cap <= i32::MAX as usize,
-            ]);
-            verus_builtin::decreases(n - q);
-        });
-        let live = mover_idx[q];
-        if live >= 0 && (live as usize) < g_at.len() {
-            let d = g_at[live as usize];
-            if d >= 0 && (d as usize) < src.len() {
-                if m >= cap {
-                    return -1;
-                }
-                dst[m] = src[d as usize];
-                m += 1;
-            }
-        }
-        q += 1;
-    }
-    m as i32
-}
-
 /// Batched audit of dynamic source copy against staged source (`CasterPass.AuditDynamicSource`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     requires
@@ -631,58 +582,6 @@ pub fn caster_stage_event_faces_spheres(
     while q < spheres.len() && mask != CASTER_ALL_FACES {
         let s = spheres[q];
         mask |= caster_faces_of(pos, far, s.cx, s.cy, s.cz, s.radius);
-        q += 1;
-    }
-    mask & CASTER_ALL_FACES
-}
-
-/// Batched cube event-face mask over indexed live static-set events (`CasterPass.EventFaces`, sMover phase).
-#[cfg_attr(verus_keep_ghost, verifier::external)]
-pub fn caster_stage_event_faces_indexed(
-    pos: [f32; 3],
-    far: f32,
-    indices: &[i32],
-    start: usize,
-    live_cx: &[f32],
-    live_cy: &[f32],
-    live_cz: &[f32],
-    live_r: &[f32],
-    init_mask: i32,
-) -> i32 {
-    let mut mask = init_mask & CASTER_ALL_FACES;
-    let live_len = live_cx
-        .len()
-        .min(live_cy.len())
-        .min(live_cz.len())
-        .min(live_r.len());
-    let mut q = start;
-    while q < indices.len() && mask != CASTER_ALL_FACES {
-        let idx = indices[q];
-        if idx >= 0 && (idx as usize) < live_len {
-            let m = idx as usize;
-            mask |= caster_faces_of(pos, far, live_cx[m], live_cy[m], live_cz[m], live_r[m]);
-        }
-        q += 1;
-    }
-    mask & CASTER_ALL_FACES
-}
-
-/// Batched cube event-face mask over raw parallel SoA ghost arrays (`CasterPass.EventFaces`, ghost phase).
-#[cfg_attr(verus_keep_ghost, verifier::external)]
-pub fn caster_stage_event_faces_raw(
-    pos: [f32; 3],
-    far: f32,
-    cx: &[f32],
-    cy: &[f32],
-    cz: &[f32],
-    r: &[f32],
-    init_mask: i32,
-) -> i32 {
-    let mut mask = init_mask & CASTER_ALL_FACES;
-    let n = cx.len().min(cy.len()).min(cz.len()).min(r.len());
-    let mut q = 0usize;
-    while q < n && mask != CASTER_ALL_FACES {
-        mask |= caster_faces_of(pos, far, cx[q], cy[q], cz[q], r[q]);
         q += 1;
     }
     mask & CASTER_ALL_FACES

@@ -957,8 +957,7 @@ public static unsafe partial class DbFeed
             ContentPrograms.SelfCheckSettle(feat, vsStock: true, cuts: true, setsAlpha: true, forwardOnly: true);
             FoldFrame();
             bool admitted = slot >= 0 && AlloyRenderer.CastOk(slot)
-                            && AlloyRenderer.TryCaster(slot, out AlloyRenderer.CasterFacts f)
-                            && f.Blended && f.Skinned && f.Content == feat;
+                            && AlloyRenderer.CasterSays(slot) is { Casts: true, Blended: true, Skinned: true } says && says.Content == feat;
             check.Expect(admitted,
                          "settling a forward-only alpha-altering content pair admits the blended skinned caster through FoldFrame");
 

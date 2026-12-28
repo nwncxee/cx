@@ -457,22 +457,6 @@ internal static unsafe partial class TexRegistry
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static TexCoverage Coverage(TexId id) => Valid(id) ? _cov[id.Index] : TexCoverage.Unknown;
 
-    /// <summary>Decoded alpha hole (<c>a &lt;= 51</c>) and graded (<c>51 &lt; a &lt; 245</c>) fractions in
-    /// <c>[0, 1]</c> alongside <see cref="Coverage"/>. Returns <c>false</c> while <see cref="TexCoverage.Unknown"/>
-    /// or invalid.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static bool MaskStats(TexId id, out float holes, out float graded)
-    {
-        if (!Valid(id) || _cov[id.Index] == TexCoverage.Unknown)
-        {
-            holes = 0f; graded = 0f;
-            return false;
-        }
-        int i = id.Index;
-        holes = _holes[i] * (1f / 255f);
-        graded = _graded[i] * (1f / 255f);
-        return true;
-    }
     /// <summary>Did this texture's <c>.txi</c> name a <c>bumpyshinytexture</c>? False until the decode has run,
     /// re-asked at arrival through the same dependent edge as <see cref="Coverage"/>. This is the engine's own
     /// water term: <c>Scene::AddPartsTreeToDrawBuckets</c> @0x460880 tests <c>Material::HasBumpyShinyMap</c>

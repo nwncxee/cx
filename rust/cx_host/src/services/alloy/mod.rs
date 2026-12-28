@@ -1,5 +1,5 @@
 pub mod assets;
-pub mod caster_pass;
+pub mod casters;
 pub mod content_table;
 pub mod color_look;
 pub mod db;

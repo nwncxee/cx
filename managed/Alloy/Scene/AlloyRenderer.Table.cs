@@ -49,7 +49,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Which of slots 1..5 this material had a texture in at enrollment (bit s-1), plus slot 6, the
     /// flow map, at bit 5 -- above the five, below <see cref="EnvSlot"/>. The live tid is still re-fetched
     /// per frame like slot 0's; this only says which slots are worth asking for.</summary>
-    private static readonly int[] _oSlots = new int[MaxOwned];
+    private static readonly int[] _oSlots = StageTable.Pinned<int>(MaxOwned);
     /// <summary>This part's <see cref="ShaderFeature"/> and the three .mtr parameters that drive it,
     /// staged verbatim into the record's <c>feat</c> vec4. Which three depends on the feature -- sway
     /// speed/strength/tileset-Z for wind, roof offset/clip/interior for the toggles, slide speed for the
@@ -186,7 +186,11 @@ public sealed unsafe partial class AlloyRenderer
             _recTexStamp[slot] = 0;
             ClearStageDepMask(slot);
             if (_oDbPart[slot] >= 0 && _oDbRecipe[slot] >= 0)
+            {
                 SyncPltSlotTrack(slot, _oDbPart[slot], _oDbRecipe[slot]);
+                // its shadow is cut by the texture it wears: the list looks at whoever has another one now
+                if (!CasterPass.CutBy(slot, SceneDb.PartTex(_oDbPart[slot], _oDbRecipe[slot], 0))) { AppendCasterTouched(slot); CasterGen++; }
+            }
         }
     }
     /// <summary>Only the records that minted on the retired name go stale -- the global generation this

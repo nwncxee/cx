@@ -45,6 +45,9 @@ internal static class AlloyDevice
         return s.Vk;
     }
 
+    /// <summary>The frame's backend is <paramref name="vk"/> from here on; null when none was made.</summary>
+    internal static void SeatForCheck(VkBackend? vk) => _s = new DeviceState { Vk = vk };
+
     /// <summary>Device loss: the backend and the screen's images go with it.</summary>
     internal static void Forget()
     {

@@ -17,6 +17,8 @@ pub mod batches;
 #[cfg(not(verus_keep_ghost))]
 pub mod box_grid;
 #[cfg(not(verus_keep_ghost))]
+pub mod casters;
+#[cfg(not(verus_keep_ghost))]
 pub mod chains;
 #[cfg(not(verus_keep_ghost))]
 pub mod colours;

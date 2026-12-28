@@ -38,58 +38,10 @@ public sealed unsafe partial class CasterPass : IExtenderService
     /// sqrt(2) rejects the very corner it is meant to keep.</summary>
     internal const float FaceConeSlope = 1.4143f;
 
-    /// <summary>The cadence LADDER, not a blanket rate: cube ranks below <c>/shadow dynfull</c> and sun
-    /// cascades below <c>/shadow sunfull</c> bake their dynamic half every frame, the rest every other frame
-    /// with the parity staggered. A roam, an invalidation, a re-key or an unbaked page never skips; events on
-    /// a skipped frame are carried in the page's pending mask and baked the next.</summary>
-    private static int _dynFull => Shadows.DynFull.V;
-    /// <summary><c>/shadow staticcap N</c>: static cube slot re-bakes per frame (0 = unbounded). A held slot
-    /// republishes its standing page and stays stale -- its mover evidence carries in <c>_cubeHadMover</c> --
-    /// so it bakes on a later frame, nearest rank first. Re-keys and blanket invalidates never hold: six
-    /// 512px faces of the whole static world per slot is the single biggest hitch term the ledger read.</summary>
-    private static int _staticCap => Shadows.StaticCap.V;
-    private static long _cubeDynSkipped, _sunDynSkipped;
-    private const int AllFaces = (1 << CubeFaces) - 1;
-    /// <summary>The sun's dynamic layer holds a bake for the fit matrix beside it, so a frame with
-    /// dynamic casters in the fit but no event among them samples it without re-baking.</summary>
-    private static readonly bool[] _sunDynValid = new bool[MaxCascades];
-    private static readonly Matrix4x4[] _sunDynVp = new Matrix4x4[MaxCascades];
-    /// <summary>The A/B: 0 = every dynamic view re-bakes every frame it has dynamic casters.</summary>
-    private static bool _dynEvents => Shadows.DynEvents.V;
-    /// <summary>Dynamic pages for the nearest <c>/shadow dynranks</c> cube lights only (rank = the
-    /// nearest-first cube order). A far torch keeps its static cube and shadows no mover; with every face
-    /// of every page stale every frame (the tileset's animated props), the page count is the view count.
-    /// Boot = every cube.</summary>
-    private static int _dynRanks => Shadows.DynRanks.V;
-    private static long _cubeDynBakedFaces;
-    /// <summary>Slot is in COMBINED mode: it has movers but no pool page (pool exhausted), so it bakes both
-    /// halves into the static array every frame -- the per-slot fallback to pre-split behaviour. A mode
-    /// change re-keys the slot, or a mover baked in while combined would outlive the mode.</summary>
-    private static readonly bool[] _cubeCombined = new bool[MaxCubes];
-    /// <summary>Frame each OWNERSHIP slot was last a dynamic caster on -- the set-transition detector. A
-    /// caster whose membership flips (starts or stops moving) is a static-set event: the static bake must
-    /// shed it or adopt it, within one predicate cycle.</summary>
-    private static readonly int[] _dynStamp = new int[MaxCasters];
-    private static long _cubeDynBakedPages;
 
-    /// <summary>Bakes BY REASON, [family * 3 + reason] over families sun=0/cube=1 and the first term of
-    /// <see cref="ViewStale"/> that fired -- blanket=0, key=1, mover=2. A SKIP needs no such breakdown: it is
-    /// the conjunction, every term false at once, so the skip counts already say it. Which term is paying for
-    /// the bakes is what they cannot say, and a re-fitting cascade and a room with one creature differ.</summary>
-    private static readonly long[] _bakeWhy = new long[6];
-    private const int WhySun = 0, WhyCube = 3;
-
-    /// <summary>Charge one bake to the first <see cref="ViewStale"/> term that fired; the order matches the
-    /// predicate's own short-circuit, so the charge is the reason a reader would name.</summary>
-    private static void ChargeBake(int family, bool invalidate, bool keyChanged)
-    {
-        int idx = RustHost.P18PassLightCasterChargeBake(family, invalidate, keyChanged);
-        _bakeWhy[idx]++;
-    }
 
     /// <summary>Presented frames since arming; the freshness clock for <see cref="CascadesFresh"/>.</summary>
     private static int _frameSeq;
-    private static int _cascadeStamp = -1, _cubeStamp = -1;
 
     private static ExtenderLog? _log;
     private static bool _armed;
@@ -102,15 +54,12 @@ public sealed unsafe partial class CasterPass : IExtenderService
     private const float SunDarkBelow = 1f / 1024f;
     private static int _frames;
     private static long _mdiCalls;
-    /// <summary>Local light cubes baked, summed over the period: the period line prints the per-frame mean
-    /// against the number of cubes the budget holds.</summary>
-    private static long _cubeLightsSum;
 
     /// <summary>Views rendered on the last frame -- the views the re-bake predicate found STALE, not every
     /// view the budget holds (<c>/shadow rebake 0</c> puts it back to all of them) -- plus the CPU
     /// milliseconds the shadow slot took. CPU SUBMISSION only; the bake's GPU time is inside the Vulkan
     /// frame's own figure on the <c>[vkgpu]</c> line.</summary>
-    internal static int LastViews;
+    internal static int LastViews => CasterBakes.Maps.Views;
     internal static float LastShadowMs;
     private static long _viewSum;
 
@@ -135,11 +84,6 @@ public sealed unsafe partial class CasterPass : IExtenderService
         _cubeDynPages = Shadows.DynCount.Boot;
         // #306: the sun's half of the split sizes an allocation too (a cascades x size mirror).
         _sunSplitCfg = Shadows.SunDyn.Boot;
-        _dynPageSlot = new int[Math.Max(_cubeDynPages, 1)];
-        _dynPageMask = new int[_dynPageSlot.Length];
-        _dynPageValid = new bool[_dynPageSlot.Length];
-        Array.Fill(_dynPageSlot, -1);
-        Array.Fill(_dynPageOf, -1);
 
         _primTable = (uint*)Native.Sym(SymbolMap.PrimTypeTranslationTable);
         if (_primTable == null)
@@ -154,9 +98,6 @@ public sealed unsafe partial class CasterPass : IExtenderService
         { log.Info("CasterPass: could not chain VdoRepack -- refusing to arm on stale index ranges"); return; }
 
         CasterGather.Init(log);
-        if (!RustHost.P18PassLightCasterInit(hooks))
-            log.Info("CasterPass: Rust service init failed; continuing with local cadence counters");
-        RustHost.P18PassLightCasterConfigurePool(_cubeDynPages);
 
         _armed = true;
         log.Info($"CasterPass: armed -- Alloy multidraw-indirect caster submission into a {_cascades}x{_mapSize}" +
@@ -166,47 +107,11 @@ public sealed unsafe partial class CasterPass : IExtenderService
                  "; needs the part table, so unarmed draw funnels leave it with nothing to enroll");
     }
 
-    /// <summary>The whole re-bake decision for one VIEW, as four independent reasons a recorded depth layer
-    /// may no longer describe the world -- a blanket invalidate, the view's own key changing, a mover in it
-    /// now, a mover in it last frame -- pulled out so <see cref="SelfCheck"/> can pin each one. A cube face
-    /// and a cascade differ only in which volume the mover test runs against.</summary>
-    internal static bool ViewStale(bool invalidate, bool keyChanged, bool hadMover, bool hasMover)
-        => RustHost.P18PassLightCasterViewStale(invalidate, keyChanged, hadMover, hasMover);
-
-    /// <summary>Does a sun bake count toward its layer's degrade window? Only when the STATIC half would have
-    /// re-baked too: a combined layer also re-bakes for every creature walking in it, and counting those kept
-    /// a far cascade combined (all 23k casters, every frame) for as long as anyone moved in a populated area.</summary>
-    internal static bool DegradeCounts(bool invalidate, bool keyChanged, bool staticEvent)
-        => RustHost.P18PassLightCasterDegradeCounts(invalidate, keyChanged, staticEvent);
-
-    /// <summary>Is any of the first <paramref name="n"/> live casters in <paramref name="idx"/> inside the fit?</summary>
-    private static bool AnyInFit(int[] idx, int n, Vector3 c, Vector3 dir, float radius, float margin, int start = 0)
-    {
-        for (int q = start; q < n; q++)
-        {
-            int m = idx[q];
-            if (InFit(_liveCx[m] - c.X, _liveCy[m] - c.Y, _liveCz[m] - c.Z, _liveR[m], dir, radius, radius + margin)) return true;
-        }
-        return false;
-    }
-
     /// <summary>The part-table-wipe blanket -- the one edge with no per-slot story, because every slot dies
     /// at once over dead pointers. Ordinary arrivals and departures need no blanket: a slot is never
     /// re-tenanted within the scan that vacates it, so a departure lapses in place for the vanish sweep to
     /// ghost, and an arrival announces itself as an appeared mover when its record lands.</summary>
     internal static void ShadowInvalidate() => _invalidate = true;
-
-    /// <summary>Does a sphere at <paramref name="dx"/>/<paramref name="dy"/>/<paramref name="dz"/> from the
-    /// focus reach into a directional fit? The walk's own cull, term for term (perpendicular distance from
-    /// the light axis against reach, distance ALONG it against the fit's extent), so the sun's staleness
-    /// predicate and the sun's cull can only ever disagree in the direction that costs a bake.</summary>
-    internal static bool InFit(float dx, float dy, float dz, float r, Vector3 dir, float reach, float along)
-        => RustHost.P18PassLightCasterInFit(dx, dy, dz, r, dir, reach, along);
-
-    /// <summary>One caster's index range: the mesh arena's draw arguments, which is where every seated
-    /// slot's geometry lives.</summary>
-    private static bool CasterRange(in AlloyRenderer.CasterFacts f, out int idxCount, out uint first, out uint baseVert)
-        => AlloyRenderer.DbCasterRange(f.Slot, out idxCount, out first, out baseVert);
 
     /// <summary>The world-caster bake, driven ahead of the colour pass that samples it. It runs at the frame
     /// anchor, BEFORE the colour build -- which is where the one-frame record lag comes from, and why
@@ -216,10 +121,9 @@ public sealed unsafe partial class CasterPass : IExtenderService
     {
         if (!_armed) return;
         _frameSeq++;   // before the early-outs: a frame that renders nothing must READ as stale, not as fresh
-        RustHost.P18PassLightCasterSetFrameSeq(_frameSeq);
         // The overlay's view readout describes THIS frame, so it has to be zeroed ahead of every early-out
         // below -- a frozen count left over from the last frame that rendered reads as a pass still baking.
-        LastViews = 0;
+        CasterBakes.Maps.Views = 0;
         if (_coverStamp == _frameSeq - 1) _coverFreshFrames++;
         if (_cascadeStamp == _frameSeq - 1 && CascadeCount > 0) _cascFreshFrames++;
         // #241, ahead of EVERY early-out below: a frame that does not collect leaves the memo's stamps a
@@ -237,35 +141,19 @@ public sealed unsafe partial class CasterPass : IExtenderService
         // An empty table is not "nothing to do": whatever was casting last frame has stopped, and leaving
         // the recorded views alone would freeze its shadows in place. Collect's own sweep is what says so,
         // so the empty case runs the collect and then has no views to fill.
-        if (AlloyRenderer.OrderCount == 0 && _prevCount == 0) return;
+        if (AlloyRenderer.OrderCount == 0 && CasterTable.Now.Before == 0) return;
 
         // #308 follow-up: the pose solve moves to the FRONT of the frame, so the bake below skins with the
         // same bones the colour pass will draw with -- self-shadow flicker was the two disagreeing by one
         // frame. Before Collect, which reads the bone slots this assigns.
         AlloyRenderer.ShadowPose();
-        // Collect FIRST: resolving the world is a per-frame fact, not a property of any one view, and #94/#95
+        // The list FIRST: resolving the world is a per-frame fact, not a property of any one view, and #94/#95
         // submit several views off the one collect. #328: the WORLD is re-collected only on an edge -- a
         // caster-generation or record-epoch bump, a repack or release (both reset the generation), or a
         // frame the bracket skipped (every stamp would read as an appearance). Every other frame walks the
         // standing list for its movers, which is two orders of magnitude fewer than the casters.
-        bool fresh = _liveGen == AlloyRenderer.CasterGen && _liveEpoch == AlloyRenderer.RecordEpoch
-                     && _collectedAt == _frameSeq - 1;
-        bool refreshed = fresh;
-        if (!fresh)
-        {
-            if (_liveGen != AlloyRenderer.CasterGen && _liveEpoch == AlloyRenderer.RecordEpoch
-                && _collectedAt == _frameSeq - 1 && TryIncrementalAdmit())
-            {
-                refreshed = true;
-            }
-            else
-            {
-                FrameZones.Count(_liveGen != AlloyRenderer.CasterGen ? FrameZones.Ev.CollectGen
-                               : _liveEpoch != AlloyRenderer.RecordEpoch ? FrameZones.Ev.CollectEpoch : FrameZones.Ev.CollectSkip);
-                Collect();
-            }
-        }
-        else if (!Refresh()) { FrameZones.Count(FrameZones.Ev.CollectRefresh); Collect(); refreshed = false; }
+        CasterTable.Pass pass = Asked();
+        bool refreshed = RefreshList(&pass);
         if (_dumpMovers) { _dumpMovers = false; DumpMovers(refreshed); }
 
         // The sun is the only view with an exterior precondition. The cubes light interiors -- which is where
@@ -297,7 +185,7 @@ public sealed unsafe partial class CasterPass : IExtenderService
         // last frame's records armed, which would bake a world that has since moved.
         CasterGatherVk.Stand();
         _gStaged = false;
-        _qN = 0;
+        CasterBakes.Maps.Queued = 0;
         // the Vulkan bake's own recording for this frame, which the colour frame appends ahead of its passes
         bool onVk = VkBegin(_log!);
         ReceiverFrame();
@@ -308,12 +196,13 @@ public sealed unsafe partial class CasterPass : IExtenderService
         if (sunLit || (_cubeLights > 0 && FrameInputs.LocalLightCount > 0) || (FrameInputs.HasCamera && Weather.CoverWanted) || LightmapBake.WantsGather)
         {
             AlloyRenderer.Step("shadow bracket: caster programs and the gather staging");
-            if (onVk) _gStaged = GatherStage();
+            if (onVk) _gStaged = GatherStage(&pass);
         }
         // #282: the blanket invalidate is read by BOTH passes and cleared by the cube scan, so it is snapshot
         // once here -- FrameGraph decides the order of the two, and whichever ran second would otherwise miss it.
         _frameInvalidate = _invalidate || !_rebake;
         _sunRan = _cubeRan = false;
+        CasterBakes.Ask ask = _reuse.By = BakesBy(focus);
         bool coverRan = false, skyRan = false;
         // #117: the shadow bracket's passes come off FrameGraph, not from the order these two lines sit in.
         foreach ((PassId id, Bracket bracket) in FrameGraph.Passes)
@@ -324,48 +213,36 @@ public sealed unsafe partial class CasterPass : IExtenderService
             {
                 case PassId.SunCascades:
                     // on Vulkan the arrays are the bake's own, made at the first view that names one
-                    if (!sunLit) { CascadeCount = 0; Array.Clear(SunDynMask); break; }
-                    if (onVk) SunPass(focus);
+                    if (!sunLit) { CascadeCount = 0; SunDynMask.AsSpan().Clear(); break; }
+                    if (onVk) SunPass(&ask);
                     break;
                 case PassId.LocalLightCubes:
                     if (_cubeLights <= 0 || FrameInputs.LocalLightCount <= 0) break;
-                    if (onVk) CubePass(focus);
+                    if (onVk) { Say(ref ask, CasterBakes.Asks.Armed, VkArmed); CubePass(&ask); }
                     break;
                 case PassId.RainCover:
-                    coverRan = CoverPass(focus, FrameInputs.HasCamera);
+                    coverRan = CoverPass(&ask, FrameInputs.HasCamera);
                     break;
                 case PassId.SkyMap:
-                    skyRan = SkyPass(sun);
+                    skyRan = SkyPass(&ask, sun);
                     break;
             }
         }
         // the lightmap bake's static cubes for this frame's light steps, queued with the frame's own views
-        if (onVk && _gStaged) LightmapBake.VkQueueCubes();
-        // #307: the queued stale views flush in one layered pass per target, HERE -- the publish arrays the
-        // passes wrote above assumed the bakes land. A failed flush publishes nothing for the frame instead:
-        // the receiver samples no maps (a one-frame blink, never a lie) and the blanket re-bakes from scratch.
-        AlloyRenderer.Step("shadow bracket: the layered flush");
-        bool flushed = FlushLayered();
-        RustCasterStagingStamp curStamp = CurrentStagingStamp(_frameSeq);
-        RustHost.P18PassLightCasterCommitFrameStamps(
-            flushed, refreshed, _sunRan && _sunScanned, _cubeRan && _cubeScanned,
-            _sMoverCount > 0, StableSunSource(), in curStamp);
-        if (!flushed)
-        {
-            _layerFlushFails++;
-            CascadeCount = 0; CubeCount = 0; CoverRelease(); SkyRelease();
-            Array.Clear(SunDynMask); Array.Clear(CubeDynPage);
-            _invalidate = true; _sunScanned = false; _cubeScanned = false;
-        }
+        if (onVk && _gStaged) { LightmapBake.VkQueueCubes(); _vk.Dev?.Fake?.BakeCubes?.Invoke(); }
+        // the views are only QUEUED here: the colour frame records them once its own uploads have published the buffers the bake's binds name
+        AlloyRenderer.Step("shadow bracket: the views are handed on");
+        if (CasterBakes.Maps.Queued > 0) _vk.Queued = CasterBakes.Maps.Queued;
+        CasterBakes.Maps.Queued = 0;
+        CasterBakes.Passed(&ask, refreshed);
         // ...and only now may the frame's invalidation be consumed: every pass that ran reached every one of
         // its views, and any skipped pass drops its baked stamps so it bakes fresh when it next wakes.
-        if (RustHost.P18PassLightCasterShouldConsumeInvalidate(flushed, _sunRan, _sunScanned, _cubeRan, _cubeScanned, coverRan, skyRan))
+        if (ShouldConsumeInvalidate(_sunRan, _sunScanned, _cubeRan, _cubeScanned, coverRan, skyRan))
         {
             if (_invalidate)
             {
-                if (!_sunRan) { Array.Clear(_sunBaked); Array.Clear(_sunDynValid); Array.Clear(SunDynMask); Array.Clear(_streamMask.Sun); }
-                if (!_cubeRan) { Array.Clear(_cubeBaked); RustHost.P18PassLightCasterClearCubeBaked(); Array.Clear(_cubeRoam); Array.Clear(_dynPageValid); Array.Clear(_dynHeldRun); Array.Clear(CubeDynPage); }
-                if (!coverRan) _coverBaked = false;
+                CasterBakes.Happened(CasterBakes.Edge.Spent);
+                if (!coverRan) CasterBakes.CoverMap.Baked = false;
                 if (!skyRan) _sky.Baked = false;
             }
             _invalidate = false;
@@ -386,11 +263,11 @@ public sealed unsafe partial class CasterPass : IExtenderService
         int foreign = 0;
         for (int q = 0; q < _liveCount; q++)
         {
-            if (AlloyRenderer.CasterNotWorld(_liveSlot[q])) foreign++;
-            float r = _liveR[q];
+            if (AlloyRenderer.CasterNotWorld(_live[q].Slot)) foreign++;
+            float r = _live[q].R;
             for (int t = 0; t < top.Length; t++)
             {
-                if (top[t] >= 0 && _liveR[top[t]] >= r) continue;
+                if (top[t] >= 0 && _live[top[t]].R >= r) continue;
                 for (int u = top.Length - 1; u > t; u--) top[u] = top[u - 1];
                 top[t] = q;
                 break;
@@ -399,7 +276,7 @@ public sealed unsafe partial class CasterPass : IExtenderService
         var sb = new System.Text.StringBuilder($"CasterPass: [largest] {_liveCount} live, {foreign} outside a world scene, cover fresh {_coverFreshFrames}/{_frames} frames, cascades fresh {_cascFreshFrames}/{_frames}");
         _coverFreshFrames = 0; _cascFreshFrames = 0;
         foreach (int q in top)
-            if (q >= 0) sb.Append("\n    r=").Append(_liveR[q].ToString("F1")).Append(' ').Append(AlloyRenderer.DescribeCasterSlot(_liveSlot[q]));
+            if (q >= 0) sb.Append("\n    r=").Append(_live[q].R.ToString("F1")).Append(' ').Append(AlloyRenderer.DescribeCasterSlot(_live[q].Slot));
         _log?.Info(sb.ToString());
     }
     private static int _coverFreshFrames, _cascFreshFrames;
@@ -410,10 +287,10 @@ public sealed unsafe partial class CasterPass : IExtenderService
     /// ticks from the present unconditionally and wipes on module unload.</summary>
     private static void Lifecycle()
     {
-        if (!FramePump.Available) { Release("render device lost"); RustHost.P18PassLightCasterResetArea(); }
+        if (!FramePump.Available) { Release("render device lost"); }
         _was.Available = FramePump.Available;
         bool inModule = GameGate.InModule;
-        if (_was.InModule && !inModule) { Release("module unload"); RustHost.P18PassLightCasterResetArea(); }
+        if (_was.InModule && !inModule) { Release("module unload"); }
         _was.InModule = inModule;
 
         int period = _loggedOnce ? LogEvery : FirstLogAt;
@@ -422,31 +299,31 @@ public sealed unsafe partial class CasterPass : IExtenderService
         LogLargestCasters();
         _log?.Info($"CasterPass: [casters] {CascadeCount}/{_cascades} sun cascades at {_mapSize}px out to " +
                    $"{_maxDist:F0}u" + FitReadout() +
-                   $", {(float)_cubeLightsSum / _frames:F1}/{_cubeLights} local cubes at {_cubeSize}px" +
+                   $", {(float)_tally.Lights / _frames:F1}/{_cubeLights} local cubes at {_cubeSize}px" +
                    $", casting off {AlloyRenderer.OrderCount} Alloy ownership slots" +
-                   $", {(float)_cubeBakedSlots / _frames:F1} cube slots re-baked and " +
-                   $"{(float)_cubeSkippedSlots / _frames:F1} skipped and " +
-                   $"{(float)_cubeOffSlots / _frames:F1} off-screen and {(float)_cubeHeldSlots / _frames:F1} held by the static cap and " +
-                   $"{(float)_cubeRoamSlots / _frames:F1} roaming per frame " +
-                   $"({(float)_cubeTurnovers / _frames:F2} slot turnovers/frame, fade {_fadeFrames}f) " +
+                   $", {(float)_tally.Baked / _frames:F1} cube slots re-baked and " +
+                   $"{(float)_tally.Stood / _frames:F1} skipped and " +
+                   $"{(float)_tally.Unseen / _frames:F1} off-screen and {(float)_tally.Held / _frames:F1} held by the static cap and " +
+                   $"{(float)_tally.Roamed / _frames:F1} roaming per frame " +
+                   $"({(float)_tally.Turnovers / _frames:F2} slot turnovers/frame, fade {_fadeFrames}f) " +
                    // #305: static and dynamic bakes SEPARATELY -- static bakes tracking the view count means
                    // the split bought nothing and the invalidation is too coarse; this line is that reading.
                    $"(split {(_split ? "on" : "OFF -- /shadow split 1")}: " +
-                   $"{(float)_cubeBakedSlots / _frames:F1} static / {(float)_cubeDynBakedPages / _frames:F1} " +
-                   $"dynamic cube bakes ({(float)_cubeDynBakedFaces / _frames:F1} faces, {(float)_cubeDynSkipped / _frames:F1} pages held by cadence/budget) per frame, dyn pool {DynPagesUsed()}/{_cubeDynPages} pages at " +
+                   $"{(float)_tally.Baked / _frames:F1} static / {(float)_tally.Pages / _frames:F1} " +
+                   $"dynamic cube bakes ({(float)_tally.Faces / _frames:F1} faces, {(float)_tally.PagesHeld / _frames:F1} pages held by cadence/budget) per frame, dyn pool {DynPagesUsed()}/{_cubeDynPages} pages at " +
                    $"{_cubeDynSize}px = {_cubeDynPages * CubeFaces * (long)_cubeDynSize * _cubeDynSize * 4 / (1024 * 1024)} MB " +
                    $"beside the static array's {_vk.CubePages * CubeFaces * (long)_vk.CubeSize * _vk.CubeSize * 4 / (1024 * 1024)} MB, {_vk.CubePages}/{_cubeLights} pages) " +
-                   $"(dynamic-only events {_streamMask.DynamicOnly}, direct static sun hits {_streamMask.SunHits}, " +
-                   $"clean static sun tails {_streamMask.SunReuse}, clean static cube tails {_streamMask.CubeReuse}) " +
-                   $"(sun {(float)_sunBakedViews / _frames:F1} re-baked, " +
-                   $"{(float)_sunSkippedViews / _frames:F1} skipped" +
+                   $"(dynamic-only events {_count.DynamicOnly}, direct static sun hits {_tally.SunHits}, " +
+                   $"clean static sun tails {_tally.SunTails}, clean static cube tails {_tally.CubeTails}) " +
+                   $"(sun {(float)_tally.SunBaked / _frames:F1} re-baked, " +
+                   $"{(float)_tally.SunStood / _frames:F1} skipped" +
                    // #306: the static re-bake rate PER CASCADE LAYER is the texel snap's measured reuse
                    // rate -- the number the toroidal-escalation verdict reads. A layer marked C degraded
                    // itself to the combined bake (static half stale essentially every frame), which is
                    // today's behaviour and not a wrong shadow.
                    (!_vk.SunDyn.IsNull
                     ? $"; static per layer {SunLayerReadout()} /frame, " +
-                      $"{(float)_sunDynBakedViews / _frames:F1} dynamic bakes/frame ({(float)_sunDynSkipped / _frames:F1} held by cadence), " +
+                      $"{(float)_tally.SunMoving / _frames:F1} dynamic bakes/frame ({(float)_tally.SunMovingHeld / _frames:F1} held by cadence), " +
                       $"degraded-to-combined [{SunCombinedReadout()}]"
                     : "; sun split OFF (shadow.sundyn 0)") + ") " +
                    // #307: what the one submission path cost.
@@ -454,30 +331,30 @@ public sealed unsafe partial class CasterPass : IExtenderService
                     $"{(float)CasterGather.LayerViews / _frames:F1} views/frame, " +
                     $"{_gDrawN} staged draws in {_gGroups} batches ({MaskedBatches()})" +
                     (_layerFlushFails > 0 ? $", {_layerFlushFails} flush FAILURES" : "") + ") ") +
-                   $"(bakes charged to -- sun: blanket {_bakeWhy[WhySun]}, key {_bakeWhy[WhySun + 1]}, " +
-                   $"mover {_bakeWhy[WhySun + 2]}; cube: blanket {_bakeWhy[WhyCube]}, key {_bakeWhy[WhyCube + 1]}, " +
-                   $"mover {_bakeWhy[WhyCube + 2]}) " +
+                   $"(bakes charged to -- sun: blanket {_tally.Why[0]}, key {_tally.Why[1]}, " +
+                   $"mover {_tally.Why[2]}; cube: blanket {_tally.Why[3]}, key {_tally.Why[4]}, " +
+                   $"mover {_tally.Why[5]}) " +
                    $"(predicate {(_rebake ? "on" : "OFF -- /shadow rebake 1")}, " +
-                   $"{(float)_moverSum / _frames:F1} movers/frame -- matrix {(float)_mvMatrix / _frames:F1} (r mean {(_mvMatrix > 0 ? _mvMatrixR / _mvMatrix : 0f):F2} max {_mvMatrixRMax:F2} m = '{(_mvMatrixRMaxSlot >= 0 ? AlloyRenderer.SlotTexNameDb(_mvMatrixRMaxSlot) : "")}', dynmin {Shadows.DynMin.V:F1}), " +
-                   $"bones {(float)_mvBone / _frames:F1}, dangly {(float)_mvDangly / _frames:F1}, " +
-                   $"appeared {(float)_mvAppear / _frames:F1}, " +
-                   $"{(float)_ghostSum / _frames:F1} vanished, " +
-                   $"{(float)_noRecordSum / _frames:F1} refused for want of a record" +
-                   (_degenSum > 0 ? $", {(float)_degenSum / _frames:F1} DEGENERATE-admitted movers defeating the predicate" : "") +
-                   (_nanMovers > 0 ? $", {_nanMovers} NON-FINITE mover sphere(s) kept out of the hot path (must be 0)" : "") + ")" +
+                   $"{(float)_count.Movers / _frames:F1} movers/frame -- matrix {(float)_count.Turned / _frames:F1} (r mean {(_count.Turned > 0 ? _count.TurnedRadius / _count.Turned : 0f):F2} max {_count.TurnedMost:F2} m = '{(_count.TurnedMostSlot >= 0 ? AlloyRenderer.SlotTexNameDb(_count.TurnedMostSlot) : "")}', dynmin {Shadows.DynMin.V:F1}), " +
+                   $"bones {(float)_count.Posed / _frames:F1}, dangly {(float)_count.Cloths / _frames:F1}, " +
+                   $"appeared {(float)_count.Came / _frames:F1}, " +
+                   $"{(float)_count.Ghosts / _frames:F1} vanished, " +
+                   $"{(float)_count.NoRecord / _frames:F1} refused for want of a record" +
+                   (_count.Degenerate > 0 ? $", {(float)_count.Degenerate / _frames:F1} DEGENERATE-admitted movers defeating the predicate" : "") +
+                   (_count.NotFinite > 0 ? $", {_count.NotFinite} NON-FINITE mover sphere(s) kept out of the hot path (must be 0)" : "") + ")" +
                    // ...of how many live casters. Movers are a SUBSET of the live list, never the whole of
                    // it: a still caster still casts. The two numbers meeting is the #241 regression.
-                   $" out of {(float)_liveSum / _frames:F1} live " +
-                   $"({(float)(_liveSum - _moverSum) / _frames:F1} still)" +
+                   $" out of {(float)_count.Listed / _frames:F1} live " +
+                   $"({(float)(_count.Listed - _count.Movers) / _frames:F1} still)" +
                    // #328: the list is re-collected on a world edge and walked in between. This is the one
                    // number that tells a slow refresh from a churning edge (a fade, a flapping skip) when
                    // Bake reads high: it should be a few per period in a settled area.
-                   $", the world re-collected {_collects} of {_frames} frames" +
+                   $", the world re-collected {_count.Collects} of {_frames} frames" +
                    // #336: what the refresh visited against the list it stands over. Tracks the mover count
                    // plus the colour build's changed records; a number near "live" means a source is firing
                    // on every caster (a dirty VDO the whole world shares, the overflow fallback, refreshall 1).
-                   $", refresh visited {(float)_visitSum / _frames:F0} of {(float)_liveSum / _frames:F0} casters/frame " +
-                   $"({(float)_touchedSum / _frames:F0} records touched by the colour build, dynamic hold {_dynHold} frames)" +
+                   $", refresh visited {(float)_count.Visited / _frames:F0} of {(float)_count.Listed / _frames:F0} casters/frame " +
+                   $"({(float)_count.Touched / _frames:F0} records touched by the colour build, dynamic hold {DynHoldFrames} frames)" +
                    (_refreshAll ? " (refreshall 1: every caster)" : "") +
                    $", caster selection in compute over the shared CxCullSphere bounds " +
                    $"(cull {(CasterGather.Mode != 0 ? "on" : "OFF -- /shadow gather 1")})" +
@@ -487,13 +364,13 @@ public sealed unsafe partial class CasterPass : IExtenderService
                       $"({CasterGather.UploadsSkipped}/{CasterGather.UploadsSkipped + CasterGather.Uploads} " +
                       "frame stagings matched the persistent source, nothing uploaded)" +
                       // S8: what a dynamic view's dispatch actually covered, against the staging it used to walk.
-                      (_dSrcFrames > 0
-                       ? $", dynamic source {(float)_dSrcDraws / _dSrcFrames:F0} of {_gDrawN} draws on " +
+                      (_count.Sourced > 0
+                       ? $", dynamic source {(float)_count.SourcedRecords / _count.Sourced:F0} of {_gDrawN} draws on " +
                          $"{CasterGather.DynDispatches} of {CasterGather.Views + CasterGather.LayerDispatches} dispatches" +
-                         (_dSrcOver > 0 ? $", {_dSrcOver} frames over the {MaxDynSrc} cap (full source)" : "") +
-                         (_dSrcHalf > 0 ? $", {_dSrcHalf} frames the movers were over half the staging" : "") +
-                         $", audit {_dSrcAudits} frames {_dSrcMiss} miss (must be 0)" +
-                         (_dSrcExtra > 0 ? $", {_dSrcExtra} still casters copied into the moving set" : "")
+                         (_count.Over > 0 ? $", {_count.Over} frames over the {CasterTable.MovingSource.Length} cap (full source)" : "") +
+                         (_count.Half > 0 ? $", {_count.Half} frames the movers were over half the staging" : "") +
+                         $", audit {_count.SourceAudits} frames {_count.SourceMissed} miss (must be 0)" +
+                         (_count.SourceExtra > 0 ? $", {_count.SourceExtra} still casters copied into the moving set" : "")
                        : Shadows.DynSrc.V ? ", dynamic source unused this period" : ", dynamic source OFF (/shadow dynsrc 1)")
                     : "") +
                    // #303: the culled-vs-drawn figure -- one view per frame, latently copied and read back
@@ -521,38 +398,35 @@ public sealed unsafe partial class CasterPass : IExtenderService
                    $"({(float)_mdiSkipped / _frames:F1} skipped: the batch holds nothing the view's set admits)" +
                    // SL1: the per-frame staged-word rewrite walks the refresh's visited set, and one frame in
                    // StageAuditEvery re-reads every staged draw to prove it missed nothing.
-                   $", staged-word audit {_gAudits} of {_frames} frames, {_gStaleWords} stale (must be 0)" +
+                   $", staged-word audit {_count.Audits} of {_frames} frames, {_count.Stale} stale (must be 0)" +
                    $", {CountSkinned()} posed casters live" +
                    // The cutout casters: env-mapped materials the engine calls opaque without ever reading
                    // their diffuse alpha, so their depth draw runs the same 0.2 discard the colour pass does.
                    // Zero here with foliage on screen means they are all falling out at one of the three
                    // terms after it.
-                   $", {_texWithAlpha}/{_texQueried} caster textures carry alpha -> " +
-                   $"{_submitMasked} alpha-tested depth draws this period" +
+                   $", {_count.TexturesCut}/{_count.Textures} caster textures carry alpha -> " +
+                   $"{_count.Masked} alpha-tested depth draws this period" +
                    // CX-227: and the coverage set inside it -- these cast at CoverageLayer.Cut, dithered,
                    // instead of the engine's 0.2, so a hair card's shadow follows what the card draws.
                    $", {CoverCasters()} coverage casters at the layer's own cut" +
                    $", {AlloyRenderer.HandlesZeroed} handle entries zeroed under a dying texture " +
                    $"({Db.TexRegistry.HandlesDropped} of the handles were the DB registry's own) and " +
                    $"{AlloyRenderer.BakeHandleUploads} bakes uploaded the handle table ahead of the colour bracket (since boot)" +
-                   (_maskNoTex + _maskNoProg == 0 ? ""
-                    : $" ({_maskNoTex} masked casters have no diffuse this frame, " +
-                      $"{_maskNoProg} no cutout program -- each casts nothing)") +
+                   (_count.NoTexture + _count.NoProgram == 0 ? ""
+                    : $" ({_count.NoTexture} masked casters have no diffuse this frame, " +
+                      $"{_count.NoProgram} no cutout program -- each casts nothing)") +
                    SunRxReadout());
-        _frames = 0; _mdiCalls = 0; _mdiSkipped = 0; _gAudits = 0; _gStaleWords = 0;
-        _dSrcFrames = 0; _dSrcDraws = 0; _dSrcOver = 0; _dSrcAudits = 0; _dSrcMiss = 0; _dSrcHalf = 0; _dSrcExtra = 0;
+        // what was asked of the textures is of the area, not of the period
+        _count = new() { Textures = _count.Textures, TexturesCut = _count.TexturesCut, TurnedMostSlot = -1 };
+        _frames = 0; _mdiCalls = 0; _mdiSkipped = 0;
         CasterGather.DynDispatches = 0;
-        _cubeLightsSum = 0; _viewSum = 0;
-        _liveSum = 0; _visitSum = 0; _touchedSum = 0;
-        _cubeBakedSlots = 0; _cubeSkippedSlots = 0; _cubeOffSlots = 0; _cubeHeldSlots = 0; _cubeRoamSlots = 0; _cubeTurnovers = 0; _moverSum = 0; _ghostSum = 0; _cubeDynBakedPages = 0; _cubeDynBakedFaces = 0;
-        _sunBakedViews = 0; _sunSkippedViews = 0;
-        _streamMask.DynamicOnly = 0; _streamMask.SunHits = 0; _streamMask.SunReuse = 0; _streamMask.CubeReuse = 0;
-        Array.Clear(_sunStaticL); _sunDynBakedViews = 0; _sunDynSkipped = 0; _cubeDynSkipped = 0;
+        _viewSum = 0;
+        _tally = new()
+        {
+            Covers = _tally.Covers, CoversHeld = _tally.CoversHeld,
+            HotCubes = _tally.HotCubes, HotBalls = _tally.HotBalls, HotWithin = _tally.HotWithin, HotRoams = _tally.HotRoams,
+        };
         CasterGather.LayerDispatches = 0; CasterGather.LayerViews = 0;
-        Array.Clear(_bakeWhy);
-        _ = RustHost.P18PassLightCasterTakePeriodTelemetry();
-        _mvMatrix = 0; _mvMatrixR = 0; _mvMatrixRMax = 0; _mvMatrixRMaxSlot = -1; _mvDangly = 0; _mvBone = 0; _mvAppear = 0; _degenSum = 0; _nanMovers = 0; _noRecordSum = 0;
-        _submitMasked = 0; _maskNoTex = 0; _maskNoProg = 0; _collects = 0;
         CasterGather.Views = 0; CasterGather.Batches = 0;
         CasterGather.SampledKeptDyn = 0; CasterGather.SampledStagedDyn = 0;
         CasterGather.SamplesDyn = 0; CasterGather.SampledRxDyn = 0;

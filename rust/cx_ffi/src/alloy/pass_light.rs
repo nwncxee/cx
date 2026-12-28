@@ -1,6 +1,6 @@
 //! Phase 18 Slice 4 (`alloy_pass_light`) C ABI exports and Miri alignment/aliasing-guard tests for
-//! `cx_core::alloy::pass::lighting` and `cx_host::services::alloy::caster_pass`:
-//! - `CasterPass` & `CasterGather` + `CasterPassRustService` (`cxrs_p18_pass_light_caster_*`)
+//! `cx_core::alloy::pass::lighting`:
+//! - `CasterPass` & `CasterGather` (`cxrs_p18_pass_light_caster_*`)
 //! - `LightmapBake` (`cxrs_p18_pass_light_lm_*`)
 //! - `AlloyLights` (`cxrs_p18_pass_light_lights_*`)
 //! - `FogVolume` / `FogVolume.TileMask` / `SceneFog` (`cxrs_p18_pass_light_fog_*`)
@@ -11,19 +11,13 @@
 use core::mem::size_of;
 
 use cx_core::alloy::pass::lighting::{
-    CASTER_MAX_CUBES, CasterAdmitOut, CasterCombinedOut, CasterDrawCmd, CasterDynBakeInput,
-    CasterStagingStamp, CasterTelemetrySnapshot, FogMediumOut, FogSunShareOut, FogTileMaskOut,
-    LightAttenPair, LightOrderOut, LightPerspectiveOut, LightSnapshot, LightVolumeOut,
-    LmHoldEvalOut, LutPolicyChoice, Vec3Out, caster_admit_classify, caster_clear_runs,
-    caster_combined_mode_transition, caster_cube_bake_far, caster_cube_key_changed, caster_dyn_page_near,
-    caster_degrade_counts, caster_drain_reserve, caster_dyn_cadence_holds, caster_gather_cmd_bytes,
-    caster_gather_src_uints, caster_gather_tri_word, caster_hot_pad, caster_in_fit,
-    caster_local_cube_pages_for_heap, caster_local_cube_pages_sized, caster_reuse_cube_tail,
-    caster_reuse_sun_tail, caster_select_dyn_bakes, caster_should_consume_invalidate,
-    caster_static_cap_holds, caster_static_event_prefix, caster_sun_motion_continuous,
-    caster_validate_indirect_cmd, caster_view_stale, caster_within_sun_texel, fog_ambient,
-    fog_far_view, fog_jitter, fog_medium_for, fog_opaque_distance, fog_runs, fog_sun_share,
-    fog_tile_mask_build, fog_tile_mask_set_bit, lights_bounds_ok, lights_day_dim,
+    CASTER_MAX_CUBES, CasterDrawCmd, FogMediumOut,
+    FogSunShareOut, FogTileMaskOut, LightAttenPair, LightOrderOut, LightPerspectiveOut,
+    LightSnapshot, LightVolumeOut, LmHoldEvalOut, LutPolicyChoice, Vec3Out, caster_clear_runs,
+    caster_gather_cmd_bytes, caster_gather_src_uints, caster_gather_tri_word,
+    caster_local_cube_pages_for_heap, caster_local_cube_pages_sized, caster_validate_indirect_cmd,
+    fog_ambient, fog_far_view, fog_jitter, fog_medium_for, fog_opaque_distance, fog_runs,
+    fog_sun_share, fog_tile_mask_build, fog_tile_mask_set_bit, lights_bounds_ok, lights_day_dim,
     lights_effective_bin_cap, lights_latch_atten, lights_order, lights_pack_slot_word,
     lights_sphere_alpha, lights_sphere_energy, lights_sphere_peak, lights_sss_k,
     lights_try_perspective, lm_bake_fraction, lm_band_rows, lm_baseline_ready, lm_claims_in,
@@ -35,21 +29,8 @@ use cx_core::alloy::pass::lighting::{
     lut_is_none, lut_policy_can_insert, lut_policy_select, lut_sanitize_resref,
     scene_fog_effective_start, scene_fog_far_for_fog, scene_fog_opaque_distance,
 };
-use cx_host::runtime::frame::FrameHost;
-use cx_host::runtime::hooks::HookManager;
-use cx_host::services::alloy::caster_pass::{
-    CasterPassRustService, caster_pass_charge_bake, caster_pass_clear_cube_baked,
-    caster_pass_commit_frame_stamps, caster_pass_configure_pool, caster_pass_cube_last_bake_frame,
-    caster_pass_free_cube_slot, caster_pass_last_split_matches, caster_pass_mark_cube_fresh,
-    caster_pass_mark_cube_static_baked, caster_pass_mark_vk_flush_failed,
-    caster_pass_mark_vk_flushed, caster_pass_prev_cube_matches, caster_pass_prev_sun_matches,
-    caster_pass_reset_area, caster_pass_set_frame_seq, caster_pass_snapshot,
-    caster_pass_take_period_telemetry,
-};
-
 use cx_host::services::alloy::light_volume::light_volume_step;
 
-use crate::host::services::init_rust_service;
 use crate::{bytes_from_raw, bytes_from_raw_mut, ranges_disjoint};
 
 #[inline]
@@ -109,187 +90,8 @@ unsafe fn checked_bytes_mut<'a>(ptr: *mut u8, len: usize) -> Option<&'a mut [u8]
 }
 
 // ===========================================================================
-// 1. CasterPassRustService & CasterPass / CasterGather
+// 1. CasterPass / CasterGather
 // ===========================================================================
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_pass_light_caster_init(
-    hooks: *mut HookManager,
-    frames: *mut FrameHost,
-) -> u8 {
-    if !mut_ptr_ok(hooks) || !mut_ptr_ok(frames) {
-        return 0;
-    }
-    let mut svc = CasterPassRustService;
-    unsafe { init_rust_service(&mut svc, hooks, frames) }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_light_caster_configure_pool(dyn_pages_cap: i32) {
-    caster_pass_configure_pool(dyn_pages_cap);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_light_caster_set_frame_seq(seq: i32) {
-    caster_pass_set_frame_seq(seq);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_light_caster_mark_cube_fresh() {
-    caster_pass_mark_cube_fresh();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_light_caster_charge_bake(
-    family: i32,
-    invalidate: u8,
-    key_changed: u8,
-) -> usize {
-    caster_pass_charge_bake(family, invalidate != 0, key_changed != 0)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_pass_light_caster_snapshot(
-    out: *mut CasterTelemetrySnapshot,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe { *out = caster_pass_snapshot() };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_pass_light_caster_take_period_telemetry(
-    out: *mut CasterTelemetrySnapshot,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe { *out = caster_pass_take_period_telemetry() };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_light_caster_free_cube_slot(slot: i32) {
-    caster_pass_free_cube_slot(slot);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_light_caster_reset_area() {
-    caster_pass_reset_area();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_light_caster_view_stale(
-    invalidate: u8,
-    key_changed: u8,
-    had_mover: u8,
-    has_mover: u8,
-) -> u8 {
-    u8::from(caster_view_stale(
-        invalidate != 0,
-        key_changed != 0,
-        had_mover != 0,
-        has_mover != 0,
-    ))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_light_caster_degrade_counts(
-    invalidate: u8,
-    key_changed: u8,
-    static_event: u8,
-) -> u8 {
-    u8::from(caster_degrade_counts(
-        invalidate != 0,
-        key_changed != 0,
-        static_event != 0,
-    ))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_light_caster_should_consume_invalidate(
-    flushed: u8,
-    sun_ran: u8,
-    sun_scanned: u8,
-    cube_ran: u8,
-    cube_scanned: u8,
-    cover_ran: u8,
-    sky_ran: u8,
-) -> u8 {
-    u8::from(caster_should_consume_invalidate(
-        flushed != 0,
-        sun_ran != 0,
-        sun_scanned != 0,
-        cube_ran != 0,
-        cube_scanned != 0,
-        cover_ran != 0,
-        sky_ran != 0,
-    ))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_light_caster_dyn_cadence_holds(
-    rank: i32,
-    dyn_full: i32,
-    frame_seq: i32,
-    slot: i32,
-) -> u8 {
-    u8::from(caster_dyn_cadence_holds(rank, dyn_full, frame_seq, slot))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_light_caster_static_cap_holds(
-    static_cap: i32,
-    static_baked: i32,
-    baked: u8,
-    slot_changed: u8,
-    invalidate: u8,
-    held_run: u8,
-) -> u8 {
-    u8::from(caster_static_cap_holds(
-        static_cap,
-        static_baked,
-        baked != 0,
-        slot_changed != 0,
-        invalidate != 0,
-        held_run,
-    ))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_pass_light_caster_combined_transition(
-    split: u8,
-    has_dyn: u8,
-    page: i32,
-    off: u8,
-    prev_combined: u8,
-    out: *mut CasterCombinedOut,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe {
-        *out = caster_combined_mode_transition(
-            split != 0,
-            has_dyn != 0,
-            page,
-            off != 0,
-            prev_combined != 0,
-        )
-    };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_light_caster_drain_reserve(
-    fade_frames: i32,
-    fade_slots: i32,
-    cube_lights: i32,
-) -> i32 {
-    caster_drain_reserve(fade_frames, fade_slots, cube_lights)
-}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_pass_light_caster_local_cube_pages_sized(
@@ -316,286 +118,6 @@ pub extern "C" fn cxrs_p18_pass_light_caster_local_cube_pages_for_heap(
     let u = used.clamp(0, lim);
     let h = held.clamp(0, lim);
     caster_local_cube_pages_for_heap(u, h, lim, face_size, heap_mib)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_pass_light_caster_static_event_prefix(
-    events_ptr: *mut i32,
-    events_len: usize,
-    count: usize,
-    first_fresh: usize,
-    dyn_ptr: *const u8,
-    dyn_len: usize,
-) -> i32 {
-    if count > events_len || first_fresh > count || count > i32::MAX as usize {
-        return -1;
-    }
-    if count == first_fresh {
-        return count as i32;
-    }
-    if !ranges_disjoint(events_ptr, events_len, dyn_ptr, dyn_len) {
-        return -1;
-    }
-    let Some(events) = (unsafe { slice_from_raw_mut(events_ptr, events_len) }) else {
-        return -1;
-    };
-    let Some(dynamic_set) = (unsafe { checked_bytes(dyn_ptr, dyn_len) }) else {
-        return -1;
-    };
-    let mut i = 0usize;
-    while i < count {
-        let idx = events[i];
-        if idx < 0 || (idx as usize) >= dyn_len {
-            return -1;
-        }
-        i += 1;
-    }
-    caster_static_event_prefix(events, count, first_fresh, dynamic_set) as i32
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_light_caster_reuse_sun_tail(
-    clean: u8,
-    combined: u8,
-    key_changed: u8,
-    had_mover: u8,
-    has_mover: u8,
-) -> u8 {
-    u8::from(caster_reuse_sun_tail(
-        clean != 0,
-        combined != 0,
-        key_changed != 0,
-        had_mover != 0,
-        has_mover != 0,
-    ))
-}
-
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub extern "C" fn cxrs_p18_pass_light_caster_reuse_cube_tail(
-    clean: u8,
-    combined: u8,
-    key_changed: u8,
-    had_mover: u8,
-    has_mover: u8,
-    held_or_inactive: u8,
-    identical_key: u8,
-    slot_last_bake_frame: i32,
-    frame_seq: i32,
-) -> u8 {
-    u8::from(caster_reuse_cube_tail(
-        clean != 0,
-        combined != 0,
-        key_changed != 0,
-        had_mover != 0,
-        has_mover != 0,
-        held_or_inactive != 0,
-        identical_key != 0,
-        slot_last_bake_frame,
-        frame_seq,
-    ))
-}
-
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub extern "C" fn cxrs_p18_pass_light_caster_sun_motion_continuous(
-    invalidate: u8,
-    baked: u8,
-    fit_valid: u8,
-    shifted: u8,
-    prev_frame: i32,
-    frame_seq: i32,
-    prev_size: i32,
-    size: i32,
-    prev_up_x: u8,
-    up_x: u8,
-    same_radius: u8,
-) -> u8 {
-    u8::from(caster_sun_motion_continuous(
-        invalidate != 0,
-        baked != 0,
-        fit_valid != 0,
-        shifted != 0,
-        prev_frame,
-        frame_seq,
-        prev_size,
-        size,
-        prev_up_x != 0,
-        up_x != 0,
-        same_radius != 0,
-    ))
-}
-
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub extern "C" fn cxrs_p18_pass_light_caster_within_sun_texel(
-    prev_x: f32,
-    prev_y: f32,
-    prev_z: f32,
-    live_x: f32,
-    live_y: f32,
-    live_z: f32,
-    radius: f32,
-    margin: f32,
-    size: i32,
-) -> u8 {
-    u8::from(caster_within_sun_texel(
-        prev_x, prev_y, prev_z, live_x, live_y, live_z, radius, margin, size,
-    ))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_light_caster_mark_vk_flushed(frame_seq: i32) {
-    caster_pass_mark_vk_flushed(frame_seq);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_light_caster_mark_vk_flush_failed() {
-    caster_pass_mark_vk_flush_failed();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_light_caster_mark_cube_static_baked(slot: i32, frame_seq: i32) {
-    caster_pass_mark_cube_static_baked(slot, frame_seq);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_light_caster_clear_cube_baked() {
-    caster_pass_clear_cube_baked();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_light_caster_cube_last_bake_frame(slot: i32) -> i32 {
-    caster_pass_cube_last_bake_frame(slot)
-}
-
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn cxrs_p18_pass_light_caster_commit_frame_stamps(
-    flushed: u8,
-    refreshed: u8,
-    sun_ok: u8,
-    cube_ok: u8,
-    has_static_events: u8,
-    stable_source: u8,
-    cur: *const CasterStagingStamp,
-) -> u8 {
-    if !const_ptr_ok(cur) {
-        return 0;
-    }
-    let stamp = unsafe { *cur };
-    caster_pass_commit_frame_stamps(
-        flushed != 0,
-        refreshed != 0,
-        sun_ok != 0,
-        cube_ok != 0,
-        has_static_events != 0,
-        stable_source != 0,
-        stamp,
-    );
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_pass_light_caster_prev_sun_matches(
-    cur: *const CasterStagingStamp,
-) -> u8 {
-    if !const_ptr_ok(cur) {
-        return 0;
-    }
-    u8::from(caster_pass_prev_sun_matches(unsafe { &*cur }))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_pass_light_caster_prev_cube_matches(
-    cur: *const CasterStagingStamp,
-) -> u8 {
-    if !const_ptr_ok(cur) {
-        return 0;
-    }
-    u8::from(caster_pass_prev_cube_matches(unsafe { &*cur }))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_pass_light_caster_last_split_matches(
-    cur: *const CasterStagingStamp,
-) -> u8 {
-    if !const_ptr_ok(cur) {
-        return 0;
-    }
-    u8::from(caster_pass_last_split_matches(unsafe { &*cur }))
-}
-
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn cxrs_p18_pass_light_caster_select_dyn_bakes(
-    cands_ptr: *const CasterDynBakeInput,
-    cands_len: usize,
-    held_ptr: *const u8,
-    held_len: usize,
-    dyn_full: i32,
-    frame_seq: i32,
-    bake_cap: i32,
-    near_ranks: i32,
-    hold_max: i32,
-    actions_ptr: *mut u8,
-    actions_len: usize,
-) -> i32 {
-    if cands_len > CASTER_MAX_CUBES || actions_len < cands_len {
-        return -1;
-    }
-    if !ranges_disjoint(actions_ptr, actions_len, cands_ptr, cands_len)
-        || !ranges_disjoint(actions_ptr, actions_len, held_ptr, held_len)
-    {
-        return -1;
-    }
-    let Some(cands) = (unsafe { slice_from_raw(cands_ptr, cands_len) }) else {
-        return -1;
-    };
-    let Some(held) = (unsafe { checked_bytes(held_ptr, held_len) }) else {
-        return -1;
-    };
-    let Some(actions) = (unsafe { checked_bytes_mut(actions_ptr, actions_len) }) else {
-        return -1;
-    };
-    caster_select_dyn_bakes(
-        cands, held, dyn_full, frame_seq, bake_cap, near_ranks, hold_max, actions,
-    )
-}
-
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn cxrs_p18_pass_light_caster_admit_classify(
-    is_dangly_slot: u8,
-    skinned_in: u8,
-    appeared: u8,
-    rec_moved: u8,
-    dangly: u8,
-    creature: u8,
-    frame_seq: i32,
-    dyn_hold: i32,
-    prev_dyn_stamp: i32,
-    prev_move_hits: u8,
-    out: *mut CasterAdmitOut,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe {
-        *out = caster_admit_classify(
-            is_dangly_slot != 0,
-            skinned_in != 0,
-            appeared != 0,
-            rec_moved != 0,
-            dangly != 0,
-            creature != 0,
-            frame_seq,
-            dyn_hold,
-            prev_dyn_stamp,
-            prev_move_hits,
-        )
-    };
-    1
 }
 
 #[unsafe(no_mangle)]
@@ -692,77 +214,6 @@ pub unsafe extern "C" fn cxrs_p18_pass_light_caster_clear_runs(
         }
     }
     caster_clear_runs(layers, out_first, out_count) as i32
-}
-
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub extern "C" fn cxrs_p18_pass_light_caster_in_fit(
-    dx: f32,
-    dy: f32,
-    dz: f32,
-    r: f32,
-    dir_x: f32,
-    dir_y: f32,
-    dir_z: f32,
-    reach: f32,
-    along: f32,
-) -> u8 {
-    u8::from(caster_in_fit(
-        dx,
-        dy,
-        dz,
-        r,
-        [dir_x, dir_y, dir_z],
-        reach,
-        along,
-    ))
-}
-
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub extern "C" fn cxrs_p18_pass_light_caster_cube_key_changed(
-    baked: u8,
-    key_id: usize,
-    kpx: f32,
-    kpy: f32,
-    kpz: f32,
-    key_far: f32,
-    id: usize,
-    px: f32,
-    py: f32,
-    pz: f32,
-    far: f32,
-) -> u8 {
-    u8::from(caster_cube_key_changed(
-        baked != 0,
-        key_id,
-        [kpx, kpy, kpz],
-        key_far,
-        id,
-        [px, py, pz],
-        far,
-    ))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_light_caster_cube_bake_far(
-    baked: u8,
-    key_id: usize,
-    key_far: f32,
-    id: usize,
-    far: f32,
-) -> f32 {
-    caster_cube_bake_far(baked != 0, key_id, key_far, id, far)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_light_caster_dyn_page_near(static_near: f32, held: u8) -> f32 {
-    caster_dyn_page_near(static_near, held != 0)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_light_caster_hot_pad(d: f32, cube_dyn_size: i32) -> f32 {
-    caster_hot_pad(d, cube_dyn_size)
 }
 
 // ===========================================================================
@@ -1587,60 +1038,12 @@ pub extern "C" fn cxrs_p18_pass_light_lut_policy_can_insert(exists: u8, count: u
 mod tests {
     use super::*;
     use crate::test_util::MisalignedBuf;
-    use cx_core::alloy::pass::lighting::{CASTER_ALL_FACES, DYN_ACT_BAKE};
 
     #[test]
     fn null_misaligned_and_aliasing_guards_reject_safely() {
         let mut a = MisalignedBuf::<2048>::zeroed();
-        let mut b = MisalignedBuf::<2048>::zeroed();
 
         unsafe {
-            assert_eq!(
-                cxrs_p18_pass_light_caster_init(core::ptr::null_mut(), core::ptr::null_mut()),
-                0
-            );
-            assert_eq!(
-                cxrs_p18_pass_light_caster_init(
-                    a.mut_ptr::<HookManager>(),
-                    b.mut_ptr::<FrameHost>()
-                ),
-                0
-            );
-            assert_eq!(
-                cxrs_p18_pass_light_caster_snapshot(a.mut_ptr::<CasterTelemetrySnapshot>()),
-                0
-            );
-            assert_eq!(
-                cxrs_p18_pass_light_caster_take_period_telemetry(core::ptr::null_mut()),
-                0
-            );
-            assert_eq!(
-                cxrs_p18_pass_light_caster_combined_transition(
-                    1,
-                    1,
-                    -1,
-                    0,
-                    0,
-                    core::ptr::null_mut()
-                ),
-                0
-            );
-            assert_eq!(
-                cxrs_p18_pass_light_caster_admit_classify(
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    1,
-                    4,
-                    0,
-                    0,
-                    a.mut_ptr::<CasterAdmitOut>()
-                ),
-                0
-            );
             assert_eq!(
                 cxrs_p18_pass_light_caster_validate_indirect_cmd(
                     a.ptr::<CasterDrawCmd>(),
@@ -1658,60 +1061,6 @@ mod tests {
             assert_eq!(
                 cxrs_p18_pass_light_caster_gather_cmd_bytes(10, a.mut_ptr::<usize>()),
                 0
-            );
-
-            // SelectDynBakes: misaligned cands, short actions, aliasing.
-            let cands = [CasterDynBakeInput::default(); 2];
-            let held = [0u8; 4];
-            let mut acts = [0u8; 2];
-            assert_eq!(
-                cxrs_p18_pass_light_caster_select_dyn_bakes(
-                    a.ptr::<CasterDynBakeInput>(),
-                    2,
-                    held.as_ptr(),
-                    4,
-                    4,
-                    0,
-                    8,
-                    4,
-                    4,
-                    acts.as_mut_ptr(),
-                    2
-                ),
-                -1
-            );
-            assert_eq!(
-                cxrs_p18_pass_light_caster_select_dyn_bakes(
-                    cands.as_ptr(),
-                    2,
-                    held.as_ptr(),
-                    4,
-                    4,
-                    0,
-                    8,
-                    4,
-                    4,
-                    acts.as_mut_ptr(),
-                    1
-                ),
-                -1
-            );
-            let mut alias_held = [0u8; 4];
-            assert_eq!(
-                cxrs_p18_pass_light_caster_select_dyn_bakes(
-                    cands.as_ptr(),
-                    2,
-                    alias_held.as_ptr(),
-                    4,
-                    4,
-                    0,
-                    8,
-                    4,
-                    4,
-                    alias_held.as_mut_ptr(),
-                    4
-                ),
-                -1
             );
 
             // ClearRuns: misaligned and aliasing.
@@ -1946,76 +1295,6 @@ mod tests {
             );
             assert_eq!((tm.any, tm.w, tm.h), (0, 0, 0));
 
-            // SelectDynBakes round-trip.
-            let cands = [CasterDynBakeInput {
-                rank: 0,
-                slot: 0,
-                page: 0,
-                bake_mask: CASTER_ALL_FACES,
-                forced: 0,
-                valid: 1,
-                _pad0: 0,
-                _pad1: 0,
-            }];
-            let held = [0u8; 4];
-            let mut acts = [0u8; 1];
-            assert_eq!(
-                cxrs_p18_pass_light_caster_select_dyn_bakes(
-                    cands.as_ptr(),
-                    1,
-                    held.as_ptr(),
-                    4,
-                    4,
-                    0,
-                    8,
-                    4,
-                    4,
-                    acts.as_mut_ptr(),
-                    1
-                ),
-                1
-            );
-            assert_eq!(acts[0], DYN_ACT_BAKE);
-
-            // StaticEventPrefix FFI bounds/aliasing + round-trip.
-            let mut ev = [0i32, 1, 2, 1, 3];
-            let dyn_set = [1u8, 1, 0, 0];
-            assert_eq!(
-                cxrs_p18_pass_light_caster_static_event_prefix(
-                    ev.as_mut_ptr(),
-                    ev.len(),
-                    ev.len(),
-                    1,
-                    dyn_set.as_ptr(),
-                    dyn_set.len()
-                ),
-                3
-            );
-            assert_eq!(ev[0], 0);
-            assert_eq!(ev[3], 1);
-            assert_eq!(ev[4], 1);
-            // Out-of-range element index rejected safely.
-            let mut bad_ev = [99i32];
-            assert_eq!(
-                cxrs_p18_pass_light_caster_static_event_prefix(
-                    bad_ev.as_mut_ptr(),
-                    1,
-                    1,
-                    0,
-                    dyn_set.as_ptr(),
-                    dyn_set.len()
-                ),
-                -1
-            );
-            // Null staging stamp rejected safely.
-            assert_eq!(
-                cxrs_p18_pass_light_caster_commit_frame_stamps(1, 1, 1, 1, 1, 1, core::ptr::null()),
-                0
-            );
-            assert_eq!(
-                cxrs_p18_pass_light_caster_prev_sun_matches(core::ptr::null()),
-                0
-            );
             assert_eq!(
                 cxrs_p18_pass_light_caster_local_cube_pages_sized(1, 0, 48, 1024),
                 4
@@ -2023,12 +1302,6 @@ mod tests {
             assert_eq!(
                 cxrs_p18_pass_light_caster_local_cube_pages_for_heap(9, 0, 48, 1024, 4096),
                 10
-            );
-            assert_eq!(
-                cxrs_p18_pass_light_caster_within_sun_texel(
-                    0.0, 0.0, -1.0, 1e-5, 0.0, -1.0, 20.0, 60.0, 2048
-                ),
-                1
             );
         }
     }

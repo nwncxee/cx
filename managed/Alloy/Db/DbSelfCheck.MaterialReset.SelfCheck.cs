@@ -359,20 +359,20 @@ internal static partial class DbSelfCheck
             check.Expect(CasterPass.ListVersionForCheck != v3 && CasterPass.InvalidateForCheck(false),
                          "#406: retiring a watched mask slot did not restage CasterPass");
 
-            // 4. ResolveBatchTex follows the live slot across reloads/retires instead of returning stale _gTex.
+            // 4. ResolveBatchTex follows the live slot across reloads/retires instead of returning the staged name.
             TexRegistry.Land(batch, RsName + 30, 16, RsHandle + 30, TexCoverage.Cutout);
-            check.Expect(CasterPass.ResolveBatchTexForCheck(batch, (int)(RsName + 30)) == (int)(RsName + 30),
+            check.Expect(CasterPass.ResolveBatchTex(batch, (int)(RsName + 30)) == (int)(RsName + 30),
                          "#406: ResolveBatchTex did not return the live landed mask texture");
             TexRegistry.QueueReset("cx_rs_batch_live");
             TexRegistry.Tick();
             TexRegistry.Land(batch, RsName + 31, 16, RsHandle + 31, TexCoverage.Cutout);
-            check.Expect(CasterPass.ResolveBatchTexForCheck(batch, (int)(RsName + 30)) == (int)(RsName + 31),
+            check.Expect(CasterPass.ResolveBatchTex(batch, (int)(RsName + 30)) == (int)(RsName + 31),
                          "#406: ResolveBatchTex returned the stale staged texture instead of the reloaded slot texture");
             TexRegistry.Release(batch);
             TexRegistry.Forget("cx_rs_batch_live");
-            check.Expect(CasterPass.ResolveBatchTexForCheck(batch, (int)(RsName + 31)) == 0,
+            check.Expect(CasterPass.ResolveBatchTex(batch, (int)(RsName + 31)) == 0,
                          "#406: ResolveBatchTex returned a retired texture name instead of falling back to stand-in 0");
-            check.Expect(CasterPass.ResolveBatchTexForCheck(default, 777) == 777,
+            check.Expect(CasterPass.ResolveBatchTex(default, 777) == 777,
                          "#406: ResolveBatchTex did not preserve non-DB batch texture ids");
         }
         finally

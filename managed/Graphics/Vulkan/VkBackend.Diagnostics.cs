@@ -133,7 +133,7 @@ internal sealed unsafe partial class VkBackend
 
     /// <summary>Times image <paramref name="i"/> moved back to device memory: an owner that sees it change remakes the
     /// contents the move started over. Zero for a stale id.</summary>
-    internal int MovesOf(ImageId i) => i.IsNull ? 0 : cxrs_vk_img_moves(_dev, i.Value);
+    internal int MovesOf(ImageId i) => i.IsNull ? 0 : Fake?.Moves ?? cxrs_vk_img_moves(_dev, i.Value);
 
     private static string NameOf(in NamedEntryFfi e, byte* names)
         => e.NameOff + (ulong)e.NameLen > TakeNamesCap ? "" : Utf8(names + e.NameOff, e.NameLen);

@@ -220,6 +220,28 @@ internal static unsafe class ContentPrograms
     }
     private static readonly RouteTable.Traits[] _traits = StageTable.Pinned<RouteTable.Traits>((int)ShaderFeature.Content0 + ShaderFeatures.MaxContent);
 
+    /// <summary>What the pairs' shaders make of a shadow caster, a byte to a feature, as they stand now. Both caster twins exist together; Vulkan
+    /// dispatches the layered variant. Render thread.</summary>
+    internal static CasterTable.Traits* CasterTraits(out int features)
+    {
+        features = FeatureCount;
+        for (int feat = (int)ShaderFeature.Content0; feat < features; feat++)
+        {
+            var traits = CasterTable.Traits.None;
+            if (Cuts(feat)) traits |= CasterTable.Traits.Cuts;
+            if (SetsAlpha(feat)) traits |= CasterTable.Traits.Alpha;
+            if (Of(feat) is { P: { Cast: not 0, CastLayer: not 0 } } && VerdictOf(feat) is { OwnDepth: not 0 } v)
+            {
+                bool deferred = v.HasDeferred != 0;
+                if (deferred || v.IsForwardOnly != 0) traits |= CasterTable.Traits.Casts;
+                if (deferred || (traits & (CasterTable.Traits.Cuts | CasterTable.Traits.Alpha)) != 0) traits |= CasterTable.Traits.CastsBlended;
+            }
+            _casterTraits[feat] = traits;
+        }
+        return StageTable.Place(_casterTraits);
+    }
+    private static readonly CasterTable.Traits[] _casterTraits = StageTable.Pinned<CasterTable.Traits>((int)ShaderFeature.Content0 + ShaderFeatures.MaxContent);
+
     /// <summary>Queue this pair's build without asking to draw it, so it compiles behind a load screen rather
     /// than at the frame a batch first wants it.</summary>
     internal static void Want(int feat)

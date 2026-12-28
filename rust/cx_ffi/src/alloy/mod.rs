@@ -3,6 +3,7 @@ pub mod assets;
 pub mod async_jobs;
 pub mod bake_cache;
 pub mod batches;
+pub mod casters;
 pub mod color_look;
 pub mod content_rows;
 pub mod content_pairs;

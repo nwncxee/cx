@@ -104,32 +104,6 @@ pub const fn caster_charge_bake_index(
     base + reason
 }
 
-/// Whether the frame's blanket invalidation may be cleared (`CasterPass.ShouldConsumeInvalidate`):
-/// requires a clean layered flush, at least one shadow-bracket pass having run, and every pass
-/// that ran having completed its scan.
-#[inline]
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
-    ensures
-        r == (flushed
-            && (sun_ran || cube_ran || cover_ran || sky_ran)
-            && (!sun_ran || sun_scanned)
-            && (!cube_ran || cube_scanned)),
-))]
-pub const fn caster_should_consume_invalidate(
-    flushed: bool,
-    sun_ran: bool,
-    sun_scanned: bool,
-    cube_ran: bool,
-    cube_scanned: bool,
-    cover_ran: bool,
-    sky_ran: bool,
-) -> bool {
-    flushed
-        && (sun_ran || cube_ran || cover_ran || sky_ran)
-        && (!sun_ran || sun_scanned)
-        && (!cube_ran || cube_scanned)
-}
-
 // ===========================================================================
 // 2. Cadence Ladder, Static Cap & Combined-Mode Fallback
 // ===========================================================================
@@ -159,9 +133,13 @@ pub const fn caster_dyn_cadence_holds(
         return false;
     }
     let half_limit: i64 = (dyn_full as i64) + (CASTER_DYN_HALF_RANKS as i64);
-    let period: i64 = if (rank as i64) >= half_limit { 4 } else { 2 };
     let phase: i64 = (frame_seq as i64) + (slot as i64);
-    (phase % period) != 0
+    // Each period is spelled out: by a divisor that varies the proof hangs on what else the module holds.
+    if (rank as i64) >= half_limit {
+        phase % 4 != 0
+    } else {
+        phase % 2 != 0
+    }
 }
 
 /// Sun dynamic cascade cadence hold (`CasterPass.Sun.cs:276`), overflow-free in `i64`.
@@ -405,70 +383,6 @@ pub fn caster_local_cube_pages_for_heap(
     let rounded = ((used + step - 1) / step) * step;
     let clamped = if rounded < held { held } else { rounded };
     if clamped < usual { clamped } else { usual }
-}
-
-/// Partition newly appended static-event indices (`events[first_fresh..count]`) in place so
-/// split static shadow passes ignore fresh dynamic-only arrivals while preserving all earlier
-/// events (`0..first_fresh`) and keeping every event in `0..count` visible to combined consumers.
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(end =>
-    requires
-        count <= old(events).len(),
-        first_fresh <= count,
-        forall|i: int| 0 <= i < count ==> 0 <= old(events)@[i] && (old(events)@[i] as usize) < dynamic_set.len(),
-    ensures
-        final(events).len() == old(events).len(),
-        first_fresh <= end && end <= count,
-        forall|i: int| 0 <= i < first_fresh ==> final(events)@[i] == old(events)@[i],
-        forall|i: int| count <= i < final(events).len() ==> final(events)@[i] == old(events)@[i],
-        forall|i: int| first_fresh <= i < end ==> (
-            0 <= final(events)@[i]
-            && (final(events)@[i] as usize) < dynamic_set.len()
-            && dynamic_set@[final(events)@[i] as int] == 0
-        ),
-        forall|i: int| end <= i < count ==> (
-            0 <= final(events)@[i]
-            && (final(events)@[i] as usize) < dynamic_set.len()
-            && dynamic_set@[final(events)@[i] as int] != 0
-        ),
-))]
-pub fn caster_static_event_prefix(
-    events: &mut [i32],
-    count: usize,
-    first_fresh: usize,
-    dynamic_set: &[u8],
-) -> usize {
-    let mut q: usize = first_fresh;
-    let mut end: usize = count;
-    while q < end {
-        #[cfg(verus_keep_ghost)]
-        verus_builtin_macros::verus_proof_expr!({
-            verus_builtin::invariant([
-                events.len() == old(events).len(),
-                count <= events.len(),
-                first_fresh <= q,
-                q <= end,
-                end <= count,
-                forall|i: int| 0 <= i < first_fresh ==> events@[i] == old(events)@[i],
-                forall|i: int| count <= i < events.len() ==> events@[i] == old(events)@[i],
-                forall|i: int| 0 <= i < count ==> (
-                    0 <= events@[i] && (events@[i] as usize) < dynamic_set.len()
-                ),
-                forall|i: int| first_fresh <= i < q ==> dynamic_set@[events@[i] as int] == 0,
-                forall|i: int| end <= i < count ==> dynamic_set@[events@[i] as int] != 0,
-            ]);
-            verus_builtin::decreases(end - q);
-        });
-        let live = events[q];
-        if dynamic_set[live as usize] == 0 {
-            q = q + 1;
-        } else {
-            end = end - 1;
-            let tail = events[end];
-            events[q] = tail;
-            events[end] = live;
-        }
-    }
-    end
 }
 
 /// Whether `prev` matches `cur`'s exact staging identity on the immediately preceding frame

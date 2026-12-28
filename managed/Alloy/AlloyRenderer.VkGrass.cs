@@ -413,7 +413,7 @@ public sealed unsafe partial class AlloyRenderer
             for (int i = 0; !img.IsNull && mask >> i != 0; i++)
             {
                 if ((mask >> i & 1) == 0) continue;
-                Matrix4x4 vp = WorldDepth.FoldGl(CasterPass.CascadeVpOf(i));
+                Matrix4x4 vp = WorldDepth.FoldGl(CasterPass.CascadeVp[i]);
                 var d = new VkGrassView(GrassDraw.Cast, &vp, null, viewport, 0f, 0f, false, false, false);
                 VkWorldBegin(WorldKindGrassCast);
                 int arena0 = c.ArenaUsed;
