@@ -7,6 +7,17 @@ if [ -z "${IN_NIX_SHELL:-}" ] && command -v nix >/dev/null 2>&1; then
   echo ">> entering the dev shell (nix develop -f shell.nix)..."
   exec nix --extra-experimental-features nix-command develop -f shell.nix --command ./build.sh "$@"
 fi
+# --libs-only stops before the managed build: what tools/selfcheck/run.sh loads, and of the staged folder only the
+# LICENSES.txt a suite reads there, when there is none.
+GATES=1 RUST_TESTS=1 LIBS_ONLY=0
+for arg in "$@"; do
+  case "$arg" in
+    --no-gates) GATES=0 ;;
+    --no-rust-tests) RUST_TESTS=0 ;;
+    --libs-only) LIBS_ONLY=1 ;;
+    *) echo "!! build.sh: unknown argument $arg" >&2; exit 2 ;;
+  esac
+done
 # Up front, so a client that has this checkout's staged runtime loaded costs a second rather than a build.
 bash tools/no-loaded-runtime.sh
 mkdir -p build
@@ -143,29 +154,17 @@ if [ ! -f build/libcx_rs.a ] || [ ! -f build/libcxrs.so ] || [ "$(cat build/libc
     echo ">> building Rust core (libcx_rs.a, libcxrs.so)..."
     cx_cargo_fetch
     local tests=(cargo test --manifest-path rust/Cargo.toml --target-dir build/rust-target "${CX_CARGO_SRC[@]}" --offline --quiet)
-    if [ -n "${CI:-}" ]; then
-      # A CI runner has the machine to itself, so the tests build beside the libraries (cargo locks debug/ and release/
-      # apart) and without what a one-off build never reads: debug info and incremental state. A dev box runs them in
-      # turn, because several checkouts often build there at once and the two together can exhaust its memory.
-      local tests_pid tests_rc=0 ship_rc=0
-      CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 "${tests[@]}" > build/rust-tests.out 2>&1 &
-      tests_pid=$!
-      cx_cargo_ship_linux || ship_rc=$?
-      echo ">> Rust libraries: exit $ship_rc; waiting for the Rust tests..."
-      wait "$tests_pid" || tests_rc=$?
-      cat build/rust-tests.out
-      echo ">> Rust tests: exit $tests_rc"
-      [ "$ship_rc" -eq 0 ] && [ "$tests_rc" -eq 0 ] || return 1
-    else
-      "${tests[@]}"
-      cx_cargo_ship_linux
-    fi
+    # A pull request runs them in a job of their own (ci.yml's rust-tests), beside the build and not in its way.
+    [ "$RUST_TESTS" = 0 ] || "${tests[@]}"
+    cx_cargo_ship_linux
     cp build/rust-target/release/libcx_rs.a build/libcx_rs.a
     cp build/rust-target/release/libcx_rs.so build/libcxrs.so
     echo "$rust_key" > build/libcx_rs.a.key
     echo "$rust_key" > build/libcxrs.so.key
   }
-  cx_cache_fetch_or_build rust-linux "$rust_key" _build_rust build/libcx_rs.a build/libcx_rs.a.key build/libcxrs.so build/libcxrs.so.key
+  # One at a time across worktrees: two at once exhaust a desktop's memory and each takes twice as long.
+  _build_rust_alone() { cx_with_lock rust _build_rust; }
+  cx_cache_fetch_or_build rust-linux "$rust_key" _build_rust_alone build/libcx_rs.a build/libcx_rs.a.key build/libcxrs.so build/libcxrs.so.key
 fi
 
 # CX-57: the pinned audio runtime (tools/deps.json, fetched by tools/deps.py: sha256-checked, cached in
@@ -192,12 +191,21 @@ fi
 
 # Typed engine views (Views.g.cs + engine_gen.rs) were already regenerated before the Rust build above.
 
+if [ "$LIBS_ONLY" = 1 ]; then
+  if [ ! -f cx-linux-x64/LICENSES.txt ]; then
+    mkdir -p cx-linux-x64
+    packaging/licenses.sh cx-linux-x64/LICENSES.txt
+  fi
+  echo ">> native and Rust libraries built (--libs-only)"
+  exit 0
+fi
+
 # CX-192: every rule a script can check is a gate under tools/gates/ (after views.py: the
 # engine-views gate reads the generated members). CI runs the same runner.
 # --no-gates: the release build, whose tagged tree already passed them on its pull request, and the pull-request
 # build, whose gates and regression tests run in jobs of their own beside it.
 # They run once per exact tree: ./run-demo.sh starts with a ./build.sh of its own, and the tree it passed on is recorded.
-if [ "$1" != --no-gates ]; then
+if [ "$GATES" = 1 ]; then
   TREE=$(python3 tools/codehash.py --tree)
   if [ "$(cat build/CHECKED 2>/dev/null)" = "$TREE" ]; then
     echo ">> the gates already passed on this exact tree"

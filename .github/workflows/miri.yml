@@ -1,0 +1,40 @@
+# Miri over every Rust test that reaches unsafe code, when rust/ changes on main. A pull request runs only the tests near
+# what it changed (ci.yml's rust-miri), so this is where a change that breaks unsafe code far from it shows.
+name: miri
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'rust/**'
+      - tools/miri.py
+      - .cargo/config.toml
+      - .github/actions/miri/action.yml
+      - .github/workflows/miri.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# The newest main is the one that counts: a merge ends the run of the one before it.
+concurrency:
+  group: miri-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  miri:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/miri
+
+      - name: Miri (every test near unsafe code)
+        run: tools/miri.py --part ${{ matrix.part }}/2
