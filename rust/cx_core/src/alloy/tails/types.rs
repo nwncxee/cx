@@ -223,8 +223,6 @@ pub const TILE_PLAN_MAX_BUCKET_VERTS: i32 = 65535;
 pub const TEXT_BAKE_MAX_ATLAS_SIDE: i32 = 8192;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const EMITTER_CHANNELS_COUNT: i32 = 34;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const EMITTER_MAX_BLOCKS: i32 = 1_048_576;
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const CTL_EM_BIRTH_RATE: i32 = 88;

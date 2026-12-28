@@ -16,6 +16,7 @@ pub mod db_anim;
 pub mod db_scene;
 
 pub mod emitter_pool;
+pub mod emitters;
 pub mod fluid_hull;
 pub mod fluid_water;
 pub mod frame_arena;

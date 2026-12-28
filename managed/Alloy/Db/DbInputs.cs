@@ -14,10 +14,6 @@ namespace CX.Alloy.Db;
 /// they are built from the SAME dirty fold the record feed runs, so they cannot drift from it.</para></summary>
 internal static partial class DbInputs
 {
-    /// <summary>Emitter parts held at once: initial capacity and runaway sanity ceiling; doubles on demand.</summary>
-    private const int InitialEmitters = 256;
-    internal const int MaxEmitters = SceneDb.MaxParts;
-
     // ---- lights ----
     /// <summary>What a light node that states no light fields of its own falls back to: the defaults
     /// <c>MdlNodeLight</c>'s constructor leaves when the file sets none. Shared, never written.</summary>
@@ -29,18 +25,8 @@ internal static partial class DbInputs
     /// emitter kind with no block is an emitter that can never spawn; counted so "no particles on that model"
     /// has a line of its own.</summary>
     private static int _emitNoDef;
-    // ---- emitters ----
-    private sealed class EmitterTableState
-    {
-        public int[] Part = new int[InitialEmitters];
-        public EmitterDef?[] Def = new EmitterDef?[InitialEmitters];
-        public readonly int[] IndexPlus1 = new int[SceneDb.MaxParts];
-        public int Count;
-    }
-    private static readonly EmitterTableState _emitters = new();
-
-    /// <summary>Emitters the table could not hold. Counted and reported; never a quiet hole.</summary>
-    internal static int Spilled { get; private set; }
+    /// <summary>Lights the rig had no row for. Counted and reported; never a quiet hole.</summary>
+    internal static int Spilled => LightRig.Now.Spilled;
 
     /// <summary>Light parts that are filed (<see cref="LightRig"/>), and one tick for each that came, went or was tied to a tile's light:
     /// a WRITER's counter, not a dirty list, which a second consumer would find taken.</summary>
@@ -49,13 +35,12 @@ internal static partial class DbInputs
 
     /// <summary>Bumped whenever emitter membership changes (create, destroy, reset) so <see cref="EmitterSim"/>
     /// rebuilds its per-scene emitter list only on membership edges.</summary>
-    internal static uint EmitterRev => _emitterRev;
-    private static uint _emitterRev = 1;
+    internal static uint EmitterRev => EmitterTable.Now.Rev;
 
-    internal static int EmitterCount => _emitters.Count;
+    internal static int EmitterCount => EmitterTable.Now.Count;
 
     /// <summary>Dense backing slice of registered emitter part indices (<c>[0, EmitterCount)</c>).</summary>
-    internal static ReadOnlySpan<int> EmitterParts => _emitters.Part.AsSpan(0, _emitters.Count);
+    internal static ReadOnlySpan<int> EmitterParts => EmitterTable.Parts;
 
     /// <summary>Part index of light entry <paramref name="k"/>, or -1 if out of range.</summary>
     internal static int LightPart(int k) => (uint)k < (uint)LightCount ? LightRig.Part[k] : -1;
@@ -372,9 +357,9 @@ internal static partial class DbInputs
     internal static bool Emitter(int k, out DbEmitter emitter)
     {
         emitter = default;
-        EmitterTableState em = _emitters;
-        if ((uint)k >= (uint)em.Count) return false;
-        int p = em.Part[k];
+        ReadOnlySpan<int> parts = EmitterTable.Parts;
+        if ((uint)k >= (uint)parts.Length) return false;
+        int p = parts[k];
         if (!SceneDb.Parts.LiveAt(p)) return false;
         Matrix4x4 w = SceneDb.PartWorld[p];
         emitter = new DbEmitter
@@ -382,7 +367,7 @@ internal static partial class DbInputs
             Part = p,
             Obj = SceneDb.PartObj[p],
             World = w,
-            Def = em.Def[k],
+            Def = NodeOf(p)?.Emitter,
             // NOT PartEnabled, for the same reason as a light: an emitter part is no geometry, so the gate
             // turns it off and the engine's emitter walk does not care.
             Enabled = SceneDb.ObjVisible[SceneDb.PartObj[p].Index],
@@ -443,24 +428,7 @@ internal static partial class DbInputs
         else if (nd.Kind == NodeKind.Emitter)
         {
             if (nd.Emitter == null) { _emitNoDef++; return; }
-            EmitterTableState em = _emitters;
-            if ((uint)p < (uint)em.IndexPlus1.Length && em.IndexPlus1[p] != 0) return;
-            if (em.Count >= em.Part.Length)
-            {
-                if (em.Part.Length >= MaxEmitters) { Spilled++; return; }
-                int next = Math.Min(MaxEmitters, em.Part.Length * 2);
-                var nextParts = new int[next];
-                var nextDefs = new EmitterDef?[next];
-                Array.Copy(em.Part, nextParts, em.Count);
-                Array.Copy(em.Def, nextDefs, em.Count);
-                em.Part = nextParts;
-                em.Def = nextDefs;
-            }
-            int idx = em.Count++;
-            em.Part[idx] = p;
-            em.Def[idx] = nd.Emitter;
-            if ((uint)p < (uint)em.IndexPlus1.Length) em.IndexPlus1[p] = idx + 1;
-            _emitterRev++;
+            EmitterTable.File(p);
         }
     }
 
@@ -470,27 +438,12 @@ internal static partial class DbInputs
     {
         if ((uint)p >= SceneDb.MaxParts) return;
         if (LightRig.IndexOf[p] != 0) LightRig.Drop(p);
-        EmitterTableState em = _emitters;
-        int ek = em.IndexPlus1[p] - 1;
-        if (ek >= 0 && ek < em.Count && em.Part[ek] == p)
-        {
-            em.IndexPlus1[p] = 0;
-            int last = --em.Count;
-            if (ek != last)
-            {
-                int moved = em.Part[last];
-                em.Part[ek] = moved;
-                em.Def[ek] = em.Def[last];
-                if ((uint)moved < (uint)em.IndexPlus1.Length) em.IndexPlus1[moved] = ek + 1;
-            }
-            em.Def[last] = null;
-            _emitterRev++;
-            // CX-120: the emitter's two pieces of per-part state -- its animated channel block and the
-            // simulation's own slot (its particles AND its texture reference) -- are keyed by this index,
-            // and the database will re-tenant it. Released on the edge, not by a stale sweep.
-            DbEmitterChannels.Forget(p);
-            EmitterSim.ForgetDbPart(p);
-        }
+        // Its two pieces of state -- the block an animation drives, which goes in the same call, and the simulation's own slot (its
+        // particles AND its texture reference) -- are keyed by this row, and the database will re-tenant it: released on the edge,
+        // not by a stale sweep.
+        if (!EmitterTable.Has(p)) return;
+        EmitterTable.Drop(p);
+        EmitterSim.ForgetDbPart(p);
     }
 
     /// <summary>Is part <paramref name="p"/> a LIGHT part, the way <c>Part::AsPartLight()</c> answers it --
@@ -623,31 +576,18 @@ internal static partial class DbInputs
     /// <summary>Forget everything (a session edge or a self-check).</summary>
     internal static void Reset()
     {
-        EmitterTableState em = _emitters;
-        int emitN = em.Count;
-        for (int k = 0; k < emitN; k++)
-        {
-            int ep = em.Part[k];
-            if ((uint)ep < (uint)em.IndexPlus1.Length) em.IndexPlus1[ep] = 0;
-        }
-        em.Count = 0;
-        _emitterRev++;
-        // Release per-part emitter state after latching Count to 0 so re-entrant PartDestroyed calls from
-        // chunk cleanup do not re-walk or mutate a shrinking array mid-loop.
-        for (int k = 0; k < emitN; k++)
-        {
-            int part = em.Part[k];
-            em.Def[k] = null;
-            EmitterSim.ForgetDbPart(part);
-        }
+        int emitters = EmitterCount;
+        EmitterTable.DropAll();
+        // Released once the list is empty, so that a part destroyed by the cleanup of a chunk finds itself gone.
+        foreach (int part in EmitterTable.PartsUpTo(emitters)) EmitterSim.ForgetDbPart(part);
         DbEmitterChannels.ForgetAll();
         LightRig.DropAll();
-        Spilled = 0; TileLights = 0; ChunkSpawnsRefused = 0;
+        TileLights = 0; ChunkSpawnsRefused = 0;
     }
 
     internal static string Stats()
-        => $"dbinputs: lights {LightCount} (tile {TileLights}, nodef {_lightNoDef}) emitters {_emitters.Count} (nodef {_emitNoDef})"
-         + (Spilled + LightRig.Now.Spilled > 0 ? $" SPILLED {Spilled + LightRig.Now.Spilled}" : "")
+        => $"dbinputs: lights {LightCount} (tile {TileLights}, nodef {_lightNoDef}) emitters {EmitterCount} (nodef {_emitNoDef})"
+         + (Spilled > 0 ? $" SPILLED {Spilled}" : "")
          + (ChunkSpawnsRefused > 0 ? $" CHUNK SPAWNS REFUSED {ChunkSpawnsRefused}" : "");
 }
 

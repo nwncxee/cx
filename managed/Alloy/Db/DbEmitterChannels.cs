@@ -8,13 +8,10 @@ namespace CX.Alloy.Db;
 /// <summary><b>Where an emitter's animated tracks land:</b> the sink <c>DbAnim.ChannelSink</c> calls for
 /// emitter parts, read back by <see cref="EmitterSim"/>. Sparse -- an emitter declares ~35 channels
 /// (<see cref="Ctl"/>'s <c>Em*</c> block, ids 80..472) and animates two or three, so a block is allocated on
-/// its first write and freed with its part. Writes BLEND: <c>lerp(column, key, weight)</c> off the rest keys.</summary>
+/// its first write and freed with its part. Writes BLEND: <c>lerp(column, key, weight)</c> off the rest keys. The blocks are
+/// <see cref="EmitterTable"/>'s.</summary>
 internal static class DbEmitterChannels
 {
-    /// <summary>Emitters that may animate at once: initial block table size and ceiling; doubles on demand.</summary>
-    private const int InitialBlocks = 256;
-    internal const int MaxBlocks = DbInputs.MaxEmitters;
-
     /// <summary>The controller ids this sink accepts, in order. Index into a block is the position here.</summary>
     private static readonly int[] _ids =
     {
@@ -27,40 +24,24 @@ internal static class DbEmitterChannels
         Ctl.EmLightningScale, Ctl.EmDetonate, Ctl.EmAlphaMid, Ctl.EmColorMid,
     };
 
-    internal static int Channels => _ids.Length;
-
     /// <summary>Channel index for a controller id, or -1 when it is not an emitter channel.</summary>
     internal static int ChannelOf(int type) => RustHost.P19TailsEmitterChOfType(type);
 
-    private sealed class ChannelState
-    {
-        public Vector4[] Value = new Vector4[InitialBlocks * Channels];
-        public readonly int[] BlockOf = new int[SceneDb.MaxParts];
-        public int[] PartOf = new int[InitialBlocks];
-        public bool[] Explosion = new bool[InitialBlocks];
-        public int Count;
-    }
-    private static readonly ChannelState _st = new();
-    private static long _writes, _refused, _unknown;
+    internal static int Blocks => EmitterTable.Now.Blocks;
 
-    internal static int Blocks => _st.Count;
-
-    /// <summary>The sink seam-anim calls. Hot: a table lookup, a block index and a lerp.</summary>
+    /// <summary>The sink seam-anim calls. Hot: one call, and one more for the first track of an emitter.
+    /// <para>An Explosion emitter's BirthRate is an integer burst count sampled only on discrete detonate frames, and is not blended: crossfaded
+    /// from rest 0 toward 1 during TransTime (as vff_explfire and vff_sumonmummy do) it truncates to 0 and drops both the burst and its
+    /// wind/mist shockwave.</para></summary>
     internal static void Write(int part, int type, Vector4 value, float weight)
     {
-        int ch = ChannelOf(type);
-        if (ch < 0) { _unknown++; return; }
-        int b = BlockFor(part);
-        if (b < 0) { _refused++; return; }
-        ChannelState st = _st;
-        int at = RustHost.P19TailsEmitterChSlotOffset(b, ch, st.Count);
-        if (at < 0) return;
-        // An Explosion emitter's BirthRate is an integer burst count sampled only on discrete detonate frames;
-        // crossfading it from rest 0 toward 1 during TransTime (as vff_explfire and vff_sumonmummy do) truncates
-        // (int)rate to 0 and drops both the burst and its wind/mist shockwave.
-        st.Value[at] = RustHost.P19TailsEmitterChBlend(st.Value[at], value, weight, st.Explosion[b], type);
-        _writes++;
-        SceneDb.TouchPart(part, Dirty.Material);
+        EmitterTable.Wrote did = EmitterTable.Write(part, type, value, weight);
+        if (did == EmitterTable.Wrote.WantsBlock)
+        {
+            Open(part);
+            did = EmitterTable.Write(part, type, value, weight);
+        }
+        if (did == EmitterTable.Wrote.Done) SceneDb.TouchPart(part, Dirty.Material);
     }
 
     /// <summary>This part's animated value for <paramref name="type"/>, or <paramref name="rest"/> when no
@@ -70,94 +51,43 @@ internal static class DbEmitterChannels
     {
         int ch = ChannelOf(type);
         if (ch < 0 || (uint)part >= SceneDb.MaxParts) return rest;
-        ChannelState st = _st;
-        int b = st.BlockOf[part] - 1;
-        int at = RustHost.P19TailsEmitterChSlotOffset(b, ch, st.Count);
-        return at < 0 ? rest : st.Value[at];
+        int b = BlockOf(part);
+        return b < 0 ? rest : At(b, ch);
     }
 
     /// <summary>This part's block index, or -1 when no animation has ever written it. The fill reads about
     /// thirty channels per emitter per frame; asked once here rather than per channel in <see cref="Value"/>
     /// (3,0% of the game thread), the whole unanimated case never touches this table.</summary>
-    internal static int BlockOf(int part)
-        => (uint)part < SceneDb.MaxParts ? _st.BlockOf[part] - 1 : -1;
+    internal static int BlockOf(int part) => EmitterTable.BlockOf(part);
 
     /// <summary>One channel of a block <see cref="BlockOf"/> handed back, by channel INDEX -- the caller
     /// resolved the controller id once, so this is the array read with nothing in front of it. Out of range
     /// reads default, which is what a block cannot hold.</summary>
-    internal static Vector4 At(int b, int ch)
-    {
-        ChannelState st = _st;
-        int at = RustHost.P19TailsEmitterChSlotOffset(b, ch, st.Count);
-        return at >= 0 ? st.Value[at] : default;
-    }
+    internal static Vector4 At(int b, int ch) => EmitterTable.Read(b, ch);
 
-    private static int BlockFor(int part)
+    /// <summary>A fresh block starts from the node's own rest keys, so the first blended write lerps from the value the emitter actually had
+    /// rather than from zero.</summary>
+    private static void Open(int part)
     {
-        if ((uint)part >= SceneDb.MaxParts) return -1;
-        ChannelState st = _st;
-        int b = st.BlockOf[part] - 1;
-        if (b >= 0) return b;
-        if (st.Count >= st.PartOf.Length)
-        {
-            int next = RustHost.P19TailsEmitterChGrowBlocks(st.PartOf.Length, MaxBlocks);
-            if (next <= st.PartOf.Length) return -1;
-            var nextValue = new Vector4[next * Channels];
-            Array.Copy(st.Value, nextValue, st.Count * Channels);
-            var nextPartOf = new int[next];
-            Array.Copy(st.PartOf, nextPartOf, st.Count);
-            var nextExplosion = new bool[next];
-            Array.Copy(st.Explosion, nextExplosion, st.Count);
-            st.Value = nextValue;
-            st.PartOf = nextPartOf;
-            st.Explosion = nextExplosion;
-        }
-        b = st.Count++;
-        st.BlockOf[part] = b + 1;
-        st.PartOf[b] = part;
-        Seed(part, b);
-        return b;
-    }
-
-    /// <summary>Seed a fresh block from the node's own rest keys, so the first blended write lerps from the
-    /// value the emitter actually had rather than from zero.</summary>
-    private static void Seed(int part, int b)
-    {
-        ChannelState st = _st;
         ModelDef? m = SceneDb.PartModel[part];
         NodeDef? nd = m != null && (uint)SceneDb.PartNode[part] < (uint)m.Nodes.Length
                     ? m.Nodes[SceneDb.PartNode[part]] : null;
-        st.Explosion[b] = nd?.Emitter != null
-            && string.Equals(nd.Emitter.Update, "Explosion", StringComparison.OrdinalIgnoreCase);
-        for (int ch = 0; ch < Channels; ch++)
+        bool burst = nd?.Emitter != null && string.Equals(nd.Emitter.Update, "Explosion", StringComparison.OrdinalIgnoreCase);
+        EmitterTable.Block rest = default;
+        for (int ch = 0; ch < _ids.Length; ch++)
         {
             ControllerTrack? c = nd?.Controller(_ids[ch]);
-            st.Value[b * Channels + ch] = c == null || c.Values.Length == 0 ? default
+            rest[ch] = c == null || c.Values.Length == 0 ? default
                 : new Vector4(c.Values[0],
                               c.Columns > 1 && c.Values.Length > 1 ? c.Values[1] : 0f,
                               c.Columns > 2 && c.Values.Length > 2 ? c.Values[2] : 0f,
                               c.Columns > 3 && c.Values.Length > 3 ? c.Values[3] : 0f);
         }
+        EmitterTable.Open(part, in rest, burst);
     }
 
-    /// <summary>This part died or was re-tenanted: drop its block, so a recycled part index cannot inherit
-    /// another emitter's animation. Swap-with-last, like every other table here.</summary>
-    internal static void Forget(int part)
-    {
-        if ((uint)part >= SceneDb.MaxParts) return;
-        ChannelState st = _st;
-        int b = st.BlockOf[part] - 1;
-        if (b < 0) return;
-        st.BlockOf[part] = 0;
-        int last = --st.Count;
-        if (b != last)
-        {
-            Array.Copy(st.Value, last * Channels, st.Value, b * Channels, Channels);
-            st.PartOf[b] = st.PartOf[last];
-            st.Explosion[b] = st.Explosion[last];
-            st.BlockOf[st.PartOf[b]] = b + 1;
-        }
-    }
+    /// <summary>This part died or was re-tenanted: drop its block, so a recycled part index cannot inherit another emitter's animation.</summary>
+    internal static void Forget(int part) => EmitterTable.Forget(part);
 
     /// <summary>Install the sink. Called at boot beside the feed's other lifetime wiring.</summary>
     internal static void Attach()
@@ -168,21 +98,15 @@ internal static class DbEmitterChannels
     /// <summary>The session edge <c>DbInputs.Reset</c> is: every block at once, because the part table that
     /// drives the per-part <see cref="Forget"/> is cleared in the same breath and a block left behind is one
     /// a re-tenanted part index inherits.</summary>
-    internal static void ForgetAll()
-    {
-        ChannelState st = _st;
-        for (int b = 0; b < st.Count; b++) st.BlockOf[st.PartOf[b]] = 0;
-        st.Count = 0; _writes = 0; _refused = 0; _unknown = 0;
-    }
+    internal static void ForgetAll() => EmitterTable.ForgetAll();
 
-    /// <summary>For the period line. A refusal is spelt out rather than counted quietly: the emitter it hit
-    /// falls back to its node's rest keys, which for a VFX whose size or alpha is entirely animated is
-    /// nothing drawn at all.</summary>
+    /// <summary>For the period line.</summary>
     internal static string Stats()
-        => $"dbemit: {_st.Count} animated, {_writes} writes"
-         + (_refused > 0 ? $" REFUSED {_refused} write(s) past {MaxBlocks} blocks -- those emitters are "
-                         + "drawing their REST keys" : "")
-         + (_unknown > 0 ? $", {_unknown} non-emitter channel(s)" : "");
+    {
+        ref readonly EmitterTable.Head now = ref EmitterTable.Now;
+        return $"dbemit: {now.Blocks} animated, {now.Writes} writes" + (now.Refused > 0 ? $" REFUSED {now.Refused} write(s) of no part" : "")
+             + (now.Unknown > 0 ? $", {now.Unknown} non-emitter channel(s)" : "");
+    }
 
     /// <summary>Off-device: the sparse mapping, the blend, the rest-key seed and the recycle. An emitter
     /// whose block leaked to a reused part index would animate with a stranger's rates, which reads as a
@@ -224,9 +148,9 @@ internal static class DbEmitterChannels
                      "a half-weight write blends from the value the emitter had (5 -> 15 at 0.5 = 10)");
 
         // A non-emitter channel is counted, not applied.
-        long before = _unknown;
+        long before = EmitterTable.Now.Unknown;
         Write(p, Ctl.LightColor, Vector4.One, 1f);
-        check.Expect(_unknown == before + 1, "a non-emitter channel is counted rather than applied");
+        check.Expect(EmitterTable.Now.Unknown == before + 1, "a non-emitter channel is counted rather than applied");
 
         // The recycle: a dead part's block must not reach its successor.
         Forget(p);

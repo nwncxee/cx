@@ -572,20 +572,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
-    private static extern int cxrs_p19_tails_emitter_ch_slot_offset(int block, int ch, int blockCount);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern int cxrs_p19_tails_emitter_ch_grow_blocks(int curCap, int maxBlocks);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_tails_emitter_ch_blend(
-        float cx, float cy, float cz, float cw, float tx, float ty, float tz, float tw,
-        float weight, byte isExplosion, int ctlType, float* outXyzw);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern int cxrs_p19_tails_seam_draw_find_view(
         uint* sceneVals, uint* camVals, nuint len, uint wantScene, uint wantCam);
 
@@ -1195,21 +1181,6 @@ public static unsafe partial class RustHost
 
     internal static int P19TailsEmitterChOfType(int ctlType)
         => cxrs_p19_tails_emitter_ch_of_type(ctlType);
-
-    internal static int P19TailsEmitterChSlotOffset(int block, int ch, int blockCount)
-        => cxrs_p19_tails_emitter_ch_slot_offset(block, ch, blockCount);
-
-    internal static int P19TailsEmitterChGrowBlocks(int curCap, int maxBlocks)
-        => cxrs_p19_tails_emitter_ch_grow_blocks(curCap, maxBlocks);
-
-    internal static Vector4 P19TailsEmitterChBlend(Vector4 cur, Vector4 target, float weight, bool isExplosion, int ctlType)
-    {
-        Vector4 o = default;
-        cxrs_p19_tails_emitter_ch_blend(
-            cur.X, cur.Y, cur.Z, cur.W, target.X, target.Y, target.Z, target.W,
-            weight, isExplosion ? (byte)1 : (byte)0, ctlType, (float*)&o);
-        return o;
-    }
 
     internal static int P19TailsSeamDrawFindView(ReadOnlySpan<uint> sceneVals, ReadOnlySpan<uint> camVals, uint wantScene, uint wantCam)
     {

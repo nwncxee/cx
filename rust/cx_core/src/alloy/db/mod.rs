@@ -31,6 +31,8 @@ pub mod cut;
 pub mod db_table;
 pub mod draw_recipe;
 #[cfg(not(verus_keep_ghost))]
+pub mod emitters;
+#[cfg(not(verus_keep_ghost))]
 pub mod fold;
 pub mod glass;
 pub mod hit_grid;

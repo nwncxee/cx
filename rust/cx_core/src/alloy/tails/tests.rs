@@ -191,7 +191,6 @@ fn air_noise_and_db_tails_sanity() {
 
     assert_eq!(emitter_ch_of_type(CTL_EM_BIRTH_RATE), 2);
     assert_eq!(emitter_ch_of_type(9999), -1);
-    assert_eq!(emitter_ch_slot_offset(10, 2, 16), 342);
     let blended = emitter_ch_blend([5.0, 0.0, 0.0, 0.0], [15.0, 0.0, 0.0, 0.0], 0.5, false, 192);
     assert!(abs_f32(blended[0] - 10.0) < 1e-5);
     let snapped = emitter_ch_blend([0.0; 4], [1.0, 0.0, 0.0, 0.0], 0.01, true, CTL_EM_BIRTH_RATE);
