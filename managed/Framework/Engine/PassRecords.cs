@@ -13,17 +13,6 @@ public struct AreaLightRec
     public float Slot;
 }
 
-/// <summary>One mover box: its corners and the lone mover's radius.</summary>
-public struct MoverBox
-{
-    /// <summary>Minimum corner.</summary>
-    public Vector3 Min;
-    /// <summary>Maximum corner.</summary>
-    public Vector3 Max;
-    /// <summary>The lone mover's own radius, -1 once boxes merged.</summary>
-    public float Radius;
-}
-
 /// <summary>One caster-gather source record: the draw's range, its owner, batch and detail runs.</summary>
 public struct CasterSrcRec
 {

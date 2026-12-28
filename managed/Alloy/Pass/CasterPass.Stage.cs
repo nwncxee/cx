@@ -24,11 +24,6 @@ public sealed unsafe partial class CasterPass
 
     /// <summary>Indirect calls the set-occupancy skip did not issue -- the period line's witness for it.</summary>
     private static long _mdiSkipped;
-    /// <summary>Per batch: the chunk's view sets, as a bit per <c>CasterGather.Set*</c>. A batch may be
-    /// skipped only when NO view in the chunk could admit one of its casters.</summary>
-    private static bool BatchIdle(int g, int sets)
-        => RustHost.P19TailsCasterBatchIdle(_gBatch[g].Moving, _gBatch[g].Len, sets);
-
     /// <summary>Batches that run the bindless mask stage or a content twin: counted on the period line.</summary>
     private static string MaskedBatches()
     {

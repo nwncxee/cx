@@ -6,7 +6,7 @@ use alloc::vec;
 // ===========================================================================
 
 #[test]
-fn caster_view_stale_charge_and_consume_invariants() {
+fn caster_view_stale_and_charge_invariants() {
     assert!(caster_view_stale(true, false, false, false));
     assert!(caster_view_stale(false, true, false, false));
     assert!(caster_view_stale(false, false, true, false));
@@ -26,13 +26,6 @@ fn caster_view_stale_charge_and_consume_invariants() {
     assert_eq!(caster_charge_bake_index(CASTER_WHY_CUBE, false, true), 4);
     assert_eq!(caster_charge_bake_index(CASTER_WHY_CUBE, false, false), 5);
 
-    // ShouldConsumeInvalidate matching CasterPass.SelfCheck.
-    assert!(caster_should_consume_invalidate(true, false, false, false, false, true, false));
-    assert!(caster_should_consume_invalidate(true, false, false, false, false, false, true));
-    assert!(!caster_should_consume_invalidate(false, false, false, false, false, true, false));
-    assert!(!caster_should_consume_invalidate(true, false, false, false, false, false, false));
-    assert!(!caster_should_consume_invalidate(true, true, false, false, false, true, false));
-    assert!(!caster_should_consume_invalidate(true, false, false, true, false, true, false));
 }
 
 #[test]

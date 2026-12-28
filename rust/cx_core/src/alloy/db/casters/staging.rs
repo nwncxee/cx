@@ -6,6 +6,7 @@
 
 use alloc::vec::Vec;
 
+use super::bakes::sets;
 use super::sort::sort_by_key;
 use super::{ARENA_VAO, AUDIT_EVERY, BLENDED, Batch, Casters, Head, MOVES, MOVING, OPAQUE, Pass, TRACKED, cuts, flags, mask, traits};
 use crate::alloy::db::arena::layout::Fmt;
@@ -63,6 +64,16 @@ fn opened(key: i64, start: usize) -> Batch {
         content: if stage >= stages::CONTENT { key as u32 as i32 } else { 0 },
         stage,
         cut: if stage == stages::SOLID { cuts::CUTOUT } else { (key >> CUT & 7) as u8 },
+        sets: 0,
+    }
+}
+
+impl Batch {
+    /// So many records more, and so many more of them that move. One that went is still among the records.
+    #[inline(always)]
+    fn takes(&mut self, records: i32, moving: i32) {
+        (self.len, self.moving) = (self.len + records, self.moving + moving);
+        self.sets = 1 << sets::ALL | u8::from(self.moving < self.len) << sets::STILL | u8::from(self.moving != 0) << sets::MOVING;
     }
 }
 
@@ -191,7 +202,7 @@ impl Casters {
             return false;
         }
         if to.set_flag != moves {
-            self.batches[to.batch as usize].moving += if moves != 0 { 1 } else { -1 };
+            self.batches[to.batch as usize].takes(0, if moves != 0 { 1 } else { -1 });
         }
         (to.index_count, to.set_flag) = (count, moves);
         true
@@ -420,8 +431,7 @@ impl Casters {
         let g = self.head.batches as usize - 1;
         let r = &mut self.rows[i];
         r.staged = d as i32;
-        self.batches[g].len += 1;
-        self.batches[g].moving += i32::from(r.moves != 0);
+        self.batches[g].takes(1, i32::from(r.moves != 0));
         self.head.creatures += i32::from(r.skinned != 0);
         (self.key[d], self.row_of[d]) = (key, i as i32);
         self.write(p, d, i, g);
@@ -483,7 +493,7 @@ impl Casters {
     pub(super) fn bury(&mut self, d: usize, i: usize) {
         let to = &mut self.source[d];
         if to.set_flag != 0 {
-            self.batches[to.batch as usize].moving -= 1;
+            self.batches[to.batch as usize].takes(0, -1);
         }
         (to.index_count, to.set_flag) = (0, 0);
         self.head.masked -= i32::from(stage_of(self.key[d]) != stages::SOLID);

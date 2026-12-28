@@ -756,7 +756,7 @@ public sealed unsafe partial class CasterPass
                 Fmt = hasFmt ? (sbyte)fmt : (sbyte)-1, Stage = (byte)stage, Cut = (byte)cut,
             };
             // a twin is asked for only where it would draw, so an idle batch starts no link
-            if (IsContentStage(stage) && hasFmt && !BatchIdle(g, sets)
+            if (IsContentStage(stage) && hasFmt && (_gBatch[g].Sets & sets) != 0
                 && s.PreparedContent.TryGetValue((_gBatch[g].Content, ContentDitherFor(cut)), out PreparedContent pc) && pc.Bind >= 0
                 && VkTryDrawCaster(_gBatch[g].Content, in pc, fmt, clamp, out PipelineId twin))
             {

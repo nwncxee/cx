@@ -22,12 +22,12 @@ use cx_host::services::alloy::seats::SeatDesk;
 use crate::{laid_out, layout};
 
 /// Every struct of this ABI, as `CasterTable.Open` measures it.
-const LAYOUT: [usize; 191] = layout! {
+const LAYOUT: [usize; 192] = layout! {
     Pass { columns held bone slots coverage cloth cloth_moved authored env_map traits touched touched_count features frame turn generation
         epoch hold least mask mask_holes mask_graded mask_dither player flags }
     Caster { sphere slot enroll object texture count first base staged seen content format cut cls faded off moves skinned creature noted }
     Seat { row of cast_at moved_at moves }
-    Batch { key start len moving vao content stage cut }
+    Batch { key start len moving vao content stage cut sets }
     Head { count movers moving events ghosts still_events held moving_spheres event_spheres collect generation epoch fresh_at collected_at
         list before staged batches masked creatures staged_rows tombstones tails staged_collect staged_list drawn offs offs_more invalidate
         counts }
@@ -133,13 +133,6 @@ pub unsafe extern "C" fn cxrs_casters_drop(t: *mut Casters, how: u8) {
     }
 }
 
-/// The faces of a cube at `at`, three numbers, that somebody who moved or came is in: see [`Casters::faces`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_casters_faces(t: *const Casters, at: *const [f32; 3], far: f32, from: i32, ghosts: u8) -> i32 {
-    // SAFETY: see the module's.
-    unsafe { (*t).faces(*at, far, from, ghosts != 0) }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,9 +200,6 @@ mod tests {
             cxrs_casters_stage(t, &pass, staged.as_mut_ptr());
             let s = staged.assume_init();
             assert_eq!((s.whole, s.count, (*view.source).index_count, (*view.batches).len), (1, 1, 30, 1));
-            let at = [0.0; 3];
-            assert_eq!([(0, 1), (1, 0), (-5, 1), (i32::MAX, 0)].map(|(from, g)| cxrs_casters_faces(t, &at, 10.0, from, g)), [1; 4]);
-            assert_eq!(cxrs_casters_faces(t, &at, 1.0, 0, 1), 0);
 
             let mut says = [Says::default(); 4];
             for (slot, s) in [0, 1, 2, -1].into_iter().zip(&mut says) {

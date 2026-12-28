@@ -104,32 +104,6 @@ pub const fn caster_charge_bake_index(
     base + reason
 }
 
-/// Whether the frame's blanket invalidation may be cleared (`CasterPass.ShouldConsumeInvalidate`):
-/// requires a clean layered flush, at least one shadow-bracket pass having run, and every pass
-/// that ran having completed its scan.
-#[inline]
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
-    ensures
-        r == (flushed
-            && (sun_ran || cube_ran || cover_ran || sky_ran)
-            && (!sun_ran || sun_scanned)
-            && (!cube_ran || cube_scanned)),
-))]
-pub const fn caster_should_consume_invalidate(
-    flushed: bool,
-    sun_ran: bool,
-    sun_scanned: bool,
-    cube_ran: bool,
-    cube_scanned: bool,
-    cover_ran: bool,
-    sky_ran: bool,
-) -> bool {
-    flushed
-        && (sun_ran || cube_ran || cover_ran || sky_ran)
-        && (!sun_ran || sun_scanned)
-        && (!cube_ran || cube_scanned)
-}
-
 // ===========================================================================
 // 2. Cadence Ladder, Static Cap & Combined-Mode Fallback
 // ===========================================================================

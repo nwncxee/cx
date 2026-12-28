@@ -262,19 +262,7 @@ public sealed unsafe partial class CasterPass
             { ok = false; log.Info("CasterPass.SelfCheck FAIL: a slot is taken for listed though there is no list"); }
         }
         if (ok)
-        {   // The skip: a batch with no dynamic caster is nothing to a dynamic view, a batch with
-            // nothing else is nothing to a static view, and a mixed chunk skips neither.
-            // batch 0 holds the still caster, batch 1 the mover.
-            (CasterTable.Batch was0, CasterTable.Batch was1) = (_gBatch[0], _gBatch[1]);
-            (_gBatch[0], _gBatch[1]) = (new() { Len = 1 }, new() { Len = 1, Moving = 1 });
-            bool idle = BatchIdle(0, 1 << CasterGather.SetDynamic) && !BatchIdle(1, 1 << CasterGather.SetDynamic)
-                        && !BatchIdle(0, 1 << CasterGather.SetStatic) && BatchIdle(1, 1 << CasterGather.SetStatic)
-                        && !BatchIdle(0, 1 << CasterGather.SetAll) && !BatchIdle(1, 1 << CasterGather.SetAll)
-                        && !BatchIdle(1, (1 << CasterGather.SetDynamic) | (1 << CasterGather.SetStatic));
-            (_gBatch[0], _gBatch[1]) = (was0, was1);
-            if (!idle)
-            { ok = false; log.Info("CasterPass.SelfCheck FAIL: a batch the view's set empties is not the one the skip names"); }
-
+        {
             // CX-50: the per-level bake tally's readout, over hand-set counts against a hand-written line.
             // The figure is per SAMPLED VIEW, so the period's totals divide by the samples that produced
             // them -- a tally that stopped dividing reads as a bake that grew with the period length.

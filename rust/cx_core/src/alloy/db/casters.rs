@@ -230,6 +230,8 @@ pub struct Batch {
     /// One of [`stages`](staging::stages).
     pub stage: u8,
     pub cut: u8,
+    /// A bit for each of the [`sets`](bakes::sets) whose views may draw somebody of it.
+    pub sets: u8,
 }
 
 /// The numbers of the list and the staging, and what the period line says. C# reads all of it, and writes `invalidate`, `drawn`,

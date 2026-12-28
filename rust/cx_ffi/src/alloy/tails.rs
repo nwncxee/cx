@@ -105,34 +105,6 @@ pub unsafe extern "C" fn cxrs_p19_tails_cull_extract_planes(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_tails_caster_batch_idle(
-    dyn_n: i32,
-    group_len: i32,
-    sets_mask: i32,
-) -> u8 {
-    u8::from(caster_stage_batch_idle(dyn_n, group_len, sets_mask))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_tails_caster_moving_event_in_fit(
-    cx: f32,
-    cy: f32,
-    cz: f32,
-    dx: f32,
-    dy: f32,
-    dz: f32,
-    radius: f32,
-    margin: f32,
-    spheres: *const MoverSpherePod,
-    sphere_count: usize,
-) -> u8 {
-    let Some(sp) = (unsafe { slice_from_raw(spheres, sphere_count) }) else {
-        return 0;
-    };
-    u8::from(caster_stage_moving_event_in_fit([cx, cy, cz], [dx, dy, dz], radius, margin, sp))
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p19_tails_stage_res_fits(stage_len: usize) -> u8 {
     u8::from(stage_res_fits(stage_len))
 }

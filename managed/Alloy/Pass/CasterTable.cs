@@ -84,6 +84,8 @@ internal static unsafe class CasterTable
         public int Start, Len, Moving, Vao, Content;
         public byte Stage;
         public CasterPass.CasterCut Cut;
+        /// <summary>A bit per <c>CasterGather.Set*</c> whose views may draw somebody of it.</summary>
+        public byte Sets;
     }
 
     /// <summary>The numbers of the list and the staging (<c>cx_core::alloy::db::casters::Head</c>). C# writes <see cref="Invalidate"/>,
@@ -173,7 +175,6 @@ internal static unsafe class CasterTable
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_casters_arrived(IntPtr t, uint id);
     [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_casters_awaits(IntPtr t, uint id, byte forget);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_casters_drop(IntPtr t, byte how);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_casters_faces(IntPtr t, Vector3* at, float far, int from, byte ghosts);
 
     private static readonly IntPtr _table = Open(out _view);
     private static readonly View _view;
@@ -194,7 +195,7 @@ internal static unsafe class CasterTable
             At(&r, &r.Faded), At(&r, &r.Off), At(&r, &r.Moves), At(&r, &r.Skinned), At(&r, &r.Creature), At(&r, &r.Noted),
             sizeof(Seat), At(&s, &s.Row), At(&s, &s.Of), At(&s, &s.CastAt), At(&s, &s.MovedAt), At(&s, &s.Moves),
             sizeof(Batch), At(&b, &b.Key), At(&b, &b.Start), At(&b, &b.Len), At(&b, &b.Moving), At(&b, &b.Vao), At(&b, &b.Content), At(&b, &b.Stage),
-            At(&b, &b.Cut),
+            At(&b, &b.Cut), At(&b, &b.Sets),
             sizeof(Head), At(&h, &h.Count), At(&h, &h.Movers), At(&h, &h.Moving), At(&h, &h.Events), At(&h, &h.Ghosts), At(&h, &h.StillEvents),
             At(&h, &h.Held), At(&h, &h.MovingSpheres), At(&h, &h.EventSpheres), At(&h, &h.Collect), At(&h, &h.Generation), At(&h, &h.Epoch),
             At(&h, &h.FreshAt), At(&h, &h.CollectedAt), At(&h, &h.List), At(&h, &h.Before), At(&h, &h.Staged), At(&h, &h.Batches), At(&h, &h.Masked),
@@ -253,7 +254,6 @@ internal static unsafe class CasterTable
     /// <summary>The moving ones, and who moved or came, by whom they belong to.</summary>
     internal static readonly Lent<CasterPass.MoverSphere> MovingSpheres = new(_view.MovingSpheres, _view.Slots), EventSpheres = new(_view.EventSpheres, _view.Slots);
 
-    internal static CasterPass.MoverSphere* EventSpheresAt => _view.EventSpheres;
 
     internal static Did Refresh(Pass* pass, ReadOnlySpan<int> order)
     {
@@ -288,7 +288,4 @@ internal static unsafe class CasterTable
     /// <summary>...because the world went: every view is baked again, and nobody who was there is a ghost.</summary>
     internal static void Release() => cxrs_casters_drop(_table, 1);
 
-    /// <summary>The faces of a cube at <paramref name="at"/> that somebody who moved or came is in, a bit a face: of the events those from
-    /// <paramref name="from"/> on, and the ghosts when they are asked.</summary>
-    internal static int Faces(Vector3 at, float far, int from, bool ghosts) => cxrs_casters_faces(_table, &at, far, from, ghosts ? (byte)1 : (byte)0);
 }

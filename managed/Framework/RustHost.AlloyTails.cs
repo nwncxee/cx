@@ -228,15 +228,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
-    private static extern byte cxrs_p19_tails_caster_batch_idle(int dynN, int groupLen, int setsMask);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_tails_caster_moving_event_in_fit(
-        float cx, float cy, float cz, float dx, float dy, float dz, float radius, float margin, void* spheres, nuint sphereCount);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p19_tails_stage_res_fits(nuint stageLen);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -636,12 +627,6 @@ public static unsafe partial class RustHost
         fixed (float* dst = outPlanes24)
             cxrs_p19_tails_cull_extract_planes((float*)&copy, dst);
     }
-
-    internal static bool P19TailsCasterBatchIdle(int dynN, int groupLen, int setsMask)
-        => cxrs_p19_tails_caster_batch_idle(dynN, groupLen, setsMask) != 0;
-
-    internal static bool P19TailsCasterMovingEventInFit(Vector3 c, Vector3 dir, float radius, float margin, void* spheres, int count)
-        => cxrs_p19_tails_caster_moving_event_in_fit(c.X, c.Y, c.Z, dir.X, dir.Y, dir.Z, radius, margin, spheres, (nuint)Math.Max(count, 0)) != 0;
 
     internal static bool P19TailsStageResFits(int stageLen)
         => stageLen >= 0 && cxrs_p19_tails_stage_res_fits((nuint)stageLen) != 0;

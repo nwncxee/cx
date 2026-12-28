@@ -717,6 +717,26 @@ fn key(f: impl FnOnce(&mut World), coverage: u8, holes: u8, graded: u8) -> Optio
 }
 
 #[test]
+fn a_batch_says_whose_views_draw_it() {
+    let bit = |set: u8| 1 << set;
+    let mut w = World::standing(2);
+    let sets = |w: &World| w.list.batches[0].sets;
+    let (all, still, moving) = (bit(bakes::sets::ALL), bit(bakes::sets::STILL), bit(bakes::sets::MOVING));
+    assert_eq!(sets(&w), all | still);
+    w.moves(0);
+    w.next(&[0]);
+    w.stage();
+    assert_eq!(sets(&w), all | still | moving);
+    (w.moves(0), w.moves(1));
+    w.next(&[0, 1]);
+    w.stage();
+    assert_eq!((sets(&w), w.list.batches[0].moving), (all | moving, 2));
+    (w.list.head.list, w.list.head.staged_rows) = (9, -1);
+    assert_eq!(w.stage().whole, 1);
+    assert_eq!((sets(&w), w.list.batches[0].moving), (all | moving, 2), "staged anew it is the same");
+}
+
+#[test]
 fn what_its_texture_cuts() {
     let solid = Some(solid(Fmt::Static));
     let cut = Some(masked(cuts::CUTOUT));
