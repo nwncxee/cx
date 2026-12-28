@@ -15,7 +15,8 @@ internal static class ObjectTex
     /// <summary>Vanilla <c>Gob::ReplaceTexture</c> (@0x43e980 / Win RVA 0x94040) and its PLT overload
     /// (@0x43eb30). Synchronous <c>.mtr</c> lookup swaps materials; plain/PLT swaps match only when
     /// the part's current material leaves <paramref name="slot"/> empty, matching
-    /// <c>Material::BindAllStandardTextures</c> (@0x4c6e30). Returns how many parts matched/changed.</summary>
+    /// <c>Material::BindAllStandardTextures</c> (@0x4c6e30). A PLT swap's rows are the part's own either way.
+    /// Returns how many parts matched/changed.</summary>
     internal static int Replace(DbId obj, string? from, string? to, int slot = 0, bool subtree = false,
                                 ReadOnlySpan<int> rows = default, TexKind kind = TexKind.Auto)
     {
@@ -133,7 +134,12 @@ internal static class ObjectTex
             if (MtrTex(p, slot) != null)
             {
                 NoteMtrKept(p, slot, From);
-                return matChanged ? 1 : 0;
+                // Material::ReplaceTexturePLT @0x4c7a10 keeps the rows on the MATERIAL whichever texture is bound,
+                // and a .mtr's texture0 may itself be a PLT: without them it wears the last dressed part's colours.
+                if (Rows.IsEmpty) return matChanged ? 1 : 0;
+                PltColors.SetPartRows(p, Rows);
+                ObjDirty |= Dirty.Texture;
+                return 1;
             }
             return ApplyTexSwap(p, slot);
         }

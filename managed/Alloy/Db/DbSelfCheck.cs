@@ -399,7 +399,8 @@ internal static partial class DbSelfCheck
 
     /// <summary>Vanilla parity for PLT/plain replaces over <c>.mtr</c>: <c>Material::BindAllStandardTextures</c>
     /// @0x4c6e30 binds the shared material's <c>texture0</c> over the material's own slot wherever non-null, so
-    /// neither the mesh bitmap nor a matching <c>texture0</c> lets a PLT replace take effect; <c>Gob::RestoreTexture</c>
+    /// neither the mesh bitmap nor a matching <c>texture0</c> lets a PLT replace change the TEXTURE. Its rows are kept
+    /// on the part all the same (<c>Material::ReplaceTexturePLT</c> @0x4c7a10); <c>Gob::RestoreTexture</c>
     /// @0x43b510 drops a separate-name <c>materialname</c>, and a PLT/subtree replace refreshes back to
     /// <c>GetMaterialName</c>.</summary>
     private static bool PltMtrDiffuse()
@@ -416,13 +417,17 @@ internal static partial class DbSelfCheck
         Span<int> rows = stackalloc int[SceneDb.PltLayers];
         for (int l = 0; l < SceneDb.PltLayers; l++) rows[l] = l + 1;
 
-        // the .mtr declares texture0: vanilla binds SharedMaterial->tex[0] over Material->tex[0], so every PLT replace stands down
+        // the .mtr declares texture0: vanilla binds SharedMaterial->tex[0] over Material->tex[0], so the texture stands and only the rows land
+        static bool Wears(int p, int first) => SceneDb.PartPltOwn[p] && SceneDb.PartPltRow[p * SceneDb.PltLayers] == first;
         int p = Dressed("cx_plt_mat", out DbId plt);
         if (p < 0) return false;
-        if (Seam.ObjectTex.Replace(plt, "cx_chest001", "cx_chest042", rows: rows) != 0) return false;
-        if (Shows(p) != "" || SceneDb.PartPltOwn[p]) return false;
-        if (Seam.ObjectTex.Replace(plt, "cx_chest003", "cx_chest042", rows: rows) != 0) return false;
-        if (Shows(p) != "" || SceneDb.PartPltOwn[p] || SceneDb.PartTexName(p, 0) != "cx_chest003") return false;
+        if (Seam.ObjectTex.Replace(plt, "cx_chest001", "cx_chest042", rows: rows) != 1) return false;
+        if (Shows(p) != "" || !Wears(p, 1)) return false;
+        rows[0] = 31;
+        if (Seam.ObjectTex.Replace(plt, "cx_chest003", "cx_chest042", rows: rows) != 1) return false;
+        if (Shows(p) != "" || !Wears(p, 31) || SceneDb.PartTexName(p, 0) != "cx_chest003") return false;
+        if (Seam.ObjectTex.Replace(plt, "cx_chest003", "cx_chest042", kind: TexKind.Plt) != 0 || !Wears(p, 31)) return false;
+        rows[0] = 1;
 
         // a .mtr that supplies no diffuse lets the PLT replace succeed; Restore drops separate-name cx_norm_mat and PLT restores it
         p = Dressed("cx_norm_mat", out DbId norm);
@@ -443,9 +448,9 @@ internal static partial class DbSelfCheck
         long stood = Seam.ObjectTex.MtrDiffuseKept;
         p = Dressed("cx_arm_mat", out DbId arm);
         if (p < 0) return false;
-        if (Seam.ObjectTex.Replace(arm, "cx_chest003", "cx_chest042", rows: rows) != 0) return false;
-        if (Seam.ObjectTex.Replace(arm, "cx_chest001", "cx_chest042", rows: rows) != 0) return false;
-        if (Shows(p) != "" || SceneDb.PartPltOwn[p]) return false;
+        if (Seam.ObjectTex.Replace(arm, "cx_chest003", "cx_chest042", rows: rows) != 1) return false;
+        if (Seam.ObjectTex.Replace(arm, "cx_chest001", "cx_chest042", rows: rows) != 1) return false;
+        if (Shows(p) != "" || !Wears(p, 1)) return false;
         if (SceneDb.PartTexName(p, 0) != "cx_armour_d") return false;
         return Seam.ObjectTex.MtrDiffuseKept == stood + 2;
     }
@@ -453,18 +458,21 @@ internal static partial class DbSelfCheck
     // Given a chest whose mesh borrows the neck's bitmap, as stock pfh0_chest005 does
     // When the chest and then the neck are dressed, in CreateBodyParts' order
     // Then each piece shows its own PLT
+    // And a boot whose .mtr names its texture0 keeps the colours it was dressed in
     /// <summary><c>Gob::ReplaceTextureSubtree</c> @0x43ed40 picks a part by NODE name and takes its whole subtree.
     /// Oracle: the names typed here.</summary>
     private static bool PltSubtree()
     {
         Reset();
         MtrDef.Forget();
-        MtrDef.Bytes = _ => null;
+        MtrDef.Bytes = n => n == "cx_boot_mat" ? Encoding.ASCII.GetBytes("texture0 cx_foot004\n") : null;
         var kinds = new[] { NodeKind.Dummy, NodeKind.TriMesh };
-        DbId Piece(string name, string bitmap)
+        DbId Piece(string name, string bitmap, string? material = null)
         {
             DbId o = NewObject();
-            return PartTree.Build(o, Model(name, new[] { -1, 0 }, kinds, new MeshDef?[] { null, Quad(bitmap) },
+            MeshDef mesh = Quad(bitmap);
+            if (material != null) mesh.MaterialName = material;
+            return PartTree.Build(o, Model(name, new[] { -1, 0 }, kinds, new MeshDef?[] { null, mesh },
                                            new[] { name, name + "g" })) ? o : default;
         }
         static bool Graft(DbId body, DbId piece, int at)
@@ -476,22 +484,26 @@ internal static partial class DbSelfCheck
         static int Mesh(DbId o) => SceneDb.ObjPartFirst[o.Index] + 1;
 
         DbId body = NewObject();
-        if (!PartTree.Build(body, Model("cx_body", new[] { -1, 0, 0 }, new[] { NodeKind.Dummy, NodeKind.Dummy, NodeKind.Dummy },
-                                        new MeshDef?[] { null, null, null }, new[] { "cx_body", "torso_g", "neck_g" }))) return false;
+        if (!PartTree.Build(body, Model("cx_body", new[] { -1, 0, 0, 0 }, new[] { NodeKind.Dummy, NodeKind.Dummy, NodeKind.Dummy, NodeKind.Dummy },
+                                        new MeshDef?[] { null, null, null, null }, new[] { "cx_body", "torso_g", "neck_g", "rfoot_g" }))) return false;
         DbId chest = Piece("cx_chest005", "cx_neck001"), neck = Piece("cx_neck001", "cx_neck001"), badge = Piece("cx_badge", "cx_badge_d");
-        if (chest.IsNull || neck.IsNull || badge.IsNull) return false;
+        DbId boot = Piece("cx_foot004", "cx_foot004", "cx_boot_mat");
+        if (chest.IsNull || neck.IsNull || badge.IsNull || boot.IsNull) return false;
         int torsoG = SceneDb.ObjPartFirst[body.Index] + 1;
-        if (!Graft(body, chest, torsoG) || !Graft(body, neck, torsoG + 1) || !Graft(chest, badge, Mesh(chest))) return false;
+        if (!Graft(body, chest, torsoG) || !Graft(body, neck, torsoG + 1) || !Graft(chest, badge, Mesh(chest))
+            || !Graft(body, boot, torsoG + 2)) return false;
         try
         {
-            Span<int> chestRows = stackalloc int[SceneDb.PltLayers], neckRows = stackalloc int[SceneDb.PltLayers];
-            for (int l = 0; l < SceneDb.PltLayers; l++) { chestRows[l] = l + 1; neckRows[l] = l + 21; }
+            Span<int> chestRows = stackalloc int[SceneDb.PltLayers], neckRows = stackalloc int[SceneDb.PltLayers], bootRows = stackalloc int[SceneDb.PltLayers];
+            for (int l = 0; l < SceneDb.PltLayers; l++) { chestRows[l] = l + 1; neckRows[l] = l + 21; bootRows[l] = l + 41; }
 
+            if (Seam.ObjectTex.ReplaceSubtree(body, "cx_foot004", "cx_foot004", bootRows) != 1) return false;
             if (Seam.ObjectTex.ReplaceSubtree(body, "cx_chest005", "cx_chest_plt", chestRows) != 2) return false;
             if (Shows(Mesh(chest)) != "cx_chest_plt" || Shows(Mesh(badge)) != "cx_chest_plt" || Shows(Mesh(neck)) != "") return false;
             if (Seam.ObjectTex.ReplaceSubtree(body, "cx_neck001", "cx_neck_plt", neckRows) != 1) return false;
             if (Shows(Mesh(neck)) != "cx_neck_plt" || Shows(Mesh(chest)) != "cx_chest_plt") return false;
             if (SceneDb.PartPltRow[Mesh(chest) * SceneDb.PltLayers] != 1 || SceneDb.PartPltRow[Mesh(neck) * SceneDb.PltLayers] != 21) return false;
+            if (!SceneDb.PartPltOwn[Mesh(boot)] || SceneDb.PartPltRow[Mesh(boot) * SceneDb.PltLayers] != 41) return false;
 
             // a bitmap's name is not a node's: nothing is found, and nothing moves
             return Seam.ObjectTex.ReplaceSubtree(body, "cx_badge_d", "cx_neck_plt", neckRows) == -1
@@ -503,7 +515,7 @@ internal static partial class DbSelfCheck
             Seam.ObjectTex.Restore(body);
             SceneDb.PieceDropAll(chest);
             SceneDb.PieceDropAll(body);
-            foreach (DbId o in (ReadOnlySpan<DbId>)[chest, neck, badge])
+            foreach (DbId o in (ReadOnlySpan<DbId>)[chest, neck, badge, boot])
             {
                 SceneDb.SetAttachTo(o.Index, default);
                 SceneDb.SetAttachPart(o.Index, -1);
@@ -1399,7 +1411,7 @@ internal static partial class DbSelfCheck
 
     /// <summary>A part built while its mesh's <c>.mtr</c> was not read yet: its material columns are the mesh's alone,
     /// and the late landing folds the file in at the next tick -- after which a PLT replace leaves its <c>texture0</c>
-    /// standing (1:1 vanilla parity), while a 2-arg <c>.mtr</c> replace by material name swaps to the new material.
+    /// standing and its rows on the part (1:1 vanilla parity), while a 2-arg <c>.mtr</c> replace by material name swaps to the new material.
     /// Oracles: hand-written <c>.mtr</c> text and the resrefs the replace must take and refuse.</summary>
     private static bool LateMaterialColumns()
     {
@@ -1433,13 +1445,13 @@ internal static partial class DbSelfCheck
         // ...and the part is MARKED, which is what rewrites its record and re-resolves its texture slots
         ok &= (SceneDb.Parts.DirtyAt(p) & Dirty.Material) != 0;
 
-        // Vanilla parity over the freshly folded file: texture0 stands against PLT replaces, while a .mtr swap by material name succeeds.
+        // Vanilla parity over the freshly folded file: texture0 stands against PLT replaces, which leave their rows, while a .mtr swap by material name succeeds.
         Span<int> rows = stackalloc int[SceneDb.PltLayers];
         for (int l = 0; l < SceneDb.PltLayers; l++) rows[l] = l + 1;
-        ok &= Seam.ObjectTex.Replace(obj, "cx_chest001", "cx_chest042", rows: rows) == 0;
-        ok &= Shows(p) == "" && !SceneDb.PartPltOwn[p];
-        ok &= Seam.ObjectTex.Replace(obj, "cx_chest003", "cx_chest042", rows: rows) == 0;
-        ok &= Shows(p) == "" && !SceneDb.PartPltOwn[p] && SceneDb.PartTexName(p, 0) == "cx_chest003";
+        ok &= Seam.ObjectTex.Replace(obj, "cx_chest001", "cx_chest042", rows: rows) == 1;
+        ok &= Shows(p) == "" && SceneDb.PartPltOwn[p];
+        ok &= Seam.ObjectTex.Replace(obj, "cx_chest003", "cx_chest042", rows: rows) == 1;
+        ok &= Shows(p) == "" && SceneDb.PartPltOwn[p] && SceneDb.PartTexName(p, 0) == "cx_chest003";
         ok &= Seam.ObjectTex.Replace(obj, "cx_late_mat", "cx_late_alt") == 1;
         ok &= SceneDb.PartMtr[p]?.Name == "cx_late_alt" && SceneDb.PartMtrOverride[p]
               && SceneDb.PartTexName(p, 0) == "cx_chest099";
