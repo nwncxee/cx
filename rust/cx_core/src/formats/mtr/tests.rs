@@ -138,5 +138,6 @@ fn the_last_line_of_a_word_is_what_a_draw_hears() {
     );
     assert_eq!(row.look, [[3.0, 0.8, 0.0, 1.0], [0.0, 0.5, 1.0, 2.5], [4.0, 16.0, 0.0, 1.0], [1.0, 0.25, 0.0, 0.0]]);
     assert_eq!(fold("parameter float CxPaneMask 9 0 1\nparameter float CxSolid 0\n").look, [[0.0; 4]; 4]);
+    assert_eq!(fold("parameter float CxSolid 2\n").look[3], [2.0, 0.0, 0.0, 0.0]);
     assert_eq!(read("parameter float a 1\nparameter float A 2\nparameter int a 3\nparameter float a\n").float(b"a"), Some(2.0));
 }

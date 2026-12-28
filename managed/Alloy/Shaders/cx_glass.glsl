@@ -2,7 +2,8 @@
 // The pass hands the stage a copy of the frame so far (uFbColor, mipped, linear HDR) and the scene's depth (uFbDepth),
 // and the composed pixel goes out whole: nothing is left for the blend unit but a fading part's own alpha.
 // The record carries it in the words a glass material has no other use for: ext0 (transmission, perceptual roughness,
-// index of refraction, thickness in metres) and ext1 (attenuation colour, attenuation distance in metres).
+// index of refraction, thickness in metres) and ext1 (attenuation colour, attenuation distance in metres). A solid body
+// (CxSolid) is as thick as it is, so its ext0.w helps to say where it lies.
 #ifndef CX_GLASS_LIB
 #define CX_GLASS_LIB
 #include "cx_reactive.glsl"
@@ -31,9 +32,9 @@ vec3 gGlassTint;
 
 /// What a glass record says in place of a specular colour (cx_core alloy::db::glass::look), whole numbers all four: which
 /// texels are pane, the share of the scattered light that comes from the far side, and the room behind the pane, its
-/// albedo, the light it gives off and its depth in metres (0 = none, the scene shows). The last word also holds what
-/// stands for a solid body, which nothing draws yet: bit 14 CxSolid, the eight above it CxDispersion.
-struct CxGlassLook { int word; float far; vec3 room; vec3 glow; float deep; };
+/// albedo, the light it gives off and its depth in metres (0 = none, the scene shows). In a solid body's record (solid: 1
+/// rounded, 2 cut, 0 = none) the last three words say where the body is instead (CxGlassBodyOf), and it has no room.
+struct CxGlassLook { int word; float far; vec3 room; vec3 glow; float deep; int solid; };
 
 /// A colour of 24 bits: 16 steps to a doubling, 255 = 16, 0 = none.
 vec3 CxGlassColour(float word)
@@ -44,9 +45,10 @@ vec3 CxGlassColour(float word)
 }
 CxGlassLook CxGlassLookOf(vec4 rec)
 {
-    int word = int(rec.x);
-    return CxGlassLook(word, float(word >> CX_PANE_BITS) / 31.0, CxGlassColour(rec.y), CxGlassColour(rec.z),
-                       float(int(rec.w) & 16383) * 0.01);
+    int word = int(rec.x), solid = (int(rec.w) >> 14) & 3;
+    float far = float(word >> CX_PANE_BITS) / 31.0;
+    if (solid != 0) return CxGlassLook(word, far, vec3(0.0), vec3(0.0), 0.0, solid);
+    return CxGlassLook(word, far, CxGlassColour(rec.y), CxGlassColour(rec.z), float(int(rec.w) & 16383) * 0.01, 0);
 }
 
 /// The reflectance at normal incidence of one surface between air and index <paramref name="ior"/>.
@@ -192,10 +194,19 @@ vec3 CxGlassAbsorb(vec4 att, float dist)
     return att.w > 0.0 && dist > 0.0 ? pow(max(att.rgb, vec3(1e-4)), vec3(dist / att.w)) : vec3(1.0);
 }
 
-/// What the screen shows along <paramref name="R"/> from world point <paramref name="P"/>, its alpha how far to trust it:
-/// none where the ray leaves the screen, meets nothing or comes back at the eye.
-vec4 CxGlassReflect(vec3 P, vec3 R, vec3 V, float rough)
+/// How far to trust a place on the screen: less and less over its outer tenth, past which there is nothing.
+float CxGlassEdge(vec2 uv)
 {
+    vec2 edge = smoothstep(vec2(0.0), vec2(0.1), uv) * (1.0 - smoothstep(vec2(0.9), vec2(1.0), uv));
+    return edge.x * edge.y;
+}
+
+/// What the screen shows along <paramref name="R"/> from world point <paramref name="P"/>, its alpha how far to trust it:
+/// none where the ray leaves the screen, meets nothing or comes back at the eye. <paramref name="far"/> is how many metres
+/// off it met something, or how far it was followed.
+vec4 CxGlassMarch(vec3 P, vec3 R, vec3 V, float rough, out float far)
+{
+    far = CX_GLASS_MARCH_M;
     float keep = (1.0 - smoothstep(0.5 * CX_GLASS_SSR_ROUGH, CX_GLASS_SSR_ROUGH, rough)) * (1.0 - smoothstep(0.25, 0.75, dot(R, V)));
     if (keep <= 0.0) return vec4(0.0);
     float t0 = 0.0;
@@ -218,11 +229,116 @@ vec4 CxGlassReflect(vec3 P, vec3 R, vec3 V, float rough)
             // a ray that passed behind something, rather than onto it, is still this far under it after the halvings
             float under = hit.z - CxDepthViewZ(textureLod(uFbDepth, hit.xy, 0.0).r, uDecalZ);
             if (under > 0.1 + 0.02 * hit.z + 2.0 * (b - a)) return vec4(0.0);
-            vec2 edge = smoothstep(vec2(0.0), vec2(0.1), hit.xy) * (1.0 - smoothstep(vec2(0.9), vec2(1.0), hit.xy));
-            return vec4(min(CxGlassScene(hit.xy, rough), vec3(CX_SSR_MAX)), keep * edge.x * edge.y * (1.0 - f * f));
+            far = b;
+            return vec4(min(CxGlassScene(hit.xy, rough), vec3(CX_SSR_MAX)), keep * CxGlassEdge(hit.xy) * (1.0 - f * f));
         }
         t0 = t1;
     }
     return vec4(0.0);
+}
+vec4 CxGlassReflect(vec3 P, vec3 R, vec3 V, float rough) { float far; return CxGlassMarch(P, R, V, rough, far); }
+
+/// Where a solid body is in its mesh's own space (cx_core alloy::db::glass::body): the middle and the half sides of its
+/// box, which the ellipsoid that stands for it fits.
+struct CxGlassBody { vec3 at; vec3 size; float dispersion; };
+CxGlassBody CxGlassBodyOf(vec4 rec, float third)
+{
+    ivec3 w = ivec3(vec3(rec.yz, third));
+    int last = int(rec.w);
+    ivec3 half10 = (w & 63) | ((ivec3(last, last >> 4, last >> 8) & 15) << 6);
+    vec3 size = exp2(vec3(half10) / 60.0 - 10.0);
+    return CxGlassBody((vec3(w >> 6) - 131072.0) / 128.0 * size, size, float(last >> 16) / 255.0);
+}
+
+/// Light through a solid body, followed back from the eye: where it comes out, which way it goes on, for red and for blue
+/// too, and the metres it went inside.
+struct CxGlassRay { vec3 from; vec3 along; vec3 red; vec3 blue; float went; };
+
+/// How often light is thrown back inside a body before it is let out whatever its angle.
+const int CX_GLASS_BOUNCES = 2;
+/// Follows the view through a body entered at world point <paramref name="P"/> of a mesh whose normal there is
+/// <paramref name="N"/>. The body is a sphere of radius 1 once its half sides are divided out, and a mesh that is no
+/// ellipsoid is entered where the line from the middle to P meets it: a chord from a point s of that sphere along d ends
+/// at -2 (s.d)/(d.d), which no angle makes unreal. A cut stone lets light out through facets: the directions from its middle
+/// snapped to a lattice, so they are the body's and turn with it. <paramref name="px"/> is the metres a pixel spans, for
+/// facets smaller than a few of those would only sparkle at random. A port of it is tested in cx_core alloy::db::glass;
+/// change both.
+CxGlassRay CxGlassThrough(CxGlassBody b, int solid, mat4 model, vec3 P, vec3 V, vec3 N, float ior, float px)
+{
+    mat3 turn = inverse(mat3(model)), back = transpose(turn);
+    vec3 s = (turn * (P - model[3].xyz) - b.at) / b.size;
+    float l2 = dot(s, s);
+    s = l2 > 1e-8 ? s * inversesqrt(l2) : vec3(0.0, 0.0, 1.0);
+    vec3 d = refract(-V, N, 1.0 / ior);
+    if (dot(d, d) < 0.5) d = -V;
+    float blunt = smoothstep(0.1, 0.4, px / max(length(model[0].xyz) * max(b.size.x, max(b.size.y, b.size.z)), 1e-4));
+    float went = 0.0;
+    vec3 face, on;
+    for (int i = 0; i <= CX_GLASS_BOUNCES; i++)
+    {
+        vec3 ds = turn * d / b.size;
+        float t = max(-2.0 * dot(s, ds) / max(dot(ds, ds), 1e-12), 0.0);
+        s = normalize(s + t * ds);
+        went += t;
+        face = normalize(back * (s / b.size));
+        if (solid == 2)
+        {
+            vec3 f = normalize(back * (normalize(floor(2.0 * s + 0.5)) / b.size));
+            if (dot(d, f) > 0.05) face = normalize(mix(f, face, blunt));
+        }
+        on = refract(d, -face, ior);
+        if (dot(on, on) > 0.0 || i == CX_GLASS_BOUNCES) break;
+        d = reflect(d, -face);
+    }
+    CxGlassRay r;
+    r.from = (model * vec4(b.at + s * b.size, 1.0)).xyz;
+    r.along = dot(on, on) > 0.0 ? on : d;
+    r.red = r.blue = r.along;
+    r.went = went;
+    if (b.dispersion > 0.0)
+    {
+        // KHR_materials_dispersion: the index of the green lies halfway between those of red and blue
+        float apart = (ior - 1.0) * 0.025 * b.dispersion;
+        vec3 red = refract(d, -face, ior - apart), blue = refract(d, -face, ior + apart);
+        if (dot(red, red) > 0.0) r.red = red;
+        if (dot(blue, blue) > 0.0) r.blue = blue;
+    }
+    return r;
+}
+
+/// What the scene sends along a ray out of a body: rgb already weighted by its alpha, which is how much of it the screen
+/// could answer, and in <paramref name="env"/> what the area's probe has there, or <paramref name="standin"/> without one.
+/// Red and blue are followed no further than green: they take the screen where they would be after as many metres.
+vec4 CxGlassLeave(CxGlassRay r, vec3 V, float rough, float shade, vec3 standin, bool split, out vec3 env)
+{
+    float far;
+    vec4 near = CxGlassMarch(r.from, r.along, V, rough, far);
+    vec4 sum = vec4(near.rgb * near.a, near.a);
+    // past everything it could have met, away from the eye: the sky or a far hill, which is on the screen where the ray points
+    float away = smoothstep(0.0, 0.2, -dot(r.along, V));
+    if (near.a < 1.0 && away > 0.0)
+    {
+        vec3 at = CxGlassScreen(r.from + r.along * CX_GLASS_MARCH_M);
+        if (at.z > 0.0 && CxGlassOn(at.xy) && at.z <= CxDepthViewZ(textureLod(uFbDepth, at.xy, 0.0).r, uDecalZ))
+        {
+            float a = (1.0 - near.a) * away * CxGlassEdge(at.xy);
+            sum += vec4(min(CxGlassScene(at.xy, rough), vec3(CX_SSR_MAX)) * a, a);
+        }
+    }
+    bool probe = uProbeMips > 0.0;
+    float lod = rough * (uProbeMips - 1.0);
+    env = probe ? CxProbeFetch(uProbe, r.from, r.along, lod) * shade : standin;
+    if (split)
+    {
+        vec3 red = CxGlassScreen(r.from + r.red * far), blue = CxGlassScreen(r.from + r.blue * far);
+        if (sum.a > 0.0 && red.z > 0.0 && CxGlassOn(red.xy)) sum.r = min(CxGlassScene(red.xy, rough).r, CX_SSR_MAX) * sum.a;
+        if (sum.a > 0.0 && blue.z > 0.0 && CxGlassOn(blue.xy)) sum.b = min(CxGlassScene(blue.xy, rough).b, CX_SSR_MAX) * sum.a;
+        if (probe)
+        {
+            env.r = CxProbeFetch(uProbe, r.from, r.red, lod).r * shade;
+            env.b = CxProbeFetch(uProbe, r.from, r.blue, lod).b * shade;
+        }
+    }
+    return sum;
 }
 #endif

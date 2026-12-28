@@ -38,7 +38,12 @@ it as the blended surface. Each is a step of its own on top of this one.
 `CxPaneMask`, `CxDiffuseTransmission`, `CxBacking` with its colour and glow, `CxSolid` and `CxDispersion` ride in the four floats
 of the draw record that hold a specular colour, for glass takes its own from its index. They are packed as whole numbers, so the
 record does not grow and the pass binds nothing new. The price is that the frame of a masked pane cannot have a
-`CustomSpecularColor`. The last two are carried and not drawn.
+`CustomSpecularColor`.
+
+A solid body (`CxSolid`) is the ellipsoid that fits its mesh's local box, and the shader follows the light through it. The box is
+packed over the room's words and the thickness, for a body has neither. The record's last place looked free, since glass writes no
+motion vectors, but the stage itself reads it to tell whether a part has come to rest. A mesh merged out of several nodes, or a
+skinned one, has no such box and falls back to `CxThickness`. `CxDispersion` splits only the ray that leaves the body.
 
 The mask holds back a clear coat on other materials too. That is shaded in the lit stage, whose text therefore changed; a material
 without a mask gets the same value from it.

@@ -151,8 +151,8 @@ One line turns a material into glass under Alloy: `parameter float CxTransmissio
 | `parameter float CxBacking 3` | `0`–`100` metres | `0` (off) | Shows a made-up room this deep behind the pane instead of what is really there. |
 | `parameter float CxBackingColor 0.35 0.32 0.28` | `0`–`1` each | as shown | Colour of that room's walls (linear RGB). The area's ambient light lights them. |
 | `parameter float CxBackingGlow 3 1.6 0.6` | `0`–`16` each | `0` (dark) | Light in that room (linear RGB). Full strength at night and indoors, faint in full daylight. |
-| `parameter float CxSolid 1` | `0` / `1` | `0` | Reserved for solid bodies such as gems. Read, but changes nothing yet. |
-| `parameter float CxDispersion 0.3` | `0`–`1` | `0` | Reserved for the rainbow edges of cut glass. Read, but changes nothing yet. |
+| `parameter float CxSolid 1` | `0`, `1`, `2` | `0` | A solid body that light really travels through: `1` is rounded (crystal ball, orb, bottle stopper), `2` is a cut stone (gem, crystal shard). See [below](#crystal-balls-and-gems-cxsolid). |
+| `parameter float CxDispersion 0.36` | `0`–`1` | `0` | Rainbow edges: how far red and blue part inside a solid body. `0.36` is diamond. Needs `CxSolid`. |
 
 ```text
 // A clear window pane
@@ -199,6 +199,16 @@ Mode `5` works with or without `CxOrm 1`. Either way the red channel of `texture
 
 The mask also limits `CxClearcoat` on a material that is not glass, so an opaque painted window can have glossy panes in a matt frame.
 
+### Crystal balls and gems: `CxSolid`
+
+`CxThickness` bends the view as a slab of glass does. `CxSolid` follows the light through a whole body instead: in at the surface you look at, on to the far side, and out again, thrown back inside up to twice on the way. A crystal ball therefore shows the scene behind it upside down.
+
+- **Shape:** the body is a sphere or egg that just fits the box around the mesh. Balls, stoppers and compact stones look right. A long bent shape such as a whole bottle does not, so use `CxThickness` there.
+- **`CxSolid 2`** adds facets on the far side of the stone, on top of the ones you model. They turn with the object, which makes it sparkle. A stone only a few pixels wide loses them.
+- **Colour:** `CxAttenuationDistance` counts the real way the light took, so keep it near the size of the body. `CxThickness` and `CxBacking` do nothing here.
+- **What it shows:** whatever is on your screen, and the area's reflection probe where the light goes somewhere the screen does not show.
+- **One mesh, one body:** CX joins meshes of a tile that share a material and never move into one, and that one no longer knows where each body was. It then ignores `CxSolid` and uses `CxThickness`. Give each body on a tile a `.mtr` of its own. Skinned meshes ignore `CxSolid` too.
+
 ### Recipes
 
 ```text
@@ -222,6 +232,25 @@ parameter float CxBacking 3
 parameter float CxBackingGlow 3 1.6 0.6
 texture0 my_house_window
 
+// Crystal ball
+transparency 1
+parameter float CxTransmission 1.0
+parameter float CxRoughness 0
+parameter float CxSolid 1
+parameter float CxIor 1.5
+texture0 my_ball
+
+// Cut gem, 5 cm across
+transparency 1
+parameter float CxTransmission 1.0
+parameter float CxRoughness 0
+parameter float CxSolid 2
+parameter float CxIor 1.77
+parameter float CxDispersion 0.3
+parameter float CxAttenuationColor 0.8 0.05 0.1
+parameter float CxAttenuationDistance 0.05
+texture0 my_ruby
+
 // Frosted lamp glass around a light
 transparency 1
 parameter float CxTransmission 0.5
@@ -239,7 +268,7 @@ What it does not do:
 - The room behind `CxBacking` is empty, lines up with the wall rather than with your windows, and does not show in water reflections.
 - Light passes through `CxDiffuseTransmission` onto the pane alone. It throws no coloured light on the floor.
 - Glass casts no shadow, and neither does lead painted on it. Make the lead a mesh of its own if you want its shadow.
-- It bends only what is on the screen. Where the bent view would leave the screen, you see straight through.
+- It bends only what is on the screen. Where the bent view would leave the screen, you see straight through, or in a `CxSolid` body the area's reflection probe.
 - Smoke, spells and glowing surfaces behind a pane are drawn over it, sharp and untinted. Other see-through surfaces in front of a pane are drawn as if behind it.
 - Glass under a water surface, or in a water reflection, is not drawn. In item and character previews it is a plain see-through surface.
 - A custom `customShaderVS` / `customShaderFS` pair in the same `.mtr` is not used while the material draws as glass.

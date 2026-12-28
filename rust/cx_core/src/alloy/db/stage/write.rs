@@ -514,6 +514,12 @@ impl Stage {
             if c.cls.add(i).read() == recipe_class::GLASS {
                 [r.ext[0], r.ext[1]] = glass::lanes(&m.glass, m.ext[0][1]);
                 r.custom = glass::look(&m.look);
+                // a posed mesh is not in its box
+                if self.flags(at.recipe) & SKINNED == 0
+                    && let Some(body) = glass::body(&m.look, &self.bounds(at.recipe))
+                {
+                    glass::stand(body, &mut r.custom, &mut r.ext[0]);
+                }
             } else {
                 r.ext[0][2] = glass::coat(m.ext[0][2], &m.look);
             }
@@ -551,6 +557,13 @@ impl Stage {
         unsafe { (*self.recipes.flags.add(recipe)).load(Relaxed) }
     }
 
+    /// The box of the recipe's mesh in its model, the low corner first.
+    unsafe fn bounds(&self, recipe: usize) -> [f32; 6] {
+        // SAFETY: as said.
+        let b = unsafe { &*self.recipes.bounds.add(recipe) };
+        core::array::from_fn(|k| f32::from_bits(b[k].load(Relaxed)))
+    }
+
     /// What the arena says of the range the recipe draws: nobody's, which has no triangle, for none.
     unsafe fn mesh(&self, recipe: usize) -> Seen {
         // SAFETY: as said; the arena's head outlives the stage.
@@ -572,8 +585,7 @@ impl Stage {
     unsafe fn write_box(&self, p: &Pass, c: &Columns, at: At, m: &[f32; 16], out: &mut Out) -> bool {
         // SAFETY: as [`Self::frame`].
         unsafe {
-            let bounds = &*self.recipes.bounds.add(at.recipe);
-            let [x0, y0, z0, x1, y1, z1] = core::array::from_fn(|k| f32::from_bits(bounds[k].load(Relaxed)));
+            let [x0, y0, z0, x1, y1, z1] = self.bounds(at.recipe);
             let own = SceneBox { min_x: x0, min_y: y0, min_z: z0, max_x: x1, max_y: y1, max_z: z1 };
             let held = &mut *c.world_box.add(at.slot);
             let still = self.still(p, at);

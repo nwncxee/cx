@@ -885,6 +885,8 @@ internal static unsafe partial class DrawRecipe
         t.FeatF.X = feat;
         Span<float> featF = MemoryMarshal.CreateSpan(ref t.FeatF.X, 4);
         MtrParams.Fold(mtr, ref t.Params, featF);
+        // CxSolid fills the box of its mesh, and one that a tile's plan made of several nodes has no box of any of them
+        if (t.Params.Body != default && nd.Mesh is { } alone && alone.Positions.Length != mesh.Positions.Length) t.Params.Body = default;
         // ...and its row carries its material's own uniforms and palette maps, the record its INDEX in feat.z; -1 (the
         // table full) leaves the pair reading every uniform's default, which CxContentRow makes a defined read
         if (ShaderFeatures.IsContent(feat)) t.FeatF.Z = t.Row = ContentTable.Alloc(r);

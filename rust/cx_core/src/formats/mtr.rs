@@ -182,7 +182,7 @@ impl Material {
                 let on = if p.int != 0 { x != 0.0 } else { x >= 0.5 };
                 row.slot_flags = if on { row.slot_flags & !bit } else { row.slot_flags | bit };
             } else if is(b"cxsolid") {
-                row.look[3][0] = f32::from(if p.int != 0 { x != 0.0 } else { x > 0.5 });
+                row.look[3][0] = glass::solid(x);
             } else if p.int != 0 {
                 continue;
             } else if is(b"cxmetallic") {

@@ -329,6 +329,16 @@ fn every_word_a_frame_changes_is_written_and_told() {
     assert_eq!(w.record[2].ext, [[0.9, 5.0, 1.5, 0.04], [0.1, 0.2, 0.3, 2.0], [7.0, 5.0, 8.0, 0.0]]);
     // and its look where they have a specular colour
     assert_eq!((w.record[2].custom, w.record[2].custom[3]), (glass::look(&w.params[2].look), 300.0));
+    // a solid body has its mesh's box in place of its thickness and of the room, unless it is posed
+    let solid = |w: &mut World| (w.full.cls[2], w.params[2].look[3]) = (GLASS, [2.0, 0.5, 0.0, 0.0]);
+    let (w, _) = once(solid);
+    let body = glass::body(&w.params[2].look, &[-1.0, -2.0, -3.0, 1.0, 2.0, 3.0]).unwrap();
+    assert_eq!((w.record[2].custom, w.record[2].ext[0]), ([0.0, body[0], body[1], body[3]], [0.9, 5.0, 1.5, body[2]]));
+    let (w, _) = once(|w| {
+        solid(w);
+        recipe(w, SKINNED, [-1.0, -2.0, -3.0, 1.0, 2.0, 3.0], 5);
+    });
+    assert_eq!((w.record[2].custom[3], w.record[2].ext[0][3]), (300.0, 0.04));
     // a mask on any other material is the coat's
     let (w, _) = once(|w| (w.params[2].ext[0][2], w.params[2].look[0]) = (1.0, [1.0, 0.0, 1.0, 0.0]));
     assert_eq!(w.record[2].ext[0], [5.0, 5.0, glass::coat(1.0, &w.params[2].look), 5.0]);
