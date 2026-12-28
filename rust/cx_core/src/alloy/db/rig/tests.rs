@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 
 use super::*;
 use crate::alloy::db::arena::layout::sqrt;
+use crate::alloy::db::kept::Kept;
 use crate::alloy::db::scene_db::{flicker_phase_from_id, flicker_wave};
 
 const PARTS: usize = 40;
@@ -13,13 +14,14 @@ const LIGHTS: usize = 16;
 const STATIC: u16 = 1 << 2;
 const AT_REST: Rest = Rest { colour: [1.0, 0.5, 0.25], radius: 4.0, multiplier: 2.0, ambient: 0, shadow: 1 };
 
-/// The tables and columns the rig reads, and the facts C# would tell of each light.
+/// The tables and columns the rig reads, and the facts C# would tell of each light. The tables lie apart, as in the client: the rig keeps
+/// pointers to them while the world about them changes.
 pub(super) struct World {
-    pub parts: RecordTable,
-    pub objects: RecordTable,
-    pub lights: RecordTable,
-    pub tiles: RecordTable,
-    pub scenes: RecordTable,
+    pub parts: Kept<RecordTable>,
+    pub objects: Kept<RecordTable>,
+    pub lights: Kept<RecordTable>,
+    pub tiles: Kept<RecordTable>,
+    pub scenes: Kept<RecordTable>,
     pub part_obj: Vec<u32>,
     pub part_world: Vec<[f32; 16]>,
     pub part_lit: Vec<i32>,
@@ -48,11 +50,11 @@ pub(super) struct World {
 impl World {
     pub fn new() -> Self {
         Self {
-            parts: RecordTable::new(PARTS, true, false),
-            objects: RecordTable::new(OBJECTS, false, true),
-            lights: RecordTable::new(LIGHTS, false, false),
-            tiles: RecordTable::new(4, false, false),
-            scenes: RecordTable::new(4, false, false),
+            parts: Kept::new(RecordTable::new(PARTS, true, false)),
+            objects: Kept::new(RecordTable::new(OBJECTS, false, true)),
+            lights: Kept::new(RecordTable::new(LIGHTS, false, false)),
+            tiles: Kept::new(RecordTable::new(4, false, false)),
+            scenes: Kept::new(RecordTable::new(4, false, false)),
             part_obj: vec![0; PARTS],
             part_world: vec![[0.0; 16]; PARTS],
             part_lit: vec![-1; PARTS],
@@ -81,11 +83,11 @@ impl World {
 
     pub fn scene(&self) -> Scene {
         Scene {
-            parts: &self.parts,
-            objects: &self.objects,
-            lights: &self.lights,
-            tiles: &self.tiles,
-            scenes: &self.scenes,
+            parts: self.parts.lent(),
+            objects: self.objects.lent(),
+            lights: self.lights.lent(),
+            tiles: self.tiles.lent(),
+            scenes: self.scenes.lent(),
             part_count: PARTS,
             object_count: OBJECTS,
             light_count: LIGHTS,
@@ -161,7 +163,7 @@ impl World {
 
     /// The marks of parts and objects are taken before the lights are walked, those of the light table never.
     pub fn folded(&mut self) {
-        [&mut self.parts, &mut self.objects].into_iter().for_each(RecordTable::take_dirty);
+        [&mut self.parts, &mut self.objects].into_iter().for_each(|t| t.take_dirty());
     }
 
     /// A frame as C# makes it, none of whose lights the bake takes.

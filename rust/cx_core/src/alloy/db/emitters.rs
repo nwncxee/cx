@@ -212,7 +212,7 @@ mod tests {
 
     const RATE: i32 = 88;
     const SPEED: i32 = 192;
-    const PARTS: usize = 400;
+    const PARTS: usize = if cfg!(miri) { 24 } else { 400 };
 
     /// What C# reads of a channel.
     fn read(v: &View, part: usize, kind: i32) -> Option<f32> {
@@ -273,7 +273,7 @@ mod tests {
             (seed >> 16) as usize % n
         };
         let mut first: *mut Block = null_mut();
-        for step in 0..if cfg!(miri) { 400 } else { 40_000 } {
+        for step in 0..if cfg!(miri) { 150 } else { 40_000 } {
             let p = roll(PARTS);
             let was = (t.head.rev, model.contains_key(&p));
             // more come than go at first, and then more go
