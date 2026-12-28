@@ -162,6 +162,26 @@ fn lit_variants_carry_their_defines() {
     assert!(has(Id::Decal, &["CX_DECAL_WRITE 1"], &[]));
 }
 
+/// The dome's records have no handle row, so it has no map to read; an override of one half written before the shipped pair
+/// reflected would be handed half an interface.
+#[test]
+fn an_unlit_program_reflects_when_both_halves_can() {
+    let on = |t: &str| t.contains("#define CX_UNLIT_ENV 1\n");
+    let of = |id, chain: &mut Chain| text(id, false, chain).unwrap();
+    for id in [Id::Fullbright, Id::FullbrightGlow] {
+        let t = of(id, &mut Chain::default());
+        assert!(on(&t.vs) && on(&t.fs) && !t.fs.contains("uniform sampler2D uFlowTex;"), "{id:?}");
+        for half in ["cx_own_vs", "cx_own_fs"] {
+            let old = own(half).replace("CX_UNLIT_ENV", "CX_NOBODY_SETS_THIS");
+            let t = of(id, &mut Chain::of(half, &old));
+            assert!(!on(&t.vs) && !on(&t.fs), "{id:?} under an older {half}");
+            assert_eq!(translate(Key { id, variant: Variant::PLAIN }, &t, DeviceOpts::default()).error, None, "{id:?} under an older {half}");
+        }
+    }
+    let dome = of(Id::SkyDome, &mut Chain::default());
+    assert!(!on(&dome.vs) && !on(&dome.fs));
+}
+
 #[test]
 fn a_contract_an_override_breaks_brings_the_shipped_pair_back() {
     let glow = |r: &str| after_version(&own(r), "// CxRevert\n");

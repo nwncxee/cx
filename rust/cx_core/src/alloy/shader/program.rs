@@ -258,6 +258,8 @@ const SPLASH: Files = Files("cx_splash_vs", "cx_splash_fs");
 const STORM: Files = Files("cx_storm_v", "cx_storm_f");
 const PARTICLE: Files = Files("cx_part_v", "cx_part_f");
 
+/// The define an unlit stage reflects a part's environment map under.
+const REFLECTS: &str = "CX_UNLIT_ENV 1";
 /// The define a glow-layer twin compiles under.
 const GLOW: &str = "CX_GLOW_WRITE 1";
 /// The define a velocity program compiles under.
@@ -374,11 +376,16 @@ fn stages(id: Id, c: &mut Ctx) -> Result<ResolvedText, &'static str> {
     match id {
         Id::Fullbright | Id::FullbrightGlow | Id::SkyDome => {
             let what = c.what.clone();
-            let (vs, mut fs, _) = c.pair(FULLBRIGHT, &what);
+            let (mut vs, mut fs, _) = c.pair(FULLBRIGHT, &what);
             // the sky dome's records live in the reserved block, which carries no handle row: its program keeps the bound
             // declaration and takes the unit the pass binds
             if id != Id::SkyDome {
                 fs = bindless(&vs, &fs);
+                // one half hands the other what it reflects, so an override written before either did keeps both without
+                // it; a stage that is not read by handles has no map to reflect
+                if fs.contains("#define uFlowTex ") && [&vs, &fs].iter().all(|t| t.contains("#ifdef CX_UNLIT_ENV")) {
+                    (vs, fs) = (define(&vs, REFLECTS), define(&fs, REFLECTS));
+                }
             }
             if id == Id::FullbrightGlow {
                 fs = define(&fs, GLOW);

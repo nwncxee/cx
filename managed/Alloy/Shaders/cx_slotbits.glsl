@@ -19,10 +19,11 @@ const int CX_SLOT_NOSNOW = 2097152;
 // bit 22: no weather rain wetness or puddles land on this record (.mtr `parameter int CxRainWetness 0`)
 const int CX_SLOT_NOWET = 4194304;
 // bit 23: area border ring tile (CX_SLOT_BORDER = 8388608, declared in cx_border.glsl).
-// #121: bit 5 of the same slot mask -- the material declares an env map (Material::HasEnvMap, i.e.
-// mat+0x40). NO texture is bound for it: the probe replaces what it held. What survives is the
-// engine's own "this is shiny" flag on 2002 content, which drives the synthesis below.
+// #121: bit 6 of the same slot mask -- the material declares an env map (Material::HasEnvMap, i.e.
+// mat+0x40). A lit part has NO texture bound for it: the probe replaces what it held. What survives is the
+// engine's own "this is shiny" flag on 2002 content, which drives the synthesis below. An unlit part reflects the
+// map itself, in slot 6.
 const int CX_SLOT_ENV = 64;
 // #123: bit 5, texture slot 6 -- the only slot outside the stock five, which a content pair's stage reads as
-// texUnit6. Enrolled only on such a part, so on everything else this bit is clear and uFlowTex is never sampled.
+// texUnit6. Set beside that only on an unlit env-mapped part, whose slot 6 is the map it reflects (cx_owned_f.glsl).
 const int CX_SLOT_FLOW = 32;

@@ -53,7 +53,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             Slot = i, Facts = facts, Feat = ShaderFeatures.WithPose(feat, posed),
             Slack = posed && (DrawRecipe.Flags(recipe) & RecipeFlag.Dangly) != 0 ? DbAnim.DanglyCasterSlack(part) : 0f,
-            Maps = !lit ? 0 : fresh || _recTexStamp[i] == 0 ? BoundMaps(i, part, recipe, feat) : _recSlotMask[i],
+            Maps = !lit && (_oSlots[i] & EnvSlot) == 0 ? 0 : fresh || _recTexStamp[i] == 0 ? BoundMaps(i, part, recipe, feat) : _recSlotMask[i],
         };
         return true;
     }

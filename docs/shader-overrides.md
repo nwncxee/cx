@@ -133,7 +133,7 @@ These are the stage resrefs. The libraries they include are listed by the dump; 
 | resref | stage | what it does |
 | --- | --- | --- |
 | `cx_own_vs` | vertex | Unlit ("fullbright") Alloy geometry: projects the batch, reads the per-draw record. |
-| `cx_own_fs` | fragment | Unlit shading — texture, per-draw tint, alpha cutout. |
+| `cx_own_fs` | fragment | Unlit shading — texture, per-draw tint, alpha cutout. The pair draws a part's environment map under `CX_UNLIT_ENV`, which is set only when both halves test it. |
 | `cx_ownlit_vs` | vertex | Lit Alloy geometry, including the skinning branch for creature parts. |
 | `cx_ownlit_fs` | fragment | The main lit shader: clustered local lights, sun cascades, PBR material synthesis, key light and fog. The big one. |
 | `cx_water_vs` | vertex | Water surface. |

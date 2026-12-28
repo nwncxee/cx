@@ -12,6 +12,24 @@ flat out float vHidden;        // fog-of-war hidden term (1 - reveal), 0 everywh
 out vec3 vWorld;               // the sky band's ray
 flat out int vDraw;            // the record slot, which is also what the bindless rewrite samples by
 #include "cx_bone_v.glsl"
+#ifdef CX_UNLIT_ENV
+layout(location = 2) in vec3 aNrm;
+out vec3 vEnv;                 // where the reflected map is read; z: 0 reflects nothing, 1 no map to read, 2 a map
+#include "cx_slotbits.glsl"
+#include "cx_envcoords.glsl"
+// The view's axes and place come out of the projection the draw goes through, jitter and all: its clip w is the view
+// depth, so the last row is the view's z, and the first two are x and y with a share of z.
+vec2 CxOwnedEnvUv(vec3 n)
+{
+    mat3 rows = transpose(mat3(uVP));
+    vec3 z = -vec3(uVP[0].w, uVP[1].w, uVP[2].w);
+    vec2 lean = vec2(dot(rows[0], z), dot(rows[1], z));
+    vec3 x = normalize(rows[0] - lean.x * z), y = cross(z, x);
+    vec2 pos = (gl_Position.xy + lean * gl_Position.w) / vec2(dot(rows[0], x), dot(rows[1], y));
+    n /= max(length(n), 1e-8);
+    return CxEnvCoords(vec3(dot(n, x), dot(n, y), dot(n, z)), vec3(pos, -gl_Position.w));
+}
+#endif
 void main()
 {
     int id = CxSlot(uDrawBase + gl_DrawID);
@@ -28,4 +46,10 @@ void main()
     vAlpha = d.rot.w;
     vHidden = d.ext2.w;
     vWorld = (d.model * pos).xyz;
+#ifdef CX_UNLIT_ENV
+    int slots = int(d.pbr.w);
+    vEnv = vec3(0.0);
+    if ((slots & CX_SLOT_ENV) != 0)
+        vEnv = vec3(CxOwnedEnvUv(mat3(d.model) * (bb >= 0 ? mat3(CxSkinMat(bb)) * aNrm : aNrm)), (slots & CX_SLOT_FLOW) != 0 ? 2.0 : 1.0);
+#endif
 }

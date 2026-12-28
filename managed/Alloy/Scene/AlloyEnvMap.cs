@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using CX.Alloy.Db;
 using CX.Engine;
@@ -38,6 +39,10 @@ internal static unsafe partial class AlloyEnvMap
         public TexId Own;
     }
     private static readonly HeldMap _held = new();
+    /// <summary>The maps parts reflect by a name of their own, held for good from the first that asks: a few small
+    /// pictures. Only the game thread adds one, and no stage worker reads meanwhile.</summary>
+    private sealed class NamedMaps { public readonly Dictionary<string, TexId> Held = new(StringComparer.OrdinalIgnoreCase); }
+    private static readonly NamedMaps _named = new();
     private static byte* _resref;      // ResRefBytes of native memory: the name in force
     private static byte* _wanted;      // ...and what the last area load asked for (empty = the fallback)
     private static byte* _fallback;    // ...and the engine's own fallback name, zero-filled once
@@ -197,6 +202,27 @@ internal static unsafe partial class AlloyEnvMap
         TexId was = _held.Tex;
         _held.Tex = _held.Name.Length == 0 ? default : TexRegistry.Acquire(_held.Name);
         if (!was.IsNull) TexRegistry.Release(was);
+    }
+
+    /// <summary>The map called <paramref name="name"/>; null while the full table refuses it. Game thread.</summary>
+    internal static TexId Named(string name) => TexRegistry.AcquireOnce(_named.Held, name);
+
+    /// <summary>What an env-mapped part reflects that names <paramref name="name"/>, as <c>RenderEnvironmentMapped</c>
+    /// @0x551040 chooses it: that map, but the area's for <c>DEFAULT</c> and for one that does not load. The area's stands in
+    /// while the named one loads, and <paramref name="final"/> is false for as long as the answer can still change. False off
+    /// the game thread for a name nobody has asked for yet, which only that thread may acquire.</summary>
+    internal static bool Reflected(string? name, bool main, out TexId map, out bool final)
+    {
+        (map, final) = (_held.Tex, !_armed || _missing || TexRegistry.Resident(_held.Tex));
+        if (name == null || name.Equals("default", StringComparison.OrdinalIgnoreCase)) return true;
+        if (!_named.Held.TryGetValue(name, out TexId own) || own.IsNull)
+        {
+            if (!main) return false;
+            own = Named(name);
+        }
+        if (TexRegistry.Handle(own) != 0) (map, final) = (own, true);
+        else final &= !own.IsNull && TexRegistry.Final(own);
+        return true;
     }
 
     /// <summary>The GL texture for the environment map this frame, or 0 while it is loading or missing.</summary>

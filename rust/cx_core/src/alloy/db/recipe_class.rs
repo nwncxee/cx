@@ -98,7 +98,8 @@ fn class_of(s: &Stated, d: &Diffuse, additive: bool, declared: bool, on: Routes)
     } else if s.stage_blends {
         // `blending punchthrough` sets the pair to (ONE, ZERO), and no .mtr keyword moves it (Material::SetBlendingMode @0x5c5c50)
         if punchthrough { CUTOUT } else { BLENDED }
-    } else if d.coverage == COV_OPAQUE {
+    } else if d.coverage == COV_OPAQUE || d.env_map && d.decal && !declared {
+        // an unlit part spends the alpha on its reflection, so there is nothing to cut it by
         OPAQUE
     } else if declared || soft {
         BLENDED
@@ -153,7 +154,7 @@ mod tests {
     const ON: Routes = Routes { bumpy_water: true, glass: true };
 
     /// The class of every material on every diffuse, a row a material: opaque, cutout, blended, blended under `punchthrough`,
-    /// `blending additive`, bumpy-shiny, a soft alpha with an env map. `-` is a diffuse that is not known yet.
+    /// `blending additive`, bumpy-shiny, a soft alpha with an env map, the same unlit. `-` is a diffuse that is not known yet.
     #[test]
     fn the_class_is_the_materials_word_then_the_diffuses() {
         let on = |f: fn(&mut Diffuse)| {
@@ -170,6 +171,7 @@ mod tests {
             on(|d| (d.coverage, d.blend) = (1, 1)),
             on(|d| (d.coverage, d.bumpy) = (1, true)),
             on(|d| (d.coverage, d.env_map) = (3, true)),
+            on(|d| (d.coverage, d.env_map, d.decal) = (3, true, true)),
         ];
         let said = |f: fn(&mut Stated)| {
             let mut s = Stated::default();
@@ -177,15 +179,15 @@ mod tests {
             diffuses.map(|d| look(&s, &d, 0, ON).class)
         };
         let (o, c, b, w, a, g) = (OPAQUE, CUTOUT, BLENDED, WATER, ADDITIVE, GLASS);
-        assert_eq!(said(|_| {}), [c, o, c, b, c, a, w, c]);
-        assert_eq!(said(|s| s.hinted = true), [c, o, c, b, c, a, w, c], "a hint is no blend");
-        assert_eq!(said(|s| s.additive = true), [a, a, a, a, a, a, w, a]);
-        assert_eq!(said(|s| s.coverage = true), [c, c, c, c, c, a, w, c]);
-        assert_eq!(said(|s| s.stage_blends = true), [b, b, b, b, c, a, w, b]);
-        assert_eq!(said(|s| s.water = true), [w; 8]);
-        assert_eq!(said(|s| s.glass = true), [g, g, g, g, g, g, w, g]);
-        assert_eq!(said(|s| (s.glass, s.additive, s.coverage) = (true, true, true)), [g, g, g, g, g, g, w, g], "its own word is last");
-        assert_eq!(said(|s| (s.glass, s.water) = (true, true)), [w; 8]);
+        assert_eq!(said(|_| {}), [c, o, c, b, c, a, w, c, o]);
+        assert_eq!(said(|s| s.hinted = true), [c, o, c, b, c, a, w, c, o], "a hint is no blend");
+        assert_eq!(said(|s| s.additive = true), [a, a, a, a, a, a, w, a, a]);
+        assert_eq!(said(|s| s.coverage = true), [c, c, c, c, c, a, w, c, c]);
+        assert_eq!(said(|s| s.stage_blends = true), [b, b, b, b, c, a, w, b, b]);
+        assert_eq!(said(|s| s.water = true), [w; 9]);
+        assert_eq!(said(|s| s.glass = true), [g, g, g, g, g, g, w, g, g]);
+        assert_eq!(said(|s| (s.glass, s.additive, s.coverage) = (true, true, true)), [g, g, g, g, g, g, w, g, g], "its own word is last");
+        assert_eq!(said(|s| (s.glass, s.water) = (true, true)), [w; 9]);
         assert_eq!(look(&Stated::default(), &diffuses[6], 0, Routes::default()).class, OPAQUE, "the engine draws no bumpy water");
     }
 

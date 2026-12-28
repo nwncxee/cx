@@ -139,6 +139,8 @@ namespace CX.Alloy.Db
                 }
                 at = "the area's environment map";
                 AlloyEnvMap.FullTableSelfCheck(check, log, table);
+                at = "a part's environment map";
+                AlloyEnvMap.ReflectedSelfCheck(check, table);
             }
             catch (Exception e) { check.Expect(false, $"{at} threw -- {e}"); }
             finally
@@ -157,9 +159,9 @@ namespace CX.Alloy.Db
             const string name = "cx_tfh_genv";
             const int o = SceneDb.MaxObjects - 1;
             string? had = SceneDb.ObjEnvMap[o];
-            return new("the panels' environment map", name,
+            return new("a named environment map", name,
                 () => { SceneDb.ObjEnvMap[o] = name; EnvTexOf(o, false); },
-                () => { SceneDb.ObjEnvMap[o] = had; if (_envMaps.Remove(name, out TexId id)) TexRegistry.Release(id); });
+                () => { SceneDb.ObjEnvMap[o] = had; AlloyEnvMap.DropForCheck(name); });
         }
     }
 }
@@ -292,6 +294,11 @@ namespace CX.Alloy
 
     internal static unsafe partial class AlloyEnvMap
     {
+        internal static void DropForCheck(string name)
+        {
+            if (_named.Held.Remove(name, out TexId id)) TexRegistry.Release(id);
+        }
+
         /// <summary>The area's environment map on a full table: neither given up for the fallback nor called missing. Oracle:
         /// names no archive holds, failed by the check, and the engine's rule (the fallback for a name that does not load).</summary>
         internal static void FullTableSelfCheck(Checker check, ExtenderLog log, TexRegistry.FullTable table)
@@ -370,6 +377,40 @@ namespace CX.Alloy
                 (_armed, _missing, _onFallback) = (armed, missing, onFallback);
                 (_adopts, _fallbacks, _failures) = (adopts, fallbacks, failures);
                 _dirty = true;
+            }
+        }
+
+        /// <summary>Which map a part reflects by the name it gives, and when that is settled. Oracle: the engine's rule
+        /// (<c>RenderEnvironmentMapped</c> @0x551040), over textures the check lands and fails itself.</summary>
+        internal static void ReflectedSelfCheck(Checker check, TexRegistry.FullTable table)
+        {
+            const string area = "cx_tfh_area", own = "cx_tfh_own", none = "cx_tfh_none";
+            (bool armed, bool missing, TexId had) = (_armed, _missing, _held.Tex);
+            bool Is(string? name, bool main, TexId want, bool settled)
+                => Reflected(name, main, out TexId map, out bool final) && map == want && final == settled;
+            try
+            {
+                TexId sky = table.OpenFor(area);
+                (_armed, _missing, _held.Tex) = (true, false, sky);
+                check.Expect(Is(null, false, sky, true) && Is("Default", false, sky, true), "a part that names no map does not reflect the area's");
+                table.Open(2);
+                check.Expect(!Reflected(own, false, out _, out _) && TexRegistry.RefsOf(own) == 0, "a worker acquired a map");
+                _named.Held[own] = TexRegistry.AllocForCheck(own);   // nothing loads here: an acquire would fail at once
+                check.Expect(Is(own, true, sky, false) && Is(own, false, sky, false), "the area's map does not stand in for one that loads");
+                TexRegistry.Land(Named(own), 0xF4F00001u, 1, 0xF4F00002u);
+                check.Expect(Is(own, false, Named(own), true) && Is(own.ToUpperInvariant(), true, Named(own), true) && TexRegistry.RefsOf(own) == 1,
+                             "a map that landed is not what the parts that name it reflect");
+                check.Expect(Reflected(none, true, out _, out _) && TexRegistry.RefsOf(none) == 1, "the game thread did not acquire a map");
+                TexRegistry.Fail(Named(none).Index, "the check failed it");
+                check.Expect(Is(none, false, sky, true), "the area's map does not stand in for good for one that does not load");
+            }
+            finally
+            {
+                DropForCheck(own);
+                DropForCheck(none);
+                TexRegistry.Release(_held.Tex);
+                (_armed, _missing, _held.Tex) = (armed, missing, had);
+                foreach (string name in (string[])[area, own, none]) TexRegistry.Forget(name);
             }
         }
 

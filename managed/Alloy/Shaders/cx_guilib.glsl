@@ -63,13 +63,7 @@ vec4 GuiPlt(int r, int flags, vec2 uv)
 vec3 GuiLin(vec3 c) { return uGamma != 0 ? sign(c) * pow(abs(c), vec3(2.2)) : c; }
 vec3 GuiEnc(vec3 c) { return uGamma != 0 ? sign(c) * pow(abs(c), vec3(0.45454545)) : c; }
 
-// inc_envmap.shd CalculateEnvironmentTexCoords, verbatim: the engine's own framing of its env textures.
-vec2 GuiEnvCoords(vec3 n, vec3 pos)
-{
-    vec2 e = n.xy / (1.0 + abs(n.z));
-    e += 0.5 * (pos.xy / (-pos.z + 0.2));
-    return 0.5 * e + vec2(0.5, 0.25);
-}
+#include "cx_envcoords.glsl"
 
 // An env-mapped part's texture alpha is its reflectivity (inc_standard.shd, the vertex-lit path a GUI scene takes): the
 // colour is mix(texture, environment texel, 1 - alpha) before the light. A part whose object names no map (or one that does
@@ -78,7 +72,7 @@ vec3 GuiEnvTexel(vec3 n)
 {
     int r = vRec * 16;
     int flags = int(uGui[r + 13].x);
-    vec2 uv = GuiEnvCoords(n, vPos);
+    vec2 uv = CxEnvCoords(n, vPos);
     vec3 rgb;
     if ((flags & 2048) != 0)
     {

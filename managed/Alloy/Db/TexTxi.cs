@@ -27,11 +27,9 @@ internal unsafe struct TexTxi
         public byte Blend;
         public bool Decal, Cycle, Data;
         public Ripple Arturo;
-        public int BumpyAt, BumpyLen;
+        public int BumpyAt, BumpyLen, EnvAt, EnvLen;
         /// <summary>The sampler's axes the file names, and what it sets each to (<c>TexRegistry.SamplerAxes</c>).</summary>
         public byte Which, Sampler;
-        /// <summary>It names an active <c>envmaptexture</c> (<c>Material::HasEnvMap</c> @0x5c6180).</summary>
-        public bool EnvMap;
         /// <summary>It marks the texture as a cube map, as <c>CAurTexture::IsCubeMap</c> @0x584430 answers.</summary>
         public bool Cube;
         /// <summary>It puts a controller or a grid on the texture, for which <c>AurGetImageWrapper</c> @0x584cc0 loads the uncompressed
@@ -44,6 +42,8 @@ internal unsafe struct TexTxi
     public Words Said;
     /// <summary>The target an active <c>bumpyshinytexture</c> line names, or null.</summary>
     public string? BumpyShinyTarget;
+    /// <summary>The map an active <c>envmaptexture</c> line names (<c>Material::HasEnvMap</c> @0x5c6180), or null.</summary>
+    public string? EnvMap;
 
     /// <summary>Reads <paramref name="txi"/>; null reads as a file without a word in it.</summary>
     public static TexTxi Read(string? txi)
@@ -52,6 +52,7 @@ internal unsafe struct TexTxi
         TexTxi t = default;
         fixed (byte* p = utf8) cxrs_txi_read(p, (nuint)utf8.Length, &t.Said);
         if (t.Said.BumpyLen > 0) t.BumpyShinyTarget = Encoding.UTF8.GetString(utf8, t.Said.BumpyAt, t.Said.BumpyLen);
+        if (t.Said.EnvLen > 0) t.EnvMap = Encoding.UTF8.GetString(utf8, t.Said.EnvAt, t.Said.EnvLen);
         return t;
     }
 }

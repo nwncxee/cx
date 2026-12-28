@@ -725,6 +725,7 @@ def nosun(src):
 def programs(g):
     return {
         "fullbright": (g["cx_own_vs"], g["cx_own_fs"]),
+        "fullbright (reflecting)": (define(g["cx_own_vs"], "CX_UNLIT_ENV 1"), define(g["cx_own_fs"], "CX_UNLIT_ENV 1\nuniform sampler2D uFlowTex;")),
         "depth prepass": (g["cx_depth_v"], g["cx_depth_f"]),
         "keyhole depth prepass": (g["cx_depthkey_v"], g["cx_depthkey_f"]),
         # Programs.EnsureDepthFeatProgram: the lit vertex text under the cutout/displaced depth stage

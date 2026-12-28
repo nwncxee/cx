@@ -31,6 +31,18 @@ vec3 CxOwnedAlbedo(vec3 tinted, bool glow)
 {
     return glow ? tinted : pow(max(tinted, vec3(0.0)), vec3($SRGB$));
 }
+#ifdef CX_UNLIT_ENV
+in vec3 vEnv;                  // cx_owned_v.glsl; its map is uFlowTex, by the record's handle and never a bound sampler
+const vec3 CX_ENV_GREY_LIN = vec3(0.4098);   // cx_ownlit_head.glsl's, for a map that is not there
+// inc_standard.shd under ENVIRONMENT_MAP without LIGHTING: the env texel shows through the texture in linear space, as
+// far as the texel's alpha falls short of 1.
+vec3 CxOwnedReflect(vec3 tinted, float level, bool glow)
+{
+    vec3 env = vEnv.z > 1.5 ? CxOwnedAlbedo(texture(uFlowTex, vEnv.xy, uLodBias).rgb, false) : CX_ENV_GREY_LIN;
+    vec3 rgb = mix(CxOwnedAlbedo(tinted, false), env, level);
+    return glow ? pow(rgb, vec3(1.0 / $SRGB$)) : rgb;
+}
+#endif
 #include "cx_fogdecl.glsl"
 #include "cx_fogmix.glsl"
 #include "cx_oitout.glsl"
@@ -38,9 +50,17 @@ void main()
 {
     if (uViz == 4) { frag = vec4(1.0, 0.0, 1.0, 1.0); return; }
     vec4 t = texture(uTex, vUV, uLodBias);
+#ifdef CX_UNLIT_ENV
+    // an env-mapped texel's alpha is how little it reflects, spent here, and never coverage
+    float level = vEnv.z > 0.5 ? 1.0 - t.a : 0.0;
+    if (vEnv.z > 0.5) t.a = 1.0;
+#endif
     if (uAlphaCut >= 0.0 && t.a <= uAlphaCut) discard;
     bool disp = CX_GLOW_WRITE != 0 || uDisplayBlend != 0;
     vec3 rgb = CxOwnedAlbedo(t.rgb * uTint, disp);
+#ifdef CX_UNLIT_ENV
+    if (vEnv.z > 0.5) rgb = CxOwnedReflect(t.rgb * uTint, level, disp);
+#endif
     // the sky's horizon band only -- an unlit PART is never fogged (vanilla compiles it FOG 0)
     if (uSkyFog > 0.0) rgb = CxFogSky(rgb, vWorld, uSkyFog);
     // Fog of war still hides unlit parts on unexplored tiles and static placeables (vHidden == 0 everywhere else).

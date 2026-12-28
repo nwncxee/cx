@@ -195,16 +195,7 @@ vec3 CxWaterNormal(vec3 vPos)
 /// The copy's normal at uv (cx_raymarch), at this pass's own projection and pixel size.
 vec3 CxCopyNormal(vec2 uv) { return CxMarchNormal(uFbDepth, uProj, uNearFar, uPixel.xy, uv); }
 
-/// inc_common.shd's CalculateEnvironmentTexCoords: the sphere-map lookup stock reflects the
-/// environment with, from the VIEW-space fragment normal and the view position. Verbatim -- the
-/// half-offset and the 0.25 in the y term are the engine's own framing of its env textures, and a
-/// "tidier" projection here is a different reflection.
-vec2 CxEnvCoords(vec3 nView, vec3 posView)
-{
-    vec2 vEnvReflect = nView.xy / (1.0 + abs(nView.z));
-    vEnvReflect += 0.5 * (posView.xy / (-posView.z + 0.2));
-    return 0.5 * vEnvReflect + vec2(0.5, 0.25);
-}
+#include "cx_envcoords.glsl"
 
 /// The fog AMOUNT alone -- stock scales the refraction's transparency and SSR reflection fade by (1 - GetFogAlpha),
 /// so distant waterbeds and reflected surfaces fade out in lockstep with the scene fog. Uses the active fog origin

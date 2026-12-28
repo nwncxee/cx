@@ -2362,7 +2362,7 @@ order	seats handed on: the first, frame 2	0 0
 clocks	seats handed on: the first, frame 2	set
 digest	seats handed on: 0 then 0	3c81f72a
 digest	seats handed on: 0 then 1	8f61f50a
-digest	seats handed on: 0 then 2	0a4a8b47
+digest	seats handed on: 0 then 2	39a5a8db
 digest	seats handed on: 0 then 3	a14e3123
 digest	seats handed on: 0 then 4	599e3595
 digest	seats handed on: 0 then 5	d245cb8d
@@ -2376,8 +2376,8 @@ digest	seats handed on: 1 then 4	08e75925
 digest	seats handed on: 1 then 5	1252c6a7
 digest	seats handed on: 1 then 6	22505de3
 digest	seats handed on: 1 then 7	b56ac932
-digest	seats handed on: 2 then 0	557a01bb
-digest	seats handed on: 2 then 1	4df35e82
+digest	seats handed on: 2 then 0	63ec3938
+digest	seats handed on: 2 then 1	f54f8f1b
 digest	seats handed on: 2 then 2	585e1c64
 digest	seats handed on: 2 then 3	9c0b887c
 digest	seats handed on: 2 then 4	7f8de76a
@@ -3323,7 +3323,7 @@ as the game	seats handed on: batch rows	2 rows 7e6eedbb
 as the game	seats handed on: sent	2 rows 5f76c348
 as the game	seats handed on: order	2 rows 56c994b2
 as the game	seats handed on: clocks	3 rows 4f0ed3b9
-as the game	seats handed on: digest	64 rows e10a95f4
+as the game	seats handed on: digest	64 rows 4c46f668
 as the game	seats handed on: casters	1 rows 37022899
 as the game	two passes a frame: answers	17 rows 18336511
 as the game	two passes a frame: staged	17 rows 1cedd7b0

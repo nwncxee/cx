@@ -92,8 +92,9 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The part's eight material handles onto its record, the only way a lit stage reaches its textures: an
     /// empty diffuse draws the white stand-in. <paramref name="slots"/> loses each map with no handle, which draws
-    /// unbound. <paramref name="moved"/> says that the record has to be sent. False when a worker met what only the main thread may do: register an arrival on overflow, or mint the stand-in.</summary>
-    private static bool DbStageHandles(int i, int part, int recipe, int tid, bool main, ref int slots, ref bool settled, out bool moved, bool registerDeps = true)
+    /// unbound. <paramref name="moved"/> says that the record has to be sent. False when a worker met what only the main thread may do: register an arrival on overflow, or mint the stand-in. <paramref name="reflects"/>, for a part that has one, goes where
+    /// a content pair has <c>texture6</c>.</summary>
+    private static bool DbStageHandles(int i, int part, int recipe, int tid, bool main, ref int slots, ref bool settled, out bool moved, bool registerDeps = true, TexId reflects = default)
     {
         ref TexHandles hh = ref _dTexH[i];
         // a worker that gives the part up leaves the row as it was: the main thread, which does it again, then sees what moved
@@ -102,7 +103,7 @@ public sealed unsafe partial class AlloyRenderer
         byte regMask = _stageDep.RegMask[i];
         for (int s = 0; s < TexHandles.MaterialSlots; s++)
         {
-            TexId id = DbTexOf(part, recipe, s);
+            TexId id = !reflects.IsNull && s == 1 + DrawRecipe.FlowSlot ? reflects : DbTexOf(part, recipe, s);
             ulong h = TexRegistry.Handle(id);
             // 0 on the diffuse draws the white stand-in, 0 on a map slot draws it unbound; either way the
             // record is told when the real one lands, which replaces a per-frame re-resolve of every slot.
@@ -145,6 +146,7 @@ public sealed unsafe partial class AlloyRenderer
             if (h == 0) slots &= ~DrawRecipe.MaskBitOf(s, (int)DrawRecipe.FeatF(recipe, 0));
             if (hh[s] != (uint)h) { hh[s] = (uint)h; moved = true; }
         }
+        if (!reflects.IsNull && hh[1 + DrawRecipe.FlowSlot] != 0) slots |= SlotBit(DrawRecipe.FlowSlot);
         if (registerDeps) _stageDep.RegMask[i] = regMask;
         // only a moved handle dirties the table, and its slot goes on the list: a static part is on no other
         if (moved) _texHDirty = true;
@@ -158,15 +160,20 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The diffuse handle staging leaves on a record of <paramref name="part"/>, off a scratch slot put back
     /// after. A worker's stage, so no diagnostic runs and nothing registers.</summary>
-    internal static uint SelfCheckStagedDiffuse(int part)
+    internal static uint SelfCheckStagedDiffuse(int part) => SelfCheckStaged(part, default, out _, out _);
+
+    /// <summary><see cref="SelfCheckStagedDiffuse"/> of a part that reflects <paramref name="reflects"/>, with the handle that is
+    /// read for the map and the slot mask.</summary>
+    internal static uint SelfCheckStaged(int part, TexId reflects, out uint map, out int slots)
     {
         const int Slot = 0;
         TexHandles saved = _dTexH[Slot];
         bool texDirty = _texHDirty;
         _dTexH[Slot] = default;
-        int slots = 0;
+        slots = 0;
         bool settled = true;
-        uint h = DbStageHandles(Slot, part, SceneDb.PartRecipe[part], 0, false, ref slots, ref settled, out _, registerDeps: false) ? _dTexH[Slot][0] : 0;
+        uint h = DbStageHandles(Slot, part, SceneDb.PartRecipe[part], 0, false, ref slots, ref settled, out _, registerDeps: false, reflects) ? _dTexH[Slot][0] : 0;
+        map = _dTexH[Slot][1 + DrawRecipe.FlowSlot];
         _dTexH[Slot] = saved;
         _texHDirty = texDirty;
         return h;
@@ -239,6 +246,11 @@ public sealed unsafe partial class AlloyRenderer
             bool pulls = WashPulls(_oWash[i]), decal = _oDecal[i] != 0;
             if (!main && (DbClsOf(part, recipe, pulls, decal) != _oCls[i] || DbWashOf(part, recipe, pulls, _oCls[i], decal) != _oWash[i])) { c = snap; return Deferred; }
             bool env = DbEnvMapped(part, diffuse);
+            // a lit part reflects the probe, and a content pair does what it does
+            TexId reflects = default;
+            bool reflectsFinal = true;
+            if (env && !lit && !ShaderFeatures.IsContent((int)_oFeat[i * 4])
+                && !AlloyEnvMap.Reflected(DbEnvMapName(part, diffuse), main, out reflects, out reflectsFinal)) { c = snap; return Deferred; }
             if (env != ((slots & EnvSlot) != 0))
             {
                 // #328: the bit rides _oSlots, which the caster pass reads as EnvAlpha -- its record rewrite is
@@ -269,6 +281,7 @@ public sealed unsafe partial class AlloyRenderer
             // Standardmaterial), and leaving it unsettled put every one of
             // them back on the per-frame re-resolve the skip exists to end.
             bool settled = (diffuseName != 0 && TexRegistry.StateOf(diffuse) != TexState.Loading) || TexRegistry.Final(diffuse);
+            settled &= reflectsFinal;
             // No diffuse (`bitmap null`) or one still in flight draws on the white texel, as the engine does
             // (OwnedTextures.WhiteTid): handle 0 and GL name 0 sample transparent/opaque BLACK, which hid a door's sam.
             if (tid == 0)
@@ -276,7 +289,7 @@ public sealed unsafe partial class AlloyRenderer
                 if (!main && OwnedTextures.WhiteName == 0) { c = snap; return Deferred; }
                 tid = main ? OwnedTextures.WhiteTid() : OwnedTextures.WhiteName;
             }
-            if (!DbStageHandles(i, part, recipe, tid, main, ref slots, ref settled, out bool renamed)) { c = snap; return Deferred; }
+            if (!DbStageHandles(i, part, recipe, tid, main, ref slots, ref settled, out bool renamed, reflects: reflects)) { c = snap; return Deferred; }
             if (renamed) facts |= StageTable.Fact.Renamed;
             // CX-188: the record's own texture memos, written beside the resolve that produced them (they used to
             // sit at the tail of the function, which is the same point in the frame -- nothing between reads them).
@@ -287,7 +300,7 @@ public sealed unsafe partial class AlloyRenderer
             _recSlotMask[i] = slots;
             for (int s = 0; s < MapSlots; s++)
             {
-                TexRegistry.TryDrawable(DbTexOf(part, recipe, s + 1), out uint mapName, out _);
+                TexRegistry.TryDrawable(!reflects.IsNull && s == DrawRecipe.FlowSlot ? reflects : DbTexOf(part, recipe, s + 1), out uint mapName, out _);
                 _recTidS[i * MapSlots + s] = (int)mapName;
             }
             // cleared only here, after all three things a retire invalidates: the handle row, the tid, the map tids
@@ -546,6 +559,10 @@ public sealed unsafe partial class AlloyRenderer
     /// (<c>envmaptexture</c>, <c>Material::ParseField</c> @0x5c5850).</summary>
     internal static bool DbEnvMapped(int part, TexId diffuse)
         => SceneDb.PartEnvMapped(part) || TexRegistry.EnvMapped(diffuse);
+
+    /// <summary>The name of the map such a part reflects: the object's goes before the material's.</summary>
+    private static string? DbEnvMapName(int part, TexId diffuse)
+        => SceneDb.PartEnvMapped(part) ? SceneDb.ObjEnvMap[SceneDb.PartObj[part].Index] : TexRegistry.EnvMapOf(diffuse);
 
     /// <summary>The slot's WORLD box, which is what the area index files on. The recipe's box is model space
     /// (that is what lets one range serve every instance), so it goes through the part's matrix here -- the

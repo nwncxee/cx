@@ -81,6 +81,8 @@ internal static unsafe partial class TexRegistry
         /// @0x5c5850, <c>Material::HasEnvMap</c> @0x5c6180) -- the flag the lit stage spends the diffuse alpha as
         /// reflectivity on. </summary>
         public bool EnvMap;
+        /// <summary>The map that line names, or null.</summary>
+        public string? EnvMapName;
         public long Bytes;
         /// <summary>Retained CPU memory bytes (native + managed) charged against the output queue backpressure cap.</summary>
         public long QueueBytes;
@@ -145,7 +147,7 @@ internal static unsafe partial class TexRegistry
     private readonly record struct Landed(TexId Id, uint Revision, uint Name, ulong Handle, long Bytes,
                                          TexCoverage Cov, string? BumpyShinyTarget, bool EnvMap, string? Why,
                                          bool Preview = false, string? CovWhy = null, LoadFailure Failure = LoadFailure.ForGood, ushort PltLayers = 0,
-                                         byte Holes = 0, byte Graded = 0);
+                                         byte Holes = 0, byte Graded = 0, string? EnvMapName = null);
 
     /// <summary>Tags the device handed back, a scratch list of the drain's.</summary>
     private sealed class DoneTagState { public readonly List<uint> Tags = []; }
@@ -338,7 +340,7 @@ internal static unsafe partial class TexRegistry
                 FileCycle(j);
                 FileArturo(j);
             }
-            Land(id, name, j.Bytes, handle, j.Cov, IsCubeMapTarget(j.BumpyShinyTarget), j.EnvMap, j.CovWhy, j.PltLayers, j.CovHoles, j.CovGraded);
+            Land(id, name, j.Bytes, handle, j.Cov, IsCubeMapTarget(j.BumpyShinyTarget), j.EnvMap, j.CovWhy, j.PltLayers, j.CovHoles, j.CovGraded, j.EnvMapName);
             _h->SyncLoads++;
             return Resident(id);
         }
@@ -397,7 +399,7 @@ internal static unsafe partial class TexRegistry
         j.Compressed = false; j.GenMips = false; j.Clamp = false; j.Nearest = false; j.Mip = true;
         j.Cov = TexCoverage.Unknown; j.CovHoles = 0; j.CovGraded = 0; j.PltLayers = 0; j.CovWhy = null;
         j.Mean = default; j.MeanOk = false;
-        j.BumpyShinyTarget = null; j.EnvMap = false;
+        j.BumpyShinyTarget = null; j.EnvMap = false; j.EnvMapName = null;
     }
 
     private static void Offer(int i, bool fast, bool urgent = false)
@@ -480,7 +482,8 @@ internal static unsafe partial class TexRegistry
         j.Punchthrough = t.Said.Blend == TxiBlendPunchthrough;
         j.Arturo = t.Said.Arturo;
         j.BumpyShinyTarget = t.BumpyShinyTarget;
-        j.EnvMap = t.Said.EnvMap;
+        j.EnvMap = t.EnvMap != null;
+        j.EnvMapName = t.EnvMap;
     }
 
     /// <summary>Is there a PLT named <paramref name="resref"/>? <c>Material::ReplaceTexturePLT</c> @0x5c7a10's
@@ -643,6 +646,7 @@ internal static unsafe partial class TexRegistry
         j.Why = null;
         j.CovWhy = null;
         j.BumpyShinyTarget = null;
+        j.EnvMapName = null;
         FreeMotion(j);
         j.Failure = LoadFailure.ForGood;
         j.Urgent = false;
@@ -1092,10 +1096,10 @@ internal static unsafe partial class TexRegistry
                 {
                     if (!j.Tail) SetMean(id, j.Revision, j);
                     ulong parkedHandle = MintHandle(dst, j.Resref);
-                    Publish(new Landed(id, j.Revision, dst, parkedHandle, j.Bytes, j.Cov, j.BumpyShinyTarget, j.EnvMap, null, j.Tail, j.CovWhy, PltLayers: j.PltLayers, Holes: j.CovHoles, Graded: j.CovGraded));
+                    Publish(new Landed(id, j.Revision, dst, parkedHandle, j.Bytes, j.Cov, j.BumpyShinyTarget, j.EnvMap, null, j.Tail, j.CovWhy, PltLayers: j.PltLayers, Holes: j.CovHoles, Graded: j.CovGraded, EnvMapName: j.EnvMapName));
                     return;
                 }
-                Moves(tag, new Landed(id, j.Revision, dst, 0, j.Bytes, j.Cov, j.BumpyShinyTarget, j.EnvMap, null, j.Tail, j.CovWhy, PltLayers: j.PltLayers, Holes: j.CovHoles, Graded: j.CovGraded), j);
+                Moves(tag, new Landed(id, j.Revision, dst, 0, j.Bytes, j.Cov, j.BumpyShinyTarget, j.EnvMap, null, j.Tail, j.CovWhy, PltLayers: j.PltLayers, Holes: j.CovHoles, Graded: j.CovGraded, EnvMapName: j.EnvMapName), j);
                 return;
             }
         }
@@ -1107,7 +1111,7 @@ internal static unsafe partial class TexRegistry
         ulong handle = MintHandle(name, j.Resref);
         if (FramePump.Debug)
             _log?.Always($"TexRegistry: [gpudebug] minted \"{j.Resref}\" tex {name} fmt 0x{j.GlFmt:x} {j.W}x{j.H} levels {j.Levels} handle 0x{handle:x}");
-        Publish(new Landed(id, j.Revision, name, handle, j.Bytes, j.Cov, j.BumpyShinyTarget, j.EnvMap, null, j.Tail, j.CovWhy, PltLayers: j.PltLayers, Holes: j.CovHoles, Graded: j.CovGraded));
+        Publish(new Landed(id, j.Revision, name, handle, j.Bytes, j.Cov, j.BumpyShinyTarget, j.EnvMap, null, j.Tail, j.CovWhy, PltLayers: j.PltLayers, Holes: j.CovHoles, Graded: j.CovGraded, EnvMapName: j.EnvMapName));
     }
 
     /// <summary>Every result the drain published since the last <see cref="Tick"/>, in order.</summary>
@@ -1138,7 +1142,7 @@ internal static unsafe partial class TexRegistry
             LandPreview(id, l.Name, l.Handle, l.Cov, l.Holes, l.Graded);
             if (!_urgentQueued[id.Index]) Enqueue(id.Index);
         }
-        else Land(id, l.Name, l.Bytes, l.Handle, l.Cov, IsCubeMapTarget(l.BumpyShinyTarget), l.EnvMap, l.CovWhy, l.PltLayers, l.Holes, l.Graded);
+        else Land(id, l.Name, l.Bytes, l.Handle, l.Cov, IsCubeMapTarget(l.BumpyShinyTarget), l.EnvMap, l.CovWhy, l.PltLayers, l.Holes, l.Graded, l.EnvMapName);
     }
 
     /// <summary>Re-enqueue any transient busy retries whose backoff has elapsed. Game thread.</summary>
@@ -1223,9 +1227,10 @@ internal static unsafe partial class TexRegistry
     internal static void Land(TexId id, uint name, long bytes, ulong handle = 0,
                               TexCoverage cov = TexCoverage.Unknown, bool bumpyShiny = false,
                               bool envMap = false, string? covWhy = null, ushort pltLayers = 0,
-                              byte holes = 0, byte graded = 0)
+                              byte holes = 0, byte graded = 0, string? envMapName = null)
     {
         TexNote(id, cov, envMap, covWhy);
+        if (Valid(id)) _envMapName[id.Index] = envMapName;
         var image = new SlotImage
         {
             Name = name, Handle = handle, Bytes = bytes, Cov = cov, Bumpy = bumpyShiny, EnvMap = envMap, PltLayers = pltLayers, Holes = holes, Graded = graded,
