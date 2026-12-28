@@ -64,6 +64,7 @@ internal static partial class RecipeOracle
             Casts("between two bakes", CastBetween);
             Casts("glass that says so", CastGlass);
             Casts("close to a lamp", CastClose);
+            Casts("another shadow where one stood", CastOtherwise);
         }
 
         private void Casts(string name, Action play, int? verts = null)
@@ -668,6 +669,31 @@ internal static partial class RecipeOracle
             _bakes!.ImagesMove(); for (int k = 4; k < 7; k++) { Lamp(1, new Vector3(9 + 0.3f * k, 13, 4)); Fold($"and the images are moved, {k}"); }
             _bakes.Skipped = true; DbId late = Thing(crate, new Vector3(18, 14, 0), Still); Folds("one comes unseen by the slot", 2); Shown(late, false); Fold("it is hidden"); Shown(late, true); Fold("and shown"); _bakes.Skipped = false;
             Folds("and the slot is reached", 3); Gone(late); Folds("it goes", 3);
+        }
+
+        /// <summary>One that stands casts otherwise from one frame to the next, or bit by bit; and one that is large is put just out of a lamp's reach.</summary>
+        private void CastOtherwise()
+        {
+            Picture("orc_o"); Picture("orc_c", TexCoverage.Cutout); Picture("orc_d", TexCoverage.Blended); Mtr("orc_cut", "texture0 orc_d\ntransparency 1\n");
+            DbId man = Hall(3); Lamp(1, new Vector3(9, 13, 4)); Lamp(2, new Vector3(24, 13, 4));
+            ModelDef m = Model("orc_door", Quad("orc_o", 1f)); DbId door = Thing(m, new Vector3(9, 11, 0)), next = Thing(m, new Vector3(24, 11, 0)), tent = Thing(Model("orc_tent", Quad("orc_o", 1f, 9f)), new Vector3(30, 14, 0));
+            void Fades(DbId id, float to) { foreach (int p in PartsOf(id)) { SceneDb.PartAlpha[p] = to; SceneDb.Parts.Mark(p, Dirty.Material); } }
+            MeshDef pane = Sheet("orc_o", 3, 1f, 1f); pane.BMax = new Vector3(1, 1, 1); DbId ajar = Thing(Model("orc_ajar", pane), new Vector3(60, 60, 0));   // as large as the door
+            void Meshes(int recipe) { DrawRecipe.Assign(PartOf(door), recipe); SceneDb.TouchPart(PartOf(door), Dirty.Material); }
+            Folds("a hall with a door", 5); Stays("all stand", 40);
+            AsOne("the door fades over 60 frames", () => { for (int k = 1; k <= 60; k++) { Fades(door, 1f - k / 120f); Fold($"{k}"); } }); Stays("it is half there", 40);
+            Fades(door, 1f); Folds("it is whole at once", 4); Stays("and stands", 40);
+            foreach ((string how, Action told) in ((string, Action)[])[("", () => { }), (", as somebody walks", () => Moves(man, new Vector3(0.5f, 0, 0))), (", as the list is made anew", CasterPass.ListChanged)])
+            {
+                told(); Fold($"nothing changes{how}");
+                told(); Fold($"nothing changes again{how}"); Wear(PartOf(door), "orc_cut"); Folds($"the door is of another recipe{how}", 4);
+                told(); Fold($"nothing changes any more{how}"); ObjectTex.Replace(next, "orc_o", "orc_c"); Folds($"another wears a picture with holes{how}", 4);
+                told(); Fold($"nor here{how}"); ObjectTex.Replace(next, "orc_o", "orc_d"); Folds($"and one that is seen through{how}", 4); ObjectTex.Restore(next); Wear(PartOf(door), null); Folds($"both as before{how}", 4); Stays($"and they stand{how}", 40);
+                told(); Meshes(SceneDb.PartRecipe[PartOf(ajar)]); Folds($"the door is of another mesh{how}", 4); told(); Meshes(-1); Folds($"and of its own{how}", 4); Stays($"which stands{how}", 40);
+            }
+            Moves(tent, new Vector3(9, 0, 0)); Folds("a tent is put just out of the light", 4); Stays("where it stands", 40);
+            void Turned<T>(Knob<T> k, params T[] all) where T : struct { T was = k.V; foreach (T to in all.Append(was)) { k.SetTransient(to); k.Changed?.Invoke(); Folds($"{k.Key} {to}", 3); } }
+            Turned(Shadows.MaskHoles, 0f, 1f); Turned(Shadows.MaskGraded, 0f, 1f); Turned(Shadows.Mask, 0, 1, -1);
         }
 
         /// <summary>Panes of a material that is glass, of a see-through picture, a cut-out one and a whole one: they cast by none while glass is drawn,
