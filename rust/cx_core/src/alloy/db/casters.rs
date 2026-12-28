@@ -35,6 +35,8 @@ pub mod staging;
 
 /// Casters that went, by the last sphere they had. Past that every view is baked again.
 pub const GHOSTS: usize = 1024;
+/// Textures that arrived since the casters were last looked at. Past that all of them are listed anew, and every view is baked again.
+pub const ARRIVALS: usize = if cfg!(miri) { 64 } else { 4096 };
 /// Rows turned off, and slots admitted, outside the shadow slot. Past either the list is collected again.
 pub const QUEUED: usize = 4096;
 /// Records of a standing staging that are sent one by one. Past that all are.
@@ -583,9 +585,15 @@ impl Casters {
 
     /// Texture `id` arrived, and may cut its casters otherwise than while it was on its way.
     pub fn arrived(&mut self, id: u32) {
-        if id != 0 && !self.arrived.contains(&id) {
-            self.arrived.push(id);
+        if id == 0 || self.arrived.contains(&id) {
+            return;
         }
+        if self.arrived.len() == ARRIVALS {
+            self.arrived.clear();
+            self.drop_list();
+            self.head.invalidate = 1;
+        }
+        self.arrived.push(id);
     }
 
     /// Whether `id` arrived and nobody looked for its casters since; with `forget`, nobody is to any more.

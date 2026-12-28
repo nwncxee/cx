@@ -1057,3 +1057,18 @@ fn movers_are_gathered_by_whom_they_belong_to() {
     w.list.gather_spheres(0.5);
     assert_eq!((w.list.head.moving_spheres, w.list.head.event_spheres), (7, 8));
 }
+
+/// While no shadow is baked nobody looks for the casters of what arrives, and a session has no end of textures.
+#[test]
+fn what_arrives_and_is_not_looked_at_has_an_end() {
+    let mut w = World::standing(3);
+    w.stage();
+    (0..ARRIVALS as u32).for_each(|k| w.list.arrived(100_000 + k));
+    assert_eq!((w.list.arrived.len(), w.list.head.count, w.list.head.invalidate), (ARRIVALS, 3, 0));
+    w.list.arrived(100_000);
+    assert_eq!((w.list.arrived.len(), w.list.head.count), (ARRIVALS, 3), "it is known already");
+    w.list.arrived(7);
+    assert_eq!((w.list.arrived.clone(), w.list.head.count, w.list.head.invalidate), (vec![7], 0, 1));
+    assert_eq!((w.next(&[]).how, w.list.head.count), (how::WORLD, 3));
+    assert!(w.list.arrived.is_empty());
+}
