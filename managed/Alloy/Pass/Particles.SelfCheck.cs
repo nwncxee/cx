@@ -290,7 +290,7 @@ internal static unsafe partial class Particles
         FrameInputs.HasAreaAmbient = false; FrameInputs.HasAreaDiffuse = false;
 
         // One lamp 10 units away with 20 of reach: half its colour reaches the sample point.
-        FrameInputs.BeginAreaLights(4);
+        FrameInputs.BeginAreaLights();
         FrameInputs.RecordAreaLight((IntPtr)1, new Vector3(10f, 0f, 0f), 20f, new Vector3(0.5f, 0.25f, 0.125f));
         Vector3 t = SceneTint(Vector3.Zero);
         check.Expect(Near(t, new Vector3(0.25f, 0.125f, 0.0625f)),
@@ -303,14 +303,14 @@ internal static unsafe partial class Particles
           $"a lamp past its own reach adds nothing ({t})");
 
         // The sum is clamped, not averaged: two lamps on top of the sample point cannot drive it past white.
-        FrameInputs.BeginAreaLights(2);
+        FrameInputs.BeginAreaLights();
         FrameInputs.RecordAreaLight((IntPtr)1, Vector3.Zero, 20f, new Vector3(0.8f, 0.8f, 0.8f));
         FrameInputs.RecordAreaLight((IntPtr)2, Vector3.Zero, 20f, new Vector3(0.8f, 0.8f, 0.8f));
         t = SceneTint(Vector3.Zero);
         check.Expect(Near(t, Vector3.One), $"two lamps at the sample point clamp to white rather than summing past it ({t})");
 
         // A reachless light: 0.9999 at its own position, and 0.01 of reach anywhere else.
-        FrameInputs.BeginAreaLights(1);
+        FrameInputs.BeginAreaLights();
         FrameInputs.RecordAreaLight((IntPtr)1, Vector3.Zero, 0f, new Vector3(1f, 0f, 0f));
         t = SceneTint(Vector3.Zero);
         check.Expect(MathF.Abs(t.X - 0.9999f) < 1e-4f, $"a reachless light at the sample point is all but full ({t.X})");
@@ -318,14 +318,14 @@ internal static unsafe partial class Particles
         check.Expect(MathF.Abs(t.X - 0.5f) < 1e-3f, $"...and falls off over a hundredth of a unit ({t.X})");
 
         // the area ambient rides in unattenuated and authored: a linear 0.25 is 0.25^(1/2.2) = 0.5326
-        FrameInputs.BeginAreaLights(0);
+        FrameInputs.BeginAreaLights();
         FrameInputs.AreaAmbient = new Vector3(0.25f, 0f, 0f);
         FrameInputs.HasAreaAmbient = true;
         t = SceneTint(new Vector3(500f, 500f, 500f));
         check.Expect(MathF.Abs(t.X - 0.5326f) < 1e-3f && t.Y == 0f,
           $"the area ambient tints everywhere, at the authored value behind the rig's linear one ({t})");
 
-        FrameInputs.BeginAreaLights(0);
+        FrameInputs.BeginAreaLights();
         FrameInputs.AreaAmbient = ambWas; FrameInputs.AreaDiffuse = difWas;
         FrameInputs.HasAreaAmbient = amb0; FrameInputs.HasAreaDiffuse = dif0;
 
@@ -348,7 +348,7 @@ internal static unsafe partial class Particles
             FrameInputs.AreaDiffuse = new Vector3(0.04f, 0.03f, 0.02f);
 
             const int N = 128;
-            FrameInputs.BeginAreaLights(N + 2);
+            FrameInputs.BeginAreaLights();
             uint rng = 0x51A7BEEFu;
             float Next01()
             {
@@ -421,7 +421,7 @@ internal static unsafe partial class Particles
         finally
         {
             EndTintPass();
-            FrameInputs.BeginAreaLights(0);
+            FrameInputs.BeginAreaLights();
             FrameInputs.AreaAmbient = ambWas; FrameInputs.AreaDiffuse = difWas;
             FrameInputs.HasAreaAmbient = amb0; FrameInputs.HasAreaDiffuse = dif0;
             _tintLights = tintWas;
@@ -431,8 +431,8 @@ internal static unsafe partial class Particles
     private static Vector3 RefSceneTint(Vector3 origin)
     {
         int n = FrameInputs.LightCount;
-        Vector4[] posRange = FrameInputs.AreaLightPosRange;
-        Vector3[] colour = FrameInputs.AreaLightColor;
+        Col<Vector4> posRange = FrameInputs.AreaLightPosRange;
+        Col<Vector3> colour = FrameInputs.AreaLightColor;
         Vector3 t = Vector3.Zero;
         for (int i = 0; i < n; i++)
         {
@@ -526,7 +526,7 @@ internal static unsafe partial class Particles
         SceneDb.ObjTint[0] = Vector4.One;
         try
         {
-            FrameInputs.BeginAreaLights(0);
+            FrameInputs.BeginAreaLights();
             FrameInputs.HasAreaAmbient = true;
             FrameInputs.AreaAmbient = new Vector3(MathF.Pow(0.2f, AlloyLights.SrgbGamma));
             FrameInputs.HasAreaDiffuse = false;
@@ -594,7 +594,7 @@ internal static unsafe partial class Particles
         {
             SceneDb.PartFade[part] = partFadeWas;
             SceneDb.ObjTint[0] = objTintWas;
-            FrameInputs.BeginAreaLights(0);
+            FrameInputs.BeginAreaLights();
             FrameInputs.AreaAmbient = ambWas;
             FrameInputs.AreaDiffuse = difWas;
             FrameInputs.HasAreaAmbient = amb0;

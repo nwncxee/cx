@@ -272,11 +272,6 @@ pub unsafe extern "C" fn cxrs_p19_tails_frame_graph_validate(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_tails_frame_inputs_next_cap(cur: i32, need: i32) -> i32 {
-    frame_inputs_next_cap(cur, need)
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p19_tails_pass_registry_can_register(
     is_sealed: u8,
     count: i32,

@@ -61,9 +61,9 @@ public static class SceneFeed
         Vector3 focus = SceneDb.SceneFocus[scene.Index];
         bool hasExclude = SceneDb.Objects.Valid(exclude);
         int n = Math.Min(FrameInputs.LiveLightCount, FrameInputs.LightCount);
-        Vector4[] posRange = FrameInputs.AreaLightPosRange;
-        Vector3[] colour = FrameInputs.AreaLightColor;
-        IntPtr[] ids = FrameInputs.AreaLightId;
+        Col<Vector4> posRange = FrameInputs.AreaLightPosRange;
+        Col<Vector3> colour = FrameInputs.AreaLightColor;
+        Col<IntPtr> ids = FrameInputs.AreaLightId;
 
         Vector3 c = Vector3.Zero;
         for (int k = 0; k < n; k++)

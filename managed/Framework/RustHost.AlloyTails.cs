@@ -286,10 +286,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
-    private static extern int cxrs_p19_tails_frame_inputs_next_cap(int cur, int need);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p19_tails_pass_registry_can_register(byte isSealed, int count, int maxPasses);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -743,9 +739,6 @@ public static unsafe partial class RustHost
         phases = c.Phases;
         return c.Ok != 0;
     }
-
-    internal static int P19TailsFrameInputsNextCap(int cur, int need)
-        => cxrs_p19_tails_frame_inputs_next_cap(cur, need);
 
     internal static bool P19TailsPassRegistryCanRegister(bool isSealed, int count, int maxPasses)
         => cxrs_p19_tails_pass_registry_can_register(isSealed ? (byte)1 : (byte)0, count, maxPasses) != 0;

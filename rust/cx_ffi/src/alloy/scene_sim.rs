@@ -8,9 +8,9 @@
 use core::mem::size_of;
 
 use cx_core::alloy::scene::{
-    AirGroundParamsOut, AirQualityBudgetOut, DepartedLightRec, DepthRangeOut, EmitBasisOut,
+    AirGroundParamsOut, AirQualityBudgetOut, DepthRangeOut, EmitBasisOut,
     EmitBounceOut, EmitDeferOut, EmitRoomOut, FocusUpdateOut, GUI_MAX_IDX, GUI_MAX_LAYERS,
-    GUI_MAX_VTX_BYTES, GhostLightRec, GuiLayerOrderKey, GuiPartitionOut, GuiStagePlanOut,
+    GUI_MAX_VTX_BYTES, GuiLayerOrderKey, GuiPartitionOut, GuiStagePlanOut,
     GuiStreamOffsets, Mat4F, MistDirtySlice, QuatWxyz, QuatXyzw, TileFadePlaneOut, TileFadeStepOut,
     UnseenLookParsed, Vec3F, Vec4F, ViewportScaleOut, WIND_CELLS, WindClockOut, WindSourceRec,
     air_drift_tint, air_ground_params, air_ground_tint, air_leaf_advance_due, air_leaf_tint,
@@ -30,10 +30,8 @@ use cx_core::alloy::scene::{
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
 use cx_host::services::alloy::scene_inputs::{
-    SceneInputsFrameEdgeCb, SceneInputsRustService, scene_inputs_fade_departed_lights,
-    scene_inputs_ghost_count, scene_inputs_has_fading_lights, scene_inputs_mark_pass_done,
-    scene_inputs_on_frame_edge, scene_inputs_revoke, scene_inputs_try_begin_pass,
-    scene_inputs_update_focus, set_frame_edge_callback,
+    SceneInputsFrameEdgeCb, SceneInputsRustService, scene_inputs_mark_pass_done, scene_inputs_on_frame_edge,
+    scene_inputs_try_begin_pass, scene_inputs_update_focus, set_frame_edge_callback,
 };
 
 use crate::bytes_from_raw;
@@ -116,21 +114,6 @@ pub unsafe extern "C" fn cxrs_p18_scene_inputs_init(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_scene_inputs_revoke() {
-    scene_inputs_revoke();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_scene_inputs_has_fading() -> u8 {
-    u8::from(scene_inputs_has_fading_lights())
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_scene_inputs_ghost_count() -> u32 {
-    scene_inputs_ghost_count() as u32
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_scene_inputs_try_begin_pass() -> i32 {
     scene_inputs_try_begin_pass()
 }
@@ -163,26 +146,6 @@ pub unsafe extern "C" fn cxrs_p18_scene_inputs_update_focus(
     );
     unsafe { *out = res };
     1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_scene_inputs_fade_departed(
-    cur_ptr: *const DepartedLightRec,
-    cur_len: usize,
-    fade_frames: i32,
-    out_ptr: *mut GhostLightRec,
-    out_cap: usize,
-) -> u32 {
-    if !ranges_disjoint(cur_ptr, cur_len, out_ptr, out_cap) {
-        return 0;
-    }
-    let Some(cur) = (unsafe { slice_from_raw(cur_ptr, cur_len) }) else {
-        return 0;
-    };
-    let Some(out) = (unsafe { slice_from_raw_mut(out_ptr, out_cap) }) else {
-        return 0;
-    };
-    scene_inputs_fade_departed_lights(cur, fade_frames, out) as u32
 }
 
 // ===========================================================================
@@ -991,7 +954,7 @@ mod tests {
     use crate::test_util::MisalignedBuf;
     use core::ptr;
     use cx_core::alloy::scene::{
-        AIR_RIBBON_SEGS, GUI_FMT_POS, GUI_FMT_UV0, MIST_AIR_BAND_MAX, SCENE_MAX_GHOSTS,
+        AIR_RIBBON_SEGS, GUI_FMT_POS, GUI_FMT_UV0, MIST_AIR_BAND_MAX, 
         TARGET_SHAPE_SPHERE, TARGET_WHERE_INTERIOR,
     };
 
@@ -1001,7 +964,7 @@ mod tests {
         let mut bb = MisalignedBuf::<256>::zeroed();
 
         unsafe {
-            // 1. SceneInputs focus & departed-light fadeout guards + roundtrip.
+            // 1. SceneInputs focus guards + roundtrip.
             let v = Vec3F { x: 1.0, y: 2.0, z: 3.0 };
             let mut fout = FocusUpdateOut::default();
             assert_eq!(cxrs_p18_scene_inputs_init(ptr::null_mut(), ptr::null_mut(), 1, 4, 0), 0);
@@ -1009,22 +972,6 @@ mod tests {
             assert_eq!(cxrs_p18_scene_inputs_update_focus(1, ba.ptr::<Vec3F>(), &v, &mut fout), 0);
             assert_eq!(cxrs_p18_scene_inputs_update_focus(1, &v, &v, ba.mut_ptr::<FocusUpdateOut>()), 0);
             assert_eq!(cxrs_p18_scene_inputs_update_focus(1, &v, &v, &mut fout), 1);
-
-            cxrs_p18_scene_inputs_revoke();
-            let cur = [DepartedLightRec {
-                id: 7,
-                pos_range: Vec4F { x: 1.0, y: 0.0, z: 0.0, w: 10.0 },
-                color: Vec3F { x: 1.0, y: 1.0, z: 1.0 },
-                ambient: 0,
-                _pad: [0; 3],
-            }];
-            let mut ghosts = [GhostLightRec::default(); SCENE_MAX_GHOSTS];
-            assert_eq!(cxrs_p18_scene_inputs_fade_departed(ba.ptr::<DepartedLightRec>(), 1, 3, ghosts.as_mut_ptr(), SCENE_MAX_GHOSTS), 0);
-            assert_eq!(cxrs_p18_scene_inputs_fade_departed(cur.as_ptr(), 1, 3, ghosts.as_mut_ptr(), SCENE_MAX_GHOSTS), 0);
-            assert_eq!(cxrs_p18_scene_inputs_fade_departed(ptr::null(), 0, 3, ghosts.as_mut_ptr(), SCENE_MAX_GHOSTS), 1);
-            assert_eq!(cxrs_p18_scene_inputs_has_fading(), 1);
-            cxrs_p18_scene_inputs_revoke();
-            assert_eq!(cxrs_p18_scene_inputs_ghost_count(), 0);
 
             // 2. FrameDelta, FrameRead, TileFadeRamp, Unseen, Target*, AreaGrid.
             assert_eq!(cxrs_p18_scene_frame_delta(f32::NAN, 0.0001), 0.0001);

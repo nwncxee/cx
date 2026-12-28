@@ -11,17 +11,17 @@ internal static partial class DbLights
     internal sealed class ForCheck : IDisposable
     {
         private readonly nint _lights = SceneDb.Lights.FreshForCheck(), _tiles = SceneDb.Tiles.FreshForCheck(), _cameras = SceneDb.Cameras.FreshForCheck();
-        private readonly (Vector3, Vector3, bool, bool) _sun = (_sunAmb, _sunDif, _sunAmbSet, _sunDifSet);
+        private readonly (Vector3, Vector3, bool, bool) _sunWas = (_sun.Ambient, _sun.Diffuse, _sun.AmbientSet, _sun.DiffuseSet);
         private readonly (float, float, float, int) _knobs = (Lighting.Flicker.V, Lighting.FlickerSpeed.V, Lighting.Overbright.V, Lighting.Fadeout.V);
         private readonly TileBuild.GridSnapshot _grid = TileBuild.SnapshotGridState();
         private readonly DbId _blind = SceneDb.BlindLights;
         private readonly DbChannelWrite? _sink = DbAnim.ChannelSink;
-        private long _reusedWas = _reused;
+        private long _reusedWas = LightRig.Now.Reused;
 
         internal ForCheck()
         {
             Fresh();
-            (_sunAmb, _sunDif, _sunAmbSet, _sunDifSet) = (default, default, false, false);
+            (_sun.Ambient, _sun.Diffuse, _sun.AmbientSet, _sun.DiffuseSet) = (default, default, false, false);
             (Lighting.Flicker.V, Lighting.FlickerSpeed.V, Lighting.Overbright.V, Lighting.Fadeout.V) = (1f, 1f, 0f, SceneInputs.FadeFramesBoot);
             SceneDb.BlindLights = default;
             DbInputs.TimeForCheck = 0f;
@@ -32,10 +32,9 @@ internal static partial class DbLights
         {
             DbInputs.Reset();
             SceneInputs.Revoke();
-            ResetForSelfCheck();
-            _cache.TableValid = false;
-            FrameInputs.BeginAreaLights(0);
-            FrameInputs.ResetLocalLights(0);
+            LightRig.ForgetForCheck(all: true);
+            FrameInputs.BeginAreaLights();
+            FrameInputs.ResetLocalLights();
             (FrameInputs.HasAreaAmbient, FrameInputs.HasAreaDiffuse, FrameInputs.HasSun, FrameInputs.Blind, FrameInputs.HasFocus) = (false, false, false, false, false);
             (FrameInputs.AreaAmbient, FrameInputs.AreaDiffuse, FrameInputs.AreaDiffuseDir, FrameInputs.SunDir, FrameInputs.Focus) = (default, default, default, default, default);
             (FrameInputs.HasCamera, FrameInputs.HasSceneCam, FrameInputs.HasPerspective, FrameInputs.FogOn, FrameInputs.HasAreaFogAmount) = (false, false, false, false, false);
@@ -48,7 +47,7 @@ internal static partial class DbLights
             TileBuild.ResetAll();
             TileBuild.RestoreGridState(_grid);
             Fresh();
-            (_sunAmb, _sunDif, _sunAmbSet, _sunDifSet) = _sun;
+            (_sun.Ambient, _sun.Diffuse, _sun.AmbientSet, _sun.DiffuseSet) = _sunWas;
             (Lighting.Flicker.V, Lighting.FlickerSpeed.V, Lighting.Overbright.V, Lighting.Fadeout.V) = _knobs;
             SceneDb.BlindLights = _blind;
             DbInputs.TimeForCheck = null;
@@ -61,9 +60,10 @@ internal static partial class DbLights
         /// <summary>Whether the last frame took the rig it had, and what the last walk counted.</summary>
         internal string Counted()
         {
-            bool kept = _reused != _reusedWas;
-            _reusedWas = _reused;
-            return $"{(kept ? "kept" : "walked")} {_walked} ({_tile} {_deduped}), in {_admitted} ({_static}), out {_skipped} ({_skipOff} {_skipReach} {_skipMul} {_skipBlack} {_skipAnimated}), area {_areaAmb} {_areaDif}";
+            bool kept = LightRig.Now.Reused != _reusedWas;
+            _reusedWas = LightRig.Now.Reused;
+            ref LightRig.Counts n = ref LightRig.Now.Counts;
+            return $"{(kept ? "kept" : "walked")} {n.Walked} ({n.Tile} {n.Deduped}), in {n.Admitted} ({n.Fixed}), out {n.Skipped} ({n.Off} {n.NoReach} {n.NoStrength} {n.Black} {n.Posed}), area {n.Ambient} {n.Diffuse}";
         }
     }
 }

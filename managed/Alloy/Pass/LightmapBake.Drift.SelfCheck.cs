@@ -293,8 +293,8 @@ internal static unsafe partial class LightmapBake
             SceneInputs.Revoke();
             DbLights.ResetForSelfCheck();
             Lighting.Fadeout.V = fadeWas;
-            FrameInputs.BeginAreaLights(0);
-            FrameInputs.ResetLocalLights(0);
+            FrameInputs.BeginAreaLights();
+            FrameInputs.ResetLocalLights();
         }
 
         _clsArea = IntPtr.Zero; Reopen(); _reopen = false; _edgePending = false; _drift = new(); _loadArmed = false; SetHash = 0; _setN = 0; _stN = 0;

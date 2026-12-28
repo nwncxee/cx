@@ -59,9 +59,9 @@ internal static unsafe partial class LightmapBake
     /// instead of holding them off-view or rate-throttled across multiple walks.</summary>
     internal static bool SettlingClose => Hold || (!_closed && _loadArmed && _clsArea != IntPtr.Zero);
 
-    /// <summary>Record one otherwise-static light refused because its object's animation runs have not yet settled,
+    /// <summary>Record <paramref name="lights"/> otherwise-static lights refused because their object's animation runs have not yet settled,
     /// so <see cref="EndWalk"/> waits for the blend before closing the static set.</summary>
-    internal static void NoteUnsettled() { if (_drift.InWalk && !_closed) CensusUnsettled++; }
+    internal static void NoteUnsettled(int lights) { if (_drift.InWalk && !_closed) CensusUnsettled += lights; }
     /// <summary>The census of the closing walk: after the close the walk counts only static / dynamic.</summary>
     private static int _closeStatic, _closeDynamic;
 

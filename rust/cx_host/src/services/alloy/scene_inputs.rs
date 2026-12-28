@@ -3,18 +3,15 @@
 //! Owns:
 //! - Boot stage/enabled/armed flags and `PrePresent` frame-edge registration.
 //! - Shared per-frame shadow-focus selection, source transition counters, and vertical jump tripwire.
-//! - Departed-light fadeout ghost table with verified `SCENE_MAX_GHOSTS (16)` area-transition bulk-drop.
 //!
 //! All mutable state lives inside one lifetime owner (`STATE: LazyGlobal<SpinMutex<SceneInputsState>>`)
 //! so `tools/gates/rust-statics.sh` stays at 0.
 
-use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::sync::atomic::AtomicPtr;
 
 use cx_core::alloy::scene::{
-    DepartedLightRec, FocusUpdateOut, GhostLightRec, SCENE_FOCUS_NONE, SCENE_MAX_GHOSTS,
-    SCENE_STAGE_MAX, Vec3F, Vec4F, scene_clamp_stage, scene_ghost_scale_k,
+    FocusUpdateOut, SCENE_FOCUS_NONE, SCENE_STAGE_MAX, Vec3F, scene_clamp_stage,
     scene_select_focus_source, scene_step_focus_meta,
 };
 use cx_core::math::abs_f32;
@@ -40,9 +37,6 @@ struct SceneInputsState {
     focus_source: i32,
     focus_frames: u32,
     last_focus_z: f32,
-    prev_lights: Vec<DepartedLightRec>,
-    ghosts: [GhostLightRec; SCENE_MAX_GHOSTS],
-    ghost_n: usize,
 }
 
 impl SceneInputsState {
@@ -58,9 +52,6 @@ impl SceneInputsState {
             focus_source: SCENE_FOCUS_NONE,
             focus_frames: 0,
             last_focus_z: 0.0,
-            prev_lights: Vec::with_capacity(64),
-            ghosts: [GhostLightRec::default(); SCENE_MAX_GHOSTS],
-            ghost_n: 0,
         }
     }
 }
@@ -154,13 +145,6 @@ pub fn scene_inputs_on_frame_edge() {
     g.pass_done_this_frame = false;
 }
 
-/// World/area edge: drop the previous light snapshot and every fading ghost.
-pub fn scene_inputs_revoke() {
-    let mut g = state().lock();
-    g.prev_lights.clear();
-    g.ghost_n = 0;
-}
-
 /// Whether `SceneInputs` was initialized and armed.
 pub fn scene_inputs_is_armed() -> bool {
     state().lock().armed
@@ -169,16 +153,6 @@ pub fn scene_inputs_is_armed() -> bool {
 /// Configured boot `shadow.stage` (`0..=4`).
 pub fn scene_inputs_stage() -> i32 {
     state().lock().stage
-}
-
-/// Whether at least one departed light is currently fading out.
-pub fn scene_inputs_has_fading_lights() -> bool {
-    state().lock().ghost_n > 0
-}
-
-/// Current number of active fading ghosts (`0..=SCENE_MAX_GHOSTS`).
-pub fn scene_inputs_ghost_count() -> usize {
-    state().lock().ghost_n
 }
 
 /// Gate `DbShadowSlot`: returns configured `stage` if enabled and not yet run this frame,
@@ -252,133 +226,6 @@ pub fn scene_inputs_update_focus(
     }
 }
 
-#[inline]
-fn id_present_in_lights(id: u64, cur: &[DepartedLightRec], hint: &mut usize) -> bool {
-    let n = cur.len();
-    if *hint < n && cur[*hint].id == id {
-        *hint += 1;
-        return true;
-    }
-    if *hint + 1 < n && cur[*hint + 1].id == id {
-        *hint += 2;
-        return true;
-    }
-    for (k, item) in cur.iter().enumerate() {
-        if item.id == id {
-            *hint = k + 1;
-            return true;
-        }
-    }
-    false
-}
-
-/// Age fading ghosts, admit newly departed lights (bulk-dropping all ghosts when `> SCENE_MAX_GHOSTS`
-/// would be fading simultaneously, e.g. on an area transition), snapshot `cur_lights` for the next
-/// frame, and write scaled ghost records into `out_ghosts`.
-///
-/// Returns the number of active ghosts written into `out_ghosts` (`<= SCENE_MAX_GHOSTS`).
-pub fn scene_inputs_fade_departed_lights(
-    cur_lights: &[DepartedLightRec],
-    fade_frames: i32,
-    out_ghosts: &mut [GhostLightRec],
-) -> usize {
-    let mut g = state().lock();
-
-    // Fast path: no active ghosts and identical light ID list in identical order.
-    if g.ghost_n == 0 && g.prev_lights.len() == cur_lights.len() {
-        let mut same = true;
-        for (a, b) in g.prev_lights.iter().zip(cur_lights.iter()) {
-            if a.id != b.id {
-                same = false;
-                break;
-            }
-        }
-        if same {
-            g.prev_lights.copy_from_slice(cur_lights);
-            return 0;
-        }
-    }
-
-    if fade_frames <= 0 {
-        // Bug fix (SceneInputs.cs:325): disabling fadeout mid-fade pops immediately instead of amplifying.
-        g.ghost_n = 0;
-        g.prev_lights.clear();
-        g.prev_lights.extend_from_slice(cur_lights);
-        return 0;
-    }
-
-    // 1. Age existing ghosts, dropping expired ones and lights that returned in `cur_lights`.
-    let mut kept = 0usize;
-    let old_gn = g.ghost_n;
-    for i in 0..old_gn {
-        let mut gh = g.ghosts[i];
-        let mut j0 = 0usize;
-        let still_lit = id_present_in_lights(gh.id, cur_lights, &mut j0);
-        gh.left -= 1;
-        if gh.left > 0 && !still_lit {
-            if gh.left > fade_frames {
-                gh.left = fade_frames;
-            }
-            g.ghosts[kept] = gh;
-            kept += 1;
-        }
-    }
-
-    // 2. Admit newly departed lights; bulk-drop on area transition (> SCENE_MAX_GHOSTS).
-    let mut j = 0usize;
-    for prev_idx in 0..g.prev_lights.len() {
-        let prev = g.prev_lights[prev_idx];
-        if id_present_in_lights(prev.id, cur_lights, &mut j) {
-            continue;
-        }
-        if kept >= SCENE_MAX_GHOSTS {
-            kept = 0;
-            break;
-        }
-        g.ghosts[kept] = GhostLightRec {
-            id: prev.id,
-            pos_range: prev.pos_range,
-            color: prev.color,
-            left: fade_frames,
-            ambient: prev.ambient,
-            _pad: [0; 3],
-            _pad_end: 0,
-        };
-        kept += 1;
-    }
-    g.ghost_n = kept;
-
-    // 3. Snapshot current frame's admitted lights for next frame's comparison.
-    g.prev_lights.clear();
-    g.prev_lights.extend_from_slice(cur_lights);
-
-    // 4. Emit scaled ghost records into `out_ghosts`.
-    let emit_n = kept.min(out_ghosts.len());
-    for i in 0..emit_n {
-        let gh = g.ghosts[i];
-        let k = scene_ghost_scale_k(gh.left, fade_frames);
-        out_ghosts[i] = GhostLightRec {
-            id: gh.id,
-            pos_range: Vec4F {
-                x: gh.pos_range.x,
-                y: gh.pos_range.y,
-                z: gh.pos_range.z,
-                w: gh.pos_range.w * k,
-            },
-            color: Vec3F {
-                x: gh.color.x * k,
-                y: gh.color.y * k,
-                z: gh.color.z * k,
-            },
-            left: gh.left,
-            ambient: gh.ambient,
-            _pad: [0; 3],
-            _pad_end: 0,
-        };
-    }
-    emit_n
-}
-
 /// Reset global `SceneInputsRustService` state (unit tests only).
 #[cfg(test)]
 pub fn reset_for_test() {
@@ -423,21 +270,6 @@ mod tests {
             id,
             FunchookApi::default(),
         )
-    }
-
-    fn light(id: u64) -> DepartedLightRec {
-        DepartedLightRec {
-            id,
-            pos_range: Vec4F {
-                x: id as f32,
-                y: 0.0,
-                z: 0.0,
-                w: 10.0,
-            },
-            color: Vec3F { x: 1.0, y: 1.0, z: 1.0 },
-            ambient: 0,
-            _pad: [0; 3],
-        }
     }
 
     #[test]
@@ -485,57 +317,6 @@ mod tests {
         assert_eq!(f2.prev_frames, 1);
         assert_eq!(f2.transitioned, 1);
         assert_eq!(f2.jumped, 0);
-        reset_for_test();
-    }
-
-    #[test]
-    fn departed_light_fadeout_and_area_transition_bulk_drop() {
-        let _guard = TEST_LOCK.lock();
-        reset_for_test();
-        let mut out = [GhostLightRec::default(); SCENE_MAX_GHOSTS];
-
-        // Two lights lit -> 0 ghosts.
-        assert_eq!(scene_inputs_fade_departed_lights(&[light(1), light(2)], 3, &mut out), 0);
-        assert!(!scene_inputs_has_fading_lights());
-
-        // Light 2 departs -> 1 ghost at shrunken radius (0 < w < 10).
-        let n = scene_inputs_fade_departed_lights(&[light(1)], 3, &mut out);
-        assert_eq!(n, 1);
-        assert!(scene_inputs_has_fading_lights());
-        assert_eq!(out[0].id, 2);
-        assert!(out[0].pos_range.w > 0.0 && out[0].pos_range.w < 10.0);
-
-        // Retires after 3 frames.
-        assert_eq!(scene_inputs_fade_departed_lights(&[light(1)], 3, &mut out), 1);
-        assert_eq!(scene_inputs_fade_departed_lights(&[light(1)], 3, &mut out), 1);
-        assert_eq!(scene_inputs_fade_departed_lights(&[light(1)], 3, &mut out), 0);
-        assert!(!scene_inputs_has_fading_lights());
-
-        // Returning light drops ghost immediately.
-        assert_eq!(scene_inputs_fade_departed_lights(&[light(1), light(2)], 3, &mut out), 0);
-        assert_eq!(scene_inputs_fade_departed_lights(&[light(1)], 3, &mut out), 1);
-        assert_eq!(scene_inputs_fade_departed_lights(&[light(1), light(2)], 3, &mut out), 0);
-
-        // Lights 1 and 2 depart as `many` enters -> 2 ghosts; then all 20 of `many` vanish
-        // in one frame (> SCENE_MAX_GHOSTS) -> bulk drop clears ALL ghosts (including 1 & 2).
-        let many: Vec<DepartedLightRec> = (100u64..(100 + (SCENE_MAX_GHOSTS as u64) + 4))
-            .map(light)
-            .collect();
-        assert_eq!(scene_inputs_fade_departed_lights(&many, 3, &mut out), 2);
-        assert_eq!(scene_inputs_fade_departed_lights(&[light(1)], 3, &mut out), 0);
-        assert_eq!(scene_inputs_ghost_count(), 0);
-
-        // Fadeout = 0 pops immediately even when ghosts are active.
-        assert_eq!(scene_inputs_fade_departed_lights(&[light(1), light(2)], 5, &mut out), 0);
-        assert_eq!(scene_inputs_fade_departed_lights(&[light(1)], 5, &mut out), 1);
-        assert_eq!(scene_inputs_fade_departed_lights(&[light(1)], 0, &mut out), 0);
-        assert_eq!(scene_inputs_ghost_count(), 0);
-
-        // Revoke clears everything.
-        assert_eq!(scene_inputs_fade_departed_lights(&[light(1), light(2)], 5, &mut out), 0);
-        assert_eq!(scene_inputs_fade_departed_lights(&[light(1)], 5, &mut out), 1);
-        scene_inputs_revoke();
-        assert_eq!(scene_inputs_ghost_count(), 0);
         reset_for_test();
     }
 }

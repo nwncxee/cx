@@ -55,7 +55,7 @@ public sealed unsafe partial class SceneInputs : IExtenderService
     }
 
     // ---- #336: the fade-out the engine has no edge for ----
-    // Backed by cx_host::services::alloy::scene_inputs::SceneInputsRustService.
+    // It is part of the light rig (LightRig.Fade).
 
     /// <summary>Frames a departed light takes to fade. <c>/light fadeout</c>; 0 = pop, as before.</summary>
     internal static int FadeFrames => Lighting.Fadeout.V;
@@ -65,9 +65,9 @@ public sealed unsafe partial class SceneInputs : IExtenderService
     private const int MaxGhosts = 16;
 
     /// <summary>At least one departed light is still fading out; <see cref="DbLights"/> must keep walking until it retires.</summary>
-    internal static bool HasFadingLights => RustHost.P18SceneInputsHasFading();
+    internal static bool HasFadingLights => LightRig.Now.Ghosts > 0;
 
-    /// <summary>Cached O(1) lookup tables for <see cref="BindLightCubes"/> and scratch spans for Rust fadeout.</summary>
+    /// <summary>Cached O(1) lookup tables for <see cref="BindLightCubes"/>.</summary>
     private sealed class SceneInputsState
     {
         public const int CubeCap = 256, CubeMask = CubeCap - 1;
@@ -77,9 +77,6 @@ public sealed unsafe partial class SceneInputs : IExtenderService
         public readonly int[] CubeStamps = new int[CubeCap];
         public int CachedCubeCount = -1;
         public int CubeStamp;
-
-        public RustP18DepartedLightRec[] FadeBuf = new RustP18DepartedLightRec[64];
-        public readonly RustP18GhostLightRec[] GhostOut = new RustP18GhostLightRec[MaxGhosts];
     }
 
     private static readonly SceneInputsState _st = new();
@@ -92,7 +89,7 @@ public sealed unsafe partial class SceneInputs : IExtenderService
 
     /// <summary>World edge: the last set and its ghosts are the departed area's lights, at its positions; none
     /// of them may fade out inside the next one.</summary>
-    internal static void Revoke() { RustHost.P18SceneInputsRevoke(); _st.CachedCubeCount = -1; }
+    internal static void Revoke() { LightRig.Revoke(); _st.CachedCubeCount = -1; }
 
     /// <summary>The fade bookkeeping, headless. Verified against the Rust departed-light ghost state machine.</summary>
     internal static void FadeSelfCheck(ExtenderLog log)
@@ -102,89 +99,57 @@ public sealed unsafe partial class SceneInputs : IExtenderService
         // Plain field writes on the knob, not Sets: nothing runs and nothing is written to the file.
         int fadeWas = FadeFrames;
         Lighting.Fadeout.V = 3;
-        RustHost.P18SceneInputsRevoke();
+        LightRig.Revoke();
 
         void Lit(params int[] ids)
         {
-            FrameInputs.BeginAreaLights(ids.Length);
+            FrameInputs.BeginAreaLights();
             foreach (int id in ids)
                 FrameInputs.RecordAreaLight(id, new Vector3(id, 0f, 0f), 10f, Vector3.One);
-            FadeDepartedLights();
+            LightRig.Fade(FadeFrames);
         }
 
         Lit(1, 2);
-        check.Expect(FrameInputs.LightCount == 2 && RustHost.P18SceneInputsGhostCount() == 0, "two lit lights, nothing fading");
+        check.Expect(FrameInputs.LightCount == 2 && LightRig.Now.Ghosts == 0, "two lit lights, nothing fading");
         Lit(1);
-        check.Expect(RustHost.P18SceneInputsGhostCount() == 1 && FrameInputs.LightCount == 2, "a departed light is still emitted, once");
+        check.Expect(LightRig.Now.Ghosts == 1 && FrameInputs.LightCount == 2, "a departed light is still emitted, once");
         check.Expect(FrameInputs.AreaLightPosRange[1].W < 10f, "...at a shrunken radius");
         check.Expect(FrameInputs.AreaLightPosRange[1].W > 0f, "...and not to nothing on its first frame");
         Lit(1); Lit(1); Lit(1);
-        check.Expect(RustHost.P18SceneInputsGhostCount() == 0 && FrameInputs.LightCount == 1, "and retires after FadeFrames frames");
+        check.Expect(LightRig.Now.Ghosts == 0 && FrameInputs.LightCount == 1, "and retires after FadeFrames frames");
         Lit(1, 2); Lit(1);
-        check.Expect(RustHost.P18SceneInputsGhostCount() == 1, "light 2 fades again");
+        check.Expect(LightRig.Now.Ghosts == 1, "light 2 fades again");
         Lit(1, 2);
-        check.Expect(RustHost.P18SceneInputsGhostCount() == 0 && FrameInputs.LightCount == 2, "a light that comes back drops its ghost");
+        check.Expect(LightRig.Now.Ghosts == 0 && FrameInputs.LightCount == 2, "a light that comes back drops its ghost");
         Lighting.Fadeout.V = 3;
-        RustHost.P18SceneInputsRevoke();
+        LightRig.Revoke();
         // Crowd >= 16: departed light fades, returning light drops ghost, reordered IDs don't false-fade.
         var crowd = new int[20];
         for (int i = 0; i < crowd.Length; i++) crowd[i] = 500 + i;
         Lit(crowd);
-        check.Expect(RustHost.P18SceneInputsGhostCount() == 0 && FrameInputs.LightCount == 20, "crowd >= 16 lit cleanly");
+        check.Expect(LightRig.Now.Ghosts == 0 && FrameInputs.LightCount == 20, "crowd >= 16 lit cleanly");
         var crowdMinusOne = new int[19];
         for (int i = 0; i < crowdMinusOne.Length; i++) crowdMinusOne[i] = 500 + (crowdMinusOne.Length - i); // reversed & dropped 500
         Lit(crowdMinusOne);
-        check.Expect(RustHost.P18SceneInputsGhostCount() == 1 && FrameInputs.LightCount == 20, "hash-set path fades the one departed light even when reordered");
+        check.Expect(LightRig.Now.Ghosts == 1 && FrameInputs.LightCount == 20, "hash-set path fades the one departed light even when reordered");
         Lit(crowd);
-        check.Expect(RustHost.P18SceneInputsGhostCount() == 0 && FrameInputs.LightCount == 20, "hash-set path drops ghost when departed light returns");
+        check.Expect(LightRig.Now.Ghosts == 0 && FrameInputs.LightCount == 20, "hash-set path drops ghost when departed light returns");
         // The load edge: more leavers than the cap in one frame is an area transition, not a torch.
-        Lit(1, 2, 3, 4); Lighting.Fadeout.V = 3; RustHost.P18SceneInputsRevoke();
+        Lit(1, 2, 3, 4); Lighting.Fadeout.V = 3; LightRig.Revoke();
         var many = new int[MaxGhosts + 4];
         for (int i = 0; i < many.Length; i++) many[i] = 100 + i;
         Lit(many); Lit(1);
-        check.Expect(RustHost.P18SceneInputsGhostCount() == 0, "a whole list vanishing at once fades nothing");
+        check.Expect(LightRig.Now.Ghosts == 0, "a whole list vanishing at once fades nothing");
         Lighting.Fadeout.V = 0; Lit(1, 2); Lit(1);
-        check.Expect(RustHost.P18SceneInputsGhostCount() == 0 && FrameInputs.LightCount == 1, "fadeout 0 pops, as before");
+        check.Expect(LightRig.Now.Ghosts == 0 && FrameInputs.LightCount == 1, "fadeout 0 pops, as before");
 
         Lighting.Fadeout.V = fadeWas;
-        RustHost.P18SceneInputsRevoke();
-        FrameInputs.BeginAreaLights(0);
+        LightRig.Revoke();
+        FrameInputs.BeginAreaLights();
         log.Info(check.Ok ? "SceneInputs.FadeSelfCheck: passed" : "SceneInputs.FadeSelfCheck: FAILED -- see above");
     }
 
-    /// <summary>Age the fading lights, emit them, and take this frame's set as the next comparison via
-    /// <c>SceneInputsRustService</c>.</summary>
-    private static void FadeDepartedLights()
-    {
-        int cur = FrameInputs.LightCount;
-        SceneInputsState st = _st;
-        if (cur > st.FadeBuf.Length)
-            st.FadeBuf = new RustP18DepartedLightRec[Math.Max(cur * 2, 64)];
-        IntPtr[] areaIds = FrameInputs.AreaLightId;
-        Vector4[] areaPosW = FrameInputs.AreaLightPosRange;
-        Vector3[] areaCol = FrameInputs.AreaLightColor;
-        bool[] areaAmb = FrameInputs.AreaLightAmbient;
-        for (int i = 0; i < cur; i++)
-        {
-            st.FadeBuf[i] = new RustP18DepartedLightRec
-            {
-                Id = unchecked((ulong)areaIds[i].ToInt64()),
-                PosRange = areaPosW[i],
-                Color = areaCol[i],
-                Ambient = areaAmb[i] ? (byte)1 : (byte)0,
-            };
-        }
-        int emitted = RustHost.P18SceneInputsFadeDeparted(
-            st.FadeBuf.AsSpan(0, cur), FadeFrames, st.GhostOut);
-        for (int i = 0; i < emitted; i++)
-        {
-            ref RustP18GhostLightRec g = ref st.GhostOut[i];
-            FrameInputs.RecordAreaLight(
-                (IntPtr)unchecked((long)g.Id),
-                new Vector3(g.PosRange.X, g.PosRange.Y, g.PosRange.Z),
-                g.PosRange.W, g.Color, g.Ambient != 0, ghost: true);
-        }
-    }
+
     /// <summary>RenderInterface::GetGlobalShaderParamf -- param 0x12 = the engine's light-radius multiplier.</summary>
     private static RiGetGlobalShaderParamfFn _getGspF;
 
@@ -208,15 +173,6 @@ public sealed unsafe partial class SceneInputs : IExtenderService
             CX.Alloy.AlloyLights.LatchAtten(_getGspF(0x13), _getGspF(0x14), radiusMult);
         return radiusMult;
     }
-    /// <summary>The light walk's tail: the departure fade, the bake's static-set close, and the count the
-    /// settle checks read. They live here rather than inline in one walk's body so that any light SOURCE
-    /// closes the walk identically.</summary>
-    internal static void FinishWalk()
-    {
-        FadeDepartedLights();
-        LightmapBake.EndWalk();
-    }
-
     /// <summary>CPU-side light-&gt;cube bind: cube slot per AREA light (-1 = no cube), the one thing that tells
     /// the Alloy lit stage which cube layer a light's shadow lives in. Driven from the pass slot AFTER the
     /// bake, so the mapping and the cube contents describe the same frame.</summary>
@@ -225,7 +181,7 @@ public sealed unsafe partial class SceneInputs : IExtenderService
         int lightCount = FrameInputs.LightCount;
         if (!fresh || CasterPass.CubeCount <= 0)
         {
-            if (lightCount > 0) Array.Fill(FrameInputs.AreaLightSlot, -1, 0, lightCount);
+            FrameInputs.AreaLightSlot.AsSpan(0, lightCount).Fill(-1);
             FrameInputs.LightsWithCube = 0;
             return;
         }
@@ -266,8 +222,8 @@ public sealed unsafe partial class SceneInputs : IExtenderService
         IntPtr[] cKeys = st.CubeKeys;
         int[] cSlots = st.CubeSlots;
         int[] cStamps = st.CubeStamps;
-        IntPtr[] areaIds = FrameInputs.AreaLightId;
-        int[] areaSlots = FrameInputs.AreaLightSlot;
+        Col<IntPtr> areaIds = FrameInputs.AreaLightId;
+        Col<int> areaSlots = FrameInputs.AreaLightSlot;
         int bound = 0;
         for (int i = 0; i < lightCount; i++)
         {

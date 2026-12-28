@@ -126,7 +126,7 @@ pub fn scene_id_in_slice(needle: u64, ids: &[u64]) -> bool {
     false
 }
 
-/// Verus-verified departed-light ghost metadata step (`SceneInputs.FadeDepartedLights`).
+/// Verus-verified departed-light ghost metadata step (the fade of `db::rig`, on ids alone).
 ///
 /// Proves:
 /// 1. Result count never exceeds `SCENE_MAX_GHOSTS (16)`.

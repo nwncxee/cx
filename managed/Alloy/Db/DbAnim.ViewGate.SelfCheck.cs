@@ -263,7 +263,7 @@ public static unsafe partial class DbAnim
     {
         var offRight = new Vector4(45f, 50f, 0f, 1.5f);
         DbId obj = Walker(Chain(), world, offRight, out int first);
-        FrameInputs.ResetLocalLights(4);
+        FrameInputs.ResetLocalLights();
         FrameInputs.RecordLocalLight(1, new Vector3(47f, 50f, 0f), 15f, Vector3.One);
         FrameInputs.RecordLocalLight(2, new Vector3(120f, 50f, 0f), 5f, Vector3.One);
         ViewGatherLamps(Vector3.Zero, 0f);
@@ -273,13 +273,13 @@ public static unsafe partial class DbAnim
         ViewGatherLamps(Vector3.Zero, 0f);
         Step(obj, 0.25f);
         check.Expect(NearV(SceneDb.PartPos[first + 1], new Vector3(1.5f, 0f, 0f)), "a lamp throwing its shadow into view keeps it walking");
-        FrameInputs.ResetLocalLights(4);
+        FrameInputs.ResetLocalLights();
         FrameInputs.RecordLocalLight(1, new Vector3(100f, 50f, 0f), 60f, Vector3.One);
         ViewGatherLamps(Vector3.Zero, 0f);
         SceneDb.ObjSphere[obj.Index] = new Vector4(300f, 50f, 0f, 1.5f);
         Step(obj, 0.25f);
         check.Expect(NearV(SceneDb.PartPos[first + 1], new Vector3(1.5f, 0f, 0f)), "a lamp that never reaches the object holds it");
-        FrameInputs.ResetLocalLights(0);
+        FrameInputs.ResetLocalLights();
         ViewLatch(Vector3.Zero, Vector3.UnitY, 45f, 1.8f, 0.1f, 200f, default, hasSun: false, 0f);
     }
 

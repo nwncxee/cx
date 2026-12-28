@@ -531,32 +531,6 @@ pub struct GuiStagePlanOut {
 // C-ABI POD Structs (Float / External to Verus)
 // ===========================================================================
 
-/// Snapshot of one live area light fed into `SceneInputsRustService::fade_departed_lights`.
-#[cfg_attr(verus_keep_ghost, verifier::external)]
-#[repr(C)]
-#[derive(Copy, Clone, Debug, Default, PartialEq)]
-pub struct DepartedLightRec {
-    pub id: u64,
-    pub pos_range: Vec4F,
-    pub color: Vec3F,
-    pub ambient: u8,
-    pub _pad: [u8; 3],
-}
-
-/// One fading departed-light ghost emitted back to `FrameInputs`.
-#[cfg_attr(verus_keep_ghost, verifier::external)]
-#[repr(C)]
-#[derive(Copy, Clone, Debug, Default, PartialEq)]
-pub struct GhostLightRec {
-    pub id: u64,
-    pub pos_range: Vec4F,
-    pub color: Vec3F,
-    pub left: i32,
-    pub ambient: u8,
-    pub _pad: [u8; 3],
-    pub _pad_end: u32,
-}
-
 /// Result of `SceneInputsRustService::update_focus`.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 #[repr(C)]

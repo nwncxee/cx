@@ -85,11 +85,6 @@ pub const FRAME_GRAPH_PASS_COUNT: usize = 25;
 pub const FRAME_GRAPH_PHASES: i32 = 2;
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const FRAME_INPUTS_INITIAL_LIGHTS: i32 = 256;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const FRAME_INPUTS_MAX_LIGHTS: i32 = 1_048_576;
-
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const SHADER_MAX_DEPTH: i32 = 8;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const SHADER_MAX_EXPANDED_CHARS: i32 = 4 * 1024 * 1024;

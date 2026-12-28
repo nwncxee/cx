@@ -20,9 +20,9 @@ use cx_core::alloy::db::{
     edit_next_buf_cap, edit_selection_range, edit_total_bytes, edit_word_at, edit_word_left,
     edit_word_right, hlod_accept_bucket, hlod_bucket_can_add, hlod_chunk_key_pack,
     hlod_chunk_key_unpack, hlod_next_cap, hlod_settle_step, hlod_tag_decode_bits,
-    hlod_tag_encode_bits, light_adjust, light_area_term_clamp, light_classify_admit,
-    light_decode_slot_word, light_fnv1a_mix, light_is_static_word, light_pack_slot_word,
-    light_subtracts, stitch_cell_key_3d, stitch_cell_key_3d_i64, stitch_neighbor_coord,
+    hlod_tag_encode_bits, light_adjust,
+    light_decode_slot_word, light_is_static_word, light_pack_slot_word,
+    stitch_cell_key_3d, stitch_cell_key_3d_i64, stitch_neighbor_coord,
     stitch_on_perimeter, stitch_validate_index_buffer, text_align_to_pixel, text_caret_alpha,
     text_caret_column_walk, text_delete_at_caret_clamp, text_delete_line_scroll_fixup,
     text_gui_to_pixel_valid, text_index_in_bounds, text_indexed_color_len, text_item_array_cap,
@@ -629,34 +629,6 @@ pub unsafe extern "C" fn cxrs_p17_db_light_decode_slot_word(
     }
     unsafe { *out = light_decode_slot_word(w) };
     1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_db_light_fnv1a_mix(h: u64, v: u64) -> u64 {
-    light_fnv1a_mix(h, v)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_db_light_classify_admit(
-    enabled: u8,
-    range: f32,
-    inten: f32,
-    r: f32,
-    g: f32,
-    b: f32,
-    dir_range: f32,
-) -> u8 {
-    light_classify_admit(enabled != 0, range, inten, r, g, b, dir_range)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_db_light_subtracts(r: f32, g: f32, b: f32) -> u8 {
-    u8::from(light_subtracts(r, g, b))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_db_light_area_term_clamp(v: f32) -> f32 {
-    light_area_term_clamp(v)
 }
 
 #[unsafe(no_mangle)]

@@ -101,8 +101,8 @@ public sealed unsafe partial class CasterPass
     {
         CasterBakes.CubesDid did;
         ask->Lights = FrameInputs.LocalLightCount;
-        fixed (Vector3* at = FrameInputs.LocalLightPos) fixed (float* reach = FrameInputs.LocalLightRange) fixed (IntPtr* id = FrameInputs.LocalLightId)
-        fixed (bool* carried = FrameInputs.LocalLightCarried)
+        fixed (Vector3* at = FrameInputs.LocalLightPos.AsSpan()) fixed (float* reach = FrameInputs.LocalLightRange.AsSpan())
+        fixed (IntPtr* id = FrameInputs.LocalLightId.AsSpan()) fixed (bool* carried = FrameInputs.LocalLightCarried.AsSpan())
         {
             ask->LightAt = at; ask->LightReach = reach; ask->LightId = id; ask->LightCarried = carried;
             did = CasterBakes.BakeCubes(ask);

@@ -157,7 +157,7 @@ public sealed unsafe partial class AlloyRenderer
         AirScene.Frame(scene, DbFeed.FrameSeq, h.Interior, h.Night, dt, wind);
         _seamTiming.AirTicks += FrameZones.Now - tAir;
         long tLamps = FrameZones.Now;
-        AirScene.Lamps(FrameInputs.AreaLightPosRange, FrameInputs.AreaLightStatic, FrameInputs.LightCount);
+        AirScene.Lamps(FrameInputs.AreaLightPosRange.AsSpan(), FrameInputs.AreaLightStatic.AsSpan(), FrameInputs.LightCount);
         _seamTiming.AirLampsTicks += FrameZones.Now - tLamps;
         DbBeamGateState bg = _beamGate;
         if (bg.SetGen != DbSetGen || bg.Scene != scene.Value)

@@ -75,7 +75,7 @@ public sealed unsafe partial class CasterPass
             (FramePump.Available, GameGate.InModule) = (true, true);
             Fresh();
             _back.Push(Fresh);
-            _back.Push(static () => { GrassField.CastsForCheck(null); Weather.WetForCheck(false); FrameInputs.ResetLocalLights(0); CasterGatherVk.SeatForCheck(null); });
+            _back.Push(static () => { GrassField.CastsForCheck(null); Weather.WetForCheck(false); FrameInputs.ResetLocalLights(); CasterGatherVk.SeatForCheck(null); });
             Device();
             Day(new Vector3(0.25f, 0.5f, -1f));
             Sees(new Vector3(30, -20, 15), new Vector3(30, 10, 0));
@@ -164,7 +164,7 @@ public sealed unsafe partial class CasterPass
         {
             _rows.Clear(); _asked.Clear(); _chunks.Clear();
             _frames = 0;
-            FrameInputs.ResetLocalLights(Lamps.Count);
+            FrameInputs.ResetLocalLights();
             foreach (Lamp l in Lamps) FrameInputs.RecordLocalLight(l.Id, l.At, l.Reach, Vector3.One, l.Carried);
             if (Skipped) return;
             _reached = true;

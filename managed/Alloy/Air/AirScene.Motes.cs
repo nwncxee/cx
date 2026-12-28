@@ -294,7 +294,7 @@ internal static partial class AirScene
 
     /// <summary>The area's static lights as lamps: seats the static lights nearest the player when more than
     /// <see cref="MaxLamps"/> exist in the area, preserving slot order otherwise.</summary>
-    internal static void Lamps(Vector4[] posRange, bool[] isStatic, int count)
+    internal static void Lamps(ReadOnlySpan<Vector4> posRange, ReadOnlySpan<bool> isStatic, int count)
     {
         AirSceneState s = _s;
         int n = Math.Min(count, Math.Min(posRange.Length, isStatic.Length));
