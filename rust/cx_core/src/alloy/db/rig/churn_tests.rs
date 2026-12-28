@@ -229,7 +229,7 @@ impl Session {
     /// Something happens.
     fn event(&mut self) {
         let (n, m) = (self.lamps.len(), self.objects.len());
-        match self.roll(24) {
+        match self.roll(25) {
             0 if m < 20 => {
                 let flags = [STATIC, STATIC, 0, CREATURE][self.roll(4)];
                 let id = self.w.object(flags);

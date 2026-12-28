@@ -66,6 +66,7 @@ internal static partial class RecipeOracle
             Lit("a campfire that is moved", LitCampfire);
             Lit("brighter than white", LitOverbright);
             Lit("a script's first colour", LitFirstColour);
+            Lit("a world that ends while one fades", LitFadesNoMore);
         }
 
         private void Lit(string name, Action play) => Seats(name, () =>
@@ -998,6 +999,17 @@ internal static partial class RecipeOracle
                 DbLights.SunColour(ambient, Vector3.Zero); Folds($"a script puts out the {what}", 2);
                 DbLights.SunColour(ambient, Blue); Folds($"and colours it, {what}", 2);
             }
+        }
+
+        private void LitFadesNoMore()
+        {
+            Lighting.Fadeout.V = 6;
+            ModelDef t = Torch();
+            DbId[] all = [.. Enumerable.Range(0, 3).Select(k => Lights(t, new Vector3(10 + 5 * k, 10, 2), Still))];
+            Folds("three", 2);
+            Leaves(all[0]); Folds("one fades", 2);
+            SceneInputs.Revoke(); Folds("the world ends", 2);
+            Leaves(all[1]); Folds("another fades", 8);
         }
 
         private void LitQuiet()

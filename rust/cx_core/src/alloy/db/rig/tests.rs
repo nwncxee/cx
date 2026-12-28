@@ -638,3 +638,24 @@ fn a_cube_is_bound_to_its_light() {
     assert_eq!((rig.bind(&many), slots(&rig)[1]), (0, (b_id, -1)));
     assert_eq!((rig.bind(&many[100..]), slots(&rig)[1]), (1, (b_id, 99)));
 }
+
+/// Who fades when the world ends is out, though nothing else changes, and who goes after that fades again.
+#[test]
+fn a_world_that_ends_leaves_none_fading() {
+    let mut w = World::new();
+    let mut rig = Rig::over(w.scene());
+    let o = w.object(0);
+    let lamps: Vec<usize> = (0..3).map(|k| w.lamp(&mut rig, o, k as f32)).collect();
+    let p = Pass { fade: 4, ..pass() };
+    w.frame(&mut rig, &p);
+    rig.drop_part(lamps[0] as i32);
+    w.frame(&mut rig, &p);
+    assert_eq!((rig.head.ghosts, rig.head.count), (1, 3));
+    rig.revoke();
+    w.frame(&mut rig, &p);
+    assert_eq!((rig.head.ghosts, rig.head.count, ids(&rig).len()), (0, 2, 2));
+    w.frame(&mut rig, &p);
+    rig.drop_part(lamps[1] as i32);
+    w.frame(&mut rig, &p);
+    assert_eq!((rig.head.ghosts, rig.head.count), (1, 2));
+}

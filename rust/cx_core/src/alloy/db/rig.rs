@@ -589,10 +589,12 @@ impl Rig {
         self.knows &= !all;
     }
 
-    /// The lights of the last frame were another area's: none of them fades out in this one.
+    /// The lights of the last frame were another area's: none of them fades out in this one, and the rows of those that did go with the
+    /// next walk.
     pub fn revoke(&mut self) {
         self.fades.clear();
         self.head.ghosts = 0;
+        self.forget(false);
     }
 
     /// Gives each row the place of its light among `cubes`, below 0 for none; how many have one. A light is among them once.
