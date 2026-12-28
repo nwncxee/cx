@@ -18,7 +18,7 @@ use crate::graphics::tex_table::STATE_RESIDENT;
 mod sorted;
 
 /// Slots of the world; its parts and objects are one more, for there is nobody at 0.
-const N: usize = 24;
+pub(super) const N: usize = 24;
 const ROWS: usize = N + 1;
 /// The recipe and the mesh range of slot `i` are `i + 1`.
 const RECIPES: usize = ROWS;
@@ -32,8 +32,8 @@ std::thread_local! {
 pub(super) struct World {
     pub seats: Seats,
     recipes: Rc<Recipes>,
-    meshes: Rc<Meshes>,
-    textures: Rc<Lent>,
+    pub meshes: Rc<Meshes>,
+    pub textures: Rc<Lent>,
     parts: RecordTable,
     objects: RecordTable,
     pub ids: Vec<u32>,
@@ -325,7 +325,7 @@ impl World {
     }
 }
 
-fn mesh(meshes: &Meshes, id: i32, count: [i32; 3], fmt: Fmt) {
+pub(super) fn mesh(meshes: &Meshes, id: i32, count: [i32; 3], fmt: Fmt) {
     let first = [100 * id, 100 * id + 50, 100 * id + 80];
     meshes.row_made(id as usize).write(&Seen { id: id as u32, base: 7 * id, count, first, fmt, ..Seen::default() });
 }
@@ -521,6 +521,17 @@ fn who_comes_is_put_behind_the_others() {
     assert_eq!(w.batches(), [(solid(Fmt::Static), 0, vec![0, 1, 5, 4])]);
     w.next(&[]);
     assert_eq!((w.who(), w.stage().from), ([vec![], vec![], vec![]], -1));
+}
+
+#[test]
+fn who_comes_twice_in_one_frame_is_taken_in_once() {
+    let mut w = World::standing(2);
+    w.order = vec![0, 1, 5];
+    w.admits(&[5, 5]);
+    let did = w.next(&[]);
+    assert_eq!((did.how, did.came, w.list.head.count), (how::ADMITTED, 1, 3));
+    w.stage();
+    assert_eq!(w.batches(), [(solid(Fmt::Static), 0, vec![0, 1, 5])]);
 }
 
 #[test]

@@ -243,8 +243,9 @@ impl Casters {
             self.before.push(slot as i32);
             self.classify(p, n, slot, true, f.turned, f.cloth, did);
             n += 1;
+            // Now, for one that was turned on twice is in the queue twice, and is listed by the time it comes up again.
+            self.head.count = n as i32;
         }
-        self.head.count = n as i32;
         self.head.before = n as i32;
         self.head.counts.visited += (n - was) as i64;
         self.none_admitted();

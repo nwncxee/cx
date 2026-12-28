@@ -656,8 +656,16 @@ internal static partial class RecipeOracle
             Shown(all[4], false); Folds("another is hidden", 3); _on.Tex.Put("orc_late", new TexRegistry.OracleFile { Cov = TexCoverage.Cutout }); TexRegistry.QueueReset("orc_late"); Folds("its picture gets holes", 4);
             Shown(all[4], true); Folds("it is shown", 4);
             Gone(all[5]); all[5] = Thing(crate, new Vector3(9, 10, 0), Still); CasterPass.ListChanged(); Folds("a seat is given on as the list is made anew", 4);
+            Shadows.FlipCollect.SetTransient(true);
+            Gone(all[6]); all[6] = Thing(crate, new Vector3(9, 14, 0), Still); Folds("a seat is given on as all are looked at", 4);
+            Dropped(all[6]); all[6] = Thing(crate, new Vector3(24, 14, 0), Still); Folds("and again, of one whose rows were given up", 4);
+            Shown(all[3], false); Folds("one is hidden while a flip looks at all", 3); Shown(all[3], true); Folds("and shown", 4);
+            Shadows.FlipCollect.SetTransient(false); Shown(all[3], false); Folds("one is hidden from a list that stands", 3);
+            Shadows.FlipCollect.SetTransient(true); Shown(all[3], true); Folds("and shown as all are looked at", 4); Shadows.FlipCollect.SetTransient(false);
             for (int k = 0; k < 4; k++) { Lamp(1, new Vector3(9 + 0.3f * k, 13, 4)); Fold($"a lamp is carried, {k}"); }
             _bakes!.ImagesMove(); for (int k = 4; k < 7; k++) { Lamp(1, new Vector3(9 + 0.3f * k, 13, 4)); Fold($"and the images are moved, {k}"); }
+            _bakes.Skipped = true; DbId late = Thing(crate, new Vector3(18, 14, 0), Still); Folds("one comes unseen by the slot", 2); Shown(late, false); Fold("it is hidden"); Shown(late, true); Fold("and shown"); _bakes.Skipped = false;
+            Folds("and the slot is reached", 3); Gone(late); Folds("it goes", 3);
         }
 
         /// <summary>Panes of a material that is glass, of a see-through picture, a cut-out one and a whole one: they cast by none while glass is drawn,
