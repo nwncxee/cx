@@ -299,10 +299,27 @@ internal static unsafe partial class DrawRecipe
     internal static string OverrideNameOf(int recipe)
         => (_said.Or0(recipe) & Said.Overridden) != 0 ? _refs[recipe].Override ?? "" : "";
 
+    /// <summary>The name of the material recipe <paramref name="r"/>, of <paramref name="mesh"/>, draws with now, before a row of
+    /// <see cref="MaterialRows"/>; empty where a script left it its bitmap alone.</summary>
+    private static string UnderOf(int r, MeshDef mesh) => (_said[r] & Said.Overridden) != 0 ? OverrideNameOf(r) : MtrDef.NameOf(mesh);
+
+    /// <summary>The node recipe <paramref name="r"/> is of, null for one of no model.</summary>
+    private static NodeDef? NodeOf(int r) => _refs[r].Model is { } m && (uint)_node[r] < (uint)m.Nodes.Length ? m.Nodes[_node[r]] : null;
+
     /// <summary>A server's override changed the materials in <paramref name="names"/>: every held recipe drawing one
-    /// of them works its material terms and texture slots out again, in place, so the parts on it keep their recipe.
-    /// Answers how many did. Game thread, cold.</summary>
+    /// of them, or having one laid over its own, works its material terms and texture slots out again, in place, so the parts on it
+    /// keep their recipe. Answers how many did. Game thread, cold.</summary>
     internal static int Refresh(HashSet<string> names)
+        => Refill((model, nd, mesh, under) => under.Length != 0 && names.Contains(under)
+                                              || MaterialRows.Over(model, nd, mesh, under) is { Length: > 0 } over && names.Contains(over), null);
+
+    /// <summary><see cref="MaterialRows"/> read another table than <paramref name="was"/>: every held recipe that has another material
+    /// laid over its own by it is filled again as in <see cref="Refresh"/>, and goes on <paramref name="which"/>.</summary>
+    internal static int RowsMoved(MaterialRows.Table? was, HashSet<int> which)
+        => Refill((model, nd, mesh, under) => !string.Equals(MaterialRows.Over(was, model, nd, mesh, under), MaterialRows.Over(model, nd, mesh, under),
+                                                             StringComparison.OrdinalIgnoreCase), which);
+
+    private static int Refill(Func<ModelDef, NodeDef, MeshDef, string, bool> wanted, HashSet<int>? which)
     {
         int n = 0, high = High;
         bool reclassified = false;
@@ -310,16 +327,17 @@ internal static unsafe partial class DrawRecipe
         {
             MeshDef? mesh = _refs[r].Mesh;
             ModelDef? model = _refs[r].Model;
-            if (!Held(r) || mesh == null || model == null || (uint)_node[r] >= (uint)model.Nodes.Length) continue;
+            if (!Held(r) || mesh == null || model == null || NodeOf(r) is not { } nd) continue;
             bool overridden = (_said[r] & Said.Overridden) != 0;
-            string name = overridden ? OverrideNameOf(r) : MtrDef.NameOf(mesh);
-            if (name.Length == 0 || !names.Contains(name)) continue;
+            string name = UnderOf(r, mesh);
+            if (!wanted(model, nd, mesh, name)) continue;
+            which?.Add(r);
             byte wasCls = _cls[r], wasDst = _dst[r];
             int wasFeat = _feat[r];
             RecipeFlag wasFlags = _flags[r];
             ReleaseMaterial(r);
             // a dynamic dangly recipe draws solved vertices and carries no palette, whatever the node's rig says
-            FillMaterial(r, model.Nodes[_node[r]], mesh, overridden, overridden ? MtrDef.Resolve(name) : null, wasFlags & RecipeFlag.Skinned);
+            FillMaterial(r, nd, mesh, overridden, overridden ? MtrDef.Resolve(name) : null, wasFlags & RecipeFlag.Skinned);
             TexRegistry.WatchMask(Tex(r, 0));
             if (_cls[r] != wasCls || _flags[r] != wasFlags || _dst[r] != wasDst || _feat[r] != wasFeat)
             {
@@ -416,7 +434,7 @@ internal static unsafe partial class DrawRecipe
             MeshDef? tm = t.Mesh;
             if (tm == null || t.Kind != NodeKind.TriMesh || !tm.Render || tm.Indices.Length < 3
                 || tm.Positions.Length == 0 || t.Skin != null || TileBuild.Animated(model, t)) continue;
-            if (!OpaqueShadow(t, tm, m)) continue;
+            if (!OpaqueShadow(model, t, tm, m)) continue;
             if (t.Position != nd.Position || t.Orientation != nd.Orientation || t.Scale != nd.Scale) continue;
             if (tm.Positions.Span.SequenceEqual(m.Positions) && tm.Indices.Span.SequenceEqual(m.Indices)) return true;
         }
@@ -425,14 +443,14 @@ internal static unsafe partial class DrawRecipe
 
     /// <summary>Can later twin <paramref name="t"/> opaquely cover <paramref name="m"/>? A hint-blended,
     /// partially transparent, additive, water, or differently-fading sibling can let pixels beneath it show.</summary>
-    private static bool OpaqueShadow(NodeDef t, MeshDef tm, MeshDef m)
+    private static bool OpaqueShadow(ModelDef model, NodeDef t, MeshDef tm, MeshDef m)
     {
         if (tm.TransparencyHint > 0) return false;
         if (tm.TileFade != m.TileFade) return false;
         if (PartTree.RestAlpha(t) < 1f) return false;
         if (tm.RenderHint.Equals("additive", StringComparison.OrdinalIgnoreCase)
             || tm.RenderHint.Equals("water", StringComparison.OrdinalIgnoreCase)) return false;
-        MtrDef? mtr = MtrDef.Of(tm);
+        MtrDef? mtr = MaterialRows.Drawn(model, t, tm, MtrDef.NameOf(tm), MtrDef.Of(tm));
         if (mtr != null && (mtr.Transparency || mtr.Volumetric || mtr.SampleFramebuffer != 0 || mtr.AlphaMode == 2))
             return false;
         return true;
@@ -695,7 +713,8 @@ internal static unsafe partial class DrawRecipe
     {
         if (_refs[r].Mesh is not { } mesh) return false;
         if (!material) return cxrs_recipes_look(_table, r, null, Routes, noted ? 1 : 0) != 0;
-        MtrDef? late = (_said[r] & Said.Overridden) != 0 ? MtrDef.Resolve(OverrideNameOf(r)) : MtrDef.Of(mesh);
+        string under = UnderOf(r, mesh);
+        MtrDef? late = MaterialRows.Drawn(_refs[r].Model, NodeOf(r), mesh, under, MtrDef.Resolve(under));
         int feat = _feat[r];
         var terms = new Late { Content = GuiContent.Key(late), Said = SaidBy(mesh, late, feat), Faces = FacesOf(late) };
         if (late is { SampleFramebuffer: AlloyCensus.SampleFbWater, FluidSurface: false } && ShaderFeatures.IsContent(feat))
@@ -808,7 +827,8 @@ internal static unsafe partial class DrawRecipe
         // engine's own (SRC_ALPHA, ONE_MINUS_SRC_ALPHA) and a renderhint is what moves it.
         bool additive = nd.ContentFlags != 0 && mesh.RenderHint.Equals("additive", StringComparison.OrdinalIgnoreCase);
         // Material::GetTexture @0x5c5810: the .mtr's texture wins wherever it states one.
-        MtrDef? mtr = mtrOverride ? overrideMtr : MtrDef.Of(mesh);
+        string under = mtrOverride ? OverrideNameOf(r) : MtrDef.NameOf(mesh);
+        MtrDef? mtr = MaterialRows.Drawn(_refs[r].Model, nd, mesh, under, mtrOverride ? overrideMtr : MtrDef.Of(mesh));
         // any pair the material names runs translated, unless both its halves add nothing to stock
         int feat = ContentPrograms.Register(mtr);
         // sample_framebuffer 2 VFX shaders (refraction/volume spells) are often short-lived: queue their pair
@@ -876,7 +896,6 @@ internal static unsafe partial class DrawRecipe
             Name(ref t, s, name, cuts: s == 0 && !additive);
             if (!string.IsNullOrEmpty(name)) t.Slots |= MaskBitOf(s, feat);
         }
-        string under = mtrOverride ? OverrideNameOf(r) : MtrDef.NameOf(mesh);
         fixed (char* text = under) cxrs_recipes_fill(_table, r, &t, text, under.Length, Routes);
         BuildWanted();
     }

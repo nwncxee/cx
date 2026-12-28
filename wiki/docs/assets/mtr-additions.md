@@ -245,6 +245,46 @@ What it does not do:
 - A custom `customShaderVS` / `customShaderFS` pair in the same `.mtr` is not used while the material draws as glass.
 - Scripts can change `CxRoughness` with `SetMaterialShaderUniform…`, but none of the other lines here.
 
+## Giving a material to one part of a model
+
+A `.mtr` belongs to a texture name, so it changes every mesh that uses the texture. Often you want less than that: the window of a house but not its wall, or the globe of a lantern but not its frame. A file called `cx_materials.2da` in your hak or NWSync content does it without touching a model. The vanilla game never reads it.
+
+Each row picks meshes and names a `.mtr` that CX lays over the material they already have.
+
+| Column | What to write |
+| --- | --- |
+| `Model` | The model's resref, such as `tno01_a01_01`. |
+| `Part` | The name of the node inside the model, as the `.mdl` or your modelling program shows it. |
+| `Texture` | The material the mesh uses now: its `materialname`, or its `bitmap` if it has none. |
+| `Material` | The `.mtr` to lay over it, without the extension. `****` keeps the mesh from being glass. |
+
+```text
+2DA V2.0
+
+    Model        Part      Texture         Material
+0   ****         ****      tno01_glass*    cx_window
+1   plc_lantern  globe     ****            cx_lantern
+2   tno01_shop   ****      tno01_glass02   ****
+```
+
+```text
+// cx_window.mtr
+transparency 1
+parameter float CxTransmission 0.8
+parameter float CxRoughness 0.2
+```
+
+Here every mesh whose texture starts with `tno01_glass` becomes glass, wherever it is, and so does the globe of one lantern. The shop keeps its painted window.
+
+- **Matching:** `****` in `Model`, `Part` or `Texture` means any, and a `*` at the end means "starts with". Upper and lower case are the same. A row needs a `Model` or a `Texture`; one with neither is left out, and `cx.log` says so.
+- **Order:** when several rows match a mesh, the last one counts. Put the general rows first and the exceptions after them.
+- **What changes:** only what the `.mtr` says. Its parameters, textures, `renderhint`, `transparency` and `twosided` replace the mesh's own, and anything it leaves out stays as it was. It does not need a `texture0`, so one `cx_window.mtr` can serve windows with a hundred different textures.
+- **Any material line works,** not just glass: you can give one part `CxClearcoat` or a normal map.
+- **Shaders:** a `customShaderVS` / `customShaderFS` pair in the `.mtr` is ignored. The mesh keeps its own.
+- **`****` as the material** takes the glass lines out of the mesh's own `.mtr` and keeps the rest. An empty or missing cell does not mean `****`; that row is left out.
+- **Scripts:** if a script swaps the material with `ReplaceObjectTexture`, the row is matched against the new material's name.
+- **Changing the file:** CX reads it when a module or its content loads and when a new area appears.
+
 ## Extra material texture slots (`texture7`–`texture10`)
 
 `texture7`–`texture10` are the engine's last four material stages. Alloy's built-in shading ignores them, but custom shader pairs (`customShaderVS` / `customShaderFS`) can sample them as `texUnit7`–`texUnit10` with `texture7Bound`–`texture10Bound` flags (delivered via bindless handles). `texture11` remains dedicated to AO/ORM.

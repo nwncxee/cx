@@ -37,6 +37,7 @@ internal static partial class DbSelfCheck
             ok = Run(log);
             ok &= MaterialResetApprovedExamplesSelfCheck(log);
             ok &= MaterialResetHoldsTodaySelfCheck(log);
+            ok &= MaterialRowsSelfCheck(log);
             ok &= ModelEvictionApprovedExamplesSelfCheck(log);
             ok &= RecipeTableApprovedExamplesSelfCheck(log);
             ok &= RecipeTableRoomSelfCheck(log);
