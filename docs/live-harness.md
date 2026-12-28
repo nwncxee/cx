@@ -345,6 +345,10 @@ and not the stock panel (IK4). Both run through `inventory_store_run` in `invent
 henchman, and drags the potion from the CX window onto the henchman's portrait on the party bar. The server must
 report the potion gone and the henchman healed.
 
+`inventory_gold_regression.sh` runs the showcase `invgold`, which gives the player gold and has them open an empty chest.
+The keys carry 120 gold from the gold prompt and click it onto the chest's grid; the server must report it out of the
+purse and in the chest.
+
 `inventory_search_regression.sh` runs the showcase `invsearch`, a chest of seven pages with one named item on the last,
 and types that name in the search box. The server must send every page; `found.png` shows the item scrolled into view, and
 `cleared.png` the box after a click on its clear button.

@@ -484,6 +484,14 @@ internal sealed partial class InventoryWindow
             acts.Clear();
             w.MouseButton(true, 1, Cx(2), Cy(0), 0); w.MouseMove(Cx(4), Cy(0)); w.MouseMove(Lx(1), Ly(1)); w.MouseButton(false, 1, Lx(1), Ly(1), 0);
             check.Expect(acts.Count == 1 && acts[0] == new InvAction(InvActKind.Put, 102, X: 1, Y: 1, Other: 0x500), "a backpack item dropped on a loot cell: a Put there");   // not-an-offset: the container
+            // carried gold: the open placeable's grid takes it, on any page; its title bar, the backpack and an item bag do not
+            check.Expect(w.GoldDropAt(Lx(1), Ly(1), out bool goldBag) == 0x500 && !goldBag   // not-an-offset: the container
+                         && w.GoldDropAt(Lx(1), Ly(10), out goldBag) == 0x500 && !goldBag, "gold over an open placeable's grid goes into it, a page not sent yet included");   // not-an-offset: the container
+            check.Expect(w.GoldDropAt(Lx(1), w.Y + 10f, out goldBag) == InventoryModel.Invalid && !goldBag
+                         && w.GoldDropAt(Cx(4), Cy(0), out goldBag) == InventoryModel.Invalid && !goldBag, "gold over the loot's title bar or the backpack goes nowhere");
+            l.IsItem = true;
+            check.Expect(w.GoldDropAt(Lx(1), Ly(1), out goldBag) == InventoryModel.Invalid && goldBag, "an open item bag refuses gold, as the stock grid does");
+            l.IsItem = false;
             acts.Clear();
             w.MouseButton(true, 1, Cx(2), Cy(0), 0); w.MouseMove(Cx(4), Cy(0)); w.MouseMove(Lx(3), Ly(5)); w.MouseButton(false, 1, Lx(3), Ly(5), 0);
             check.Expect(acts.Count == 1 && acts[0] == new InvAction(InvActKind.Merge, 202, Other: 102), "arrows onto the loot's arrows merge");

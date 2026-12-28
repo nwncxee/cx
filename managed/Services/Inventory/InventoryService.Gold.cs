@@ -114,16 +114,37 @@ public sealed unsafe partial class InventoryService
         return false;
     }
 
-    /// <summary>Carried gold released at (<paramref name="x"/>, <paramref name="y"/>): over a CX window nothing happens (as
-    /// the stock drag does over a panel); in the world it goes where <see cref="InventoryNative.GoldTarget"/> says.</summary>
+    /// <summary>Carried gold released at (<paramref name="x"/>, <paramref name="y"/>): over the grid of an open container it
+    /// goes into that container (<see cref="DropGoldInLoot"/>), anywhere else over a CX window nothing happens (as the stock
+    /// drag does over a panel); in the world it goes where <see cref="InventoryNative.GoldTarget"/> says.</summary>
     private static void DropGold(int amount, int x, int y)
     {
-        if (UiHost.HitTest(x, y) != null) return;
+        Window? over = UiHost.HitTest(x, y);
+        if (over != null)
+        {
+            if (over == _window && !over.CoveredByNui(UiInputService.NuiCovers(x, y))) DropGoldInLoot(amount, x, y);
+            return;
+        }
         WorldHit w = InventoryNative.PickWorld(x, y);
         if (!InventoryNative.GoldTarget(w, out uint target)) return;
         _log?.Info($"[inv] gold {amount} -> 0x{target:x} at {w.Point}");
         if (!Routed("inventory.gold", target, 0, amount, w)) return;
         InventoryNative.SendGold(target, amount, w);
+    }
+
+    /// <summary>Carried gold released over the CX inventory window: the loot grid of an open placeable takes it, by the transfer
+    /// the stock container box sends (<c>CGuiMultiInvbox::HandleGoldDrop</c>, Linux nm @0x692590, Windows rva 0x881910), on the
+    /// same <c>inventory.gold</c> route as gold released on that placeable in the world.</summary>
+    private static void DropGoldInLoot(int amount, int x, int y)
+    {
+        uint target = _inv.GoldDropAt(x, y, out bool bag);
+        if (bag) InventoryNative.Feedback("Gold cannot go inside a bag.");
+        if (target == InventoryModel.Invalid) return;
+        var w = new WorldHit(WorldKind.Object, target, InventoryNative.HitPlaceable, default);
+        _log?.Info($"[inv] gold {amount} -> container 0x{target:x}");
+        if (!Routed("inventory.gold", target, 0, amount, w)) return;
+        InventoryNative.SendGold(target, amount, w);
+        _inv.Loot.Stale(System.Diagnostics.Stopwatch.GetTimestamp());
     }
 
     /// <summary>An item dragged out of the window, released at the action's screen point: over another CX window, or the CX
