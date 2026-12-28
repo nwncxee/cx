@@ -219,7 +219,7 @@ mod tests {
             cxrs_rig_audit(t);
             let (mut called, mut len) = (null(), 0);
             let mut audited = |k| (cxrs_rig_audited(t, k, &mut called, &mut len), len);
-            assert_eq!([-1, 0, 3, 4].map(&mut audited), [(-1, 0), (0, 25), (0, 25), (-1, 25)]);
+            assert_eq!([-1, 0, 4, 5].map(&mut audited), [(-1, 0), (0, 25), (0, 31), (-1, 31)]);
             cxrs_rig_free(t);
             cxrs_rig_free(null_mut());
         }

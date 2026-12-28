@@ -629,6 +629,9 @@ fn a_cube_is_bound_to_its_light() {
     assert_eq!((rig.bind(&[0, b_id, 77, lit_id(l), b_id]), slots(&rig)[1]), (2, (a_id, -1)));
     rig.head.scene = p.scene;
     assert_eq!((rig.bind(&[a_id]), slots(&rig)), (1, vec![(lit_id(l), -1), (a_id, 0), (b_id, -1)]));
+    // as many as before, and others: the rows are those of the last frame
+    assert_eq!((w.frame(&mut rig, &p).how, rig.bind(&[b_id]), slots(&rig)), (how::KEPT, 1, vec![(lit_id(l), -1), (a_id, -1), (b_id, 0)]));
+    assert_eq!((rig.bind(&[a_id]), slots(&rig)[1]), (1, (a_id, 0)));
     // the rows are others: a light went, and one is fading
     rig.drop_part(a as i32);
     w.frame(&mut rig, &Pass { fade: 3, ..p });

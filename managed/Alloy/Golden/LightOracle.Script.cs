@@ -68,6 +68,8 @@ internal static partial class RecipeOracle
             Lit("a script's first colour", LitFirstColour);
             Lit("a world that ends while one fades", LitFadesNoMore);
             Lit("a flame that goes out", LitFlameOut);
+            Lit("a tile's model is another", LitSwapped);
+            Lit("cubes that change hands", LitCubesPassed);
         }
 
         private void Lit(string name, Action play) => Seats(name, () =>
@@ -182,6 +184,7 @@ internal static partial class RecipeOracle
                     + $"camera {At(FrameInputs.CameraPos)} looks {Pow(FrameInputs.SceneCamFwd)} {FrameInputs.CamFovy} {FrameInputs.CamAspect} {FrameInputs.CamNear}..{FrameInputs.CamFar} {FrameInputs.CamViewW}x{FrameInputs.CamViewH}");
                 yield return ("filed", $"lights {List([.. Enumerable.Range(0, DbInputs.LightCount).Select(static k => DbInputs.LightPart(k).ToString(CultureInfo.InvariantCulture))], " ")}, "
                     + $"emitters {List([.. DbInputs.EmitterParts.ToArray().Select(Emitter)], " ")}, rows {SceneDb.Lights.Live}, spilled {DbInputs.Spilled}");
+                _s._check.Expect(key.Contains("everybody leaves") || LightRig.AuditedNow().Length == 0, $"{key}: the lights hold together, not{LightRig.Audited()}");
                 yield return ("said", Heard.Count == 0 ? "-" : string.Join(" | ", Heard));
                 Heard.Clear();
 
@@ -1019,6 +1022,49 @@ internal static partial class RecipeOracle
             DbId f = Lights(Flame("orc_hearth"), new Vector3(10, 10, 2), Still); Posed(PartOf(f), radius: 7f);
             Folds("it burns", 9);
             Leaves(f); Folds("it goes out", 4);
+        }
+
+        /// <summary>The model of a tile that stands is loaded anew: its lamps are the new model's, and none of the old one's is left.</summary>
+        private void LitSwapped()
+        {
+            Lighting.Fadeout.V = 0;
+            TileBuild.InitGrid(_world, 4, 4, 0, 10f);
+            TileBuild.SetTileset(5f);
+            ModelDef[] rooms = [.. Enumerable.Range(0, 3).Select(static k => TileBuildCheck.MakeModel($"orc_room{k}",
+                [.. Enumerable.Range(1, k + 1).Select(n => TileBuildCheck.Light(n <= 2 ? $"orc_room{k}ml{n}" : $"window{n}", n, new Vector3(n, 1, 3)))]))];
+            _on.Loose.AddRange(rooms);
+            Vector3 one = TileBuild.CellPos(1, 1, 0);
+            TileBuild.Place(_world, rooms[2], one, 0, 0); TileBuild.Place(_world, rooms[2], TileBuild.CellPos(2, 1, 0), 0, 0);
+            TileBuild.SetTileLights(_world, one, new Vector3(1f, 0.5f, 0.25f), Blue); Folds("two rooms of three lamps", 3);
+            foreach ((int was, int now) in ((int, int)[])[(2, 0), (0, 1), (1, 2), (2, 1)])
+            {
+                Tell($"{TileBuild.HotReloadModel(rooms[was], rooms[now])} tiles");
+                Folds($"{was + 1} lamps, and now {now + 1}", 3);
+            }
+            foreach ((int first, int then) in ((int, int)[])[(0, 1), (2, 0), (0, 2), (1, 1)])
+            {
+                TileBuild.Place(_world, rooms[first], one, 0, 0); TileBuild.Place(_world, rooms[then], one, 1, 0);
+                Folds($"{first + 1} lamps and at once {then + 1}", 3);
+                TileBuild.Place(_world, rooms[first], one, 0, 0); Folds($"{first + 1} lamps in the place of {then + 1}", 3);
+                TileBuild.HotReloadModel(rooms[first], rooms[then]); TileBuild.HotReloadModel(rooms[then], rooms[first]); Folds($"{first + 1} lamps, {then + 1} and {first + 1} again", 3);
+                TileBuild.DeleteTile(_world, one); TileBuild.Place(_world, rooms[then], one, 0, 0); Folds($"{then + 1} lamps where {first + 1} were", 3);
+                TileBuild.DeleteTile(_world, one); Folds($"gone, {first + 1} and {then + 1}", 2);
+            }
+            TileBuild.ResetAll(); Folds("all go", 2);
+        }
+
+        /// <summary>As many lamps have a cube as before, and others, while the lamps are the last frame's.</summary>
+        private void LitCubesPassed()
+        {
+            ModelDef t = Torch();
+            for (int k = 0; k < 5; k++) Lights(t, new Vector3(k * 5, 10, 2), k % 2 == 0 ? Still : ObjFlag.None);
+            _rig!.Cubes = 2; Folds("two", 3);
+            foreach (int k in (int[])[4, 2, 0])
+            {
+                (CasterPass.CubeLightId[0], CasterPass.CubeLightId[1]) = (FrameInputs.LocalLightId[k], FrameInputs.LocalLightId[(k + 1) % 5]);
+                Folds($"those from {k} on", 2);
+            }
+            CasterPass.CubeLightId.AsSpan()[..2].Reverse(); Folds("the other way about", 2);
         }
 
         private void LitQuiet()

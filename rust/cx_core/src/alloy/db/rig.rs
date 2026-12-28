@@ -373,6 +373,8 @@ pub struct Rig {
     index_of: Kept<[i32]>,
     /// The generation word each part had when it was filed: a part that comes to live in its row is another light.
     whose: Vec<u32>,
+    /// Whether the light table had it when C# spoke of it last.
+    tied: Vec<bool>,
     rest: Vec<Rest>,
     facts: Kept<[Fact]>,
     looked_at: Kept<[Ref]>,
@@ -465,6 +467,7 @@ impl Rig {
                 part: Kept::zeroed(ROWS),
                 index_of: Kept::zeroed(of.part_count),
                 whose: Vec::new(),
+                tied: Vec::new(),
                 rest: Vec::new(),
                 facts: Kept::zeroed(ROWS),
                 looked_at: Kept::zeroed(ROWS),
@@ -528,8 +531,9 @@ impl Rig {
     pub fn file(&mut self, part: i32, rest: Rest) {
         let Some(at) = usize::try_from(part).ok().filter(|p| *p < self.of.part_count) else { return };
         // SAFETY: the tables live as long as the rig.
-        let whose = unsafe { (*self.of.parts).gen_word(at) };
+        let (whose, tied) = unsafe { ((*self.of.parts).gen_word(at), self.of.lit_of(at).is_some()) };
         if let Some(k) = usize::try_from(self.index_of[at] - 1).ok().filter(|k| *k < self.rest.len()) {
+            self.tied[k] = tied;
             if self.whose[k] != whose {
                 (self.whose[k], self.rest[k]) = (whose, rest);
                 self.changed();
@@ -544,6 +548,7 @@ impl Rig {
         self.part[k] = part;
         self.rest.push(rest);
         self.whose.push(whose);
+        self.tied.push(tied);
         self.index_of[at] = k as i32 + 1;
         self.head.filed = k as i32 + 1;
         self.changed();
@@ -556,6 +561,7 @@ impl Rig {
         self.index_of[at] = 0;
         self.rest.swap_remove(k);
         self.whose.swap_remove(k);
+        self.tied.swap_remove(k);
         let last = self.rest.len();
         if k != last {
             let moved = self.part[last];
@@ -579,6 +585,7 @@ impl Rig {
         }
         self.rest.clear();
         self.whose.clear();
+        self.tied.clear();
         (self.head.filed, self.head.spilled) = (0, 0);
         self.changed();
     }

@@ -571,9 +571,20 @@ fn a_row_that_is_handed_on_is_another_light() {
     assert_eq!(rig.head.live, 1);
     // SAFETY: the columns live.
     unsafe { rig.audit_all() };
-    assert_eq!([0, 1, 2, 3].map(|k| rig.audited(k).expect("a kind").1), [1, 0, 1, 0]);
+    assert_eq!([0, 1, 2, 3, 4].map(|k| rig.audited(k).expect("a kind").1), [1, 0, 1, 0, 0]);
     (w.part_obj[p], w.part_anim[p]) = (b, 0);
     rig.file(p as i32, Rest { colour: [0.25; 3], radius: 3.0, multiplier: 1.0, ambient: 0, shadow: 0 });
     w.frame(&mut rig, &pass());
     assert_eq!((rig.head.live, rig.rows.colour[1], rig.head.filed), (2, [0.25; 3], 1));
+    // the part is that of the row now, which then goes without it
+    (w.part_lit[p], w.lit_obj[l]) = (l as i32, b);
+    rig.file(p as i32, Rest::default());
+    // SAFETY: as said.
+    unsafe { rig.audit_all() };
+    assert_eq!(rig.audited(4), Some(("filed parts whose light is gone", 0)));
+    let id = l as u32 | (w.lights.gen_word(l) & GEN_MASK) << 20;
+    assert!(w.lights.free(id, |_| false));
+    // SAFETY: as said.
+    unsafe { rig.audit_all() };
+    assert_eq!(rig.audited(4), Some(("filed parts whose light is gone", 1)));
 }

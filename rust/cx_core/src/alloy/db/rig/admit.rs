@@ -150,7 +150,7 @@ impl Scene {
     }
 
     /// The row of the light table that part `part` is the part of.
-    unsafe fn lit_of(&self, part: usize) -> Option<usize> {
+    pub(super) unsafe fn lit_of(&self, part: usize) -> Option<usize> {
         // SAFETY: as said; `part` is a row.
         unsafe {
             let lit = self.light_lives(at(self.part_lit, part))?;

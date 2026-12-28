@@ -88,7 +88,7 @@ beside them. An arena range id was a fifth; it is an `int` still, but carries it
 | the texture slots' waiting parts (`tex_slots/deps.rs`) | bare part number | `mark_part` tests that the part is live | a recycled index gets a spurious `Dirty.Texture` — one extra restage, benign |
 | the light rig's filed parts (`cx_core::alloy::db::rig`, read through `LightRig`) | part index and the generation it was filed under | a walk passes over one whose generation is another; `PartDestroyed` is called from both folds | told, and checked, so closed (a reused part index once revived a dead light) |
 | `DbInputs` emitter list | bare `int part` | `Emitter` tests `Parts.LiveAt(p)`; `PartDestroyed` is called from both folds | told, so closed |
-| `TileLightIds`, `TileBuild._objLights` | light ids | `Lights.Valid` | generation, so closed |
+| `TileLightIds`, `TileBuild._objLights` | light ids | `Lights.Valid` | generation, so closed; a row freed without its part is counted by the lights' audit |
 | the lights baked, and those that left (`LightmapBake.Lights.cs`) | light row, the id with its generation beside each entry | an entry is of another tenant only where that one lights the same; who left is kept by the whole id | generation, so closed |
 | `LitPart` ↔ `PartLit` | row index both ways | a light has a part only while that names it back (`DbInputs.PartOfLit`) | both ways, so closed |
 | the palette rows of the draw slots (`cx_core::alloy::db::colours`, through `PltColors`) | ownership-slot number | `Stage` validates the **object** handle and `Clear`s the slot on a dead one | the flag word persists on a slot until something restages or clears it |

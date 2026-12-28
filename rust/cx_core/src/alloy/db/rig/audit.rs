@@ -1,6 +1,6 @@
 //! Looks for a light that speaks of a part or a tile that does not know of it: a share of the filed parts and of the light table a frame,
 //! before its walk. It counts and changes nothing. In a sound session every count is 0; one that is not is a lamp that lights as somebody
-//! else's, is driven by another's animation, or stays when its tile is gone. Ids of objects and tiles that are gone are the
+//! else's, is driven by another's animation, or stays when its tile or its own row is gone. Ids of objects and tiles that are gone are the
 //! [scene's](crate::alloy::db::scene_columns) to find.
 
 use super::admit::at;
@@ -17,13 +17,19 @@ enum Kind {
     Misfiled,
     Part,
     Tile,
+    Untied,
 }
 
-pub const KINDS: usize = 4;
+pub const KINDS: usize = 5;
 
 /// What a report calls each count.
-pub const NAMES: [&str; KINDS] =
-    ["filed parts that are gone", "parts filed in another's place", "lights whose part is another's", "lights their tile has not"];
+pub const NAMES: [&str; KINDS] = [
+    "filed parts that are gone",
+    "parts filed in another's place",
+    "lights whose part is another's",
+    "lights their tile has not",
+    "filed parts whose light is gone",
+];
 
 #[derive(Default)]
 pub(super) struct Audit {
@@ -67,6 +73,8 @@ impl Rig {
             for k in share(self.rest.len()) {
                 let part = self.part[k] as usize;
                 wrong(Kind::Gone, !(*of.parts).live_at(part) || (*of.parts).gen_word(part) != self.whose[k]);
+                // a lamp of the light table that was let go without its part, which lights on where the part is: at nought in most tiles
+                wrong(Kind::Untied, self.tied[k] && of.part_lives(self.part[k]).is_some() && of.lit_of(part).is_none());
                 wrong(Kind::Misfiled, self.index_of[part] != k as i32 + 1);
             }
             for lit in share(usize::try_from((*of.lights).head.high).unwrap_or(0).min(of.light_count)) {
