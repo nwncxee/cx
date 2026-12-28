@@ -52,7 +52,8 @@ const SPARE_USE: ImageUse = ImageUse::from_bits_truncate(
     ImageUse::COLOR_TARGET.bits() | ImageUse::SAMPLED.bits() | ImageUse::COPY_SRC.bits() | ImageUse::COPY_DST.bits(),
 );
 
-/// Presents in a row without a generated frame after which the chain goes back to its ordinary number of images.
+/// Presents in a row without a generated frame, once the setting is off, after which the chain goes back to its ordinary
+/// number of images.
 const PAIRLESS_MAX: u32 = 600;
 
 /// Swapchain and screen state.
@@ -89,7 +90,7 @@ pub struct SwapState {
     pub(crate) pairs: bool,
     /// The queue pairs are presented on, where the device has one to spare that reaches this window.
     pair_queue: Option<QueueRef>,
-    /// Presents since the last generated frame, up to [`PAIRLESS_MAX`].
+    /// Presents since the last generated frame, up to [`PAIRLESS_MAX`]; a chain kept for pairs counts none.
     pub(crate) pairless: u32,
     /// The swap interval the last present asked for, which picks the next acquire's present mode.
     pub(crate) interval: i32,
@@ -485,6 +486,7 @@ pub(crate) fn frame_size(b: &Backend) -> (i32, i32) {
 /// the screen, queues any held list, waits out an unused acquire and ends the frame. A present withheld while the
 /// window may still take a chain is `Ok`; a device loss refuses. `unpresentable`: the game has a window but the
 /// shim found no handles for it (and passes a zero `window`), so a frame that drew is refused rather than withheld.
+/// `keep_pairs`: frame generation is on, so a chain made for its pairs stays through loads and menus, which show none.
 pub(crate) fn present(
     sh: &Shared,
     b: &mut Backend,
@@ -492,6 +494,7 @@ pub(crate) fn present(
     low_latency: bool,
     window: &NativeWindow,
     unpresentable: bool,
+    keep_pairs: bool,
 ) -> Outcome<()> {
     if sh.is_lost() {
         return Err(Refusal::DeviceLost);
@@ -525,7 +528,7 @@ pub(crate) fn present(
         let _ = sync::unacquire(sh, b);
     }
     let generated = frame_gen::generated(b);
-    note_pairless(&mut b.dev.swap, generated);
+    note_pairless(&mut b.dev.swap, generated, keep_pairs);
     frame_gen::end_present(b);
     end_screen(b);
     let shown = b.dev.swap.presents != before;
@@ -561,9 +564,10 @@ fn take_paced(sh: &Shared, b: &mut Backend) -> Outcome<()> {
 }
 
 /// Counts the presents since one with a generated frame; a chain made for pairs is made again, smaller, once there have
-/// been [`PAIRLESS_MAX`].
-fn note_pairless(s: &mut SwapState, generated: bool) {
-    s.pairless = if generated { 0 } else { s.pairless.saturating_add(1).min(PAIRLESS_MAX) };
+/// been [`PAIRLESS_MAX`]. Not while it is to be kept (`keep`): a load screen passes that many in a second or two, and
+/// making the chain twice for each load idles the device twice.
+fn note_pairless(s: &mut SwapState, generated: bool, keep: bool) {
+    s.pairless = if generated || (keep && s.pairs) { 0 } else { s.pairless.saturating_add(1).min(PAIRLESS_MAX) };
     s.stale |= s.pairs && s.pairless == PAIRLESS_MAX;
 }
 
@@ -1704,16 +1708,22 @@ mod tests {
         assert_eq!(images_wanted(2, false, false), SWAP_IMAGES_DESIRED);
         assert_eq!((images_wanted(2, true, false), images_wanted(2, true, true), images_wanted(3, true, true)), (5, 4, 5));
         let mut s = SwapState::new();
-        note_pairless(&mut s, false);
-        assert!(!s.stale, "an ordinary chain stays");
+        for keep in [false, true] {
+            note_pairless(&mut s, false, keep);
+            assert!(!s.stale && s.pairless == PAIRLESS_MAX, "an ordinary chain stays one");
+        }
         s.pairs = true;
-        note_pairless(&mut s, true);
+        note_pairless(&mut s, true, true);
+        for _ in 0..2 * PAIRLESS_MAX {
+            note_pairless(&mut s, false, true);
+        }
+        assert!(!s.stale, "a load shows no pair and keeps the chain");
         for _ in 1..PAIRLESS_MAX {
-            note_pairless(&mut s, false);
+            note_pairless(&mut s, false, false);
         }
         assert!(!s.stale);
-        note_pairless(&mut s, false);
-        assert!(s.stale);
+        note_pairless(&mut s, false, false);
+        assert!(s.stale, "the setting is off");
     }
 
     #[test]

@@ -749,7 +749,8 @@ pub fn exec_frame_end(dev: &Device, submitted: bool) -> Outcome<()> {
 // ---- swapchain (game) ----
 
 /// Presents. `unpresentable`: the game has a window the shim found no handles for (it passes a zero `window`),
-/// which refuses a frame that drew where having no window at all withholds it.
+/// which refuses a frame that drew where having no window at all withholds it. `keep_pairs`: frame generation is on, so
+/// the window keeps the images its pairs need.
 /// True when a refused pipeline was queued to be built again since the last one: the shim wakes its worker, as what
 /// asked for the pipeline may not.
 pub fn swap_present(
@@ -758,9 +759,10 @@ pub fn swap_present(
     low_latency: bool,
     window: &NativeWindow,
     unpresentable: bool,
+    keep_pairs: bool,
 ) -> Outcome<bool> {
     dev.game("swap_present", |sh, b| {
-        present::present(sh, b, interval, low_latency, window, unpresentable)?;
+        present::present(sh, b, interval, low_latency, window, unpresentable, keep_pairs)?;
         Ok(b.pipe.refused.take_queued())
     })
 }

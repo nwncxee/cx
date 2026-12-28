@@ -18,7 +18,8 @@ use core::fmt::Write;
 use core::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use cx_core::graphics::vk::barriers::ACQUIRE_STAGES;
 use cx_host::platform::clock::{Sleeper, monotonic_ticks, tick_frequency};
-use cx_host::platform::thread::{Joinable, OsLock, OsMutex, Wake, Worker};
+use cx_host::platform::thread::{Joinable, Wake, Worker};
+use cx_host::platform::window_wait::WindowMutex;
 
 use crate::backend::{Backend, Shared};
 use crate::device::pacer::{self, Shown};
@@ -171,7 +172,7 @@ pub(crate) struct Interlude {
     eds3: Option<ash::ext::extended_dynamic_state3::Device>,
     queue: vk::Queue,
     mesh_stages: u64,
-    graphics: Arc<OsLock>,
+    graphics: Arc<WindowMutex<()>>,
     /// `showing` is set; read before the lock is taken.
     on: AtomicBool,
     quit: AtomicBool,
@@ -179,7 +180,8 @@ pub(crate) struct Interlude {
     names: [AtomicU64; NAMES],
     /// Ticks the game thread has waited for the thread to leave a frame.
     waited: AtomicI64,
-    body: OsMutex<Body>,
+    /// The thread holds it across a present, which on Windows may wait for the game thread to answer the window.
+    body: WindowMutex<Body>,
     work: Wake,
 }
 
@@ -209,7 +211,7 @@ fn next_due(now: i64, step: i64, held: i64) -> i64 {
 }
 
 impl Interlude {
-    pub(crate) fn new(gpu: &crate::backend::Gpu, graphics: Arc<OsLock>) -> Arc<Self> {
+    pub(crate) fn new(gpu: &crate::backend::Gpu, graphics: Arc<WindowMutex<()>>) -> Arc<Self> {
         let s = Arc::new(Self {
             dev: gpu.device.clone(),
             swapchain: gpu.ext.swapchain.clone(),
@@ -221,10 +223,11 @@ impl Interlude {
             quit: AtomicBool::new(false),
             names: [const { AtomicU64::new(0) }; NAMES],
             waited: AtomicI64::new(0),
-            body: OsMutex::new(Body::default()),
+            body: WindowMutex::new(Body::default()),
             work: Wake::new(),
         });
         s.work.init();
+        s.body.init();
         s
     }
 
@@ -394,7 +397,7 @@ impl Worker for Interlude {
                 continue;
             }
             let due = {
-                let mut b = self.body.lock();
+                let mut b = self.body.lock_off_window();
                 let now = monotonic_ticks();
                 if b.showing.is_some() && now >= b.due && !self.frame(&mut b, now) {
                     b.showing = None;

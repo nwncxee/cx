@@ -118,7 +118,7 @@ internal static unsafe class ScreenOwner
             if (_reset != null) _reset();
             return true;
         }
-        if (_log == null || AlloyDevice.Vulkan(_log) is not VkBackend vk || !vk.Present(_interval != null ? _interval() : 1, _log, Renderer.LowLatency.V))
+        if (_log == null || AlloyDevice.Vulkan(_log) is not VkBackend vk || !vk.Present(_interval != null ? _interval() : 1, _log, Renderer.LowLatency.V, FrameGen.On))
         {
             AlloyGate.Fail("Vulkan could not present the frame to the window (logged above) -- the window keeps its last frame");
             RustHost.P19RendererScreenNotePresent(2);
@@ -137,7 +137,7 @@ internal static unsafe class ScreenOwner
     /// <summary>Vulkan presents the screen now, outside the frame's own present: a notice put up ahead of a blocking
     /// compile. False (logged by the device) when it could not.</summary>
     internal static bool PresentVulkanNow()
-        => _log != null && AlloyDevice.Vulkan(_log) is VkBackend vk && vk.HasScreen && vk.Present(_interval != null ? _interval() : 1, _log, Renderer.LowLatency.V);
+        => _log != null && AlloyDevice.Vulkan(_log) is VkBackend vk && vk.HasScreen && vk.Present(_interval != null ? _interval() : 1, _log, Renderer.LowLatency.V, FrameGen.On);
 
     internal static string Stats()
     {

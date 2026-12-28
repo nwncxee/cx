@@ -8,6 +8,9 @@
 //! The graphics queue and the swapchain take one caller at a time: every call on either holds [`Shared::graphics`], and
 //! whoever takes the chain, the surface or the device's work away first empties this queue ([`drain`]). It starts with
 //! the first pair and ends when the device closes.
+//!
+//! On Windows a present here may block until the game thread answers the window, so the game thread waits for this one only
+//! in ways that do (`cx_host::platform::window_wait`).
 
 use alloc::sync::Arc;
 use arrayvec::ArrayVec;
@@ -17,7 +20,8 @@ use cx_core::graphics::vk::backend::{
     vk_pace_interval, vk_pace_made, vk_pace_real, vk_present_result_action, PRESENT_RESULT_FAULT, PRESENT_RESULT_OK,
 };
 use cx_host::platform::clock::{monotonic_ticks, tick_frequency, Sleeper};
-use cx_host::platform::thread::{Joinable, OsLock, OsMutex, Wake, Worker};
+use cx_host::platform::thread::{Joinable, OsMutex, Wake, Worker};
+use cx_host::platform::window_wait::WindowMutex;
 
 use crate::backend::{Backend, Shared};
 use crate::device::sync::Lane;
@@ -25,6 +29,10 @@ use crate::device::present;
 
 /// Pairs waiting or being shown: the one on its way to the window, and the one the GPU draws meanwhile.
 const DEPTH: usize = 2;
+
+/// The longest time between two real frames, as a share of a second, that is averaged. The gap a load leaves starts the
+/// average over, and at fewer than ten frames a second even spacing shows nothing.
+const LONGEST_PER_S: i64 = 10;
 
 /// How long one wait for the GPU lasts before the thread looks whether it is hurried.
 const LOOK_NS: u64 = 20_000_000;
@@ -91,7 +99,7 @@ struct Pacer {
     swapchain: ash::khr::swapchain::Device,
     markers: Option<ash::nv::low_latency2::Device>,
     timeline: vk::Semaphore,
-    graphics: Arc<OsLock>,
+    graphics: Arc<WindowMutex<()>>,
     line: OsMutex<Line>,
     /// Whoever empties the line waits for no more than the window: nothing is timed.
     hurry: AtomicBool,
@@ -144,11 +152,12 @@ impl Pacer {
     }
 
     fn show(&self, p: &Pair, pace: &mut Pace, sleeper: &Sleeper) {
-        if !self.wait_drawn(p.stamp) {
+        let held = !self.hurried() && self.drawn(p.stamp);
+        if !held && !self.wait_drawn(p.stamp) {
             return;
         }
         let now = monotonic_ticks();
-        pace.interval = vk_pace_interval(pace.interval, now - pace.ready, tick_frequency() / 4);
+        pace.interval = vk_pace_interval(pace.interval, now - pace.ready, tick_frequency() / LONGEST_PER_S, held);
         pace.ready = now;
         let mut at = now;
         if let Some(s) = &p.made {
@@ -195,6 +204,11 @@ impl Pacer {
     /// Is the next pair drawn already?
     fn behind(&self) -> bool {
         let Some(stamp) = self.line.lock().waiting.first().map(|p| p.stamp) else { return false };
+        self.drawn(stamp)
+    }
+
+    /// Has the GPU drawn the image whose submit signals `stamp`?
+    fn drawn(&self, stamp: u64) -> bool {
         // SAFETY: a live timeline semaphore of this device, as in `wait_drawn`.
         unsafe { self.dev.get_semaphore_counter_value(self.timeline) }.is_ok_and(|v| v >= stamp)
     }
@@ -202,7 +216,7 @@ impl Pacer {
     fn mark(&self, chain: vk::SwapchainKHR, marker: vk::LatencyMarkerNV, present_id: u64) {
         if let Some(nv) = self.markers.as_ref().filter(|_| present_id != 0) {
             let info = vk::SetLatencyMarkerInfoNV::default().present_id(present_id).marker(marker);
-            let _one = self.graphics.lock();
+            let _one = self.graphics.lock_off_window();
             // SAFETY: `chain` lives while the pair does (`drain`), and only an armed one is given an id; `info` lives
             // across the call.
             unsafe { nv.set_latency_marker(chain, &info) };
@@ -211,7 +225,7 @@ impl Pacer {
 
     fn present(&self, p: &Pair, s: &Shown) {
         let r = {
-            let _one = self.graphics.lock();
+            let _one = self.graphics.lock_off_window();
             // SAFETY: the lock makes this the queue's and the chain's only caller; both outlive the pair (`drain`).
             unsafe { present::queue_image(&self.swapchain, p.queue, p.chain, s) }
         };
@@ -260,7 +274,7 @@ pub(crate) fn busy(b: &Backend) -> bool {
 /// Waits until fewer than `n` pairs are still to be shown.
 fn wait_below(p: &Pacer, n: usize) {
     while p.line.lock().len() >= n {
-        p.out.wait(10);
+        p.out.wait_answering(10);
     }
 }
 
@@ -274,7 +288,7 @@ pub(crate) fn wait_room(b: &Backend) {
 /// Waits up to `ms` for a pair to go out.
 pub(crate) fn wait_out(b: &Backend, ms: u32) {
     if let Some(p) = &b.dev.pacer.pacer {
-        p.out.wait(ms);
+        p.out.wait_answering(ms);
     }
 }
 
