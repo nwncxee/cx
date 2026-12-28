@@ -436,8 +436,8 @@ internal static partial class DbSelfCheck
                          "PLT replace over VFX .mtr should refresh back to built-in material");
             DbFeed.TakeFrame();
             check.Expect(!SceneDb.PartMtrOverride[p] && SceneDb.PartMtr[p]?.Name == "cx_trm_orig"
-                         && EffectiveTex(p, 0) == "cx_trm_orig_d" && Shows(p) == "",
-                         "PLT replace over VFX .mtr did not restore built-in material and keep texture0");
+                         && EffectiveTex(p, 0) == "cx_trm_orig_d" && Shows(p) == "" && SceneDb.PartPltOwn[p],
+                         "PLT replace over VFX .mtr did not restore built-in material, keep texture0 and pin the rows");
 
             CleanupDbObjects(mdl);
 
