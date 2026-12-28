@@ -405,6 +405,7 @@ impl Rig {
     }
 
     fn begin(&mut self, p: &Pass) {
+        self.fades.flickered(&self.rows, self.flames.iter().map(|f| f.row));
         self.flames.clear();
         self.candidates.clear();
         self.dark_flame = false;

@@ -48,6 +48,8 @@
 #
 # Changed on purpose: when a world ends the next frame is walked, so none that fades stays in its rows, and who goes after that fades. In
 # "two changes at once" and "a light that goes out" a frame that was kept is walked, which the count of the bake's open walks shows.
+#
+# Changed on purpose: a flame that goes out fades from what it was in the last frame, in "tiles" the one whose lamps all leave.
 lights	lights of each kind: a lamp, frame 1	1: p2 11/5/3 r8 1/0.75/0.5
 casters	lights of each kind: a lamp, frame 1	1: p2 11/5/3 r8 1/0.75/0.5
 terms	lights of each kind: a lamp, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 0/0/0
@@ -1637,13 +1639,13 @@ lights	tiles: all go, frame 2	2: p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.8362263
 casters	tiles: all go, frame 2	2: p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.8362263/0.6271697/0.41811314
 terms	tiles: all go, frame 2	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 1/1/0.91811
 counts	tiles: all go, frame 2	kept 2 (0 0), in 2 (0), out 0 (0 0 0 0 0), area 0 0
-lights	tiles: everybody leaves, frame 1	0+2: p36 0/0/0 r6 0.75/0.5625/0.375, p34 0/0/0 r6 0.638931/0.47919822/0.3194655
+lights	tiles: everybody leaves, frame 1	0+2: p36 0/0/0 r6 0.75/0.5625/0.375, p34 0/0/0 r6 0.6271697/0.4703773/0.31358486
 casters	tiles: everybody leaves, frame 1	0: 
 terms	tiles: everybody leaves, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading True, at the focus 0/0/0
 counts	tiles: everybody leaves, frame 1	walked 0 (0 0), in 0 (0), out 0 (0 0 0 0 0), area 0 0
 set	tiles: everybody leaves, frame 1	static 0 dynamic 0 unsettled 0, open 9, set 0 0, re-closed 0+0
 filed	tiles: everybody leaves, frame 1	lights , emitters , rows 0, spilled 0
-lights	tiles: everybody leaves, frame 2	0+2: p36 0/0/0 r4 0.5/0.375/0.25, p34 0/0/0 r4 0.42595398/0.3194655/0.21297699
+lights	tiles: everybody leaves, frame 2	0+2: p36 0/0/0 r4 0.5/0.375/0.25, p34 0/0/0 r4 0.41811314/0.31358486/0.20905657
 set	tiles: everybody leaves, frame 2	static 0 dynamic 0 unsettled 0, open 10, set 0 0, re-closed 0+0
 lights	placeables that stand: a candle, frame 1	1: t1 12/12/1 r6 1/0.75/0.5
 casters	placeables that stand: a candle, frame 1	1: t1 12/12/1 r6 1/0.75/0.5
@@ -4623,3 +4625,42 @@ set	a world that ends while one fades: everybody leaves, frame 1	static 0 dynami
 filed	a world that ends while one fades: everybody leaves, frame 1	lights , emitters , rows 0, spilled 0
 lights	a world that ends while one fades: everybody leaves, frame 2	0+1: p6 20/10/2 r5.714286 0.71428573/0.53571427/0.35714287
 set	a world that ends while one fades: everybody leaves, frame 2	static 0 dynamic 0 unsettled 0, open 8, set 0 0, re-closed 0+0
+lights	a flame that goes out: it burns, frame 1	1: p2 10/10/2 r8 0.79650056/0.5973754/0.39825028
+casters	a flame that goes out: it burns, frame 1	1: p2 10/10/2 r8 0.79650056/0.5973754/0.39825028
+terms	a flame that goes out: it burns, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 0/0/0
+counts	a flame that goes out: it burns, frame 1	walked 1 (0 0), in 1 (0), out 0 (0 0 0 0 0), area 0 0
+set	a flame that goes out: it burns, frame 1	static 0 dynamic 1 unsettled 0, open 1, set 0 0, re-closed 0+0
+cubes	a flame that goes out: it burns, frame 1	0 of 0: 
+focus	a flame that goes out: it burns, frame 1	20/28.8/-6.9186
+view	a flame that goes out: it burns, frame 1	outside, area 0 0x0, lightning 0, sky 0/0/0, fog off amount none (0), camera 20/10/8 looks 0/0.78333/-0.62161 50 1.5 0.1..80 960x640
+filed	a flame that goes out: it burns, frame 1	lights 2, emitters , rows 0, spilled 0
+said	a flame that goes out: it burns, frame 1	-
+lights	a flame that goes out: it burns, frame 2	1: p2 10/10/2 r8 0.8387112/0.6290334/0.4193556
+casters	a flame that goes out: it burns, frame 2	1: p2 10/10/2 r8 0.8387112/0.6290334/0.4193556
+counts	a flame that goes out: it burns, frame 2	kept 1 (0 0), in 1 (0), out 0 (0 0 0 0 0), area 0 0
+lights	a flame that goes out: it burns, frame 3	1: p2 10/10/2 r8 0.88151896/0.66113925/0.44075948
+casters	a flame that goes out: it burns, frame 3	1: p2 10/10/2 r8 0.88151896/0.66113925/0.44075948
+lights	a flame that goes out: it burns, frame 4	1: p2 10/10/2 r8 0.9144936/0.68587023/0.4572468
+casters	a flame that goes out: it burns, frame 4	1: p2 10/10/2 r8 0.9144936/0.68587023/0.4572468
+lights	a flame that goes out: it burns, frame 5	1: p2 10/10/2 r8 0.9324704/0.6993528/0.4662352
+casters	a flame that goes out: it burns, frame 5	1: p2 10/10/2 r8 0.9324704/0.6993528/0.4662352
+lights	a flame that goes out: it burns, frame 6	1: p2 10/10/2 r8 0.936902/0.7026765/0.468451
+casters	a flame that goes out: it burns, frame 6	1: p2 10/10/2 r8 0.936902/0.7026765/0.468451
+lights	a flame that goes out: it burns, frame 7	1: p2 10/10/2 r8 0.9340669/0.7005502/0.46703345
+casters	a flame that goes out: it burns, frame 7	1: p2 10/10/2 r8 0.9340669/0.7005502/0.46703345
+lights	a flame that goes out: it burns, frame 8	1: p2 10/10/2 r8 0.9311766/0.69838244/0.4655883
+casters	a flame that goes out: it burns, frame 8	1: p2 10/10/2 r8 0.9311766/0.69838244/0.4655883
+lights	a flame that goes out: it burns, frame 9	1: p2 10/10/2 r8 0.9324227/0.69931704/0.46621135
+casters	a flame that goes out: it burns, frame 9	1: p2 10/10/2 r8 0.9324227/0.69931704/0.46621135
+lights	a flame that goes out: it goes out, frame 1	0+1: p2 10/10/2 r6 0.69931704/0.5244878/0.34965852
+casters	a flame that goes out: it goes out, frame 1	0: 
+terms	a flame that goes out: it goes out, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading True, at the focus 0/0/0
+counts	a flame that goes out: it goes out, frame 1	walked 0 (0 0), in 0 (0), out 0 (0 0 0 0 0), area 0 0
+set	a flame that goes out: it goes out, frame 1	static 0 dynamic 0 unsettled 0, open 2, set 0 0, re-closed 0+0
+filed	a flame that goes out: it goes out, frame 1	lights , emitters , rows 0, spilled 0
+lights	a flame that goes out: it goes out, frame 2	0+1: p2 10/10/2 r4 0.46621135/0.34965852/0.23310567
+set	a flame that goes out: it goes out, frame 2	static 0 dynamic 0 unsettled 0, open 3, set 0 0, re-closed 0+0
+lights	a flame that goes out: it goes out, frame 3	0+1: p2 10/10/2 r2 0.23310567/0.17482926/0.11655284
+lights	a flame that goes out: it goes out, frame 4	0: 
+terms	a flame that goes out: it goes out, frame 4	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 0/0/0
+counts	a flame that goes out: everybody leaves, frame 1	kept 0 (0 0), in 0 (0), out 0 (0 0 0 0 0), area 0 0

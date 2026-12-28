@@ -11,6 +11,7 @@ use super::*;
 use crate::alloy::db::db_table::GEN_MASK;
 use crate::alloy::db::lights::light_adjust;
 use crate::alloy::db::scene_db::{LIT_ANIM_MUL, flicker_phase_from_id, flicker_wave};
+use crate::alloy::scene::scene_ghost_scale_k;
 
 const STATIC: u16 = 1 << 2;
 const CREATURE: u16 = 1 << 3;
@@ -331,6 +332,11 @@ impl Session {
                 let bit = [flags::SUN_AMBIENT, flags::SUN_DIFFUSE][k];
                 self.sun = if set { self.sun | bit } else { self.sun & !bit };
             }
+            24 if self.roll(8) == 0 => {
+                // the world ends and is there again as it was: none that fades is of it
+                self.rig.revoke();
+                (self.past.clear(), self.ghosts.clear());
+            }
             19 if n > 0 && self.tiles.len() < 3 => {
                 // a lamp becomes a tile's, and so ambient
                 let k = self.roll(n);
@@ -458,6 +464,10 @@ impl Session {
             let c = rig.rows.colour[k].map(f32::to_bits);
             (rig.rows.id[k], [x, y, z].map(f32::to_bits), r.to_bits(), c, rig.rows.ambient[k] != 0)
         };
+        let faint = |(id, (r, left)): (&i64, &(Row, i32))| {
+            let (k, dim) = (scene_ghost_scale_k(*left, self.p.fade), |v: u32, k: f32| (f32::from_bits(v) * k).to_bits());
+            (*id, (r.0, r.1, dim(r.2, k), r.3.map(|c| dim(c, k)), r.4))
+        };
         let live = (0..h.live as usize).map(|k| (rig.rows.id[k], row(k))).collect::<BTreeMap<_, _>>();
         assert_eq!((live.len(), &live), (h.live as usize, &rows));
         let cast = (0..h.casters as usize).map(|k| (rig.casters.id[k], rig.casters.carried[k] != 0)).collect::<BTreeMap<_, _>>();
@@ -467,8 +477,8 @@ impl Session {
             let as_caster = (rig.casters.pos[k].map(f32::to_bits), rig.casters.reach[k].to_bits(), rig.casters.colour[k].map(f32::to_bits));
             assert_eq!(as_caster, (pos, reach, colour));
         }
-        let fading = (h.live as usize..h.count as usize).map(|k| (rig.rows.id[k], row(k).1)).collect::<BTreeMap<_, _>>();
-        assert_eq!((h.ghosts as usize, fading), (self.ghosts.len(), self.ghosts.iter().map(|(id, (r, _))| (*id, r.1)).collect()));
+        let fading = (h.live as usize..h.count as usize).map(|k| (rig.rows.id[k], row(k))).collect::<BTreeMap<_, _>>();
+        assert_eq!((h.ghosts as usize, fading), (self.ghosts.len(), self.ghosts.iter().map(faint).collect()));
 
         // each is on one list, and none stands that is looked at
         let looked_at = rig.was.iter().filter(|w| **w != Seen::default()).count();

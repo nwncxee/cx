@@ -7,6 +7,7 @@ use super::*;
 use crate::alloy::db::arena::layout::sqrt;
 use crate::alloy::db::kept::Kept;
 use crate::alloy::db::scene_db::{flicker_phase_from_id, flicker_wave};
+use crate::alloy::scene::scene_ghost_scale_k;
 
 const PARTS: usize = 40;
 const OBJECTS: usize = 24;
@@ -658,4 +659,25 @@ fn a_world_that_ends_leaves_none_fading() {
     rig.drop_part(lamps[1] as i32);
     w.frame(&mut rig, &p);
     assert_eq!((rig.head.ghosts, rig.head.count), (1, 2));
+}
+
+/// A flame fades from what it was in the last frame, not from what it was when the lights were last walked.
+#[test]
+fn a_flame_fades_from_what_it_was() {
+    let mut w = World::new();
+    let mut rig = Rig::over(w.scene());
+    let o = w.object(0);
+    let a = w.lamp(&mut rig, o, 0.0);
+    w.part_fact[a] = Fact { flags: facts::KNOWN, strength_low: 1.0, strength_high: 2.0, ..Fact::default() };
+    (w.part_anim[a], w.part_mul[a]) = (4, 2.0);
+    let at = |time| Pass { time, fade: 2, overbright: 1.0, ..pass() };
+    w.frame(&mut rig, &at(0.0));
+    let first = rig.rows.colour[0];
+    assert_eq!(w.frame(&mut rig, &at(0.7)).how, how::KEPT);
+    let (colour, reach) = (rig.rows.colour[0], rig.rows.pos_range[0][3]);
+    assert_ne!(colour, first);
+    rig.drop_part(a as i32);
+    w.frame(&mut rig, &at(0.8));
+    let left = scene_ghost_scale_k(2, 2);
+    assert_eq!((rig.head.ghosts, rig.rows.colour[0], rig.rows.pos_range[0][3]), (1, colour.map(|c| c * left), reach * left));
 }

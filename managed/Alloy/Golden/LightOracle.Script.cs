@@ -67,6 +67,7 @@ internal static partial class RecipeOracle
             Lit("brighter than white", LitOverbright);
             Lit("a script's first colour", LitFirstColour);
             Lit("a world that ends while one fades", LitFadesNoMore);
+            Lit("a flame that goes out", LitFlameOut);
         }
 
         private void Lit(string name, Action play) => Seats(name, () =>
@@ -1010,6 +1011,14 @@ internal static partial class RecipeOracle
             Leaves(all[0]); Folds("one fades", 2);
             SceneInputs.Revoke(); Folds("the world ends", 2);
             Leaves(all[1]); Folds("another fades", 8);
+        }
+
+        private void LitFlameOut()
+        {
+            Lighting.Fadeout.V = 3;
+            DbId f = Lights(Flame("orc_hearth"), new Vector3(10, 10, 2), Still); Posed(PartOf(f), radius: 7f);
+            Folds("it burns", 9);
+            Leaves(f); Folds("it goes out", 4);
         }
 
         private void LitQuiet()

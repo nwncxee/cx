@@ -56,6 +56,15 @@ impl Fades {
         self.count = 0;
     }
 
+    /// The rows `flames` flickered since the last [`step`](Self::step): who of them goes now fades from what it was last.
+    pub fn flickered(&mut self, rows: &Rows, flames: impl Iterator<Item = usize>) {
+        for k in flames {
+            if let Some(was) = self.past.get_mut(k).filter(|was| was.id == rows.id[k]) {
+                (was.pos_range, was.colour) = (rows.pos_range[k], rows.colour[k]);
+            }
+        }
+    }
+
     /// Ages those that fade and takes those that went, `rows` having `n` lights now; how many fade. When more would than there is room
     /// for, an area went and none does.
     pub fn step(&mut self, rows: &Rows, n: usize, frames: i32) -> usize {
