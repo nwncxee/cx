@@ -1,6 +1,7 @@
 //! The sky dome (C# `AlloyRenderer.VkSky.cs`): the staged sky draws in their own render pass over the scene colour,
 //! the window-depth range collapsed onto the clear depth, so a dome parked at the camera survives only where
-//! nothing wrote depth. Or one face of a probe capture: a layer of the probe's colour over its depth.
+//! nothing wrote depth. Or one face of a probe capture: a layer of the probe's colour over its depth. The CX sky engine
+//! has no dome: it covers the view with one triangle of its own ([`SkyDome::cover`]), under the same depth test.
 //!
 //! The shim keeps what it still owns per dome (see [`crate::colour`]): which program draws it (the stock dome, or a
 //! hosted content stage it translated), the program's loose block filled with the dome's terms, the dome's own
@@ -56,13 +57,16 @@ pub struct SkyFrame {
 pub struct SkyDome {
     /// Its program (`VkProg.Rust`); 0 when the shim has none for it (a hosted stage that did not build).
     pub prog: ProgHandle,
-    /// The arena format's vertex layout and buffer; null when the format is not on Vulkan.
+    /// The arena format's vertex layout and buffer; null when the format is not on Vulkan, and for a cover.
     pub layout: VertexLayoutId,
     pub vertices: BufferId,
     /// The engine's blend-mode indices (clamped to 7).
     pub src: u8,
     pub dst: u8,
-    pub _pad: [u8; 2],
+    /// 1: no mesh, one triangle over the whole view, which its program makes from the vertex's number (the sky engine's).
+    /// The layout, the vertices and the draw below are then unread.
+    pub cover: u8,
+    pub _pad: u8,
     /// Its draw-table slot, which the push carries.
     pub draw_base: i32,
     pub count: i32,
@@ -222,17 +226,23 @@ impl SkyState {
                     continue;
                 }
                 r.pipeline(rd.pipe);
-                r.vertex_buffer(d.vertices, 0);
+                if d.cover == 0 {
+                    r.vertex_buffer(d.vertices, 0);
+                }
                 r.bind(&set);
                 let push = BatchPush { draw_base: d.draw_base, alpha_cut: -1.0, rest: [0; 6] };
                 r.push(0, bytemuck::bytes_of(&push));
-                r.draw(Draw::Indexed(DrawIndexedCmd {
-                    indices: d.count,
-                    insts: 1,
-                    first_index: d.first_index,
-                    base_vertex: d.base_vertex,
-                    first_inst: 0,
-                }));
+                r.draw(if d.cover != 0 {
+                    Draw::Plain { verts: 3, insts: 1, first_vert: 0, first_inst: 0 }
+                } else {
+                    Draw::Indexed(DrawIndexedCmd {
+                        indices: d.count,
+                        insts: 1,
+                        first_index: d.first_index,
+                        base_vertex: d.base_vertex,
+                        first_inst: 0,
+                    })
+                });
                 drawn += 1;
             }
             r.close();
@@ -274,7 +284,7 @@ fn ready(
     has_index: bool,
     arena: &mut Arena<'_>,
 ) -> Option<(PipelineId, Option<BufferBinding>)> {
-    if !has_index || d.vertices.is_null() || d.layout.is_null() || d.count <= 0 {
+    if d.cover == 0 && (!has_index || d.vertices.is_null() || d.layout.is_null() || d.count <= 0) {
         return None;
     }
     let pipe = colours.pipeline(dev, d.prog, &pipe_state(f, d), "sky")?;
@@ -286,7 +296,7 @@ fn ready(
 
 /// The pipeline state a dome draws with: blended over the scene by its material's modes, depth tested and not
 /// written, back faces culled, and depth clamped (without it a composed sky matrix clips the dome into a hole at
-/// the horizon).
+/// the horizon). A cover has no layout and no back: a mirrored view turns its one triangle round.
 pub fn pipe_state(f: &SkyFrame, d: &SkyDome) -> PipeState {
     let (src, dst) = (colour::engine_factor(d.src.min(7)), colour::engine_factor(d.dst.min(7)));
     let mut blend = [AttachmentBlend::default(); cx_vk::types::MAX_COLORS];
@@ -297,10 +307,11 @@ pub fn pipe_state(f: &SkyFrame, d: &SkyDome) -> PipeState {
     };
     let mut targets = AttachmentFormats { color_count: 1, depth: Format::D32F as u8, samples: 1, ..AttachmentFormats::default() };
     targets.colors[0] = Format::Rgba16F as u8;
+    let (layout, cull) = if d.cover != 0 { (VertexLayoutId::NULL, CullMode::None) } else { (d.layout, CullMode::Back) };
     PipeState {
-        layout: d.layout,
+        layout,
         topo: Topology::Triangles as u8,
-        raster: RasterState { cull: CullMode::Back as u8, depth_clamp: 1, ..RasterState::default() },
+        raster: RasterState { cull: cull as u8, depth_clamp: 1, ..RasterState::default() },
         depth: DepthState { test: 1, write: 0, compare: f.compare },
         blend,
         targets,

@@ -514,7 +514,7 @@ vec4 CloudCurtains(vec3 dir, float jitter, SkyClouds c, int steps, out float km)
     km = 0.0;
     float falls = (SKY_PRECIP.x + SKY_PRECIP.y + SKY_PRECIP.z) * CLOUD_CURTAINS;
     float r0 = SkyEyeR(), mu = dir.z;
-    if (falls <= 0.0 || mu < -0.03 || mu > 0.9)
+    if (falls <= 0.0 || mu < -0.03)
         return vec4(0.0);
     float t1 = min(SkyRaySphere(r0, mu, SKY_RG + c.base), CURTAIN_TO_KM);
     if (t1 <= CURTAIN_FROM_KM)

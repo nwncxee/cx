@@ -13,7 +13,7 @@ namespace CX.Alloy;
 /// The sky dome on Vulkan: the same staged sky list <c>SkyOwnedPass</c> draws, in its own render pass over the scene
 /// colour with the window-depth range collapsed to 1, so a dome parked at the camera survives only where nothing
 /// wrote depth. A dome whose material names its own fragment stage draws that stage, translated -- its native version
-/// where the module ships one, reading that stage's Vulkan images.
+/// where the module ships one, reading that stage's Vulkan images. The CX sky engine draws no dome: it covers the view.
 /// </summary>
 public sealed unsafe partial class AlloyRenderer
 {
@@ -68,13 +68,18 @@ public sealed unsafe partial class AlloyRenderer
             VkProg? p = _skProg[i] != 0 ? VkSkyHosted(k, _skProg[i], log)
                                         : s.Progs[(int)ProgId.SkyDome];
             int fmt = _skFmt[i];
+            bool cover = fmt == SkyCoverFmt;
             // a dome with no program or a format not on Vulkan goes over with none: Rust counts it out
-            if (p == null || (uint)fmt >= MeshArena.Formats || MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull) continue;
+            if (p == null || !cover && ((uint)fmt >= MeshArena.Formats || MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull)) continue;
             d.Prog = VkRustProg(vk, p);
             if (d.Prog == 0) continue;
             int slot = _skyFirst + i;
-            d.Layout = s.Layouts[fmt];
-            d.Vertices = MeshArena.VkVbo((MeshArena.Fmt)fmt);
+            d.Cover = cover ? (byte)1 : (byte)0;
+            if (!cover)
+            {
+                d.Layout = s.Layouts[fmt];
+                d.Vertices = MeshArena.VkVbo((MeshArena.Fmt)fmt);
+            }
             d.Src = (byte)Math.Clamp(_skSrc[i], 0, 7);
             d.Dst = (byte)Math.Clamp(_skDst[i], 0, 7);
             d.DrawBase = slot;
@@ -143,14 +148,14 @@ public sealed unsafe partial class AlloyRenderer
     /// dome then sits the frame out exactly as GL's refusal does. A refused native program stands its stage down.</summary>
     private static VkProg? VkSkyHosted(VkSkyState k, uint prog, ExtenderLog log)
     {
-        if (!SkyStage.Hosted(prog, out string vs, out string fs, out bool natVs, out bool natFs, out int stageVs, out int stageFs))
+        if (!SkyStage.Hosted(prog, out string vs, out string fs, out bool natVs, out bool natFs, out int stageVs, out int stageFs, out bool cover))
             return null;
-        string key = $"{(natVs ? StageResources.Prefix : "")}{vs}/{(natFs ? StageResources.Prefix : "")}{fs}";
+        string key = $"{(cover ? "cover " : "")}{(natVs ? StageResources.Prefix : "")}{vs}/{(natFs ? StageResources.Prefix : "")}{fs}";
         if (k.Hosted.TryGetValue(key, out VkProg? hit)) return hit;
         VkProg? p = null;
         int sa = natVs && stageVs >= 0 ? stageVs : (natFs ? stageFs : -1);
         int sb = natVs && stageVs >= 0 && natFs && stageFs >= 0 ? stageFs : -1;
-        PairNames names = SkyStage.Names(vs, fs, natVs, natFs);
+        PairNames names = SkyStage.Names(vs, fs, natVs, natFs, cover);
         if (_vkSky.Dev is { } dev && SlotPrograms.Sky(dev, in names, StageResources.VkImageList(sa, sb)) is { } sky)
         {
             p = VkProgOf(dev, sky.Got, lit: false);

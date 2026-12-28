@@ -17,3 +17,4 @@ storm flash:       month=3 day=20 hour=22   cover=1    storm=0.85 flash=1 yaw=20
 night overcast:    month=3 day=20 hour=23   cover=0.8  phase=0.5 yaw=180 pitch=25
 comet:             month=3 day=20 hour=23   cover=0    phase=0.02 comet=0.25 cometseed=0.41 yaw=40 pitch=30
 zenith:            month=3 day=20 hour=10   cover=0.45 yaw=180 pitch=85 fov=90
+zenith rain:       month=3 day=20 hour=15   cover=0.95 storm=0.4 precip=0.8 yaw=180 pitch=90 fov=120

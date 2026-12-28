@@ -3,7 +3,7 @@
 !!! info "Good to know first"
     Read [Server Settings (NWScript)](server-settings-nwscript.md) (stock NWScript `cx_policy`) or [Server Settings (C# / Anvil)](server-settings-anvil.md) (`PolicySet` plugins) first. The field list for profiles is generated: [Sky Engine Field Reference](sky-engine-fields.md).
 
-CX ships its own sky: a physically based atmosphere, volumetric clouds with weather, one or more suns and moons with their phases, the planets of Realmspace, a turning star field, nebulae, lightning, a comet and the Tears of Selûne. It runs on Alloy's Vulkan renderer and replaces the area's sky dome while it draws. Your server drives it with `sky.*` policy lines.
+CX ships its own sky: a physically based atmosphere, volumetric clouds with weather, one or more suns and moons with their phases, the planets of Realmspace, a turning star field, nebulae, lightning, a comet and the Tears of Selûne. It runs on Alloy's Vulkan renderer and replaces the area's sky dome while it draws. It covers the whole view, so the shape of the area's skybox model does not matter: one that is open at the top works too. Your server drives it with `sky.*` policy lines.
 
 The engine does no astronomy. With only a clock it draws a plain day: the sun rises in the east at 6, stands 60 degrees up in the south at noon and sets in the west at 18, a full moon rides nearly opposite the sun with the Tears of Selûne around her, and the stars turn with them. Anything else you say: where the sun and moon are and how fast they turn. The client only rotates them and eases the weather between the states you send, so your server keeps its own calendar and the sky follows it without per-frame traffic. For a sky set by hand, with no clock at all, see [The simple way](#the-simple-way).
 

@@ -109,6 +109,8 @@ pub struct Names<'a> {
     pub fs: &'a str,
     /// Which of the two are native stages.
     pub native: (bool, bool),
+    /// The sky engine's: its fragment half over the whole view ([`COVER_VS`]) instead of over a dome's mesh. Its vertex half is empty.
+    pub cover: bool,
 }
 
 /// A content pair that runs.
@@ -258,6 +260,9 @@ const SKY_STAGE: &str = "cx_sky_fs";
 const SKY_REGION: &str = "// $VANILLA-MAIN $SKYFS$";
 const LIT_VS: &str = "cx_ownlit_vs";
 const PLAIN_VS: &str = "cx_own_vs";
+/// The vertex stage of a sky that covers the view, which reads no mesh and no draw record. Never an override's: the pass draws
+/// it without a vertex buffer.
+const COVER_VS: &str = "cx_skycover_v";
 
 /// A sky pair's two stages as GL would compile them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -310,6 +315,9 @@ pub fn sky_stages(n: Names, chain: &mut dyn Source, log: &mut dyn Log) -> Option
 }
 
 fn sky_vertex(n: Names, what: &str, chain: &mut dyn Source, log: &mut dyn Log) -> Option<String> {
+    if n.cover {
+        return Some(get(&format!("{COVER_VS}.glsl"), log));
+    }
     let host = if n.vs.is_empty() { PLAIN_VS } else { LIT_VS };
     let own = get(&format!("{host}.glsl"), log);
     let over = chain.shd(host).text();

@@ -771,6 +771,12 @@ two differences. Its text is embedded in the extender: `VanillaShader.Owned` ans
 and a content `.shd` of the same name still wins (ADR-0024). And its stage is declared with `embedded`: its
 name is one of Alloy's own embedded files, which `StageResources.Reserved` refuses for a content stage.
 
+It draws no dome. One triangle covers the view (`cx_skycover_v`, which is not an override point), under the depth test
+that keeps a dome where nothing was drawn, and `vPosWorld` is a point far along the pixel's own ray from the eye. The
+area's skybox model only says that there is a sky: many servers' models are open at the top, and an engine drawn over one
+had a flat hole of the fog's colour there. A `.shd` that replaces the engine gets the screen's 0 to 1 in `vTexCoords` and no
+textures, not the dome's.
+
 Its values arrive in one std140 block, `CxSky` at binding 7 (`vec4 cxSkyV[716]`, 11456 bytes), packed each frame by
 Rust (`cx_core::alloy::sky`) and uploaded through the colour pass's buffer table. The block is declared through the
 `CX_SKY_DECL` macro in `cx_se_block.glsl`, not written out: the content translator rewrites a `uniform` declaration
