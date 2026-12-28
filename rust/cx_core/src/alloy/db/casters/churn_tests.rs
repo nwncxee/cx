@@ -10,6 +10,8 @@ use super::tests::{N, World, mesh};
 use super::*;
 use super::bakes::{Ask, asks, edges, maps, sets};
 use crate::alloy::db::arena::layout::Fmt;
+use crate::alloy::db::stage::write::caster_fades;
+use crate::alloy::pass::lighting::caster_pass::caster_in_fit;
 use crate::graphics::tex_coverage::{COV_CUTOUT, COV_OPAQUE, COV_UNKNOWN};
 
 std::thread_local! {
@@ -26,11 +28,47 @@ extern "C" fn has_room(_: i32) -> i32 {
     1
 }
 
-/// Who is in a layer of a map: slot, tenancy, place, and whether it has holes.
-type Drawn = BTreeSet<(i32, i32, i32, bool)>;
+/// A caster as a layer of a map has it: slot and tenancy, where it stood and how large it is, the first index and the number of them,
+/// and what cut it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Shadow {
+    slot: i32,
+    enroll: i32,
+    /// In centimetres.
+    at: i32,
+    radius: i32,
+    mesh: (u32, u32),
+    /// The texture, the holes it is known to have, and the share of 60 it is there; of one that casts whole there is none.
+    cut: Option<(i32, u8, u8)>,
+    /// So small that it bakes nothing by moving, and among those that move.
+    slight: bool,
+}
 
-/// What one slot casts: its tenancy, its sphere's place, its indices, and whether its batch cuts.
-type Cast = (i32, i32, u32, bool);
+type Drawn = BTreeSet<Shadow>;
+
+/// Who is in a layer, and whether all are that it saw.
+#[derive(Clone, Default)]
+struct Layer {
+    drawn: Drawn,
+    all: bool,
+}
+
+/// What one slot casts: its tenancy, its sphere's place, its mesh, and its texture when its batch cuts.
+type Cast = (i32, i32, (u32, u32), Option<i32>);
+
+/// A map as it is read: of the sun or of the light with that number, and which cascade or face.
+type Map = (bool, isize, i32);
+
+/// A map that shows what is no more, and for how many frames it may.
+struct Wrong {
+    of: Map,
+    waits: i32,
+    over: Vec<Shadow>,
+    lacks: Vec<Shadow>,
+}
+
+/// A caster that does not fade.
+const WHOLE: u8 = 60;
 
 struct Churn {
     w: World,
@@ -43,10 +81,15 @@ struct Churn {
     lights: BTreeMap<isize, ([f32; 3], f32)>,
     /// The lights somebody carries.
     carried: BTreeSet<isize>,
-    layers: BTreeMap<(u8, i32), Drawn>,
+    layers: BTreeMap<(u8, i32), Layer>,
     /// How far from its light a layer began when it was drawn last.
     begins: BTreeMap<(u8, i32), f32>,
     dark: bool,
+    /// By slot, of 60: how much of it is there, and how much there is to be.
+    alpha: [u8; N],
+    fades_to: [u8; N],
+    /// Frames in a row that a cascade, and a face of a light, showed what is no more.
+    late: BTreeMap<Map, i32>,
 }
 
 impl Churn {
@@ -58,9 +101,14 @@ impl Churn {
         let mut ask = super::bakes::tests::asked(clears, has_room);
         ask.flags = asks::STAGED | asks::SELECTS | asks::ARMED | asks::SPLIT | asks::SUN_SPLIT | asks::EVENTS;
         ask.focus = [100.0, 0.0, 0.0];
+        // Whose maps wait for their turn, how many pages there are, and how long one that stopped is held to move.
+        let of = |k: u64, n: u64| (seed >> 32 >> k) % n;
+        (ask.sun_full, ask.cascades, ask.full) = ([2, 0, 1][of(0, 3) as usize], 2 + of(1, 3) as i32, [64, 0][of(2, 2) as usize]);
+        (ask.pages, ask.hold) = ([2, 1, 4][of(3, 3) as usize], [2, 30][of(4, 2) as usize]);
+        w.pass.hold = ask.hold;
         Self {
             w, seed, touched: Vec::new(), generation: 1, seen: BTreeMap::new(), ask, lights: BTreeMap::new(), carried: BTreeSet::new(),
-            layers: BTreeMap::new(), begins: BTreeMap::new(), dark: false,
+            layers: BTreeMap::new(), begins: BTreeMap::new(), dark: false, alpha: [WHOLE; N], fades_to: [WHOLE; N], late: BTreeMap::new(),
         }
     }
 
@@ -111,42 +159,104 @@ impl Churn {
     fn sits(&mut self, i: usize) {
         self.leaves(i);
         self.w.held[i] = 1;
-        let (at, count, look) = (self.any(200) as f32, 3 + self.any(50) as i32, self.any(4) as u8);
-        self.w.sphere[i] = [at, 0.0, 0.0, 1.0];
-        mesh(&self.w.meshes, i as i32 + 1, [count, 0, 0], if look == 3 { Fmt::Skinned } else { Fmt::Static });
+        let (at, look) = (self.any(200) as f32, self.any(4) as u8);
+        self.w.sphere[i] = [at, 0.0, 0.0, [0.25, 1.0, 1.0, 2.0, 5.0, 9.5][self.any(6) as usize]];
+        self.w.flags[1 + i] = if self.any(5) == 0 { FLAG_CREATURE } else { 0 };
+        self.shaped(i, if look == 3 { Fmt::Skinned } else { Fmt::Static });
         self.w.cls[i] = if look == 1 { CUTOUT } else { OPAQUE };
-        self.w.texture(i, 1 + i, [COV_OPAQUE, COV_CUTOUT, COV_UNKNOWN, COV_CUTOUT][look as usize], 200, 0);
+        self.wears(i, look);
+        (self.alpha[i], self.fades_to[i], self.w.faded[i]) = (WHOLE, WHOLE, 0);
         self.turn(i, true);
+    }
+
+    /// One of three meshes, two of which have as many indices.
+    fn shaped(&mut self, i: usize, fmt: Fmt) {
+        let id = 1 + (i + N * self.any(3) as usize) as i32;
+        mesh(&self.w.meshes, id, [3 + id / N as i32 / 2, 0, 0], fmt);
+        self.w.draws(i, id);
+    }
+
+    /// The next of its textures. What is known of one that is worn changes only when it arrives.
+    fn wears(&mut self, i: usize, look: u8) {
+        let at = 1 + (self.w.wears(i).max(1) - 1 + N) / N % 16 * N + i;
+        self.w.texture(i, at, [COV_OPAQUE, COV_CUTOUT, COV_UNKNOWN, COV_CUTOUT][look as usize], 200, 0);
+    }
+
+    /// Whoever writes a slot's columns anew says so, or has the list made anew.
+    fn told_of(&mut self, i: usize) {
+        match self.any(4) {
+            0 => self.w.pass.epoch += 1,
+            1 => self.w.list.drop_list(),
+            _ => self.touched.push(i as i32),
+        }
+        self.generation += 1;
+    }
+
+    /// Slot `i`'s record is built in frame `turn`.
+    fn written(&mut self, i: usize, turn: i32) {
+        self.w.moves_at(i, turn);
+        self.touched.push(i as i32);
+    }
+
+    /// Those that fade do so by a step, which the stage writes.
+    fn fades(&mut self, turn: i32) {
+        for i in 0..N {
+            let (was, to) = (self.alpha[i], self.fades_to[i]);
+            if was == to || self.w.held[i] == 0 {
+                continue;
+            }
+            let now = if was < to { was + 1 } else { was - 1 };
+            self.alpha[i] = now;
+            let part = |a: u8| f32::from(a) / f32::from(WHOLE);
+            if caster_fades(false, 1.0, part(was), part(now)) {
+                self.written(i, turn);
+            }
+            self.touched.push(i as i32);
+            if (was < WHOLE) != (now < WHOLE) {
+                self.w.faded[i] = (now < WHOLE).into();
+                self.generation += 1;
+            }
+        }
     }
 
     /// One thing that happens, ahead of the shadow slot or behind it.
     fn happens(&mut self, turn: i32) {
         let i = self.any(N as u64) as usize;
-        match self.any(16) {
+        match self.any(24) {
             0 | 1 => self.leaves(i),
             2..=4 => self.sits(i),
             5 | 6 if self.w.held[i] != 0 => self.turn(i, false),
             7 | 8 if self.w.held[i] != 0 => self.turn(i, true),
-            9..=11 => {
+            9 | 10 => {
                 self.w.sphere[i][0] = self.any(200) as f32;
-                self.w.moves_at(i, turn);
-                self.touched.push(i as i32);
+                self.written(i, turn);
             }
-            12 => {
-                // the holes of its texture arrive
-                let coverage = if self.any(2) == 0 { COV_OPAQUE } else { COV_CUTOUT };
-                let id = self.w.texture(i, 1 + i, coverage, 200, 0);
-                self.w.list.arrived(id);
+            // it walks, by less than it is wide
+            11 | 12 => {
+                let step = [-3.0, -1.0, -0.25, 0.25, 1.0, 3.0][self.any(6) as usize];
+                self.w.sphere[i][0] += step;
+                self.written(i, turn);
             }
             13 => {
-                // its mesh lies elsewhere
-                let count = 3 + self.any(50) as i32;
-                mesh(&self.w.meshes, i as i32 + 1, [count, 0, 0], Fmt::Static);
-                self.touched.push(i as i32);
-                self.generation += 1;
+                // the holes of its texture arrive
+                let at = self.w.wears(i);
+                let coverage = if self.any(2) == 0 { COV_OPAQUE } else { COV_CUTOUT };
+                let id = self.w.texture(i, at, coverage, 200, 0);
+                self.w.list.arrived(id);
             }
+            14 | 15 if self.w.held[i] != 0 => {
+                self.shaped(i, Fmt::Static);
+                self.told_of(i);
+            }
+            16 | 17 if self.w.held[i] != 0 => {
+                let look = self.any(4) as u8;
+                self.w.cls[i] = if look == 1 { CUTOUT } else { OPAQUE };
+                self.wears(i, look);
+                self.told_of(i);
+            }
+            18 | 19 => self.fades_to[i] = [0, 20, 30, 55, WHOLE, WHOLE][self.any(6) as usize].max(1),
             // a worker that hung is still writing
-            14 => self.touched.extend([-1, i32::MAX, N as i32]),
+            20 => self.touched.extend([-1, i32::MAX, N as i32]),
             _ => {}
         }
     }
@@ -157,8 +267,10 @@ impl Churn {
         let on = (0..N).filter(|i| w.held[*i] != 0 && w.casts[*i] != 0);
         on.map(|i| {
             // SAFETY: a slot of the world, and a row that was made.
-            let (enroll, seen) = unsafe { ((*w.seats.view().gate.add(i)).enroll.load(Relaxed), w.meshes.row_made(i + 1).read().unwrap()) };
-            (i as i32, (enroll, w.sphere[i][0] as i32, seen.count[0] as u32, w.textures.coverage[1 + i].get() != COV_OPAQUE))
+            let (enroll, seen) = unsafe { ((*w.seats.view().gate.add(i)).enroll.load(Relaxed), w.meshes.row_made(w.drawn_by(i)).read().unwrap()) };
+            let cut = w.textures.coverage[w.wears(i)].get() != COV_OPAQUE || self.alpha[i] < WHOLE;
+            let mesh = (seen.first[0] as u32, seen.count[0] as u32);
+            (i as i32, (enroll, (w.sphere[i][0] * 100.0) as i32, mesh, cut.then(|| 1 << 20 | w.wears(i) as i32)))
         })
         .collect()
     }
@@ -176,7 +288,8 @@ impl Churn {
                     continue;
                 }
                 let row = l.rows[l.row_of[d] as usize];
-                let cast = (row.enroll, row.sphere[0] as i32, r.index_count, b.stage == stages::MASK);
+                let cut = (b.stage == stages::MASK).then_some(row.texture);
+                let cast = (row.enroll, (row.sphere[0] * 100.0) as i32, (r.first_index, r.index_count), cut);
                 assert!(all.insert(r.slot as i32, cast).is_none(), "slot {} is drawn twice", r.slot);
                 assert_eq!((row.staged as usize, row.off, row.slot), (d, 0, r.slot as i32));
             }
@@ -186,6 +299,7 @@ impl Churn {
     }
 
     fn frame(&mut self, n: i32) {
+        self.fades(self.w.pass.turn + 1);
         for _ in 0..self.any(4) {
             self.happens(self.w.pass.turn + 1);
         }
@@ -202,6 +316,7 @@ impl Churn {
             }
             // a frame that has no shadow slot
             2 => self.w.pass.frame += 1,
+            4 => self.w.pass.epoch += 1,
             _ => {}
         }
         self.w.pass.generation = self.generation;
@@ -251,11 +366,17 @@ impl Churn {
             13 if self.any(8) == 0 => self.ask.near = [0.3, 1.0, 2.0][self.any(3) as usize],
             8 | 9 => self.ask.focus[0] = self.any(200) as f32,
             // what was recorded is lost, and the maps with it
+            14 => {
+                // it is baked all the time, or no longer
+                let c = &mut self.w.list.bakes.cascade[self.seed as usize % 4];
+                c.combined ^= 1;
+            }
             10 => {
                 self.w.list.edge(edges::LOST);
                 self.w.list.recorded(-1);
                 self.w.list.head.invalidate = 1;
-                self.layers.values_mut().for_each(|l| _ = l.insert((-1, 0, 0, false)));
+                let nobody = Shadow { slot: -1, enroll: 0, at: 0, radius: 0, mesh: (0, 0), cut: None, slight: false };
+                self.layers.values_mut().for_each(|l| _ = l.drawn.insert(nobody));
             }
             _ => {}
         }
@@ -299,28 +420,31 @@ impl Churn {
         self.w.list.recorded(self.ask.frame);
 
         let cleared = CLEARED.with(|c| core::mem::take(&mut *c.borrow_mut()));
-        cleared.into_iter().for_each(|l| _ = self.layers.insert(l, Drawn::new()));
+        cleared.into_iter().for_each(|l| _ = self.layers.insert(l, Layer::default()));
         let b = &self.w.list.bakes;
         for q in first as usize..s.queued as usize {
             let (to, v) = (b.target[q], b.seen[q]);
-            let drawn = self.drawn(to.set, |x| match v.point != 0.0 {
-                true => in_face(v.focus, v.reach, to.layer % 6, x),
-                false => (x - v.focus[0]).abs() <= v.reach + 1.0,
+            let drawn = self.drawn(to.set, |s| match v.point != 0.0 {
+                true => in_face(v.focus, v.reach, to.layer % 6, s),
+                false => in_cascade(v.focus, v.reach, v.along, s),
             });
-            self.layers.insert((to.map, to.layer), drawn);
+            self.layers.insert((to.map, to.layer), Layer { drawn, all: to.set == sets::ALL });
             self.begins.insert((to.map, to.layer), v.begins());
         }
+        let mut wrong = Vec::new();
         // A map that had no room stands down for the frame. The next one has to know.
         if first != 0 {
+            self.late.clear();
             return;
         }
         if sun {
             for i in 0..s.cascades {
                 let c = b.cascade[i as usize];
-                let should = self.drawn(sets::ALL, |x| (x - c.centre[0]).abs() <= c.radius + 1.0);
-                let has = self.both((maps::SUN, i), (b.lit.cascade_moving[i as usize] > 0.0).then_some((maps::SUN_MOVING, i)));
-                let [has, should] = [has, should].map(|d| within(d, |x| (x - c.centre[0]).abs() <= c.radius - 1.0));
-                assert_eq!(has, should, "frame {n}: cascade {i} at {}", c.centre[0]);
+                let has = [Some((maps::SUN, i)), (b.lit.cascade_moving[i as usize] > 0.0).then_some((maps::SUN_MOVING, i))];
+                // The outer ones wait for a frame.
+                let waits = i32::from(i >= self.ask.sun_full);
+                let along = c.radius + self.ask.sun_reach;
+                wrong.extend(self.stale((true, 0, i), has, waits, |s| in_cascade(c.centre, c.radius, along, s)));
             }
         }
         // Those of an earlier frame are not read.
@@ -329,10 +453,10 @@ impl Churn {
             // One that fades has what it had.
             if self.lights.contains_key(&id) {
                 for f in 0..6 {
-                    let should = self.drawn(sets::ALL, |at| in_face([x, y, z], far, f, at));
-                    let has = self.both((maps::CUBES, 6 * j + f), (page > 0).then(|| (maps::CUBES_MOVING, 6 * (page - 1) + f)));
-                    let [has, should] = [has, should].map(|d| within(d, |at| (at - x) * (at - x) + z * z <= (far - 1.0) * (far - 1.0)));
-                    assert_eq!(has, should, "frame {n}: face {f} of cube {j}, light {id} at {x} to {far}, page {page}");
+                    let has = [Some((maps::CUBES, 6 * j + f)), (page > 0).then(|| (maps::CUBES_MOVING, 6 * (page - 1) + f))];
+                    // A page is baked in one of two frames, and may then find no room for four.
+                    let waits = if self.ask.full > 0 { 0 } else { 5 };
+                    wrong.extend(self.stale((false, id, f), has, waits, |s| in_face([x, y, z], far, f, s)));
                     if page > 0 {
                         // It is read by what it was drawn with, and that is what is wanted of it now.
                         let (read, drawn) = (b.lit.cube_near[j as usize], self.begins[&(maps::CUBES_MOVING, 6 * (page - 1) + f)]);
@@ -343,15 +467,31 @@ impl Churn {
                 }
             }
         }
+        let mut late = BTreeMap::new();
+        for w in wrong {
+            let since = self.late.get(&w.of).map_or(1, |n| n + 1);
+            assert!(since <= w.waits, "frame {n}: {:?} has had {:?} too much and lacked {:?}, for {since}", w.of, w.over, w.lacks);
+            late.insert(w.of, since);
+        }
+        self.late = late;
     }
 
-    fn both(&self, a: (u8, i32), b: Option<(u8, i32)>) -> Drawn {
-        let of = |l: &(u8, i32)| self.layers.get(l).cloned().unwrap_or_default();
-        of(&a).into_iter().chain(b.iter().flat_map(|b| of(b))).collect()
+    /// What the maps `has` show of `of` that is not so now, when there is any of it.
+    fn stale(&self, of: Map, has: [Option<(u8, i32)>; 2], waits: i32, sees: impl Fn([f32; 4]) -> bool) -> Option<Wrong> {
+        let layers = || has.iter().flatten().filter_map(|l| self.layers.get(l).map(|d| (l.0, d)));
+        let whole = layers().any(|(_, l)| l.all);
+        // One that is slight and moves may stay where it began to in the maps of what moves, but in no other.
+        let moving = |map: u8| map == maps::SUN_MOVING || map == maps::CUBES_MOVING;
+        let shown = |map: u8, d: &Shadow| whole || !(moving(map) && d.slight);
+        let plain = |d: Shadow| Shadow { slight: false, ..d };
+        let has: Drawn = layers().flat_map(|(m, l)| l.drawn.iter().filter(move |d| shown(m, d)).copied()).map(plain).collect();
+        let should: Drawn = self.drawn(sets::ALL, sees).into_iter().filter(|d| whole || !d.slight).map(plain).collect();
+        let but = |a: &Drawn, b: &Drawn| a.difference(b).copied().collect::<Vec<_>>();
+        (has != should).then(|| Wrong { of, waits, over: but(&has, &should), lacks: but(&should, &has) })
     }
 
     /// Whom a view of `set` draws of those that stand where it sees.
-    fn drawn(&self, set: u8, sees: impl Fn(f32) -> bool) -> Drawn {
+    fn drawn(&self, set: u8, sees: impl Fn([f32; 4]) -> bool) -> Drawn {
         let l = &self.w.list;
         let mut to = Drawn::new();
         for d in 0..l.head.staged as usize {
@@ -360,8 +500,18 @@ impl Churn {
                 continue;
             }
             let row = l.rows[l.row_of[d] as usize];
-            if sees(row.sphere[0]) {
-                to.insert((row.slot, row.enroll, row.sphere[0] as i32, l.batches[r.batch as usize].stage == stages::MASK));
+            if sees(row.sphere) {
+                let cuts = l.batches[r.batch as usize].stage == stages::MASK;
+                let i = row.slot as usize;
+                to.insert(Shadow {
+                    slot: row.slot,
+                    enroll: row.enroll,
+                    at: (row.sphere[0] * 100.0) as i32,
+                    radius: (row.sphere[3] * 100.0) as i32,
+                    mesh: (r.first_index, r.index_count),
+                    cut: cuts.then(|| (row.texture, self.w.textures.coverage[self.w.wears(i)].get(), self.alpha[i])),
+                    slight: r.set_flag != 0 && row.creature == 0 && row.sphere[3] < self.w.pass.least,
+                });
             }
         }
         to
@@ -377,7 +527,7 @@ impl Churn {
         let events = self.w.who()[2].clone();
         for (slot, was) in &self.seen {
             if now.get(slot).is_none_or(|is| is.0 != was.0) {
-                assert!(ghosts.contains(&was.1), "frame {n}: slot {slot} went from {} and nobody is told", was.1);
+                assert!(ghosts.contains(&(was.1 / 100)), "frame {n}: slot {slot} went from {} and nobody is told", was.1);
             }
         }
         for (slot, is) in now {
@@ -388,22 +538,19 @@ impl Churn {
     }
 }
 
-/// Those of `all` whose middle is where the light reaches. One that leaves by a step is told of where it is, and may stay in a map
-/// where the light ends.
-fn within(all: Drawn, reaches: impl Fn(f32) -> bool) -> Drawn {
-    all.into_iter().filter(|d| reaches(d.2 as f32)).collect()
+/// Is the ball in face `f` of the cube of a light at `at`?
+fn in_face(at: [f32; 3], far: f32, f: i32, [x, y, z, r]: [f32; 4]) -> bool {
+    caster_faces_of(at, far, x, y, z, r) >> f & 1 != 0
 }
 
-/// Is a caster at `x` in face `f` of the cube of a light at `at`?
-fn in_face(at: [f32; 3], far: f32, f: i32, x: f32) -> bool {
-    crate::alloy::pass::lighting::caster_pass::caster_faces_of(at, far, x, 0.0, 0.0, 1.0) >> f & 1 != 0
+/// Is the ball in the cylinder of a cascade, whose sun shines straight down?
+fn in_cascade(at: [f32; 3], radius: f32, along: f32, [x, y, z, r]: [f32; 4]) -> bool {
+    caster_in_fit(x - at[0], y - at[1], z - at[2], r, [0.0, 0.0, -1.0], radius, along)
 }
 
-/// Nobody casts who is gone, nobody who is there does not, and the views hear of both; in a long session nothing grows.
-#[test]
-fn a_long_session() {
-    let (sessions, frames) = if cfg!(miri) { (1, 20) } else { (40, 4000) };
-    for seed in 1..=sessions {
+/// Nobody casts who is gone, nobody who is there does not, and the maps show both; in a long session nothing grows.
+fn sessions(seeds: core::ops::Range<u64>, frames: i32) {
+    for seed in seeds {
         let mut c = Churn::new(0x9E37_79B9_7F4A_7C15 ^ seed << 32);
         (0..frames).for_each(|n| c.frame(n));
         (0..N).for_each(|i| c.leaves(i));
@@ -415,7 +562,21 @@ fn a_long_session() {
         });
         let l = &c.w.list;
         assert!(l.arrived.is_empty() && l.head.ghosts == 0 && l.head.moving == 0);
-        let most = [l.before.capacity(), l.moved_before.capacity(), l.visits.capacity(), l.noted.capacity(), l.arrived.capacity()];
+        let most = [
+            l.before.capacity(), l.moved_before.capacity(), l.visits.capacity(), l.noted.capacity(), l.arrived.capacity(), l.trail.capacity(),
+            l.alone.capacity(),
+        ];
         assert!(most.iter().all(|n| *n <= 4 * N), "{most:?}");
     }
 }
+
+/// Four at a time, so that they run beside each other.
+macro_rules! sessions {
+    ($($name:ident $at:literal)*) => {
+        $(#[test]
+        fn $name() {
+            if cfg!(miri) { sessions($at..$at + 1, 8) } else { sessions($at..$at + 10, 4000) }
+        })*
+    };
+}
+sessions!(a_long_session 1 a_second_one 11 a_third 21 a_fourth 31);

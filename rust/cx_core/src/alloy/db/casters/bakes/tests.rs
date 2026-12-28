@@ -1036,3 +1036,23 @@ fn what_had_no_room_is_baked_in_the_next_frame() {
     let of = |page: i32| maps.iter().filter(|q| q.0 == maps::CUBES_MOVING && q.1 / 6 == page).count();
     assert!(of(0) == 6 && of(1) > 0, "{maps:?}");
 }
+
+/// Two lamps and one page, and a mover that jumps from the one to the other: the page is the other's, and is drawn whole for it at once,
+/// though pages wait for their frame here.
+#[test]
+fn a_page_that_is_passed_on_is_baked_for_whom_it_is_passed_to() {
+    for stays in 3..7 {
+        let mut m = Maps::new();
+        (m.ask.pages, m.ask.full) = (1, 0);
+        m.lights = vec![([0.0, 0.0, 2.0], 5.0, 7), ([100.0, 0.0, 2.0], 5.0, 8)];
+        let at = |m: &mut Maps, x: f32| {
+            m.w.sphere[0] = [x, 0.0, 0.0, 1.0];
+            m.walks(0);
+            m.cubes_after(&[0]);
+            let b = &m.w.list.bakes;
+            (b.cube[b.page[0].cube as usize].id, m.queue().iter().filter(|q| q.0 == maps::CUBES_MOVING).count())
+        };
+        (0..stays).for_each(|_| assert_eq!(at(&mut m, 0.0).0, 7));
+        assert_eq!(at(&mut m, 100.0), (8, 6), "after {stays} frames");
+    }
+}

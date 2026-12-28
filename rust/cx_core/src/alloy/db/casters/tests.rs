@@ -300,6 +300,23 @@ impl World {
         id
     }
 
+    /// The texture slot `i` wears, by where it is in the table.
+    pub fn wears(&self, i: usize) -> usize {
+        // SAFETY: a recipe of the table.
+        unsafe { (*self.recipes.lent().view().textures.add(i + 1))[0].get() as usize & 0xf_ffff }
+    }
+
+    /// Slot `i` draws mesh range `id` from now on.
+    pub fn draws(&self, i: usize, id: i32) {
+        // SAFETY: as above.
+        unsafe { (*self.recipes.lent().view().range.add(i + 1)).set(id) };
+    }
+
+    pub fn drawn_by(&self, i: usize) -> usize {
+        // SAFETY: as above.
+        unsafe { (*self.recipes.lent().view().range.add(i + 1)).get() as usize }
+    }
+
     fn list_of(&self, k: usize) -> Vec<i32> {
         let (l, h) = (&self.list, &self.list.head);
         let (list, n) = [(&l.movers, h.movers), (&l.moving, h.moving), (&l.events, h.events)][k];
@@ -1142,4 +1159,18 @@ fn a_walk_of_the_audit_is_as_long_as_it_is() {
         w.list.audit(&w.pass);
     }
     assert_eq!((told(&w), w.list.audited(audit::KINDS)), (Some(1), None));
+}
+
+/// A picture that arrives in the very frame somebody puts it on is told of once, and has nobody taken for one that moves.
+#[test]
+fn a_picture_that_arrives_as_it_is_put_on_is_told_of_once() {
+    for collects in [false, true] {
+        let mut w = World::standing(3);
+        let id = w.texture(1, 5, COV_CUTOUT, 200, 0);
+        w.list.arrived(id);
+        w.pass.generation += 1;
+        w.pass.epoch += i32::from(collects);
+        w.next(&[1]);
+        assert_eq!(w.who(), [vec![1], vec![], vec![1]], "collected {collects}");
+    }
 }
