@@ -20,6 +20,7 @@ pub mod scene_audit;
 pub mod scene_links;
 pub mod scene_tables;
 pub mod scene_inputs;
+pub mod rig;
 pub mod route;
 pub mod seam;
 pub mod seats;

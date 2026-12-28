@@ -80,6 +80,7 @@ pub mod scene_sim;
 pub mod seam;
 pub mod seats;
 pub mod sends;
+pub mod rig;
 pub mod route;
 pub mod seam_assets;
 pub mod program;

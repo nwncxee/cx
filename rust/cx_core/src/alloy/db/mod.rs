@@ -49,6 +49,8 @@ pub mod recipe_class;
 pub mod recipes;
 pub mod record_table;
 #[cfg(not(verus_keep_ghost))]
+pub mod rig;
+#[cfg(not(verus_keep_ghost))]
 pub mod route;
 pub mod scene_columns;
 pub mod scene_db;
