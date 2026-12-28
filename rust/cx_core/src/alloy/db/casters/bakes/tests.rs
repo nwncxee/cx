@@ -1,5 +1,7 @@
 //! Which views are baked, by what the queue holds after each pass.
 
+extern crate std;
+
 use super::super::tests::World;
 use super::cover::fell;
 use super::cubes::CubesDid;
@@ -330,6 +332,31 @@ fn a_page_is_read_from_where_it_was_baked_from() {
     assert_eq!(frame(&mut m, true).1, [300; 6]);
     let lit = &m.w.list.bakes.lit;
     assert_eq!((lit.cube_id[1], lit.cube_page[..2].to_vec(), lit.cube_near[1]), (8, vec![0.0, 1.0], 0.3));
+}
+
+/// Its cube is cleared once, and again when the maps were lost.
+#[test]
+fn the_cube_of_a_light_that_moves_is_cleared_with_the_maps() {
+    std::thread_local!(static CLEARED: core::cell::Cell<i32> = const { core::cell::Cell::new(0) });
+    extern "C" fn counts(map: i32, _: i32) -> i32 {
+        assert_eq!(map, i32::from(maps::CUBES));
+        CLEARED.set(CLEARED.get() + 1);
+        1
+    }
+    let mut m = Maps::new();
+    m.ask.clear = counts;
+    let goes = |m: &mut Maps, x: f32| {
+        m.lights = vec![([x, 0.0, 2.0], 5.0, 7)];
+        m.next(&[]);
+        m.cubes();
+        CLEARED.replace(0)
+    };
+    assert_eq!([0.0, 0.5, 1.0, 1.5].map(|x| goes(&mut m, x)), [0, 0, 6, 0]);
+    m.w.list.edge(edges::LOST);
+    m.ask.flags |= asks::INVALIDATE;
+    assert_eq!(goes(&mut m, 2.0), 6);
+    m.ask.flags &= !asks::INVALIDATE;
+    assert_eq!(goes(&mut m, 2.5), 0);
 }
 
 #[test]

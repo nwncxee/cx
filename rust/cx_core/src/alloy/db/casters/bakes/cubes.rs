@@ -450,7 +450,7 @@ impl Casters {
 
         if roams {
             b.shown.tally.roamed += 1;
-            let whole = was.roams != 0 || (0..FACES).all(|f| b.clear(a, maps::CUBES, slot as i32 * FACES + f));
+            let whole = was.roams != 0 && !p.invalidate || (0..FACES).all(|f| b.clear(a, maps::CUBES, slot as i32 * FACES + f));
             (b.cube[slot].baked, b.cube[slot].baked_at) = (0, -1);
             if !whole {
                 return false;
