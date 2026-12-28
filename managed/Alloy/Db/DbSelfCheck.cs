@@ -201,10 +201,11 @@ internal static partial class DbSelfCheck
     // ---------------------------------------------------------------- checks
 
     /// <summary>What a lit stage samples comes off the record's handle row, so staging fills it. Oracle: the handle
-    /// value typed here, landed through the registry as an arrival lands, and read back off the record.</summary>
+    /// value typed here, landed through the registry as an arrival lands, and read back off the record. The map a part reflects
+    /// goes beside it and says so in the mask, but one with no handle does not.</summary>
     private static bool StagedHandle()
     {
-        const uint Resident = 0xC0FFEE05u;   // not-an-offset: a stand-in handle value, never dereferenced
+        const uint Resident = 0xC0FFEE05u, Reflected = 0xC0FFEE06u;   // not-an-offset: stand-in handle values, never dereferenced
         Reset();
         var model = Model("stagedh", new[] { -1, 0 }, new[] { NodeKind.Dummy, NodeKind.TriMesh },
                           new MeshDef?[] { null, Quad("cx_sc_stagedh") });
@@ -216,6 +217,12 @@ internal static partial class DbSelfCheck
         DrawRecipe.Assign(p, r);
         TexRegistry.Land(DrawRecipe.Tex(r, 0), 4243u, 16, Resident);
         bool ok = AlloyRenderer.SelfCheckStagedDiffuse(p) == Resident;
+        TexId map = TexRegistry.AllocForCheck("cx_sc_stagedm");
+        ok &= AlloyRenderer.SelfCheckStaged(p, map, out uint held, out int slots) == Resident && (held, slots) == (0u, 0);
+        TexRegistry.Land(map, 4244u, 16, Reflected);
+        ok &= AlloyRenderer.SelfCheckStaged(p, map, out held, out slots) == Resident && (held, slots) == (Reflected, AlloyRenderer.SlotBit(DrawRecipe.FlowSlot));
+        TexRegistry.Release(map);
+        TexRegistry.Forget("cx_sc_stagedm");
         DrawRecipe.Assign(p, -1);
         return ok;
     }

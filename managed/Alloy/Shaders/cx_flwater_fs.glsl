@@ -87,12 +87,7 @@ float CxFlBodyShadow(float tr)
     return smoothstep(CX_FL_BODY_SHADOW.x, CX_FL_BODY_SHADOW.y, clamp(1.0 - tr, 0.0, 1.0));
 }
 
-vec2 CxFlEnvCoords(vec3 nView, vec3 posView)
-{
-    vec2 r = nView.xy / (1.0 + abs(nView.z));
-    r += 0.5 * (posView.xy / (-posView.z + 0.2));
-    return 0.5 * r + vec2(0.5, 0.25);
-}
+#include "cx_envcoords.glsl"
 
 float CxFlFogAlpha(vec3 viewPos, float depth)
 {
@@ -1315,7 +1310,7 @@ void main()
     if (uEnvOk != 0)
     {
         float envLod = clamp(rough * CX_FL_ENV_LOD_MOD + CX_FL_ENV_LOD_OFF, 0.0, CX_FL_ENV_LOD_MAX);
-        vec3 envTexel = CxLinear(texture(uFlEnvMap, CxFlEnvCoords(nView, posView), envLod).rgb);
+        vec3 envTexel = CxLinear(texture(uFlEnvMap, CxEnvCoords(nView, posView), envLod).rgb);
         vec3 envLight = uAreaAmbient * 0.68 + uAreaDiffuse * (sunRaw * 0.58) + pointDiffuse * 0.56;
         sceneEnvRefl = envLight * envTexel;
     }

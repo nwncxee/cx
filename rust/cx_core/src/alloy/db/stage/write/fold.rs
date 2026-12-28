@@ -60,7 +60,7 @@ impl Stage {
             let dissolve = if stale { 0.0 } else { r.dissolve };
             let mut f = self.frame(p, c, at, one.feat, dissolve, one.maps);
             let cls = c.cls.add(i).read();
-            if (cls == BLENDED || cls <= CUTOUT && f.alpha < 1.0) && one.facts & facts::BARE != 0 {
+            if at.lit && (cls == BLENDED || cls <= CUTOUT && f.alpha < 1.0) && one.facts & facts::BARE != 0 {
                 f.slots = (f.slots as i32 | NO_SHADOW_BIT) as f32;
             }
             let key = self.cast_key(p, at, cls, c.decal.add(i).read() != 0, one.facts & facts::CASTS != 0);

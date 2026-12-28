@@ -584,8 +584,6 @@ internal static unsafe partial class DbGui
         return $"uvsets={mesh.UvSetCount} uv0=({u0:F4}..{u1:F4},{v0:F4}..{v1:F4}) verts={a.Length}";
     }
 
-    private static readonly Dictionary<string, TexId> _envMaps = new(StringComparer.OrdinalIgnoreCase);
-
     /// <summary>The GL texture an env-mapped part of object <paramref name="o"/> reflects: the map the game named for the
     /// object (<c>Gob::SetEnvironmentMap</c> @0x53f530). <c>DEFAULT</c>, a name that does not load and no name at all are the
     /// engine's null texture, which has no GL name, so the part takes the grey bake. 0 also while the named map is still loading.</summary>
@@ -593,7 +591,7 @@ internal static unsafe partial class DbGui
     {
         string? name = SceneDb.ObjEnvMap[o];
         if (name == null || name.Equals("default", StringComparison.OrdinalIgnoreCase)) return 0;
-        TexId id = TexRegistry.AcquireOnce(_envMaps, name);
+        TexId id = AlloyEnvMap.Named(name);
         if (!TexRegistry.Resident(id))
         {
             if (syncTex) TexRegistry.EnsureResidentSync(id);

@@ -20,8 +20,9 @@ internal static unsafe partial class DrawRecipe
     /// four PALETTE slots. The palette four are held but never BOUND -- the lit stage spends texture units
     /// 0..30, so they reach their one reader as handles in <see cref="ContentTable"/>' row.</summary>
     internal const int TexSlots = 1 + AlloyRenderer.MapSlots + AlloyRenderer.PalSlots;
-    /// <summary>The map slot of <c>texture6</c>, which a content pair's stage reads as <c>texUnit6</c>.</summary>
-    private const int FlowSlot = 5;
+    /// <summary>The map slot of <c>texture6</c>, which a content pair's stage reads as <c>texUnit6</c>. An unlit env-mapped
+    /// part's record has the map it reflects there.</summary>
+    internal const int FlowSlot = 5;
     /// <summary>The recipe slot of the AO map, which reads <c>.mtr</c> <c>texture11</c>, not <c>texture7</c>.</summary>
     private const int AoRecipeSlot = 1 + AlloyRenderer.AoSlot;
     /// <summary>The first PALETTE recipe slot, which reads <c>.mtr</c> <see cref="AlloyRenderer.PalTexture0"/>

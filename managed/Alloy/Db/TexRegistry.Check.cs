@@ -43,7 +43,7 @@ internal static unsafe partial class TexRegistry
 
     private static void ParseArturo(string? txi, out TexTxi.Ripple a) => a = TexTxi.Read(txi).Said.Arturo;
     private static string? TxiBumpyShinyTarget(string? txi) => TexTxi.Read(txi).BumpyShinyTarget;
-    private static bool TxiNamesEnvMap(string? txi) => TexTxi.Read(txi).Said.EnvMap;
+    private static bool TxiNamesEnvMap(string? txi) => TexTxi.Read(txi).EnvMap != null;
     private static bool TxiIsCubeMap(string? txi) => TexTxi.Read(txi).Said.Cube;
     private static bool TxiIsProcedural(string? txi) => TexTxi.Read(txi).Said.Procedural;
 
@@ -117,6 +117,7 @@ internal static unsafe partial class TexRegistry
         {
             _had = cxrs_slots_set_aside();
             Hold(_called);
+            Hold(_envMapName);
             void Hold<T>(T[] column)
             {
                 var was = (T[])column.Clone();

@@ -16,8 +16,8 @@ pub struct Txi {
     /// The sampler's axes the file names, and what it sets each to: one it does not name stays where it was.
     pub which: u8,
     pub sampler: Sampler,
-    /// It names an environment map, which makes the image's alpha reflectivity.
-    pub env_map: bool,
+    /// Where in the text the name of its environment map is, which makes the image's alpha reflectivity.
+    pub env_map: Option<Range<usize>>,
     /// It is a cube map.
     pub cube: bool,
     /// Where in the text the bumpy-shiny target's name is.
@@ -38,7 +38,7 @@ pub fn read(text: &str) -> Txi {
         arturo: txi_parse_arturo(text.as_bytes()),
         which: 0,
         sampler: Sampler(0),
-        env_map: false,
+        env_map: None,
         cube: false,
         bumpy: None,
     };
@@ -49,6 +49,10 @@ pub fn read(text: &str) -> Txi {
         let (key, rest) = (&line[..gap], line[gap + 1..].trim());
         let word = rest.split(BLANK).next().unwrap_or("");
         let is = |name: &str| key.eq_ignore_ascii_case(name);
+        let named = || {
+            let at = word.as_ptr() as usize - text.as_ptr() as usize;
+            names(word).then_some(at..at + word.len())
+        };
         if is("clamp") {
             // One flag stands for both axes, so a clamp of one clamps the other too.
             t.say(CLAMP, number(rest).map(|v| v & 3 != 0));
@@ -65,10 +69,9 @@ pub fn read(text: &str) -> Txi {
                 _ => t.cube,
             };
         } else if is("envmaptexture") {
-            t.env_map = names(word);
+            t.env_map = named();
         } else if is("bumpyshinytexture") {
-            let at = word.as_ptr() as usize - text.as_ptr() as usize;
-            t.bumpy = names(word).then_some(at..at + word.len());
+            t.bumpy = named();
         }
     }
     t
@@ -124,8 +127,9 @@ mod tests {
         assert_eq!(bumpy("bumpyshinytexture a\nbumpyshinytexture\t \nbumpyshinytexture b\n").as_deref(), Some("b"));
         assert_eq!(bumpy("bumpyshinytexture a\nbumpyshinytexture Null"), None);
         assert_eq!(bumpy("#bumpyshinytexture a"), None);
-        assert!(read("envmaptexture tm_coinbase01\r\n").env_map && !read("envmaptexture a\nenvmaptexture NULL").env_map);
-        assert!(!read("#envmaptexture a\nenvmaptexture").env_map);
+        let env = |text: &str| read(text).env_map.map(|r| alloc::string::String::from(&text[r]));
+        assert_eq!(env("decal 1\r\nEnvMapTexture\ttm_refl_glass5 x\r\n").as_deref(), Some("tm_refl_glass5"));
+        assert_eq!((env("envmaptexture a\nenvmaptexture NULL"), env("#envmaptexture a\nenvmaptexture")), (None, None));
     }
 
     #[test]

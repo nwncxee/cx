@@ -104,7 +104,7 @@ internal static unsafe partial class TexRegistry
     private static readonly JobSeats _jobs = new();
 
     /// <summary>The words that go with a queued result, and what the debug line says of an image in transfer.</summary>
-    private readonly record struct Words(string? Why, string? CovWhy, string? BumpyShinyTarget, string? Resref = null, int W = 0, int H = 0, int Levels = 0);
+    private readonly record struct Words(string? Why, string? CovWhy, string? BumpyShinyTarget, string? EnvMapName, string? Resref = null, int W = 0, int H = 0, int Levels = 0);
 
     /// <summary>Those words, by number. The game thread's.</summary>
     private sealed class NoteSeats
@@ -147,11 +147,11 @@ internal static unsafe partial class TexRegistry
 
     private static Landed LandedOf(in LandedRow r, in Words n)
         => new(r.Id, r.Revision, r.Name, r.Handle, r.Bytes, r.Cov, n.BumpyShinyTarget, r.EnvMap, n.Why, r.Preview, n.CovWhy, r.Failure, r.PltLayers,
-               r.Holes, r.Graded);
+               r.Holes, r.Graded, n.EnvMapName);
 
     private static void Publish(in Landed l)
     {
-        LandedRow row = RowOf(l, SeatNote(new Words(l.Why, l.CovWhy, l.BumpyShinyTarget)));
+        LandedRow row = RowOf(l, SeatNote(new Words(l.Why, l.CovWhy, l.BumpyShinyTarget, l.EnvMapName)));
         cxrs_work_publish(&row);
     }
 
@@ -168,7 +168,7 @@ internal static unsafe partial class TexRegistry
     {
         var row = new MovingRow
         {
-            Result = RowOf(result, SeatNote(new Words(null, result.CovWhy, result.BumpyShinyTarget, j.Resref, j.W, j.H, j.Levels))),
+            Result = RowOf(result, SeatNote(new Words(null, result.CovWhy, result.BumpyShinyTarget, result.EnvMapName, j.Resref, j.W, j.H, j.Levels))),
             Mean = j.Mean, MeanOk = j.MeanOk ? 1 : 0,
         };
         cxrs_work_moves(tag, &row);

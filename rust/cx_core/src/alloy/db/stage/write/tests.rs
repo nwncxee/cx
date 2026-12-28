@@ -329,6 +329,11 @@ fn every_word_a_frame_changes_is_written_and_told() {
     let (w, _) = once(|w| (w.lit[2], w.rest.any_wet, w.wet[3]) = (0, 1, 64));
     let r = w.record[2];
     assert_eq!((r.ambient, r.emissive, r.slots, r.pbr, r.ext[2]), ([0.0; 4], [0.0; 4], 0.0, [0.0; 3], [0.0; 4]));
+    // but whether it reflects, with the map it does, and none of its other bits; a content pair takes the mask its own way
+    let reflects = |feat: f32, slots: i32| once(|w| (w.lit[2], w.full.slots[2], w.full.feat[2][0]) = (0, slots, feat)).0.record[2].slots;
+    assert_eq!([reflects(0.0, 64 | 32 | 6), reflects(0.0, 64 | 6), reflects(0.0, 32 | 6)], [96.0, 64.0, 0.0]);
+    let (w, did) = then(|w| (w.lit[2], w.full.track, w.full.slots[2]) = (0, 1, 64));
+    assert_eq!((w.record[2].slots, did.dirty, w.full.todo[1].why), (64.0, 1, why::SLOTS), "and is told when that moves");
     // a settled part's audit tells of itself whether anybody asked or not
     let mut w = world();
     let mut stage = stage_of(&w);

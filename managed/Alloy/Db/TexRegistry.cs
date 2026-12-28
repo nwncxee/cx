@@ -64,6 +64,8 @@ internal static unsafe partial class TexRegistry
     /// its text. Written when the slot is given out, so one slot's text is never read for another.</summary>
     private static readonly string?[] _called = new string?[MaxSlots];
     private static string? NameAt(int i) => _state[i] != TexState.Free ? _called[i] : null;
+    /// <summary>The map each env-mapped texture's <c>.txi</c> names, of the slots <see cref="EnvMapped"/> says it of.</summary>
+    private static readonly string?[] _envMapName = new string?[MaxSlots];
 
     /// <summary>The slot's mean colour, 0..1 in the texture's own (display) encoding; false until it landed
     /// with one (a TGA, a BC1/BC3 DDS).</summary>
@@ -482,6 +484,8 @@ internal static unsafe partial class TexRegistry
     /// answer <c>HasEnvMap</c> for it, and <c>PartTriMesh::Draw</c> @0x4513d0 would route the part into the
     /// environment-mapped branch, where the diffuse alpha is REFLECTIVITY rather than coverage.</summary>
     internal static bool EnvMapped(TexId id) => Valid(id) && _envMap[id.Index];
+    /// <summary>The environment map that <c>.txi</c> names, or null.</summary>
+    internal static string? EnvMapOf(TexId id) => EnvMapped(id) ? _envMapName[id.Index] : null;
     /// <summary>The slot's resref, for a log or a diagnostic line.</summary>
     internal static string ResrefOf(TexId id) => Valid(id) ? _called[id.Index] ?? "" : "";
 

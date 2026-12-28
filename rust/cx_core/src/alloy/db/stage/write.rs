@@ -38,6 +38,9 @@ const MORPHS: u16 = 1 << 6;
 /// The bit of a slot mask that keeps shadows off a part.
 const NO_SHADOW_BIT: i32 = 1 << 8;
 const SLOT_BITS: i32 = 0x00FF_FFFF;
+/// The bit of a part that reflects its environment map, and the bit of that map on an unlit one.
+const REFLECTS_BIT: i32 = 1 << 6;
+const REFLECTED_BIT: i32 = 1 << 5;
 const SILHOUETTE_LEVELS: i32 = 255;
 const SILHOUETTE_SHIFT: i32 = 13;
 /// Triangles, as the engine names them.
@@ -405,6 +408,8 @@ impl Stage {
                 let mask = maps | (*p.params.add(i)).slot_flags;
                 let shade = unseen_slot_mask(self.dim(o).amount, SILHOUETTE_LEVELS, SILHOUETTE_SHIFT);
                 f.slots = ((mask | shade) & SLOT_BITS) as f32;
+            } else if maps & REFLECTS_BIT != 0 && feature < CONTENT {
+                f.slots = (maps & (REFLECTS_BIT | REFLECTED_BIT)) as f32;
             }
             f
         }
@@ -880,8 +885,8 @@ fn differs(r: &Record, f: &Frame, moved: bool) -> u32 {
         say(three(&r.ambient, &f.ambient), why::AMBIENT);
         say(three(&r.diffuse, &f.diffuse), why::DIFFUSE);
         say(three(&r.emissive, &f.emissive), why::EMISSIVE);
-        say(r.slots != f.slots, why::SLOTS);
     }
+    say(r.slots != f.slots, why::SLOTS);
     say(r.feat[..2] != f.feat[..], why::FEAT);
     m
 }
@@ -917,8 +922,8 @@ fn write_frame(r: &mut Record, f: &Frame, roll: bool, fresh: bool, moved: bool) 
             put(&mut r.diffuse[k], f.diffuse[k]);
             put(&mut r.emissive[k], f.emissive[k]);
         }
-        put(&mut r.slots, f.slots);
     }
+    put(&mut r.slots, f.slots);
     put(&mut r.feat[0], f.feat[0]);
     put(&mut r.feat[1], f.feat[1]);
     m

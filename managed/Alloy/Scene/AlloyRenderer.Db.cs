@@ -716,7 +716,8 @@ public sealed unsafe partial class AlloyRenderer
     {
         byte cls = DbClass(recipe, wash, decal);
         if (!wash && !decal)
-            cls = AlloyClasses.EnvClass(cls, (DrawRecipe.Flags(recipe) & RecipeFlag.SoftAlpha) != 0, SceneDb.PartEnvMapped(part));
+            cls = AlloyClasses.EnvClass(cls, (DrawRecipe.Flags(recipe) & RecipeFlag.SoftAlpha) != 0, SceneDb.PartEnvMapped(part),
+                                        unlit: (DrawRecipe.Flags(recipe) & (RecipeFlag.Lit | RecipeFlag.Coverage)) == 0);
         if (cls != (byte)AlloyClass.Opaque) return cls;
         TexId diffuse = DbTexOf(part, recipe, 0);
         // ponytail: the shadow keeps the solid silhouette -- the caster cut samples the pair texture, whose alpha

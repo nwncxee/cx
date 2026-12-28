@@ -5,16 +5,17 @@ use cx_core::graphics::tex_txi::read;
 
 use crate::bytes_from_raw;
 
-/// What a `.txi` says, as C# lays it out. No bumpy-shiny target has no length.
+/// What a `.txi` says, as C# lays it out. A name it does not give has no length.
 #[repr(C)]
 pub struct TxiView {
     words: TxiCycleParse,
     arturo: ArturoTxiParse,
     bumpy_at: i32,
     bumpy_len: i32,
+    env_at: i32,
+    env_len: i32,
     which: u8,
     sampler: u8,
-    env_map: u8,
     cube: u8,
     procedural: u8,
 }
@@ -28,15 +29,16 @@ pub unsafe extern "C" fn cxrs_txi_read(text: *const u8, len: usize, out: *mut Tx
     // SAFETY: the caller's.
     let bytes = unsafe { bytes_from_raw(text, len) };
     let t = read(core::str::from_utf8(bytes).unwrap_or_default());
-    let bumpy = t.bumpy.clone().unwrap_or_default();
+    let (bumpy, env) = (t.bumpy.clone().unwrap_or_default(), t.env_map.clone().unwrap_or_default());
     let view = TxiView {
         words: t.words,
         arturo: t.arturo,
         bumpy_at: bumpy.start as i32,
         bumpy_len: bumpy.len() as i32,
+        env_at: env.start as i32,
+        env_len: env.len() as i32,
         which: t.which,
         sampler: t.sampler.0,
-        env_map: t.env_map.into(),
         cube: t.cube.into(),
         procedural: t.procedural().into(),
     };
@@ -59,8 +61,8 @@ mod tests {
             }
         };
         let t: TxiView = of(b"clamp 1\nfilter 1\nbumpyshinytexture env\ncube 1\nenvmaptexture e\nnumx 2\nproceduretype arturo\ndistort 3");
-        assert_eq!((t.which, t.sampler, t.env_map, t.cube, t.procedural), (3, 1, 1, 1, 1));
+        assert_eq!((t.which, t.sampler, t.env_at, t.env_len, t.cube, t.procedural), (3, 1, 60, 1, 1, 1));
         assert_eq!((t.bumpy_at, t.bumpy_len, t.words.num_x, t.arturo.distort), (35, 3, 2, 3));
-        assert_eq!((of(b"").bumpy_len, of(b"cube 1\n\xff").cube, size_of::<TxiView>()), (0, 0, 60));
+        assert_eq!((of(b"").bumpy_len + of(b"").env_len, of(b"cube 1\n\xff").cube, size_of::<TxiView>()), (0, 0, 64));
     }
 }

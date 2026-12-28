@@ -62,9 +62,11 @@ internal static class AlloyClasses
     internal static bool SoftAlphaOnly(AlloyClass cls, bool stageBlends) => cls == AlloyClass.Blended && !stageBlends;
 
     /// <summary>A slot's class once its instance's env map is known: a part blended for its soft alpha alone is a cutout
-    /// again, as <c>Material::GetIsOpaque</c> @0x4c6190 answers opaque for an env-mapped gob without asking the texture.</summary>
-    internal static byte EnvClass(byte cls, bool softAlphaOnly, bool envMapped)
-        => cls == (byte)AlloyClass.Blended && softAlphaOnly && envMapped ? (byte)AlloyClass.Cutout : cls;
+    /// again, as <c>Material::GetIsOpaque</c> @0x4c6190 answers opaque for an env-mapped gob without asking the texture. An
+    /// <paramref name="unlit"/> one spends the alpha on its reflection, so there is nothing to cut it by.</summary>
+    internal static byte EnvClass(byte cls, bool softAlphaOnly, bool envMapped, bool unlit = false)
+        => !envMapped || cls != (byte)AlloyClass.Cutout && !(cls == (byte)AlloyClass.Blended && softAlphaOnly) ? cls
+           : (byte)(unlit ? AlloyClass.Opaque : AlloyClass.Cutout);
 
     /// <summary>Does this part draw through <see cref="CoverageLayer"/>? A declared coverage material, and
     /// only in the cutout class: water and additive keep their own passes, where the alpha is not coverage
@@ -194,6 +196,10 @@ internal static class AlloyClasses
         check.Expect(EnvClass(B, softAlphaOnly: true, envMapped: false) == B, "and blends with no env map");
         check.Expect(EnvClass(B, softAlphaOnly: false, envMapped: true) == B, "a stage-blended part keeps blending under an env map");
         check.Expect(EnvClass(O, softAlphaOnly: true, envMapped: true) == O, "an opaque part is not made a cutout by an env map");
+        check.Expect(EnvClass(B, softAlphaOnly: true, envMapped: true, unlit: true) == O && EnvClass(C, softAlphaOnly: false, envMapped: true, unlit: true) == O,
+                     "an unlit part on an env-mapped instance is solid");
+        check.Expect(EnvClass(C, softAlphaOnly: false, envMapped: false, unlit: true) == C && EnvClass(C, softAlphaOnly: false, envMapped: true) == C,
+                     "an unlit cutout with no env map, or a lit one with it, is a cutout still");
 
         log.Info(check.Ok ? "AlloyClasses.SelfCheck: passed" : "AlloyClasses.SelfCheck: FAILED");
     }
