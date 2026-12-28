@@ -427,12 +427,13 @@ void main()
     // glass mirrors by its index, not by an env map: the alpha that said how much is still how much of the pane the
     // texture's colour covers, but a texel that was all mirror is clear glass, never a hole
     if (alphaIsEnv) coverage = max(texel.a, CX_GLASS_HOLE);
-    // Off the pane the surface is the stock one, whole: its env map mirrors by its alpha again. An alpha that tells the
-    // pane from its frame is spent on that, and says nothing of how much of the pane is painted.
+    // Off the pane the surface is the stock one: its env map mirrors by its alpha again, and an alpha that cuts still cuts,
+    // so a window painted on a see-through square keeps its outline. An alpha that tells the pane from its frame is spent on
+    // that, and says nothing of how much of the pane is painted.
     CxGlassLook look = CxGlassLookOf(d.spc);
     float pane = CxPaneOf(look.word, cxPaneTexel, slots, uv, tapDx, tapDy);
     if ((look.word & CX_PANE_MODES) == CX_PANE_ALPHA) coverage = 1.0;
-    coverage = mix(1.0, coverage, pane);
+    else if (alphaIsEnv) coverage = mix(1.0, coverage, pane);
     alphaIsEnv = alphaIsEnv && pane < 1.0;
 #endif
     // #126: the cutout, on the FINAL diffuse alpha and ahead of every other branch -- a discarded

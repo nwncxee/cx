@@ -193,7 +193,7 @@ One texture often holds the panes and the wood, lead or wall around them. `CxPan
 | `4` | blue minus red, `-1` to `1` | bluish panes in brown wood |
 | `5` | the alpha of `texture11` | a mask painted by hand, for whatever the others cannot tell apart |
 
-A texel at `low` or under is frame, one at `high` or over is pane, with a soft edge between. Put the larger number first to turn it round: `CxPaneMask 1 1 0` makes the transparent parts the pane. The numbers are those an image editor shows, divided by 255.
+A texel at `low` or under is frame, one at `high` or over is pane, with a soft edge between. Put the larger number first to turn it round: `CxPaneMask 1 1 0` makes the transparent parts the pane. The numbers are those an image editor shows, divided by 255. A frame keeps the texture's own alpha, so holes around it stay holes (with mode `1` the alpha is the mask, and the frame is solid).
 
 Mode `5` works with or without `CxOrm 1`. Either way the red channel of `texture11` still darkens ambient light, so leave it white if you want only the mask. Without a `texture11` the whole texture is pane.
 
