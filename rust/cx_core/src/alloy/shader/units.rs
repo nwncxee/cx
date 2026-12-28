@@ -43,6 +43,8 @@ const WORLD: &[(&str, u32)] = &[
     ("uFlGroundWet", 28),
     ("uFlWaterDep", 3),
     ("uFlWallSlice", 4),
+    // a ball of gas, which has no surface to give a normal map
+    ("uFxNoise", 3),
     ("uNrmTex", 3),
     ("uSpecTex", 4),
     ("uRoughTex", 5),

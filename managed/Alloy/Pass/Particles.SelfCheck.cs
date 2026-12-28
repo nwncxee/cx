@@ -233,7 +233,7 @@ internal static unsafe partial class Particles
         // struct -- the record as it was before the previous centre joined it.
         check.Expect(ShaderContract.RecordSafe(ShaderSource.Get("cx_partrec.glsl"), "CxParticle", RecFloats),
           "the particle record's GLSL declaration adds up to the stride the build stages");
-        check.Expect(RecFloats == 28, "...and that stride is seven vec4: the six the quad is expanded from, plus last frame's centre");
+        check.Expect(RecFloats == 32, "...and that stride is eight vec4: the six the quad is expanded from, last frame's centre, and a look's lanes");
         check.Expect(!ShaderContract.RecordSafe(
             "struct CxParticle\n{\n vec4 a; vec4 b; vec4 c; vec4 d; vec4 e; vec4 f;\n};\n", "CxParticle", RecFloats),
           "a six-vec4 override is refused: it would read every record one vec4 short of the stride");
@@ -253,6 +253,7 @@ internal static unsafe partial class Particles
 
         log.Info(check.Ok ? "Particles.SelfCheck: passed" : "Particles.SelfCheck: FAILED");
         EmissiveSelfCheck(log);
+        EffectsSelfCheck(log);
         EmissiveResetApprovedExamplesSelfCheck(log);
     }
 
@@ -568,6 +569,26 @@ internal static unsafe partial class Particles
             int nPlain = BuildEmitter(ref slot, in em, dst, 1, Vector3.UnitZ, camQ, Vector3.UnitY, Vector3.UnitX, Vector3.UnitZ, drawsLit: true);
             check.Expect(nPlain == 1 && dst[0].CentreW == 0f,
                          $"untinted emitter sets CentreW=0 so vertex lighting keeps the 1.0 floor (n={nPlain}, w={dst[0].CentreW})");
+
+            // A look's lanes: 0.3 s into a life of 1.5, of a book of four frames in a row at 4 a second. Frame 1, which it came to
+            // at 0.25 s, has shown for a fifth of its quarter, and frame 2 starts at half the width, less the cells' guard.
+            check.Expect(dst[0].Fx == Vector4.Zero && dst[0].NextCell == 0f, "an emitter without a look has lanes of one");
+            (em.GridX, em.GridY, em.Fps, em.FrameStart, em.FrameEnd) = (4, 1, 4f, 0f, 3f);
+            var pt = new Particle(ptPtr);
+            (pt.Age, pt.Frame, pt.FrameTime) = (0.3f, 1, 0.25f);
+            int look = _st.Looks.Number(new Db.EffectLook { Frames = 1, Size = Vector2.One });
+            BuildEmitter(ref slot, in em, dst, 1, Vector3.UnitZ, camQ, Vector3.UnitY, Vector3.UnitX, Vector3.UnitZ, drawsLit: true, look);
+            Vector4 fx = dst[0].Fx;
+            uint cell = BitConverter.SingleToUInt32Bits(dst[0].NextCell);
+            check.Expect(MathF.Abs(fx.X - 0.2f) < 1e-4f && fx.Y == 0.3f && fx.Z is >= 0f and < 1f && MathF.Abs(fx.W - 0.2f) < 1e-3f && (cell & 0xffff) is >= 32767u and < 33100u && cell >> 16 < 700u,
+                         $"a look's particle carries {fx} and the cell {cell:x8}");
+            // Twice its size all its life, and it fades over four metres.
+            float was = dst[0].Right.Length();
+            look = _st.Looks.Number(new Db.EffectLook { Frames = 1, Size = new Vector2(2f), Soft = 4f });
+            BuildEmitter(ref slot, in em, dst, 1, Vector3.UnitZ, camQ, Vector3.UnitY, Vector3.UnitX, Vector3.UnitZ, drawsLit: true, look);
+            check.Expect(MathF.Abs(dst[0].Right.Length() - 2f * was) < 1e-4f && dst[0].Soft == 0.25f,
+                         $"a look's particle is {dst[0].Right.Length() / was} times its size, soft {dst[0].Soft}");
+            _st.Looks.Clear();
         }
         finally
         {

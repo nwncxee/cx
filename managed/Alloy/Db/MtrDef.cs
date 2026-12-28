@@ -8,6 +8,30 @@ using static CX.Framework.StructPlace;
 
 namespace CX.Alloy.Db;
 
+/// <summary>How the particles of an emitter look that draws with a material which asks for it (<c>CxEffect</c>), matching
+/// <c>cx_core::formats::mtr::effect::Look</c>, whose docs say what each lane holds.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct EffectLook
+{
+    /// <summary>The words of the six lanes, which the program takes as they lie here.</summary>
+    internal const int Words = 24;
+    public System.Numerics.Vector4 Body, Heat, Erode, Soot, Churn, Volume;
+    public uint Frames;
+    public System.Numerics.Vector2 Size;
+    /// <summary>The metres it fades over into what it stands in; 0 for the emitter's.</summary>
+    public float Soft;
+
+    /// <summary>Its texture is one of light: brightness is density there.</summary>
+    internal readonly bool Adds => Body.Z == 1f;
+    internal readonly bool Hazes => Body.W > 0f;
+
+    internal static bool Same(in EffectLook a, in EffectLook b)
+        => MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(in a, 1)).SequenceEqual(MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(in b, 1)));
+
+    [System.Diagnostics.CodeAnalysis.UnscopedRef]
+    internal readonly ReadOnlySpan<float> Lanes => MemoryMarshal.Cast<System.Numerics.Vector4, float>(MemoryMarshal.CreateReadOnlySpan(in Body, Words / 4));
+}
+
 /// <summary>
 /// One parsed <c>.mtr</c>, the material file a mesh's <c>materialname</c> names, transcribed from
 /// <c>SharedMaterial::ParseField</c> @0x5c6760 and <c>SharedMaterial::ExtractRenderHint</c> @0x5c5410. Immutable
@@ -250,13 +274,15 @@ public sealed class MtrDef
     private static extern void cxrs_mtr_free(IntPtr material);
     [DllImport("cxrs")]
     private static extern unsafe void cxrs_mtr_fold(IntPtr material, ParamRow* row);
+    [DllImport("cxrs")]
+    private static extern unsafe int cxrs_mtr_effect(IntPtr material, int adds, EffectLook* look);
 
     private static readonly bool _laidOut = LaidOut();
 
     /// <summary>Does Rust lay the structs of a material out as they are here?</summary>
     private static unsafe bool LaidOut()
     {
-        View v; Facts f; Word w; ParamIn p; ParamRow r;
+        View v; Facts f; Word w; ParamIn p; ParamRow r; EffectLook l;
         ReadOnlySpan<int> layout =
         [
             sizeof(View), At(&v, &v.Text), At(&v, &v.Params), At(&v, &v.Values), At(&v, &v.TextLen), At(&v, &v.ParamCount), At(&v, &v.ValueCount),
@@ -268,6 +294,7 @@ public sealed class MtrDef
             sizeof(ParamIn), At(&p, &p.First), At(&p, &p.Count), At(&p, &p.Int),
             sizeof(ParamRow), At(&r, &r.Roughness), At(&r, &r.Metallicness), At(&r, &r.SlotFlags), At(&r, &r.CustomR), At(&r, &r.CustomDeclared),
             At(&r, &r.Ext), At(&r, &r.DisplacementOffset), At(&r, &r.Glass), At(&r, &r.Pane),
+            sizeof(EffectLook), At(&l, &l.Heat), At(&l, &l.Erode), At(&l, &l.Soot), At(&l, &l.Churn), At(&l, &l.Volume), At(&l, &l.Frames), At(&l, &l.Size), At(&l, &l.Soft),
         ];
         fixed (int* at = layout) return cxrs_mtr_laid_out(at, layout.Length) != 0;
     }
@@ -341,6 +368,17 @@ public sealed class MtrDef
     {
         fixed (ParamRow* p = &row) cxrs_mtr_fold(_rust, p);
         GC.KeepAlive(this);
+    }
+
+    /// <summary>How the particles of an emitter that draws with this material look; false when it does not ask for a look.
+    /// <paramref name="adds"/>: the emitter adds its light in vanilla.</summary>
+    internal unsafe bool Effect(bool adds, out EffectLook look)
+    {
+        look = default;
+        bool asks;
+        fixed (EffectLook* p = &look) asks = cxrs_mtr_effect(_rust, adds ? 1 : 0, p) != 0;
+        GC.KeepAlive(this);
+        return asks;
     }
 
     /// <summary><c>SharedMaterial::ExtractRenderHint</c> @0x5c5410, exactly: an unrecognised hint is 0, and

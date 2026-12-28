@@ -17,7 +17,7 @@ use core::mem::size_of;
 use cx_core::alloy::pass::env::{
     BeamDirOut, ClosestTriOut, CoverDirStatePod, EnvMat4, EnvVec2, EnvVec3, EnvVec4, FootPod,
     GRASS_MASK_CELLS, GRASS_PUSH_BYTES, GrassAtlasCellPod, GrassCells, GrassPatchSpan, GrassPlanTerms, GrassRegions, GroundFoot, MapFitOut, PartBasisOut,
-    PartFrameOut, PartGroupDesc, PartTintModeOut, PrintShapePod, PushBounds, RecSpan,
+    PartFrameOut, PartGroupDesc, PartNextCell, PartTintModeOut, PrintShapePod, PushBounds, RecSpan,
     SplashVelState, StormColorParsed, StormEvalIn, StormEvalOut, StormPaletteOut, StormSegRec,
     StormStrokeDef, SurfaceIntegrators, TRACK_CELLS, TrackRowSpanOut, TrackTagUnpacked,
     TrackTexelAddr, TrackTexelPod, TriHitOut, WEATHER_KIND_NONE, WEATHER_KIND_SNOW,
@@ -30,7 +30,7 @@ use cx_core::alloy::pass::env::{
     grass_splat_field, grass_take_record_budget, halo_batch_sort_indices, halo_elements_count,
     halo_fade_step, halo_flares, halo_reaches, halo_reserve_cap, halo_tint, map_fit,
     map_soak_factor, part_axis_x, part_axis_z, part_basis, part_blend_class, part_effective_count,
-    part_emissive_clamp, part_group_emitters, part_next_buf_cap, part_norm3, part_prev_centre,
+    part_emissive_clamp, part_group_emitters, part_next_buf_cap, part_next_cell, part_norm3, part_prev_centre,
     part_qmul, part_resolve_tint_mode, part_return_rec_span, part_rsqrt, part_softness_for,
     part_take_rec_span, part_tint_accumulate_light, part_tint_as_stored, part_tint_clamp_cell,
     part_uv_frame, part_will_sort, splash_tick, splash_velocity_step, splash_wanted,
@@ -979,6 +979,22 @@ pub unsafe extern "C" fn cxrs_p18_pass_env_part_uv_frame(
         );
     }
     1
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_p18_pass_env_part_next_cell(
+    cur_frame: i32,
+    frame_time: f32,
+    age: f32,
+    life: f32,
+    period: f32,
+    frame_start: f32,
+    frame_end: f32,
+    gx: i32,
+    gy: i32,
+    guard: u8,
+) -> PartNextCell {
+    part_next_cell(cur_frame, frame_time, age, life, period, frame_start, frame_end, gx, gy, guard != 0)
 }
 
 #[unsafe(no_mangle)]

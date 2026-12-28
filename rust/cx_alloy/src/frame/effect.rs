@@ -82,7 +82,7 @@ macro_rules! effects {
         pub mod kind {
             $( pub const $kind: u32 = $id; )*
             /// A native stage's own pass, whose terms are the stage's frame ([`super::NativeTerms`]).
-            pub const STAGE_PASS: u32 = 28;
+            pub const STAGE_PASS: u32 = 29;
         }
         $(
             $(#[$m])*
@@ -505,6 +505,22 @@ effects! {
         region: ivec4 = "uRegion",
         layer: i32 = "uPageLayer",
         band_x: i32 = "uBandX",
+    }
+
+    /// The groups of particles whose material gives them a look (`cx_core::formats::mtr::effect::Look`), whose six lanes are each
+    /// group's own; the last three are a lit pass's alone.
+    ParticleEffectTerms = PARTICLE_EFFECT 28, Fog, each [("uFxBody", 4), ("uFxHeat", 4), ("uFxErode", 4), ("uFxSoot", 4), ("uFxChurn", 4), ("uFxVolume", 4)] {
+        view: mat4 = "uView",
+        proj: mat4 = "uProj",
+        eye: vec3 = "uEye",
+        haze: i32 = "uFxHaze",
+        lit: i32 = "uLit",
+        viz: i32 = "uViz",
+        soft: i32 = "uSoftOn",
+        cubes: i32 = "uLocalCubes" if 1,
+        sun_media: f32 = "uSunMedia" if 1,
+        local_media: f32 = "uLocalMedia" if 1;
+        has: u32,
     }
 }
 

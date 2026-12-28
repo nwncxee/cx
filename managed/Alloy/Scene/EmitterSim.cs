@@ -131,7 +131,7 @@ internal static unsafe partial class EmitterSim
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct NativeDrawKey
+    internal struct NativeDrawKey
     {
         public uint Slot, DistOrd;
         public ulong Gob;
@@ -163,6 +163,7 @@ internal static unsafe partial class EmitterSim
     [DllImport("cxrs"), SuppressGCTransition] private static extern uint cxrs_emitter_dist_ord(float dist);
     [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_emitter_draw_key_before(NativeDrawKey* a, NativeDrawKey* b);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_emitter_sort_draw_keys(NativeDrawKey* keys, nuint count);
+    [DllImport("cxrs"), SuppressGCTransition] internal static extern int cxrs_emitter_order_round_gas(NativeDrawKey* keys, nuint count);
 
     private readonly struct PartMapView
     {
@@ -1580,6 +1581,14 @@ internal static unsafe partial class EmitterSim
         for (int i = 0; i < n; i++) t.Order[i] = (int)t.DrawKeys[i].Slot;
     }
 
+    /// <summary>What the emitter of <paramref name="part"/> is sorted by, as <paramref name="slot"/> of another table.</summary>
+    internal static NativeDrawKey DrawKeyOf(int part, int slot)
+    {
+        int s = _slotOfPart[part] - 1;
+        return s < 0 ? new NativeDrawKey { Slot = (uint)slot }
+            : new NativeDrawKey { Slot = (uint)slot, DistOrd = cxrs_emitter_dist_ord(_tab[s].Dist), Gob = (ulong)_tab[s].Gob, Order = _tab[s].Order };
+    }
+
     private static bool Before(int a, int b)
     {
         NativeDrawKey ka = new()
@@ -1928,13 +1937,19 @@ internal static unsafe partial class EmitterSim
         return slot.Tex;
     }
 
-    /// <summary>The texture the emitter of <paramref name="part"/> names, or null.</summary>
-    private static string? TexNamed(int part)
+    /// <summary>The texture the emitter of <paramref name="part"/> draws with, or null, also while its material is on its way. The
+    /// name an emitter gives is a material's too: <c>Material::LoadTextures</c> @0x5c76d0 reads the <c>.mtr</c> of that name, whose
+    /// <c>texture0</c> then takes the place of the texture; <see cref="AlloyRenderer.PictureTexture"/> goes ahead of it, as on a mesh.</summary>
+    internal static string? TexNamed(int part)
     {
-        if ((uint)part >= (uint)SceneDb.PartModel.Length) return null;
-        ModelDef? m = SceneDb.PartModel[part];
-        int n = SceneDb.PartNode[part];
-        return m != null && (uint)n < (uint)m.Nodes.Length ? m.Nodes[n].Emitter?.Texture : null;
+        ModelDef? model = (uint)part < (uint)SceneDb.PartModel.Length ? SceneDb.PartModel[part] : null;
+        int n = model != null ? SceneDb.PartNode[part] : -1;
+        string? name = model != null && (uint)n < (uint)model.Nodes.Length ? model.Nodes[n].Emitter?.Texture : null;
+        if (string.IsNullOrEmpty(name)) return null;
+        MtrDef? mtr = MtrDef.Resolve(name);
+        if (mtr == null && MtrDef.Pending(name)) return null;
+        return DrawRecipe.States(mtr, AlloyRenderer.PictureTexture) ? mtr.Textures[AlloyRenderer.PictureTexture]
+             : DrawRecipe.States(mtr, 0) ? mtr.Textures[0] : name;
     }
 
     /// <summary>The GL name this slot's emitter draws with, or 0 -- the pass declines an emitter whose texture

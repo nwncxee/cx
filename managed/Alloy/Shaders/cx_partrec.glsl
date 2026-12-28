@@ -16,7 +16,7 @@
 // padded with +inf, which sorts to the end and is never written back.
 // The record and its buffer, as the vertex stage, the velocity arm and the sort read it -- one text, so
 // none of them can disagree about the layout RecFloats stages.
-// #261: one particle. Seven vec4, std430 -- see Particles.RecFloats for the C# side of this layout.
+// #261: one particle. Eight vec4, std430 -- see Particles.RecFloats for the C# side of this layout.
 struct CxParticle
 {
     vec4 posCol;      // xyz = near centre (world), w = RGBA8 colour as raw bits
@@ -27,6 +27,10 @@ struct CxParticle
                       // w = 1.0 when the emitter sets m_isTinted (scene-lit), 0.0 otherwise
     vec4 uv;          // u0, u1, v0, v1
     vec4 prev;        // CX-48: xyz = the centre this particle had LAST frame (its own centre where there is
-                      // no previous frame to take one from), w unused
+                      // no previous frame to take one from), w = the lower corner of the flipbook's next
+                      // cell as unorm2x16 bits
+    vec4 fx;          // of a particle whose material gives it a look: its age as a share of its life, its age in
+                      // seconds, a number of its own in 0..1, and how far it is on its way to the next cell;
+                      // zero for every other
 };
 layout(std430, binding = 14) readonly buffer CxParticleBuf { CxParticle particles[]; };

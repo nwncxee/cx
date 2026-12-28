@@ -20,7 +20,11 @@ internal static unsafe partial class Particles
     private static PartVkState _vk = new();
 
     /// <summary>One draw group as the Vulkan pass issues it.</summary>
-    internal readonly record struct VkGroup(int Start, int Parts, int Cls, bool Cull, uint Tex, float Emissive);
+    internal readonly record struct VkGroup(int Start, int Parts, int Cls, bool Cull, uint Tex, float Emissive)
+    {
+        /// <summary>The number of the look its material gives it (<see cref="VkLook"/>), 0 for none.</summary>
+        internal int Look => LookAt(Emissive);
+    }
 
     /// <summary>The alpha-blended class: sorted back to front, blended over, lit when <see cref="Lit"/> holds.</summary>
     internal const int VkBlend = ClsBlend;

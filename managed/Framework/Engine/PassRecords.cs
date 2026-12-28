@@ -166,7 +166,7 @@ public struct GlowRec
     public Vector4 Colour;
 }
 
-/// <summary>One particle record: seven vec4s, the two colours carried as raw bits.</summary>
+/// <summary>One particle record: eight vec4s, the two colours carried as raw bits.</summary>
 public struct ParticleRec
 {
     /// <summary>Position.</summary>
@@ -199,8 +199,11 @@ public struct ParticleRec
     public float V1;
     /// <summary>Where the centre was last frame.</summary>
     public Vector3 Prev;
-    /// <summary>Unused lane.</summary>
-    public float PrevW;
+    /// <summary>The lower corner of the flipbook's next cell, two 16-bit lanes as raw bits.</summary>
+    public float NextCell;
+    /// <summary>Of a particle whose material gives it a look, else zero: its age as a share of its life, its age in seconds, a
+    /// number of its own in 0..1, and how far it is on its way to the next cell.</summary>
+    public Vector4 Fx;
 }
 
 /// <summary>One texel of the weather track texture: depth, stamp time, packed tile/kind tag, and foot height.</summary>

@@ -4,6 +4,7 @@ use alloc::boxed::Box;
 
 use cx_core::alloy::renderer_batches::types::ParamRowPod;
 use cx_core::formats::budget::Budget;
+use cx_core::formats::mtr::effect::Look;
 use cx_core::formats::mtr::{Facts, Material, Param, Word};
 
 use crate::{bytes_from_raw, laid_out, layout};
@@ -22,13 +23,14 @@ pub struct MtrView {
 }
 
 /// Every struct of this ABI, as `MtrDef.LaidOut` measures it.
-const LAYOUT: [usize; 40] = layout! {
+const LAYOUT: [usize; 49] = layout! {
     MtrView { text params values text_len param_count value_count cut_short }
     Facts { shaders render_hint alpha_mode sample_framebuffer flow_space fluid_mode bits flow turbulence foam viscosity thickness clarity
         texture emissive }
     Word { len }
     Param { first count int }
     ParamRowPod { roughness metallicness slot_flags custom_r custom_declared ext0 displacement_offset glass look }
+    Look { heat erode soot churn volume frames size soft }
 };
 
 /// Whether C# lays the structs out as they are here: `theirs` are its numbers for [`LAYOUT`]. Asked before the first parse.
@@ -108,6 +110,19 @@ pub unsafe extern "C" fn cxrs_mtr_fold(m: *const Material, row: *mut ParamRowPod
     }
 }
 
+/// How the particles of an emitter that draws with the material look, into `look`; `adds` is whether the emitter adds its light in
+/// vanilla. 0, and nothing written, for a material that does not ask for one.
+///
+/// # Safety
+/// `m` must be null or a material that is not given back while this runs, `look` null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_mtr_effect(m: *const Material, adds: i32, look: *mut Look) -> i32 {
+    let found = unsafe { m.as_ref() }.and_then(|m| m.effect(adds != 0));
+    let (Some(found), Some(look)) = (found, unsafe { look.as_mut() }) else { return 0 };
+    *look = found;
+    1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,6 +169,15 @@ mod tests {
                 assert_eq!(view.assume_init_ref().param_count, params);
                 cxrs_mtr_free(m);
             }
+
+            let fire = b"parameter int CxEffect 1\nparameter float CxEffectGlow 4\n";
+            let mut look = Look::default();
+            for (file, asks) in [(&fire[..], 1), (&glass[..], 0)] {
+                let m = cxrs_mtr_parse(file.as_ptr(), file.len(), view.as_mut_ptr());
+                assert_eq!((cxrs_mtr_effect(m, 1, &mut look), cxrs_mtr_effect(m, 1, null_mut())), (asks, 0));
+                cxrs_mtr_free(m);
+            }
+            assert_eq!((look.body, cxrs_mtr_effect(null(), 1, &mut look)), ([4.0, 0.0, 1.0, 0.0], 0));
 
             let none = cxrs_mtr_parse(null(), 0, view.as_mut_ptr());
             assert_eq!((view.assume_init_ref().param_count, none.is_null()), (0, false));

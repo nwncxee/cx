@@ -54,6 +54,8 @@ pub enum Id {
     Beams,
     Particles,
     ParticleMotion,
+    /// The particles of an emitter whose material asks for a look of its own (`CxEffect`).
+    ParticleEffect,
     Rain,
     Snow,
     RainMesh,
@@ -81,7 +83,7 @@ pub enum Id {
 }
 
 /// Every id, by its number.
-pub const IDS: [Id; 52] = [
+pub const IDS: [Id; 53] = [
     Id::Fullbright,
     Id::Lit,
     Id::LitDeferred,
@@ -115,6 +117,7 @@ pub const IDS: [Id; 52] = [
     Id::Beams,
     Id::Particles,
     Id::ParticleMotion,
+    Id::ParticleEffect,
     Id::Rain,
     Id::Snow,
     Id::RainMesh,
@@ -550,6 +553,7 @@ fn effect(id: Id, c: &mut Ctx) -> ResolvedText {
             let (vs, fs) = c.shipped(PARTICLE);
             (define(&vs, MOTION), define(&fs, MOTION))
         }
+        Id::ParticleEffect => c.shipped(Files("cx_partfx_v", "cx_partfx_f")),
         Id::AirDustUp => {
             let (vs, fs) = c.shipped(Files("cx_fullscreen_v", "cx_airdustup"));
             (vs, define(&fs, AIR_DIV))

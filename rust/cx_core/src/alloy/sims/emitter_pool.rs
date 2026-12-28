@@ -1404,10 +1404,73 @@ pub fn sort_draw_keys(keys: &mut [DrawKey]) {
     }
 }
 
+/// How many effects with a ball of gas in them [`order_round_gas`] orders by, the nearest; those past them are as any other.
+const GAS_EFFECTS: usize = 32;
+
+/// The order around balls of gas, which hide what is behind them as nothing else among the particles does. `keys` come in the
+/// engine's order, nearest first, with `_pad0` not 0 on an emitter of gas. The effects (one Gob's emitters) that have one are
+/// drawn whole, from far to near and each in its own order, and every other emitter between them where it stands, in the order
+/// it came in. `_pad0` leaves as 1 on what has such an effect before it. False, and nothing changed, where there is no gas.
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
+    ensures
+        final(keys).len() == old(keys).len(),
+))]
+pub fn order_round_gas(keys: &mut [DrawKey]) -> bool {
+    let (mut gas, mut n) = ([(0u32, 0u64); GAS_EFFECTS], 0);
+    for (i, k) in keys.iter().enumerate() {
+        // an emitter of no Gob is an effect of its own
+        let of = if k.gob == 0 { !(i as u64) } else { k.gob };
+        if k._pad0 != 0 && n < GAS_EFFECTS && !gas[..n].iter().any(|g| g.1 == of) {
+            gas[n] = (k.dist_ord, of);
+            n += 1;
+        }
+    }
+    if n == 0 {
+        return false;
+    }
+    // they came nearest first
+    let gas = &gas[..n];
+    let last = 2 * n as u32 - 1;
+    for (i, k) in keys.iter_mut().enumerate() {
+        let of = if k.gob == 0 { !(i as u64) } else { k.gob };
+        let rank = match gas.iter().position(|g| g.1 == of) {
+            Some(at) => 2 * (n - at) as u32 - 1,
+            None => 2 * gas.iter().filter(|g| g.0 >= k.dist_ord).count() as u32,
+        };
+        k.dist_ord = rank;
+        k._pad0 = (rank < last) as i16;
+        k._pad1 = i as u32;
+    }
+    keys.sort_unstable_by_key(|k| (k.dist_ord, k._pad1));
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::alloy::db::mesh_bvh::f32_bits_to_ord;
+
+    #[test]
+    fn gas_hides_what_is_behind_it() {
+        let key = |slot, dist: f32, gob, gas| DrawKey { slot, dist_ord: f32_bits_to_ord(dist.to_bits()), gob, order: 0, _pad0: gas, _pad1: 0 };
+        // nearest first, as the engine has them: a torch, a ball's three emitters, a brazier's two, a far ball, a far torch
+        let came = [key(0, 1.0, 9, 0), key(1, 4.0, 5, 0), key(2, 4.0, 5, 1), key(3, 4.0, 5, 0), key(4, 9.0, 6, 0), key(5, 9.0, 6, 0), key(6, 16.0, 0, 1), key(7, 25.0, 0, 0)];
+        let mut keys = came;
+        assert!(order_round_gas(&mut keys));
+        assert_eq!(keys.map(|k| k.slot), [7, 6, 4, 5, 1, 2, 3, 0], "far to near around the balls");
+        assert_eq!(keys.map(|k| k._pad0), [1, 1, 1, 1, 0, 0, 0, 0], "what the near ball is before");
+        let mut keys = came.map(|k| DrawKey { _pad0: 0, ..k });
+        let was = keys;
+        assert!(!order_round_gas(&mut keys));
+        assert_eq!(keys, was, "without gas the engine's order stands");
+        // more of them than are told apart: the nearest are, and nothing is lost
+        let mut keys: Vec<DrawKey> = (0..100).map(|i| key(i, i as f32, 100 + i as u64, 1)).collect();
+        assert!(order_round_gas(&mut keys));
+        assert_eq!((keys[0].slot, keys[99].slot, keys[99]._pad0), (32, 0, 0));
+        keys.sort_by_key(|k| k.slot);
+        assert!(keys.iter().enumerate().all(|(i, k)| k.slot == i as u32));
+    }
 
     #[test]
     fn find_heal_retenant_and_forget() {

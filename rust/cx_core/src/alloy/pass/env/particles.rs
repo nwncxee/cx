@@ -1253,6 +1253,40 @@ pub fn part_uv_frame(
     }
 }
 
+/// The frame after `cur_frame` and how far a particle is on its way there, for a flipbook whose frames fade into each other.
+/// [`part_uv_frame`] has stepped it: `frame_time` is the age it came to `cur_frame` at. A flipbook that would start over only as
+/// the particle dies stays at its last frame, or a burst would end in a flash of its first.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[allow(clippy::too_many_arguments)]
+pub fn part_next_cell(
+    cur_frame: i32,
+    frame_time: f32,
+    age: f32,
+    life: f32,
+    period: f32,
+    frame_start: f32,
+    frame_end: f32,
+    gx: i32,
+    gy: i32,
+    guard: bool,
+) -> PartNextCell {
+    let still = PartNextCell::default();
+    let told = [frame_time, age, period, frame_start, frame_end].iter().all(|x| x.is_finite());
+    if !told || period <= 0.0 || frame_start == frame_end {
+        return still;
+    }
+    let step = if frame_start < frame_end { 1 } else { -1 };
+    let next = cur_frame.saturating_add(step);
+    let over = if step > 0 { next as f32 > frame_end } else { (next as f32) < frame_end };
+    if over && life > 0.0 && frame_time + period >= life - 0.5 * period {
+        return still;
+    }
+    let to = if over { clamp_f32(frame_start, -1_000_000.0, 1_000_000.0) as i32 } else { next };
+    let cell = part_uv_frame(to, 0.0, 0.0, 0.0, frame_start, frame_end, gx, gy, guard);
+    let lane = |x: f32| floor_f32(clamp_f32(x, 0.0, 1.0) * 65535.0 + 0.5) as u32;
+    PartNextCell { mix: clamp_f32((age - frame_time) / period, 0.0, 1.0), uv: lane(cell.u0) | (lane(cell.v0) << 16) }
+}
+
 /// Convert linear area light term back to authored display space (`Particles.AsStored`).
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 #[inline]

@@ -701,6 +701,15 @@ pub struct PartFrameOut {
     pub _pad: [u8; 3],
 }
 
+/// A flipbook's next frame (`part_next_cell`): the share of it shown, and its cell's lower corner in two 16-bit lanes.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct PartNextCell {
+    pub mix: f32,
+    pub uv: u32,
+}
+
 /// Resolved `m_isTinted` routing for particle emitters (`commit c595f460`).
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 #[repr(C)]

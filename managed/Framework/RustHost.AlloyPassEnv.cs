@@ -198,6 +198,15 @@ internal struct RustP18PartFrameOut
     public byte Advanced, _p0, _p1, _p2;
 }
 
+/// <summary>A flipbook's next frame (<c>PartNextCell</c>): the share of it shown, and its cell's lower corner in two 16-bit
+/// lanes.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustP18PartNextCell
+{
+    public float Mix;
+    public uint Uv;
+}
+
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustP18PartTintModeOut
 {
@@ -826,6 +835,12 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
+    private static extern RustP18PartNextCell cxrs_p18_pass_env_part_next_cell(
+        int curFrame, float frameTime, float age, float life, float period, float frameStart, float frameEnd,
+        int gx, int gy, byte guard);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    [SuppressGCTransition]
     private static extern byte cxrs_p18_pass_env_part_tint_as_stored(Vector3* linear, Vector3* outDisp);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -931,6 +946,13 @@ public static unsafe partial class RustHost
             curFrame, curFrameTime, age, period, frameStart, frameEnd, gx, gy, guard ? (byte)1 : (byte)0, &res);
         return res;
     }
+
+    /// <summary>The frame a flipbook goes to from <paramref name="curFrame"/>, reached at <paramref name="frameTime"/>, and how far
+    /// it is there. Hot: allocates nothing.</summary>
+    internal static RustP18PartNextCell P18EnvPartNextCell(
+        int curFrame, float frameTime, float age, float life, float period, float frameStart, float frameEnd,
+        int gx, int gy, bool guard)
+        => cxrs_p18_pass_env_part_next_cell(curFrame, frameTime, age, life, period, frameStart, frameEnd, gx, gy, guard ? (byte)1 : (byte)0);
 
     internal static Vector3 P18EnvPartTintAsStored(Vector3 linear)
     {

@@ -19,7 +19,7 @@ internal enum ProgId
 /// pair ahead of its splice, which a content pair is made from.</summary>
 internal enum ProgEffect
 {
-    Halos = ProgId.Glass + 1, HighlightGlow, Beams, Particles, ParticleMotion, Rain, Snow, RainMesh, SnowMesh, Splashes, RainMotion,
+    Halos = ProgId.Glass + 1, HighlightGlow, Beams, Particles, ParticleMotion, ParticleEffect, Rain, Snow, RainMesh, SnowMesh, Splashes, RainMotion,
     StormSky, StormBolts, AirParticles, AirRibbons, AirDustUp, FluidSplash, FluidUnderwater, SpillMotion, ContentLit,
     CasterDepth, CasterMasked, LightmapBake, IdView,
 }
