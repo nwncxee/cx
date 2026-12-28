@@ -848,6 +848,8 @@ impl Casters {
 }
 
 #[cfg(test)]
+mod churn_tests;
+#[cfg(test)]
 mod tests;
 
 impl Counts {

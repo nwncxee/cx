@@ -309,7 +309,7 @@ fn a_light_that_moves_has_all_in_its_page() {
 
 impl Seen {
     /// How far from its light a face begins: where the depth is -1.
-    fn begins(&self) -> f32 {
+    pub(in crate::alloy::db::casters) fn begins(&self) -> f32 {
         let over = |t: f32| {
             let p: [f32; 3] = core::array::from_fn(|i| self.focus[i] + self.dir[i] * t);
             [2, 3].map(|k| p[0] * self.vp[k] + p[1] * self.vp[4 + k] + p[2] * self.vp[8 + k] + self.vp[12 + k]).iter().sum::<f32>()
