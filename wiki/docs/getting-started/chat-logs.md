@@ -31,6 +31,8 @@ Type the full path of a folder in **Save logs to folder** (`chatlog.dir`), for e
 
 Logs you already have stay in the game's folder. **Copy existing logs there** (`chatlog.copyold`) copies them to your folder so the browser lists them again. It leaves the originals alone, and pressing it again copies only what is new. Once you have checked the copies, you can delete the originals yourself to free the space.
 
+The folder has to be on a drive of your computer. On Windows, CX refuses a network path such as `\\server\share`: opening one signs you in to that server, and your logs hold your private tells. To keep logs on your own network storage, map it to a drive letter in Windows first.
+
 If your folder can't be written to, for example because the drive is unplugged, CX saves to the game's logs folder and tells you in chat when you log in. It tries your folder again at the next login.
 
 To go back to the game's folder, press the reset dot next to the setting.

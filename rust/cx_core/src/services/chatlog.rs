@@ -614,7 +614,9 @@ pub fn build_session_rel_path(
 
 /// The folder a player typed for their logs, cleaned: surrounding blanks and the quotes a file manager's
 /// "Copy as path" adds are dropped, and so are trailing separators. `None` unless it is an absolute path below
-/// the root (`C:\...`, a drive such as `D:\`, or `\\server\share` on Windows; `/...` elsewhere).
+/// the root (`C:\...` or a drive such as `D:\` on Windows; `/...` elsewhere). A Windows network path
+/// (`\\server\share`) is refused: opening one signs the player in to a server a stranger may have named, and
+/// the logs hold private tells. A share the player mapped to a drive letter is theirs to use.
 pub fn normalize_log_dir(raw: &str, windows: bool) -> Option<String> {
     let mut s = raw.trim();
     if s.len() >= 2 && s.starts_with('"') && s.ends_with('"') {
@@ -630,8 +632,7 @@ pub fn normalize_log_dir(raw: &str, windows: bool) -> Option<String> {
         let drive = b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':';
         // "D:" alone means the drive's current folder; only "D:\" names its root.
         let rooted = s.as_bytes().get(2).is_some_and(|&c| is_sep(c as char));
-        let unc = s.starts_with("\\\\") && trimmed.len() > 2;
-        (drive && rooted) || unc
+        drive && rooted
     } else {
         b.first() == Some(&b'/')
     };
@@ -1304,9 +1305,11 @@ mod tests {
         assert_eq!(win("  \"D:\\NWN Logs\" ").as_deref(), Some("D:\\NWN Logs"));
         assert_eq!(win("D:/Logs").as_deref(), Some("D:/Logs"));
         assert_eq!(win("D:\\").as_deref(), Some("D:"));
-        assert_eq!(win("\\\\nas\\logs").as_deref(), Some("\\\\nas\\logs"));
         for bad in ["", "   ", "\"\"", "D:", "D:logs", "logs", "\\logs", "/logs", "\\\\", "D:\\a\u{7}b"] {
             assert_eq!(win(bad), None, "{bad:?}");
+        }
+        for network in ["\\\\nas\\logs", "//nas/logs", "\\/nas/logs", " \"\\\\nas\\logs\" ", "\\\\?\\UNC\\nas\\logs", "\\\\.\\UNC\\nas\\logs"] {
+            assert_eq!(win(network), None, "{network:?}");
         }
         let nix = |s| normalize_log_dir(s, false);
         assert_eq!(nix("/srv/logs//").as_deref(), Some("/srv/logs"));
