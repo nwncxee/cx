@@ -85,7 +85,8 @@ pub(super) struct Header {
     numbers: [f32; 2],
     sun: [[f32; 3]; 2],
     area: Option<(bool, [[f32; 3]; 2])>,
-    lights: [i32; 4],
+    /// The light table: rows, those that live, and its marks. Nobody takes its marks, so that a row is marked says nothing new; when does.
+    lights: ([i32; 2], [i64; 2]),
     tiles: [i32; 2],
 }
 
@@ -300,7 +301,7 @@ impl Rig {
             numbers: [p.radius_mult, p.flicker],
             sun: [p.sun_ambient, p.sun_diffuse],
             area: has(flags::HAVE_AREA).then_some((has(flags::NIGHT), [p.diffuse, p.ambient])),
-            lights: [lights.high, lights.live, lights.takes, lights.dirty_n],
+            lights: ([lights.high, lights.live], [lights.mark, lights.re_mark]),
             tiles: [tiles.high, tiles.live],
         }
     }

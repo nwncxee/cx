@@ -62,6 +62,7 @@ internal static partial class RecipeOracle
             Lit("a quiet area", LitQuiet);
             Lit("a long session", LitLong);
             Lit("a lamp on a cart", LitCart);
+            Lit("a tile's lamp that stands", LitDusk);
         }
 
         private void Lit(string name, Action play) => Seats(name, () =>
@@ -928,6 +929,27 @@ internal static partial class RecipeOracle
                 By(cart, default); Folds("and lets go" + time, 3);
             }
             By(cart, man); Folds("he has it", 2); Leaves(cart); Folds("the cart is gone", 2);
+        }
+
+        /// <summary>A tile's lamp whose model says that nothing drives it: it is taken as it stands, and only the light table says that it was
+        /// coloured, by day and by night.</summary>
+        private void LitDusk()
+        {
+            Lighting.Fadeout.V = 0;
+            TileBuild.InitGrid(_world, 4, 4, 0, 10f);
+            TileBuild.SetTileset(5f);
+            NodeDef lamp = TileBuildCheck.Light("orc_streetml1", 1, new Vector3(1, 1, 3));
+            lamp.Light!.Dynamic = false;
+            ModelDef street = TileBuildCheck.MakeModel("orc_street", lamp);
+            _on.Loose.Add(street);
+            Vector3 one = TileBuild.CellPos(1, 1, 0);
+            TileBuild.Place(_world, street, one, 0, 0); Folds("a street", 3);
+            foreach (string day in (string[])["first", "second", "third"])
+            {
+                TileBuild.SetTileLights(_world, one, new Vector3(1f, 0.5f, 0.25f), Blue); Folds($"the {day} night", 3);
+                TileBuild.SetTileLights(_world, one, Vector3.One, Vector3.One); Folds($"the {day} day", 3);
+            }
+            TileBuild.ResetAll(); Folds("all go", 2);
         }
 
         private void LitQuiet()

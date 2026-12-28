@@ -124,7 +124,7 @@ internal static unsafe partial class Halos
         if (_off || !Effects.HalosOn) return;
         uint rev = Db.DbInputs.LightRev;
         int parts = Db.DbInputs.LightCount, lits = Db.SceneDb.Lights.High, litLive = Db.SceneDb.Lights.Live;
-        long litMark = Db.SceneDb.Lights.DirtyMark;
+        long litMark = Db.SceneDb.Lights.ReMarkClock;   // a row that is given on was freed, which this counts
         int tileHigh = Db.SceneDb.Tiles.High, tileLive = Db.SceneDb.Tiles.Live;
         bool needRebuild = !_st.CandValid || _st.CandScene != scene.Value || _st.CandLightRev != rev
             || _st.CandLightCount != parts || _st.CandLitHigh != lits || _st.CandLitLive != litLive

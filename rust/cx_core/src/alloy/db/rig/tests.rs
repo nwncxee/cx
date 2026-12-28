@@ -507,3 +507,26 @@ fn who_holds_the_holder_holds_the_lamp() {
         assert_eq!((rig.casters.carried[k] != 0, rig.still.len()), (carried == facts::CARRIED, 1));
     }
 }
+
+/// Nobody takes the marks of the light table, and a row is marked from the day it is made.
+#[test]
+fn a_lamp_that_stands_is_heard_each_time_it_changes() {
+    let mut w = World::new();
+    let mut rig = Rig::over(w.scene());
+    let wall = w.object(STATIC);
+    let l = w.row(wall, 1.0);
+    let p = pass();
+    w.frame(&mut rig, &p);
+    assert_eq!(rig.still.len(), 1);
+    for red in [0.5, 0.25, 1.0] {
+        w.lit_colour[l][0] = red;
+        w.lights.mark(l, 1, |_| false);
+        assert_eq!((w.frame(&mut rig, &p).how, rig.rows.colour[0][0], rig.still.len()), (how::WHOLE, red, 1));
+        assert_eq!(w.frame(&mut rig, &p).how, how::KEPT);
+    }
+    // its row is another's in the same frame
+    let id = l as u32 | (w.lights.gen_word(l) & 0xfff) << 20;
+    assert!(w.lights.free(id, |_| false));
+    assert_eq!(w.row(wall, 7.0), l);
+    assert_eq!((w.frame(&mut rig, &p).how, rig.rows.pos_range[0][0]), (how::WHOLE, 7.0));
+}
