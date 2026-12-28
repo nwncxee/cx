@@ -48,6 +48,8 @@ pub struct Scene {
     pub obj_visible: *const u8,
     pub obj_flags: *const u16,
     pub obj_scene: *const u32,
+    /// Who holds an object.
+    pub obj_attach_to: *const u32,
     pub lit_obj: *const u32,
     pub lit_part: *const i32,
     pub lit_tile: *const u32,
@@ -344,6 +346,13 @@ struct StillRef {
     part: i32,
 }
 
+/// One that holds the object of a light that stands, or holds who does.
+#[derive(Clone, Copy)]
+struct Holder {
+    of: u32,
+    who: u32,
+}
+
 pub struct Rig {
     of: Scene,
     head: Kept<Head>,
@@ -361,6 +370,7 @@ pub struct Rig {
     /// A flame's colour came to nothing, so it has no row to flicker and is looked for in the next frame.
     dark_flame: bool,
     still_refs: Vec<StillRef>,
+    holders: Vec<Holder>,
     still: Vec<Still>,
     still_counts: Counts,
     /// Rows and casters the lights that stand have when they are in place.
@@ -412,6 +422,7 @@ impl Rig {
                 flames: Vec::new(),
                 dark_flame: false,
                 still_refs: Vec::new(),
+                holders: Vec::new(),
                 still: Vec::new(),
                 still_counts: Counts::default(),
                 still_rows: (0, 0),

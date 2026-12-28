@@ -133,6 +133,7 @@ mod tests {
             obj_visible: yes.as_ptr(),
             obj_flags: flag.as_ptr(),
             obj_scene: scenes.as_ptr(),
+            obj_attach_to: zero.as_ptr(),
             lit_obj: ids.as_ptr(),
             lit_part: none.as_ptr(),
             lit_tile: zero.as_ptr(),

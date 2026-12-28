@@ -28,6 +28,7 @@ pub(super) struct World {
     pub visible: Vec<u8>,
     pub obj_flags: Vec<u16>,
     pub obj_scene: Vec<u32>,
+    pub obj_attach: Vec<u32>,
     pub lit_obj: Vec<u32>,
     pub lit_part: Vec<i32>,
     pub lit_tile: Vec<u32>,
@@ -58,6 +59,7 @@ impl World {
             visible: vec![1; OBJECTS],
             obj_flags: vec![0; OBJECTS],
             obj_scene: vec![0; OBJECTS],
+            obj_attach: vec![0; OBJECTS],
             lit_obj: vec![0; LIGHTS],
             lit_part: vec![-1; LIGHTS],
             lit_tile: vec![0; LIGHTS],
@@ -91,6 +93,7 @@ impl World {
             obj_visible: self.visible.as_ptr(),
             obj_flags: self.obj_flags.as_ptr(),
             obj_scene: self.obj_scene.as_ptr(),
+            obj_attach_to: self.obj_attach.as_ptr(),
             lit_obj: self.lit_obj.as_ptr(),
             lit_part: self.lit_part.as_ptr(),
             lit_tile: self.lit_tile.as_ptr(),
@@ -107,7 +110,7 @@ impl World {
     pub fn object(&mut self, flags: u16) -> u32 {
         let id = self.objects.alloc();
         let o = index(id);
-        (self.obj_flags[o], self.obj_scene[o], self.visible[o]) = (flags, 7, 1);
+        (self.obj_flags[o], self.obj_scene[o], self.obj_attach[o], self.visible[o]) = (flags, 7, 0, 1);
         id
     }
 
@@ -456,4 +459,51 @@ fn what_makes_no_sense_changes_nothing() {
     assert_eq!(rig.head.filed, PARTS as i32);
     rig.drop_all();
     assert!(rig.index_of.iter().all(|i| *i == 0));
+}
+
+/// What the rows, the casters and the flames hang on is what a frame may be kept for: a pulse that starts at the very reach the lamp has
+/// at rest, and a lamp that somebody takes into his hand.
+#[test]
+fn a_kept_rig_hears_of_a_flame_and_of_a_holder() {
+    let mut w = World::new();
+    let mut rig = Rig::over(w.scene());
+    let torch = w.object(0);
+    let a = w.lamp(&mut rig, torch, 3.0);
+    let mut p = Pass { time: 1.0, ..pass() };
+    w.frame(&mut rig, &p);
+    assert_eq!((w.frame(&mut rig, &p).how, rig.flames.len()), (how::KEPT, 0));
+
+    (w.part_anim[a], w.part_radius[a]) = (crate::alloy::db::scene_db::LIT_ANIM_RADIUS, AT_REST.radius);
+    (w.part_fact[a].reach_low, w.part_fact[a].reach_high) = (1.0, AT_REST.radius);
+    assert_ne!(w.frame(&mut rig, &p).how, how::KEPT);
+    let first = rig.rows.colour[0];
+    p.time = 1.3;
+    assert_eq!((w.frame(&mut rig, &p).how, rig.flames.len()), (how::KEPT, 1));
+    assert_ne!(rig.rows.colour[0], first, "it flickers");
+
+    w.part_fact[a].flags |= facts::CARRIED;
+    assert_ne!(w.frame(&mut rig, &p).how, how::KEPT);
+    assert_eq!(rig.casters.carried[0], 1);
+}
+
+/// A lamp stands on a cart, and a man takes the cart; another cart has a lamp that nobody takes.
+#[test]
+fn who_holds_the_holder_holds_the_lamp() {
+    let mut w = World::new();
+    let mut rig = Rig::over(w.scene());
+    let [lamp, cart, man, other] = [STATIC, STATIC, 0, STATIC].map(|f| w.object(f));
+    (w.obj_attach[index(lamp)], w.obj_attach[index(other)]) = (cart, 0);
+    let (l, beside) = (w.row(lamp, 1.0), w.row(other, 5.0));
+    (w.lit_shadow[l], w.lit_shadow[beside]) = (1, 1);
+    let p = pass();
+    w.frame(&mut rig, &p);
+    assert_eq!((w.frame(&mut rig, &p).how, rig.still.len()), (how::KEPT, 2));
+    for (by, carried) in [(man, facts::CARRIED), (0, facts::STATIC)] {
+        w.obj_attach[index(cart)] = by;
+        w.objects.mark(index(cart), 1, |_| true);
+        w.lit_fact[l].flags = facts::KNOWN | carried;
+        w.frame(&mut rig, &p);
+        let k = (0..2).find(|k| rig.casters.id[*k] == lit_id(l)).expect("it casts");
+        assert_eq!((rig.casters.carried[k] != 0, rig.still.len()), (carried == facts::CARRIED, 1));
+    }
 }

@@ -15,6 +15,7 @@ const PART_LIT_MUL: usize = column_named("PartLitMul", 4);
 const OBJ_VISIBLE: usize = column_named("ObjVisible", 1);
 const OBJ_FLAGS: usize = column_named("ObjFlags", 2);
 const OBJ_SCENE: usize = column_named("ObjScene", 4);
+const OBJ_ATTACH_TO: usize = column_named("ObjAttachTo", 4);
 const LIT_OBJ: usize = column_named("LitObj", 4);
 const LIT_PART: usize = column_named("LitPart", 4);
 const LIT_TILE: usize = column_named("LitTile", 4);
@@ -48,6 +49,7 @@ pub fn live() -> Scene {
         obj_visible: s.columns[OBJ_VISIBLE].cast(),
         obj_flags: s.columns[OBJ_FLAGS].cast(),
         obj_scene: s.columns[OBJ_SCENE].cast(),
+        obj_attach_to: s.columns[OBJ_ATTACH_TO].cast(),
         lit_obj: s.columns[LIT_OBJ].cast(),
         lit_part: s.columns[LIT_PART].cast(),
         lit_tile: s.columns[LIT_TILE].cast(),

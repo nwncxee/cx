@@ -61,6 +61,7 @@ internal static partial class RecipeOracle
             Lit("an area ends", LitAreaEnds);
             Lit("a quiet area", LitQuiet);
             Lit("a long session", LitLong);
+            Lit("a lamp on a cart", LitCart);
         }
 
         private void Lit(string name, Action play) => Seats(name, () =>
@@ -911,6 +912,22 @@ internal static partial class RecipeOracle
             foreach (DbId id in next) Leaves(id);
             DbInputs.Reset(); Folds("the session ends", 4);
             Lights(Torch(), new Vector3(1, 1, 1), Still); Folds("and another begins", 2);
+        }
+
+        /// <summary>Nothing tells a lamp of who takes what it stands on.</summary>
+        private void LitCart()
+        {
+            Lighting.Fadeout.V = 0;
+            ModelDef none = LampModel("orc_cart", new NodeDef { Kind = NodeKind.Dummy });
+            DbId man = Lights(none, new Vector3(11, 10, 0), ObjFlag.Creature), cart = Lights(none, new Vector3(10, 10, 0), Still), lamp = Lights(Torch(), new Vector3(10, 10, 2), Still);
+            void By(DbId what, DbId whom) { Holds(what, whom); SceneDb.Touch(what, Dirty.Tree | Dirty.Xform); }
+            By(lamp, cart); Folds("a lamp on a cart", 3);
+            foreach (string time in (string[])["", " again"])
+            {
+                By(cart, man); Folds("a man takes the cart" + time, 3);
+                By(cart, default); Folds("and lets go" + time, 3);
+            }
+            By(cart, man); Folds("he has it", 2); Leaves(cart); Folds("the cart is gone", 2);
         }
 
         private void LitQuiet()

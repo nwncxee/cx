@@ -1,6 +1,6 @@
 //! The walk: which lights come into the rows, and as what.
 
-use super::{Candidate, Counts, DEMOTED, Did, Fact, Flame, Pass, ROWS, RESYNC, Ref, Rig, Scene, StillRef, did, facts, flags, how};
+use super::{Candidate, Counts, DEMOTED, Did, Fact, Flame, Holder, Pass, ROWS, RESYNC, Ref, Rig, Scene, StillRef, did, facts, flags, how};
 use crate::alloy::db::arena::layout::sqrt;
 use crate::alloy::db::db_table::INDEX_MASK;
 use crate::alloy::db::lights::{light_adjust, light_area_term_clamp, light_classify_admit, light_subtracts};
@@ -13,6 +13,8 @@ const STANDS: u16 = 1 << 1 | 1 << 2;
 const SLACK: f32 = 0.02;
 /// The sun travels downwards at least so steeply.
 const DOWNWARD: f32 = -0.05;
+/// Who holds a light is looked for up so many attachments, as `DbInputs.MaxAttachHops`.
+pub(super) const HOPS: usize = 8;
 
 /// A light as the scene database and its fact have it, its reach and strength steady if it is a flame.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -37,11 +39,13 @@ pub(super) struct Light {
     pub carried: bool,
 }
 
-/// What has to stay as it is for the rows to stand; the floats by their bits.
+/// What has to stay as it is for the rows to stand; the floats by their bits. A flame whose peak is what the lamp has at rest differs in
+/// `keep` alone, and one that is handed over in who holds it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Seen {
     id: i64,
-    numbers: [u32; 8],
+    obj: u32,
+    numbers: [u32; 9],
     how: u8,
 }
 
@@ -51,8 +55,9 @@ impl Seen {
         let ([x, y, z], [r, g, b]) = (l.pos, l.colour);
         Self {
             id: l.id,
-            numbers: [x, y, z, r, g, b, l.radius, l.multiplier].map(f32::to_bits),
-            how: 1 | u8::from(l.enabled) << 1 | u8::from(l.fixed) << 2,
+            obj: l.obj,
+            numbers: [x, y, z, r, g, b, l.radius, l.multiplier, l.keep].map(f32::to_bits),
+            how: [l.enabled, l.fixed, l.says_ambient, l.tiles_own, l.shadow, l.carried].iter().fold(1, |how, b| how << 1 | u8::from(*b)),
         }
     }
 }
@@ -216,6 +221,12 @@ enum Filed {
     Light(Light),
 }
 
+fn demote(who: &mut alloc::vec::Vec<usize>, o: usize) {
+    if who.len() < DEMOTED && !who.contains(&o) {
+        who.push(o);
+    }
+}
+
 impl Rig {
     /// The `k`th light that is filed.
     unsafe fn of_part(&self, k: usize, fact: &Fact, flicker: f32) -> Filed {
@@ -319,8 +330,14 @@ impl Rig {
                         || self.of.part_lives(r.part).is_some_and(|p| parts.marked_at(p) <= self.marks.0 && at(self.of.part_lit_anim, p) == 0));
                 if !stands {
                     stand = false;
-                    if self.demoted.len() < DEMOTED && !self.demoted.contains(&o) {
-                        self.demoted.push(o);
+                    demote(&mut self.demoted, o);
+                }
+            }
+            for h in &self.holders {
+                if !(objects.valid(h.who) && objects.marked_at(index(h.who)) <= self.marks.1) {
+                    stand = false;
+                    if objects.valid(h.of) {
+                        demote(&mut self.demoted, index(h.of));
                     }
                 }
             }
@@ -418,6 +435,7 @@ impl Rig {
         }
         self.begin(p);
         self.still_refs.clear();
+        self.holders.clear();
         self.still.clear();
         self.was.clear();
         self.elsewhere.clear();
@@ -474,11 +492,28 @@ impl Rig {
         };
         if stands {
             self.still_refs.push(StillRef { obj: l.obj, part: l.part.map_or(-1, |p| p as i32) });
+            // SAFETY: as said.
+            unsafe { self.held(l.obj) };
             self.admit(l, p, true, counts.0, did);
         } else {
             self.looked_at[self.was.len()] = r;
             self.was.push(Seen::of(&Some(*l)));
             self.admit(l, p, false, counts.1, did);
+        }
+    }
+
+    /// Writes down who holds object `of`, and who holds that one: C# finds by them that a creature has it, and none of them says so of `of`.
+    unsafe fn held(&mut self, of: u32) {
+        let mut who = of;
+        for _ in 0..HOPS {
+            // SAFETY: as [`Rig::walk`]; `who` lives.
+            let next = unsafe { at(self.of.obj_attach_to, index(who)) };
+            // SAFETY: as said.
+            if next == who || unsafe { self.of.scene_of(next) }.is_none() {
+                return;
+            }
+            who = next;
+            self.holders.push(Holder { of, who });
         }
     }
 
