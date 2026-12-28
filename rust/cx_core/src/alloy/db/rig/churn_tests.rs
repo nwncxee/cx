@@ -5,6 +5,7 @@ use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
+use super::admit::HOPS;
 use super::tests::{World, index, pass};
 use super::*;
 use crate::alloy::db::db_table::GEN_MASK;
@@ -12,6 +13,7 @@ use crate::alloy::db::lights::light_adjust;
 use crate::alloy::db::scene_db::{LIT_ANIM_MUL, flicker_phase_from_id, flicker_wave};
 
 const STATIC: u16 = 1 << 2;
+const CREATURE: u16 = 1 << 3;
 const FRAMES: usize = if cfg!(miri) { 60 } else { 6000 };
 
 /// A lamp as whoever set it up knows it.
@@ -27,8 +29,6 @@ struct Lamp {
     strength: f32,
     ambient: bool,
     shadow: bool,
-    fixed: bool,
-    carried: bool,
     /// It flickers, down to this share.
     flame: Option<f32>,
 }
@@ -41,7 +41,7 @@ struct Session {
     w: Box<World>,
     rig: Rig,
     rand: u64,
-    objects: Vec<(u32, bool)>,
+    objects: Vec<u32>,
     lamps: Vec<Lamp>,
     tiles: Vec<u32>,
     p: Pass,
@@ -82,9 +82,9 @@ impl Session {
     }
 
     fn some_colour(&mut self) -> [f32; 3] {
-        // black, and light that is taken away, are among them
-        let of = [0.0, 0.25, 0.5, 1.0, -0.5];
-        let at = [self.roll(5), self.roll(4), self.roll(4)];
+        // black, light that is taken away, and one so bright that its flicker is seen in its reach, are among them
+        let of = [0.0, 0.25, 0.5, 1.0, -0.5, 2.0];
+        let at = [self.roll(6), self.roll(4), self.roll(4)];
         at.map(|k| of[k])
     }
 
@@ -101,9 +101,28 @@ impl Session {
         self.id(l) | i64::from(turn) << 32
     }
 
+    /// Does a creature hold `obj`, or hold who holds it?
+    fn carried(&self, obj: u32) -> bool {
+        let mut at = obj;
+        for _ in 0..=HOPS {
+            if !self.w.objects.valid(at) {
+                break;
+            }
+            if self.w.obj_flags[index(at)] & CREATURE != 0 {
+                return true;
+            }
+            at = self.w.obj_attach[index(at)];
+        }
+        false
+    }
+
+    fn fixed(&self, l: &Lamp) -> bool {
+        self.w.obj_flags[index(l.obj)] & STATIC != 0 && !self.carried(l.obj)
+    }
+
     fn light_up(&mut self) {
         let Some(k) = self.objects.len().checked_sub(1) else { return };
-        let (obj, stands) = self.objects[self.rand as usize % (k + 1)];
+        let obj = self.objects[self.rand as usize % (k + 1)];
         let (pos, colour) = ([self.roll(9) as f32, self.roll(9) as f32, 1.0], self.some_colour());
         let (reach, strength) = ([0.0, 3.0, 5.0][self.roll(3)], [1.0, 2.0][self.roll(2)]);
         let mut l = Lamp {
@@ -116,8 +135,6 @@ impl Session {
             strength,
             ambient: self.roll(6) == 0,
             shadow: self.roll(2) == 0,
-            fixed: stands,
-            carried: false,
             flame: None,
         };
         let both = self.roll(3);
@@ -153,13 +170,12 @@ impl Session {
             let rest = Rest { colour, radius: reach, multiplier: strength, ambient: l.ambient.into(), shadow: l.shadow.into() };
             self.rig.file(p as i32, rest);
         }
-        self.facts(&l);
         self.lamps.push(l);
     }
 
     /// What C# tells of a lamp.
     fn facts(&mut self, l: &Lamp) {
-        let flags = facts::KNOWN | if l.fixed { facts::STATIC } else { 0 } | if l.carried { facts::CARRIED } else { 0 };
+        let flags = facts::KNOWN | if self.fixed(l) { facts::STATIC } else { 0 } | if self.carried(l.obj) { facts::CARRIED } else { 0 };
         let pulse = l.flame.map_or((0.0, 0.0), |low| (l.strength * low, l.strength));
         let fact = Fact { flags, strength_low: pulse.0, strength_high: pulse.1, ..Fact::default() };
         if let Some(p) = l.part {
@@ -194,18 +210,18 @@ impl Session {
     /// Something happens.
     fn event(&mut self) {
         let (n, m) = (self.lamps.len(), self.objects.len());
-        match self.roll(20) {
+        match self.roll(22) {
             0 if m < 20 => {
-                let stands = self.roll(2) == 0;
-                let id = self.w.object(if stands { STATIC } else { 0 });
+                let flags = [STATIC, STATIC, 0, CREATURE][self.roll(4)];
+                let id = self.w.object(flags);
                 if id != 0 {
-                    self.objects.push((id, stands));
+                    self.objects.push(id);
                 }
             }
             1 if m > 0 => {
                 // an object goes, its lamps before it or after
                 let at = self.roll(m);
-                let (obj, _) = self.objects.swap_remove(at);
+                let obj = self.objects.swap_remove(at);
                 let first = self.roll(2) == 0;
                 if first {
                     assert!(self.w.objects.free(obj, |_| true));
@@ -251,26 +267,26 @@ impl Session {
                 let l = &mut self.lamps[k];
                 l.flame = if l.flame.is_some() { None } else { Some(0.5) };
                 (self.w.part_anim[p], self.w.part_mul[p]) = (if l.flame.is_some() { LIT_ANIM_MUL } else { 0 }, l.strength);
-                let l = *l;
-                self.facts(&l);
                 self.w.parts.mark(p, 1, |_| false);
             }
-            12 if n > 0 => {
-                // taken in hand, or put down: C# tells it of what is looked at each frame
-                let k = self.roll(n);
-                if !self.lamps[k].fixed {
-                    self.lamps[k].carried ^= true;
-                    let l = self.lamps[k];
-                    self.facts(&l);
+            12 | 20 | 21 if m > 0 => {
+                // an object is taken by another, with whatever it holds itself, or put down
+                let (a, by) = (self.roll(m), self.roll(m));
+                let (a, by) = (self.objects[a], self.objects[by]);
+                let mut at = by;
+                while self.w.objects.valid(at) && at != a {
+                    at = self.w.obj_attach[index(at)];
                 }
+                self.w.obj_attach[index(a)] = if at == a || self.roll(3) == 0 { 0 } else { by };
+                self.w.objects.mark(index(a), 1, |_| true);
             }
             13 if m > 0 => {
-                let o = index(self.objects[self.rand as usize % m].0);
+                let o = index(self.objects[self.rand as usize % m]);
                 self.w.visible[o] ^= 1;
                 self.w.objects.mark(o, 1, |_| true);
             }
             14 if m > 0 => {
-                let o = index(self.objects[self.rand as usize % m].0);
+                let o = index(self.objects[self.rand as usize % m]);
                 self.w.obj_scene[o] ^= 7 ^ 8;
                 if self.roll(2) == 0 {
                     self.w.objects.mark(o, 1, |_| true);
@@ -278,7 +294,7 @@ impl Session {
                     self.w.scenes.mark(1, 1, |_| false);
                 }
             }
-            15 if self.roll(4) == 0 => self.p.blind = if self.p.blind == 0 && m > 0 { self.objects[self.rand as usize % m].0 } else { 0 },
+            15 if self.roll(4) == 0 => self.p.blind = if self.p.blind == 0 && m > 0 { self.objects[self.rand as usize % m] } else { 0 },
             16 if self.roll(8) == 0 => self.p.fade = [0, 4, 7][self.roll(3)],
             17 if self.roll(8) == 0 => self.p.radius_mult = [1.0, 1.5][self.roll(2)],
             18 if self.roll(12) == 0 => {
@@ -322,7 +338,7 @@ impl Session {
             let bits = |v: [f32; 3]| v.map(f32::to_bits);
             rows.insert(id, (id, bits(l.pos), a.adj_radius.to_bits(), bits([a.r, a.g, a.b]), ambient));
             if l.shadow && !ambient && c.iter().all(|c| *c >= 0.0) {
-                casters.insert(id, l.carried);
+                casters.insert(id, self.carried(l.obj));
             }
         }
         (rows, casters, here)
@@ -353,6 +369,10 @@ impl Session {
     fn frame(&mut self) {
         self.p.time += 0.05;
         self.w.folded();
+        for k in 0..self.lamps.len() {
+            let l = self.lamps[k];
+            self.facts(&l);
+        }
         self.p.flags = if self.synced { flags::SYNCED } else { 0 } | if self.roll(40) == 0 { flags::WANTS } else { 0 };
         let mut did = self.w.frame(&mut self.rig, &self.p);
         // SAFETY: the rig has not been called since.
@@ -380,7 +400,7 @@ impl Session {
         }
         if matches!(did.how, how::WHOLE | how::PARTIAL) {
             // nobody but them, whatever their rows were before
-            let stand = self.lamps.iter().filter(|l| l.fixed && self.bakes(l)).map(|l| self.who(l));
+            let stand = self.lamps.iter().filter(|l| self.fixed(l) && self.bakes(l)).map(|l| self.who(l));
             assert_eq!(heard(&did).into_iter().collect::<BTreeSet<_>>(), stand.collect());
         }
         self.hows[did.how as usize] += 1;
@@ -422,7 +442,7 @@ impl Session {
         while !self.lamps.is_empty() {
             self.put_out(0);
         }
-        for (obj, _) in core::mem::take(&mut self.objects) {
+        for obj in core::mem::take(&mut self.objects) {
             assert!(self.w.objects.free(obj, |_| true));
         }
         (self.p.fade, self.p.blind) = (3, 0);

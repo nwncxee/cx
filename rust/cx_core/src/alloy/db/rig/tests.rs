@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 
 use super::*;
 use crate::alloy::db::arena::layout::sqrt;
+use crate::alloy::db::scene_db::{flicker_phase_from_id, flicker_wave};
 
 const PARTS: usize = 40;
 const OBJECTS: usize = 24;
@@ -540,4 +541,58 @@ fn a_lamp_that_stands_is_heard_each_time_it_changes() {
     assert!(w.lights.free(id, |_| false));
     assert_eq!(w.row(wall, 7.0), l);
     assert_eq!((w.frame(&mut rig, &p).how, rig.rows.pos_range[0][0]), (how::WHOLE, 7.0));
+}
+
+/// The least colour there is goes to nothing in the lower half of its wave, and comes back.
+#[test]
+fn a_flame_that_goes_dark_burns_again() {
+    let mut w = World::new();
+    let mut rig = Rig::over(w.scene());
+    let o = w.object(0);
+    let a = w.lamp(&mut rig, o, 0.0);
+    w.part_fact[a] = Fact { flags: facts::KNOWN, strength_low: 0.001, strength_high: 2.0, ..Fact::default() };
+    (w.part_anim[a], w.part_colour[a], w.part_mul[a]) = (5, [f32::from_bits(1), 0.0, 0.0], 2.0);
+    let (mut dark, mut kept) = (0, 0);
+    for k in 0..80 {
+        let time = k as f32 * 0.07;
+        let how = w.frame(&mut rig, &Pass { time, ..pass() }).how;
+        let lit = flicker_wave(time, flicker_phase_from_id(a as i64 + 1), 1.0 - 0.001 / 2.0) > 0.5;
+        assert_eq!(rig.head.live, i32::from(lit), "at {time}");
+        dark += usize::from(!lit);
+        kept += usize::from(how == how::KEPT);
+    }
+    assert!(dark > 10 && kept > 10, "{dark} dark, {kept} kept");
+}
+
+/// All that a light has stays, and it is somebody else's: who sees by their own lights alone sees another one.
+#[test]
+fn a_light_that_changes_hands_is_looked_at_again() {
+    let mut w = World::new();
+    let mut rig = Rig::over(w.scene());
+    let (one, other) = (w.object(0), w.object(0));
+    let l = w.row(one, 1.0);
+    w.lit_fact[l].flags = facts::KNOWN;
+    let p = Pass { blind: other, ..pass() };
+    w.frame(&mut rig, &p);
+    assert_eq!((w.frame(&mut rig, &p).how, rig.head.live), (how::KEPT, 0));
+    w.lit_obj[l] = other;
+    assert_eq!((w.frame(&mut rig, &p).how, rig.head.live), (how::PARTIAL, 1));
+}
+
+/// The cubes are bound behind the walk, and not at all while the shadows are off.
+#[test]
+fn a_walk_leaves_no_row_a_cube() {
+    let mut w = World::new();
+    let mut rig = Rig::over(w.scene());
+    let (torch, wall) = (w.object(0), w.object(STATIC));
+    let a = w.lamp(&mut rig, torch, 3.0);
+    w.row(wall, 9.0);
+    let p = Pass { flags: flags::SYNCED, ..pass() };
+    w.frame(&mut rig, &p);
+    w.part_world[a][12] = 4.0;
+    for did in [how::PARTIAL, how::REPLAYED] {
+        rig.rows.slot[..2].fill(5);
+        w.part_world[a][12] += 1.0;
+        assert_eq!((w.frame(&mut rig, &p).how, &rig.rows.slot[..2]), (did, &[-1, -1][..]));
+    }
 }
