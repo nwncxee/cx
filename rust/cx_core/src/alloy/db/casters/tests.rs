@@ -270,7 +270,7 @@ impl World {
         self.moves_at(i, self.pass.turn);
     }
 
-    fn moves_at(&mut self, i: usize, at: i32) {
+    pub fn moves_at(&mut self, i: usize, at: i32) {
         self.moved_at[i] = at;
         // SAFETY: a slot of the world.
         unsafe { (*self.seats.view().gate.add(i)).rec_frame.store(at, Relaxed) };

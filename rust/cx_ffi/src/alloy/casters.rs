@@ -4,6 +4,8 @@
 //! `t` is what [`cxrs_casters_new`] answered and not given back, and `pass` a pass whose columns have a row for each slot and object
 //! there can be. The game thread alone makes these calls; the workers of the stage write what the module of the list says they do.
 
+pub mod bakes;
+
 use alloc::boxed::Box;
 
 use cx_core::alloy::db::arena::shared::Head as Meshes;
