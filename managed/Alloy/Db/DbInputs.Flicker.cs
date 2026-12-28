@@ -30,6 +30,8 @@ internal static partial class DbInputs
         public float LastKeep;
         public float LastPhase;
         public Vector3 LastBaseCol;
+        /// <summary>The time a check gives in place of the clock's.</summary>
+        public float? At;
     }
 
     private static readonly PartPulseEntry[] _partPulse = new PartPulseEntry[SceneDb.MaxParts];
@@ -60,7 +62,10 @@ internal static partial class DbInputs
 
     /// <summary>Wall-clock seconds since boot for deterministic flicker evaluation.</summary>
     internal static float FlickerTime()
-        => (float)((Stopwatch.GetTimestamp() - _flkT0) / (double)Stopwatch.Frequency);
+        => _flkEval.At ?? (float)((Stopwatch.GetTimestamp() - _flkT0) / (double)Stopwatch.Frequency);
+
+    /// <summary>A check's own time, null for the clock's.</summary>
+    internal static float? TimeForCheck { get => _flkEval.At; set => _flkEval.At = value; }
 
     /// <summary>Steady the reach and flicker the colour of light <paramref name="l"/> when an animation is
     /// driving it through an authored pulse. Untouched otherwise, and when <c>light.flicker</c> is 0.</summary>

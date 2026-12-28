@@ -149,7 +149,9 @@ internal static partial class RecipeOracle
             _on.Tex.Clock.Step(50);
             _on.Tex.Work(); TexRegistry.Drain(); TexRegistry.Tick();
             MtrFeed.Pump();
+            _rig?.Begin();
             FoldOnly();
+            _rig?.Pass();
             if (_draws != null) _draws.Pass(); else _stage?.Pass();
             _bakes?.Flush();
             Step(name);

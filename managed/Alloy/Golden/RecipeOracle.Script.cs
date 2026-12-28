@@ -92,6 +92,7 @@ internal static partial class RecipeOracle
         {
             string key = $"{_scene}: {name}", answers = _answers.Count == 0 ? "-" : string.Join(", ", _answers);
             _answers.Clear();
+            if (_lights) { LightRow(key); return; }
             if (_bakes != null) { CastRows(key); return; }
             if (_draws != null) { DrawRow(key, answers); return; }
             if (_stage != null) { StageRow(key, answers); return; }

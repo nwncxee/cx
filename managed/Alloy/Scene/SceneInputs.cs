@@ -220,10 +220,10 @@ public sealed unsafe partial class SceneInputs : IExtenderService
     /// <summary>CPU-side light-&gt;cube bind: cube slot per AREA light (-1 = no cube), the one thing that tells
     /// the Alloy lit stage which cube layer a light's shadow lives in. Driven from the pass slot AFTER the
     /// bake, so the mapping and the cube contents describe the same frame.</summary>
-    private static void BindLightCubes()
+    private static void BindLightCubes(bool fresh)
     {
         int lightCount = FrameInputs.LightCount;
-        if (!CasterPass.CubesFresh || CasterPass.CubeCount <= 0)
+        if (!fresh || CasterPass.CubeCount <= 0)
         {
             if (lightCount > 0) Array.Fill(FrameInputs.AreaLightSlot, -1, 0, lightCount);
             FrameInputs.LightsWithCube = 0;
@@ -291,6 +291,17 @@ public sealed unsafe partial class SceneInputs : IExtenderService
         FrameInputs.LightsWithCube = bound;
     }
 
+    /// <summary>The cubes bound to the lights as the shadow slot does it, for a check that has no slot and no maps.</summary>
+    internal static void BindForCheck(bool fresh) => BindLightCubes(fresh);
+
+    /// <summary>The focus of a frame that begins, for a check.</summary>
+    internal static Vector3 FocusForCheck(DbId camera)
+    {
+        RustHost.P18SceneInputsFrameEdge();
+        _dbCamera = camera;
+        return ShadowFocus();
+    }
+
     /// <summary>The map centre for this frame -- computed once and cached inside <c>SceneInputsRustService</c>.</summary>
     private static Vector3 ShadowFocus()
     {
@@ -333,7 +344,7 @@ public sealed unsafe partial class SceneInputs : IExtenderService
         FrameZones.Add(FrameZones.Zone.Bake, tBake, FrameZones.Ticks(FrameZones.Zone.Pose) - pose0);
         // AFTER the bake, so a light and the cube it points at come from the SAME bake: binding before it
         // would map this frame's lights onto last frame's slot assignment.
-        BindLightCubes();
+        BindLightCubes(CasterPass.CubesFresh);
         RustHost.P18SceneInputsMarkPassDone();
     }
 

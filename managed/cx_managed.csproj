@@ -122,6 +122,8 @@
     <EmbeddedResource Include="Alloy/Golden/Fixtures/BatchOracle.tsv" LogicalName="golden/BatchOracle" />
     <!-- Who casts into which shadow map in a fixed script, and what is kept, queued and sent of it, recorded once (CasterOracle). -->
     <EmbeddedResource Include="Alloy/Golden/Fixtures/CasterOracle.tsv" LogicalName="golden/CasterOracle" />
+    <!-- Which lights a frame has in a fixed script, and what it is told of each, recorded once (LightOracle). -->
+    <EmbeddedResource Include="Alloy/Golden/Fixtures/LightOracle.tsv" LogicalName="golden/LightOracle" />
     <!-- What of the draw records a frame sends (SendOracle.SelfCheck). -->
     <EmbeddedResource Include="Alloy/Golden/Fixtures/SendOracle.tsv" LogicalName="golden/SendOracle" />
     <!-- What the recipe table, the content rows and the material parser make of a fixed script, recorded once (RecipeOracle). -->

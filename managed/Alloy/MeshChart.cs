@@ -199,6 +199,8 @@ internal static unsafe partial class MeshChart
 
     /// <summary>Meshes offered, meshes answered (hit or built), and the difference still on the worker.</summary>
     internal static int Offered => _offered;
+    /// <summary>Charts offered, or none, as a check has it.</summary>
+    internal static int OfferedForCheck { set => _offered = value; }
     internal static int Done => _hit + _missed + _cancel.Current.Withdrawn;
     internal static int InFlight => _offered - Done;
 

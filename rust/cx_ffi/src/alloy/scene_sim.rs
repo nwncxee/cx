@@ -32,8 +32,8 @@ use cx_host::runtime::hooks::HookManager;
 use cx_host::services::alloy::scene_inputs::{
     SceneInputsFrameEdgeCb, SceneInputsRustService, scene_inputs_fade_departed_lights,
     scene_inputs_ghost_count, scene_inputs_has_fading_lights, scene_inputs_mark_pass_done,
-    scene_inputs_revoke, scene_inputs_try_begin_pass, scene_inputs_update_focus,
-    set_frame_edge_callback,
+    scene_inputs_on_frame_edge, scene_inputs_revoke, scene_inputs_try_begin_pass,
+    scene_inputs_update_focus, set_frame_edge_callback,
 };
 
 use crate::bytes_from_raw;
@@ -138,6 +138,12 @@ pub extern "C" fn cxrs_p18_scene_inputs_try_begin_pass() -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_scene_inputs_mark_pass_done() {
     scene_inputs_mark_pass_done();
+}
+
+/// The frame's edge, for a check that has no present to hang it on.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_p18_scene_inputs_frame_edge() {
+    scene_inputs_on_frame_edge();
 }
 
 #[unsafe(no_mangle)]

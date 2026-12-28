@@ -137,6 +137,13 @@ public static class SceneFeed
         CamTerms(v.CamPos, v.CamRot, v.Fovy, v.Aspect, v.Near, v.Far, v.W, v.H, v.Perspective);
     }
 
+    /// <summary><see cref="TickFromView"/> without the renderer's own view latch, which a check must not claim.</summary>
+    internal static void TermsForCheck(DbId scene, in RenderSnapshot.ViewRec v, in FrameHoist h)
+    {
+        SceneTerms(scene, in v, in h);
+        CamTerms(v.CamPos, v.CamRot, v.Fovy, v.Aspect, v.Near, v.Far, v.W, v.H, v.Perspective);
+    }
+
     /// <summary>The area wind in the engine's shader block, as <c>GLRender::CheckAndUpdateUniformDirtyDataForFrame</c>
     /// @0x5d4e50 copies it (<c>*(currentscene+0x160)+0x20</c> into block <c>+0x28</c>). That copy runs only from
     /// <c>Scene::Render</c>, which Alloy never enters, so this does it; the game's <c>setglobalwind</c> still

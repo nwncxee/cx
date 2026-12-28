@@ -180,6 +180,9 @@ public static unsafe partial class RustHost
     private static extern void cxrs_p18_scene_inputs_mark_pass_done();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
+    private static extern void cxrs_p18_scene_inputs_frame_edge();
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_scene_inputs_update_focus(
         byte hasFollow, Vector3* followPos, Vector3* groundPos, RustP18FocusUpdateOut* outRes);
 
@@ -198,6 +201,7 @@ public static unsafe partial class RustHost
     internal static int P18SceneInputsGhostCount() => (int)cxrs_p18_scene_inputs_ghost_count();
     internal static int P18SceneInputsTryBeginPass() => cxrs_p18_scene_inputs_try_begin_pass();
     internal static void P18SceneInputsMarkPassDone() => cxrs_p18_scene_inputs_mark_pass_done();
+    internal static void P18SceneInputsFrameEdge() => cxrs_p18_scene_inputs_frame_edge();
 
     internal static RustP18FocusUpdateOut P18SceneInputsUpdateFocus(
         bool hasFollow, Vector3 followPos, Vector3 groundPos)
