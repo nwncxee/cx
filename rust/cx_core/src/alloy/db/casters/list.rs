@@ -366,7 +366,9 @@ impl Casters {
                     && self.source[d].set_flag != 0
                     && self.source[d].index_count != 0
             });
-        let sphere = r.sphere;
+        let (sphere, slot) = (r.sphere, r.slot as usize);
+        // A collect it comes back in takes it for new: the maps are without it from here on.
+        self.seats[slot].cast_at = i32::MIN;
         self.ghost(sphere, of_moving);
     }
 

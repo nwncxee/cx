@@ -917,6 +917,19 @@ fn a_texture_that_arrives_cuts_one_that_is_off() {
     assert_eq!((w.who()[2].clone(), w.batches().last().cloned()), (vec![2], Some((masked(0), 0, vec![2]))));
 }
 
+/// It is hidden, and shown again in a frame that collects: the maps have been baked without it since.
+#[test]
+fn who_was_off_comes_back_in_a_collect() {
+    let mut w = World::standing(3);
+    w.casts[1] = 0;
+    w.next(&[1]);
+    w.next(&[]);
+    w.casts[1] = 1;
+    w.pass.epoch += 1;
+    let did = w.next(&[]);
+    assert_eq!((did.how, did.came, w.who()[2].clone()), (how::EPOCH, 1, vec![1]));
+}
+
 /// The range of its mesh is given to another while it is off: it comes back with the one it has now.
 #[test]
 fn a_mesh_that_moved_while_its_caster_was_off() {
