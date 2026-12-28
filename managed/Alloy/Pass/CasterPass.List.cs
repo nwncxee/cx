@@ -57,6 +57,9 @@ public sealed unsafe partial class CasterPass
                && CasterTable.Rows[at.Row].Enroll == AlloyRenderer.SlotEnrollGen(slot) ? at.Row : -1;
     }
 
+    /// <summary>Is <paramref name="slot"/> in the list as cut by <paramref name="tex"/>? So is one that is not in it.</summary>
+    internal static bool CutBy(int slot, TexId tex) => RowOf(slot) is var row && (row < 0 || CasterTable.Rows[row].Texture == (int)tex.Value);
+
     /// <summary>The content feature <paramref name="slot"/> was last collected under, or 0 if not in the standing list.</summary>
     internal static int SlotContent(int slot) => RowOf(slot) is >= 0 and var row ? CasterTable.Rows[row].Content : 0;
 

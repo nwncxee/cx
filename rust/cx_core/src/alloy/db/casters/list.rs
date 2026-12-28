@@ -15,6 +15,7 @@ impl Casters {
     /// `p`'s columns have a row for each slot and object there can be, its lists as many as it says.
     pub unsafe fn refresh(&mut self, p: &Pass, order: &[i32]) -> Did {
         let mut did = Did::default();
+        self.arrived.sort_unstable();
         let stood = self.head.fresh_at == p.frame.wrapping_sub(1);
         let same = self.head.generation == p.generation;
         let why = if !same {
@@ -61,14 +62,18 @@ impl Casters {
                 || seat.enroll != self.enroll(slot);
             self.fill(p, n, slot, &f, lies);
             let row = usize::try_from(seat.row).ok().filter(|i| seat.of == last && *i < before && seat.enroll == self.rows[n].enroll);
-            let mut went = false;
+            let (mut went, mut other, mut alone) = (false, false, false);
             if let Some((i, was)) = row.map(|i| (i, self.before[i])).filter(|(_, r)| r.off == 0 && r.slot == slot as i32) {
                 went = elsewhere(was.sphere, f.sphere);
+                other = self.casts_otherwise(p, n, &was);
+                if went || other {
+                    alone = self.of_moving(&was, i, last);
+                }
                 if went {
-                    self.leaves(p, slot, &was, self.of_moving(&was, i, last));
+                    self.leaves(p, slot, &was, alone);
                 }
             }
-            self.classify(p, n, slot, came, f.turned || went, f.cloth, did);
+            self.classify(p, n, slot, (came, other, alone && !came), f.turned || went, f.cloth, did);
             n += 1;
         }
         self.head.count = n as i32;
@@ -81,6 +86,7 @@ impl Casters {
         self.sweep(p, last);
         self.masks_landed(p, false);
         self.head.still_events = self.head.events;
+        self.alone_last();
         self.head.counts.ghosts += i64::from(self.head.ghosts);
         self.account(p);
         self.head.before = n as i32;
@@ -93,6 +99,7 @@ impl Casters {
     fn start(&mut self) {
         let h = &mut *self.head;
         (h.movers, h.moving, h.events, h.ghosts, h.held) = (0, 0, 0, 0, 0);
+        self.alone.clear();
         self.trail.clear();
         self.stirred = false;
     }
@@ -200,7 +207,7 @@ impl Casters {
             let went = self.steps(p, i, sphere);
             self.rows[i].sphere = sphere;
             let (turned, sways) = (self.turned(p, slot), Self::sways(p, slot));
-            self.classify(p, i, slot, false, turned || went, sways, did);
+            self.classify(p, i, slot, (false, false, false), turned || went, sways, did);
         }
         restage |= self.settle_events(p, self.head.events as usize);
         if restage {
@@ -262,7 +269,7 @@ impl Casters {
             let Some((f, lies)) = self.cast_by(p, slot) else { continue };
             self.fill(p, n, slot, &f, lies);
             (self.rows[n].staged, self.rows[n].noted, self.rows[n].seen) = (-1, 0, p.frame);
-            self.classify(p, n, slot, true, f.turned, f.cloth, did);
+            self.classify(p, n, slot, (true, false, false), f.turned, f.cloth, did);
             n += 1;
             // Now, for one that was turned on twice is in the queue twice, and is listed by the time it comes up again.
             self.head.count = n as i32;
@@ -296,7 +303,8 @@ impl Casters {
         self.rows[i].off = 0;
         self.rows[i].sphere = f.sphere;
         let texture = if Self::maskable(p, slot, &f) { self.diffuse(f.part, f.recipe) as i32 } else { 0 };
-        let r = &self.rows[i];
+        let was = self.rows[i];
+        let r = &was;
         let moved = lies.first != r.first || lies.base != r.base || lies.format != r.format;
         let other = texture != r.texture
             || Self::cut_of(&f) != r.cut
@@ -305,13 +313,12 @@ impl Casters {
             || f.content != r.content;
         let mut restage = false;
         if moved || other || lies.count != r.count {
-            let before = if moved || !other { None } else { self.key_of(p, i, false) };
             let (object, creature) = self.owner(f.part);
             let r = &mut self.rows[i];
             (r.count, r.first, r.base, r.format) = (lies.count, lies.first, lies.base, lies.format);
             (r.texture, r.cut, r.cls, r.faded, r.content) = (texture, Self::cut_of(&f), f.cls, f.faded.into(), f.content);
             (r.object, r.skinned, r.creature) = (object, f.skinned.into(), (f.skinned || creature).into());
-            restage = moved || other && self.key_of(p, i, false) != before;
+            restage = moved || other && self.key_of(p, i, false).map(|k| k.key) != self.drawn_by(&was);
         }
         if back && !restage && (self.head.staged_rows < 0 || (i as i32) < self.head.staged_rows) {
             let staged = usize::try_from(self.rows[i].staged).ok().map(|d| self.key[d]);
@@ -319,8 +326,29 @@ impl Casters {
                 restage = !self.staging_stands() || !self.changes.move_mask(i as i32);
             }
         }
-        self.classify(p, i, slot, back, f.turned || went, f.cloth, did);
+        let otherwise = !back && self.casts_otherwise(p, i, &was);
+        let alone = otherwise && self.of_moving(&was, i, self.head.collect);
+        self.classify(p, i, slot, (back, otherwise, alone), f.turned || went, f.cloth, did);
         restage
+    }
+
+    /// Is the shadow of row `i` another than that of `was`, which it was? Another picture that cuts nothing casts as before. Not told of
+    /// here: a fade, and a picture that arrived in this frame, whose casters `masks_landed` names.
+    fn casts_otherwise(&mut self, p: &Pass, i: usize, was: &Caster) -> bool {
+        let r = self.rows[i];
+        if (r.texture, r.cut, r.cls, r.content) == (was.texture, was.cut, was.cls, was.content)
+            || self.arrived.binary_search(&(r.texture as u32)).is_ok()
+        {
+            return false;
+        }
+        let now = self.key_of(p, i, false);
+        now.map(|k| k.key) != self.drawn_by(was) || r.texture != was.texture && now.is_some_and(|k| k.stage() != super::staging::stages::SOLID)
+    }
+
+    /// The batch the views drew `r` in, a row as it was before the frame. Only the staging knows: a texture is looked up by its slot, which
+    /// may name another by now.
+    fn drawn_by(&self, r: &Caster) -> Option<i64> {
+        usize::try_from(r.staged).ok().map(|d| self.key[d])
     }
 
     /// Puts row `i` on the frame's list of whom to look at, once, whoever names it. False when it got or lost its skeleton.
@@ -449,10 +477,25 @@ impl Casters {
         }
     }
 
+    /// The events only the moving ones' views have to know of go behind the others.
+    fn alone_last(&mut self) {
+        for q in 0..self.alone.len() {
+            if let Some(to) = self.events.get_mut(self.head.events as usize) {
+                *to = self.alone[q];
+                self.head.events += 1;
+                self.head.counts.dynamic_only += 1;
+            }
+        }
+    }
+
     /// Says of a caster, for a collect and a refresh alike, whether it moves and which views have to know. One that stands still
-    /// casts as well; it only has nothing baked again.
+    /// casts as well; it only has nothing baked again. One that casts otherwise than in the last frame is as one that `came`, and when it
+    /// was `alone` in the moving ones' views and still is, no other has to know.
     #[allow(clippy::too_many_arguments, reason = "they are the question")]
-    pub(super) fn classify(&mut self, p: &Pass, i: usize, slot: usize, came: bool, turned: bool, sways: bool, did: &mut Did) {
+    fn classify(
+        &mut self, p: &Pass, i: usize, slot: usize, (came, other, alone): (bool, bool, bool), turned: bool, sways: bool, did: &mut Did,
+    ) {
+        let came = came || other;
         let (skinned, creature, radius) = (self.rows[i].skinned != 0, self.rows[i].creature != 0, self.rows[i].sphere[3]);
         let seat = &mut self.seats[slot];
         let is = caster_admit_classify(
@@ -497,7 +540,9 @@ impl Casters {
             h.moving += 1;
         }
         h.held += i32::from(is.held_still != 0);
-        if is.static_event != 0 {
+        if is.static_event != 0 && alone && is.dyn_now != 0 {
+            self.alone.push(i as i32);
+        } else if is.static_event != 0 {
             self.events[h.events as usize] = i as i32;
             h.events += 1;
             did.flips += i32::from(!came);
@@ -513,6 +558,7 @@ impl Casters {
         let still = first + still_first(&mut self.events[first..n], |i| rows[i as usize].moves != 0);
         self.head.still_events = still as i32;
         self.head.counts.dynamic_only += (n - still) as i64;
+        self.alone_last();
         restage
     }
 
@@ -522,7 +568,6 @@ impl Casters {
         if self.arrived.is_empty() {
             return false;
         }
-        self.arrived.sort_unstable();
         let mut restage = false;
         for i in 0..self.count() {
             let r = self.rows[i];

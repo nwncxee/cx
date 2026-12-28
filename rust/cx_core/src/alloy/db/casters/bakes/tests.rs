@@ -812,6 +812,37 @@ fn what_happens_in_a_frame_that_is_left_out_waits() {
     }
 }
 
+/// One that stands and casts otherwise all at once, in a frame that looks at whoever was touched and in one that collects. A class
+/// that cuts it as before changes nothing.
+#[test]
+fn who_casts_otherwise_is_baked_again() {
+    use crate::graphics::tex_coverage::COV_CUTOUT;
+    let changes: [(&str, fn(&mut World)); 4] = [
+        ("nothing", |_| ()),
+        ("texture", |w| _ = w.texture(0, 9, COV_CUTOUT, 200, 0)),
+        ("class", |w| w.cls[0] = 0),
+        ("coverage", |w| w.coverage[0] = 1),
+    ];
+    for (what, change) in changes.into_iter().take(if cfg!(miri) { 3 } else { 5 }) {
+        for collects in [false, true] {
+            let mut m = Maps::new();
+            m.leaves(3);
+            m.lights = vec![([0.0, 0.0, 2.0], 5.0, 7)];
+            (0..4).for_each(|_| (m.sun_after(&[]), _ = m.cubes_after(&[])).1);
+            change(&mut m.w);
+            m.w.pass.generation += 1;
+            m.w.pass.epoch += i32::from(collects);
+            let was = m.w.list.bakes.shown.tally.sun_baked;
+            let baked = m.cubes_after(&[0]).baked;
+            assert_eq!(m.w.list.head.collected_at == m.w.pass.frame, collects);
+            m.sun();
+            let sun = m.w.list.bakes.shown.tally.sun_baked - was;
+            let want = i32::from(!["nothing", "class"].contains(&what));
+            assert_eq!((baked, sun), (want, 2 * i64::from(want)), "{what}, collected {collects}");
+        }
+    }
+}
+
 /// One that stands at the lamp's edge and is somewhere else in the next frame: how many cubes of the still ones that costs.
 fn jumps(radius: f32, from: f32, to: f32, far: f32) -> i32 {
     let mut m = Maps::new();

@@ -161,6 +161,8 @@ internal static partial class RecipeOracle
             Wear(PartOf(x), "orc_mat"); Folds("a material nobody has", 3);
             Mtr("orc_cut", "texture0 orc_slow\ntransparency 1\n"); Wear(PartOf(x), "orc_cut"); Folds("another recipe", 4);
             AlloyRenderer.NoteOwnedNameRetired(AlloyRenderer.DiffuseForCheck(SlotOf(PartOf(y)))); Folds("a name is retired under a record", 3);
+            Picture("orc_d", TexCoverage.Cutout); ObjectTex.Replace(x, "orc_c", "orc_d"); Folds("one that stands wears another", 4);
+            ObjectTex.Restore(x); Folds("and its own too", 4);
             Gone(z); DrawRecipe.Forget(n); Folds("a mesh goes", 3);
         }
 

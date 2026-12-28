@@ -425,6 +425,8 @@ pub struct Casters {
     moved_before: Vec<i32>,
     /// Where those stood that moved in the last frame and in this one.
     trail: Vec<Sphere>,
+    /// Rows that changed among the moving ones, which nobody else has to know of.
+    alone: Vec<i32>,
     visits: Vec<i32>,
     /// Rows whose staged words are to be written.
     noted: Vec<i32>,
@@ -539,6 +541,7 @@ impl Casters {
                 before: Vec::new(),
                 trail: Vec::new(),
                 moved_before: Vec::new(),
+                alone: Vec::new(),
                 visits: Vec::new(),
                 noted: Vec::new(),
                 staged_at: i32::MIN,
@@ -633,7 +636,7 @@ impl Casters {
         self.before.clear();
         self.staged_at = i32::MIN;
         self.trail.clear();
-        for v in [&mut self.moved_before, &mut self.visits, &mut self.noted] {
+        for v in [&mut self.moved_before, &mut self.visits, &mut self.noted, &mut self.alone] {
             v.clear();
         }
         self.changes = staging::Changes::default();

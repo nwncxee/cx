@@ -1072,3 +1072,27 @@ fn what_arrives_and_is_not_looked_at_has_an_end() {
     assert_eq!((w.next(&[]).how, w.list.head.count), (how::WORLD, 3));
     assert!(w.list.arrived.is_empty());
 }
+
+/// Another texture is put on one that stands: it is cut by that one, and the maps it stands in are baked again. One that fades is not told
+/// of here.
+#[test]
+fn who_wears_another_texture_is_baked_again() {
+    let mut w = World::standing(3);
+    w.texture(1, 5, COV_CUTOUT, 200, 0);
+    w.pass.generation += 1;
+    assert_eq!((w.next(&[1]).how, w.who()[2].clone(), w.list.rows[1].texture), (how::ADMITTED, vec![1], 1 << 20 | 5));
+    w.stage();
+    assert_eq!(w.batches().iter().map(|b| b.2.clone()).collect::<Vec<_>>(), [vec![0, 2], vec![1]]);
+    // One with holes of its own in the place of the other: the batches are the same, and the shadow is not.
+    w.texture(1, 6, COV_CUTOUT, 200, 0);
+    w.pass.generation += 1;
+    w.next(&[1]);
+    assert_eq!((w.who()[2].clone(), w.list.rows[1].texture), (vec![1], 1 << 20 | 6));
+    w.pass.generation += 1;
+    w.next(&[1]);
+    assert_eq!(w.who()[2], [], "nothing is new");
+    w.faded[1] = 1;
+    w.pass.generation += 1;
+    w.next(&[1]);
+    assert_eq!(w.who()[2], []);
+}
