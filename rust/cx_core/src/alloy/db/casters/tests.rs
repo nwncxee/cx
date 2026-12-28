@@ -561,8 +561,48 @@ fn whoever_went_is_a_ghost_where_it_was() {
     w.next(&[]);
     assert_eq!((w.list.head.ghosts, w.list.head.invalidate), (0, 1), "nobody knows where it stood");
     w.list.head.invalidate = 0;
-    (0..=GHOSTS).for_each(|_| w.list.ghost([0.0, 0.0, 0.0, 1.0], true));
+    (0..=GHOSTS).for_each(|_| w.list.ghost([0.0, 0.0, 0.0, 1.0], false, false));
     assert_eq!((w.list.head.ghosts, w.list.head.invalidate), (GHOSTS as i32, 1));
+}
+
+/// The maps it stood in are told of where that was: they would keep its shadow. Those of what moves hear of it by the trail.
+#[test]
+fn one_that_leaves_where_it_stood_is_a_ghost_there() {
+    let mut w = World::standing(3);
+    w.pass.hold = 30;
+    let ghosts = |w: &World| w.list.ghosts[..w.list.head.ghosts as usize].iter().map(|g| g.cx).collect::<Vec<_>>();
+    let trail = |w: &World| w.list.trail.iter().map(|g| g.cx).collect::<Vec<_>>();
+    w.sphere[1][0] = 10.25;
+    w.moves(1);
+    w.next(&[1]);
+    assert_eq!((ghosts(&w), w.list.ghost_moved[0], trail(&w)), (vec![10.0], 0, vec![]), "however short its step is");
+    w.stage();
+    w.sphere[1][0] = 90.0;
+    w.moves(1);
+    w.next(&[1]);
+    assert_eq!((ghosts(&w), trail(&w)), (vec![], vec![10.25]), "it goes on, however far");
+    w.stage();
+    w.next(&[]);
+    assert_eq!((ghosts(&w), trail(&w)), (vec![], vec![]));
+    w.stage();
+    w.sphere[1][0] = 91.0;
+    w.moves(1);
+    w.next(&[1]);
+    assert_eq!((ghosts(&w), w.list.ghost_moved[0], trail(&w)), (vec![90.0], 1, vec![]), "it stood, among those that move");
+    w.stage();
+    w.sphere[2][0] = 120.0;
+    w.pass.epoch += 1;
+    w.next(&[]);
+    assert_eq!((ghosts(&w), w.list.ghost_moved[0]), (vec![20.0], 0), "in a collect too");
+    // One whose place nobody knows is in every map.
+    w.stage();
+    w.sphere[2] = [f32::NAN; 4];
+    w.next(&[2]);
+    w.next(&[]);
+    w.stage();
+    w.sphere[2] = [120.0, 0.0, 0.0, 1.0];
+    w.next(&[2]);
+    assert_eq!((w.list.ghosts[0].radius, w.list.head.ghosts, w.list.head.invalidate), (NEVER_CULL, 1, 0));
 }
 
 /// A seat is given to another in a frame that collects: what the first cast is gone from where it stood, and the second is new.

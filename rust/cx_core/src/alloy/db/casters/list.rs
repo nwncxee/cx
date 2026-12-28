@@ -2,7 +2,7 @@
 
 use core::sync::atomic::Ordering::Relaxed;
 
-use super::{Caster, Casters, Did, Facts, GHOSTS, Lies, Pass, QUEUED, Seat, Was, cuts, flags, how};
+use super::{Caster, Casters, Did, Facts, GHOSTS, Lies, Pass, QUEUED, Seat, cuts, flags, how};
 use crate::alloy::pass::lighting::caster_pass::caster_admit_classify;
 use crate::alloy::pass::lighting::types::{MOVER_REASON_APPEAR, MOVER_REASON_BONE, MOVER_REASON_DANGLY, MOVER_REASON_MATRIX};
 use crate::alloy::tails::types::MoverSpherePod as Sphere;
@@ -41,8 +41,9 @@ impl Casters {
         self.start();
         let before = usize::try_from(self.head.before).unwrap_or(0).min(self.slots);
         self.before.clear();
-        self.before.extend(self.rows[..before].iter().map(|r| Was { sphere: r.sphere, slot: r.slot, enroll: r.enroll }));
+        self.before.extend_from_slice(&self.rows[..before]);
         self.head.counts.no_texture = 0;
+        let last = self.head.collect;
         self.head.collect += 1;
         let mut n = 0;
         for slot in order {
@@ -59,7 +60,15 @@ impl Casters {
                 || seat.cast_at < self.head.collected_at
                 || seat.enroll != self.enroll(slot);
             self.fill(p, n, slot, &f, lies);
-            self.classify(p, n, slot, came, f.turned, f.cloth, did);
+            let row = usize::try_from(seat.row).ok().filter(|i| seat.of == last && *i < before && seat.enroll == self.rows[n].enroll);
+            let mut went = false;
+            if let Some((i, was)) = row.map(|i| (i, self.before[i])).filter(|(_, r)| r.off == 0 && r.slot == slot as i32) {
+                went = elsewhere(was.sphere, f.sphere);
+                if went {
+                    self.leaves(p, slot, &was, self.of_moving(&was, i, last));
+                }
+            }
+            self.classify(p, n, slot, came, f.turned || went, f.cloth, did);
             n += 1;
         }
         self.head.count = n as i32;
@@ -69,7 +78,7 @@ impl Casters {
         self.head.staged_rows = -1;
         self.changes.reset(&mut self.head);
         self.head.list = self.head.list.wrapping_add(1);
-        self.sweep(p);
+        self.sweep(p, last);
         self.masks_landed(p, false);
         self.head.still_events = self.head.events;
         self.head.counts.ghosts += i64::from(self.head.ghosts);
@@ -84,6 +93,8 @@ impl Casters {
     fn start(&mut self) {
         let h = &mut *self.head;
         (h.movers, h.moving, h.events, h.ghosts, h.held) = (0, 0, 0, 0, 0);
+        self.trail.clear();
+        self.stirred = false;
     }
 
     /// The facts of a slot that may cast, and where its mesh lies.
@@ -185,9 +196,11 @@ impl Casters {
                 self.turn_off(i);
                 continue;
             }
-            self.rows[i].sphere = self.sphere(p, slot);
+            let sphere = self.sphere(p, slot);
+            let went = self.steps(p, i, sphere);
+            self.rows[i].sphere = sphere;
             let (turned, sways) = (self.turned(p, slot), Self::sways(p, slot));
-            self.classify(p, i, slot, false, turned, sways, did);
+            self.classify(p, i, slot, false, turned || went, sways, did);
         }
         restage |= self.settle_events(p, self.head.events as usize);
         if restage {
@@ -279,6 +292,7 @@ impl Casters {
             return false;
         };
         let back = self.rows[i].off != 0;
+        let went = !back && self.steps(p, i, f.sphere);
         self.rows[i].off = 0;
         self.rows[i].sphere = f.sphere;
         let texture = if Self::maskable(p, slot, &f) { self.diffuse(f.part, f.recipe) as i32 } else { 0 };
@@ -305,7 +319,7 @@ impl Casters {
                 restage = !self.staging_stands() || !self.changes.move_mask(i as i32);
             }
         }
-        self.classify(p, i, slot, back, f.turned, f.cloth, did);
+        self.classify(p, i, slot, back, f.turned || went, f.cloth, did);
         restage
     }
 
@@ -357,47 +371,81 @@ impl Casters {
             return;
         }
         self.rows[i].off = 1;
-        // Only a list that stands knows both that it moved in the last frame and what the staging said of it.
-        let r = &self.rows[i];
-        let of_moving = r.moves != 0
-            && usize::try_from(r.staged).is_ok_and(|d| {
-                (d as i64) < i64::from(self.head.staged)
-                    && self.row_of[d] == i as i32
-                    && self.source[d].set_flag != 0
-                    && self.source[d].index_count != 0
-            });
-        let (sphere, slot) = (r.sphere, r.slot as usize);
+        let of_moving = self.of_moving(&self.rows[i], i, self.head.collect);
+        let (sphere, slot) = (self.rows[i].sphere, self.rows[i].slot as usize);
         // A collect it comes back in takes it for new: the maps are without it from here on.
         self.seats[slot].cast_at = i32::MIN;
-        self.ghost(sphere, of_moving);
+        self.ghost(sphere, of_moving, false);
+    }
+
+    /// Did only the moving ones' views draw `r`, row `i` of collect `of`, in the last frame? The row itself knows when that frame was
+    /// staged, and else the staging of its list.
+    #[inline(always)]
+    fn of_moving(&self, r: &Caster, i: usize, of: i32) -> bool {
+        r.moves != 0
+            && (self.staged_at == self.head.fresh_at
+                || self.head.staged_collect == of
+                    && usize::try_from(r.staged).is_ok_and(|d| {
+                        (d as i64) < i64::from(self.head.staged)
+                            && self.row_of[d] == i as i32
+                            && self.source[d].set_flag != 0
+                            && self.source[d].index_count != 0
+                    }))
+    }
+
+    /// Row `i` is at `to` now, which the views that see it there hear of. True when it was elsewhere: those that saw it there hear too.
+    #[inline(always)]
+    fn steps(&mut self, p: &Pass, i: usize, to: [f32; 4]) -> bool {
+        let went = elsewhere(self.rows[i].sphere, to);
+        if went {
+            let was = self.rows[i];
+            self.leaves(p, was.slot as usize, &was, self.of_moving(&was, i, self.head.collect));
+        }
+        went
+    }
+
+    /// `slot` stood where `was` did and does no more. One that stood was in the maps of those that do, and leaves them however short its
+    /// step is. One that is `alone` was in none of them; and if it moved in the last frame too, whoever saw it then bakes once more
+    /// anyway, but for the sun's maps of what moves, which ask the trail. What is slight has none of those baked by moving.
+    #[inline(always)]
+    fn leaves(&mut self, p: &Pass, slot: usize, was: &Caster, alone: bool) {
+        let slight = alone && was.creature == 0 && was.sphere[3] < p.least;
+        if !alone || self.seats[slot].moved_at != p.frame.wrapping_sub(1) {
+            self.ghost(was.sphere, alone, slight);
+        } else if !slight {
+            let [cx, cy, cz, radius] = was.sphere;
+            self.trail.push(Sphere { cx, cy, cz, radius });
+        }
     }
 
     /// A caster that went is a mover at the last sphere it had, which names the views it stood in. For more than there is room for,
-    /// or one with no place, every view is baked again.
-    pub(super) fn ghost(&mut self, [cx, cy, cz, radius]: [f32; 4], of_moving: bool) {
+    /// or one with no place, every view is baked again, or each of what moves when it was in no other.
+    pub(super) fn ghost(&mut self, [cx, cy, cz, radius]: [f32; 4], of_moving: bool, slight: bool) {
         let n = usize::try_from(self.head.ghosts).unwrap_or(GHOSTS);
         if n >= GHOSTS || !(radius > 0.0) {
-            self.head.invalidate = 1;
+            if of_moving && radius > 0.0 {
+                self.stirred = true;
+            } else {
+                self.head.invalidate = 1;
+            }
             return;
         }
         self.ghosts[n] = Sphere { cx, cy, cz, radius };
-        self.ghost_moved[n] = of_moving.into();
+        (self.ghost_moved[n], self.ghost_slight[n]) = (of_moving.into(), slight.into());
         self.head.ghosts += 1;
     }
 
-    /// Whoever cast in the last frame and does not in this one is a ghost where the views have it: its slot may speak of another by now.
-    pub(super) fn sweep(&mut self, p: &Pass) {
+    /// Whoever cast in the last frame, by collect `last`, and does not in this one is a ghost where the views have it: its slot may speak
+    /// of another by now. One that was turned off was a ghost then.
+    fn sweep(&mut self, p: &Pass, last: i32) {
         for q in 0..self.before.len() {
             let was = self.before[q];
             let seat = &self.seats[was.slot as usize];
-            if seat.cast_at == p.frame && seat.enroll == was.enroll {
+            if was.off != 0 || seat.cast_at == p.frame && seat.enroll == was.enroll {
                 continue;
             }
-            if self.head.ghosts as usize >= GHOSTS {
-                self.head.invalidate = 1;
-                break;
-            }
-            self.ghost(was.sphere, false);
+            let alone = self.of_moving(&was, q, last);
+            self.ghost(was.sphere, alone, false);
         }
     }
 
@@ -529,6 +577,15 @@ impl Casters {
         self.moved_before.extend_from_slice(&self.moving[..h.moving as usize]);
         self.gather_spheres(p.least);
     }
+}
+
+/// What a caster may creep and still be where it was, as the stage has it when it says who moved.
+const CREEP: f32 = 1e-2;
+
+/// Is the ball `to` another than `was`?
+#[inline(always)]
+fn elsewhere(was: [f32; 4], to: [f32; 4]) -> bool {
+    (0..4).any(|k| (to[k] - was[k]).abs() > CREEP)
 }
 
 /// Puts those of `events` that are `moving` behind the others, and says how many others there are. Their order is not kept.

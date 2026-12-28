@@ -32,17 +32,8 @@ impl Casters {
     pub fn bake_sun(&mut self, a: &Ask) -> SunDid {
         let mut did = SunDid::default();
         self.bakes.refused = false;
-        let invalidate = a.has(asks::INVALIDATE);
         let steady = self.steady(a) && self.unchanged() && self.follows(|b| &b.sun, a.frame);
         let split = a.has(asks::SPLIT) && a.has(asks::SUN_SPLIT);
-        // Whoever went was of the moving ones alone, and the rest is as it was.
-        let same_list = split
-            && self.head.ghosts != 0
-            && a.has(asks::STAGED)
-            && !invalidate
-            && !self.changes.more
-            && !a.has(asks::PENDING)
-            && self.follows(|b| &b.split, a.frame);
         let cascades = usize::try_from(a.cascades).unwrap_or(0).min(CASCADES);
         let s = &mut *self.bakes.shown;
         (s.focus, s.sun_ran, s.sun_whole) = (a.focus, 1, 1);
@@ -62,7 +53,7 @@ impl Casters {
         s.up_x = shadow_latch_up_x(s.up_x != 0, a.sun).into();
         let mut done = 0;
         for i in 0..cascades {
-            match self.bake_cascade(a, i, split, steady, same_list, &mut did) {
+            match self.bake_cascade(a, i, split, steady, &mut did) {
                 true => done += 1,
                 false => {
                     self.bakes.shown.sun_whole = 0;
@@ -79,7 +70,7 @@ impl Casters {
     }
 
     /// False when its map could not be baked: what is further out is not looked at.
-    fn bake_cascade(&mut self, a: &Ask, i: usize, split: bool, steady: bool, same_list: bool, did: &mut SunDid) -> bool {
+    fn bake_cascade(&mut self, a: &Ask, i: usize, split: bool, steady: bool, did: &mut SunDid) -> bool {
         let invalidate = a.has(asks::INVALIDATE);
         let up_x = self.bakes.shown.up_x != 0;
         let grass = a.grass >> i & 1 != 0;
@@ -117,11 +108,11 @@ impl Casters {
 
         let fit = Fit { centre, dir, radius, margin };
         let ghosts = self.within(self.head.ghosts).min(super::super::GHOSTS);
-        // Only the map of what moves has to know of one that was of the moving ones alone.
-        let (mut ghost, mut left) = (false, false);
-        for (g, moved) in self.ghosts[..ghosts].iter().zip(&self.ghost_moved[..ghosts]) {
-            if fit.holds(g.cx, g.cy, g.cz, g.radius) {
-                let alone = same_list && !combined && !rekeyed && *moved != 0;
+        // Only the map of what moves has to know of one that was in no other.
+        let (mut ghost, mut left) = (combined && self.stirred, self.stirred);
+        for ((g, moved), slight) in self.ghosts[..ghosts].iter().zip(&self.ghost_moved[..ghosts]).zip(&self.ghost_slight[..ghosts]) {
+            if (combined || *slight == 0) && fit.holds(g.cx, g.cy, g.cz, g.radius) {
+                let alone = !combined && *moved != 0;
                 (ghost, left) = (ghost || !alone, left || alone);
                 if ghost {
                     break;
@@ -192,7 +183,8 @@ impl Casters {
         let quiet = same
             && a.has(asks::EVENTS)
             && !event
-            && !caster_stage_moving_event_in_fit(centre, dir, radius, margin, spheres);
+            && !caster_stage_moving_event_in_fit(centre, dir, radius, margin, spheres)
+            && !caster_stage_moving_event_in_fit(centre, dir, radius, margin, &self.trail);
         // Grass sways, but only it: a frame in four is enough.
         let stands = quiet && (!grass || a.frame & 3 != 0);
         if stands || caster_sun_dyn_cadence_holds(i as i32, a.sun_full, a.frame, same, grass, quiet) {

@@ -518,13 +518,17 @@ fn whoever_changed_is_baked_once_and_not_again_for_having_changed() {
 #[test]
 fn a_mover_that_went_costs_only_the_map_of_what_moves() {
     let mut m = Maps::new();
+    m.lights = vec![([0.0, 0.0, 2.0], 5.0, 7)];
     for _ in 0..5 {
         m.walks(0);
         m.sun_after(&[0]);
+        m.cubes();
+        m.over();
     }
     // Its ghost is of the moving ones alone.
     m.w.casts[0] = 0;
     assert_eq!((m.sun_after(&[0]), m.w.list.head.ghosts), (0, 1));
+    assert_eq!((m.cubes().baked, m.w.list.bakes.cube[0].event), (0, 0), "nor a lamp's");
     // One that stood is missed where it stood.
     m.w.casts[1] = 0;
     assert_eq!((m.sun_after(&[1]), m.w.list.head.ghosts), (2, 1));
@@ -659,13 +663,22 @@ fn a_face_somebody_left_is_baked_once_more() {
     m.walks(0);
     let (_, east) = faces(&mut m, &[0]);
     assert_eq!(east.count_ones(), 1);
-    // It goes to the other side.
+    // It jumps to the other side, and the face it was in is baked once more, as any that somebody was in.
     m.w.sphere[0] = [-3.0, 0.0, 2.0, 0.5];
     m.walks(0);
     let (n, west) = faces(&mut m, &[0]);
     assert_eq!((n, west.count_ones(), west & east), (2, 1, 0));
     m.walks(0);
     assert_eq!(faces(&mut m, &[0]), (1, west));
+    // Once it stands it is held to move; and when it jumps from there, only its ghost can say where it was.
+    m.w.pass.hold = 30;
+    m.walks(0);
+    faces(&mut m, &[0]);
+    (0..2).for_each(|_| _ = faces(&mut m, &[]));
+    assert_eq!(faces(&mut m, &[]).0, 0);
+    m.w.sphere[0] = [3.0, 0.0, 2.0, 0.5];
+    m.walks(0);
+    assert_eq!(faces(&mut m, &[0]).0, 2);
 }
 
 #[test]
@@ -747,4 +760,101 @@ fn what_happens_in_a_frame_that_is_left_out_waits() {
         assert_eq!(baked.iter().filter(|q| **q == (maps::SUN_MOVING, 1)).count(), 1, "{parity}: {baked:?}");
         assert_eq!((sun_maps(&mut m, &[]), sun_maps(&mut m, &[])), (vec![], vec![]), "once");
     }
+}
+
+/// One that stands at the lamp's edge and is somewhere else in the next frame: how many cubes of the still ones that costs.
+fn jumps(radius: f32, from: f32, to: f32, far: f32) -> i32 {
+    let mut m = Maps::new();
+    m.lights = vec![([200.0, 0.0, 0.0], far, 7)];
+    m.w.sphere[0] = [200.0 + from, 0.0, 0.0, radius];
+    m.walks(0);
+    m.cubes_after(&[0]);
+    let rest = if cfg!(miri) { 5 } else { 40 };
+    (0..rest).for_each(|_| _ = m.cubes_after(&[]));
+    m.w.sphere[0][0] = 200.0 + to;
+    m.walks(0);
+    let first = m.cubes_after(&[0]).baked;
+    first + (0..rest).map(|_| m.cubes_after(&[]).baked).sum::<i32>()
+}
+
+#[test]
+fn one_that_stood_leaves_the_maps_it_was_in_however_short_the_step() {
+    for (radius, from, to) in [(9.9, 12.9, 21.4), (1.0, 9.0, 12.5), (1.0, 10.9, 11.1), (5.0, 10.0, 15.9)] {
+        assert_eq!(jumps(radius, from, to, 10.0), 1, "{radius}: {from} to {to}");
+    }
+    assert_eq!(jumps(1.0, 12.0, 13.0, 10.0), 0, "it was in none");
+}
+
+/// Three small things that fly past lamps faster than they are wide have none of the still maps to leave.
+#[test]
+fn what_flies_costs_no_map_of_who_stands() {
+    let mut m = Maps::new();
+    m.lights = (0..4).map(|k| ([100.0 + 6.0 * k as f32, 3.0, 0.0], 15.0, 7 + k as isize)).collect();
+    m.ask.focus = [110.0, 0.0, 0.0];
+    let frame = |m: &mut Maps, k: i32| {
+        (0..3).for_each(|i| (m.w.sphere[i] = [90.0 + 2.0 * k as f32, i as f32, 0.0, 0.2], m.walks(i)).1);
+        m.next(&[0, 1, 2]);
+        m.sun();
+        let did = m.cubes();
+        m.over();
+        did.baked
+    };
+    (0..4).for_each(|k| _ = frame(&mut m, k));
+    let was = m.w.list.bakes.shown.tally.sun_baked;
+    let cubes: i32 = (4..24).map(|k| frame(&mut m, k)).sum();
+    assert_eq!((cubes, m.w.list.bakes.shown.tally.sun_baked - was), (0, 0));
+}
+
+/// What is slight bakes nothing by moving, not even the maps of what moves: the flame of a torch, whether it stirs in each frame or in
+/// every third.
+#[test]
+fn a_flame_that_stirs_costs_no_map() {
+    for every in [1, 3] {
+        let mut m = Maps::new();
+        m.lights = vec![([0.0, 0.0, 2.0], 5.0, 7)];
+        (m.w.pass.hold, m.ask.hold, m.w.pass.least) = (30, 30, 0.5);
+        let frame = |m: &mut Maps, k: i32| {
+            let stirs = k % every == 0;
+            if stirs {
+                m.w.sphere[0] = [0.1 * (k / every % 2) as f32, 0.0, 1.0, 0.2];
+                m.walks(0);
+            }
+            m.next(if stirs { &[0] } else { &[] });
+            m.sun();
+            m.cubes();
+            m.over();
+        };
+        (1..10).for_each(|k| frame(&mut m, k));
+        let was = m.w.list.bakes.shown.tally;
+        (10..40).for_each(|k| frame(&mut m, k));
+        let is = m.w.list.bakes.shown.tally;
+        assert_eq!((is.baked - was.baked, is.sun_baked - was.sun_baked, is.pages - was.pages, is.sun_moving - was.sun_moving), (0, 0, 0, 0), "{every}");
+    }
+}
+
+/// A crowd that stood among those that move goes on in one frame, more of them than there is room for ghosts, as when a game that was
+/// paused does: whoever stands is in other maps.
+#[test]
+fn a_crowd_that_goes_on_costs_no_map_of_who_stands() {
+    let mut m = Maps::new();
+    m.lights = vec![([0.0, 0.0, 2.0], 5.0, 7)];
+    (m.w.pass.hold, m.ask.hold) = (30, 30);
+    let frame = |m: &mut Maps, touched: &[i32], crowd: bool| {
+        touched.iter().for_each(|i| m.w.moves(*i as usize));
+        m.next(touched);
+        if crowd {
+            (0..=super::super::GHOSTS).for_each(|_| m.w.list.ghost([90.0, 0.0, 0.0, 1.0], true, false));
+        }
+        m.sun();
+        m.cubes();
+        m.over();
+        let t = m.w.list.bakes.shown.tally;
+        (t.baked, t.sun_baked, t.pages, t.sun_moving)
+    };
+    (0..3).for_each(|_| _ = frame(&mut m, &[0], false));
+    (0..3).for_each(|_| _ = frame(&mut m, &[], false));
+    let was = frame(&mut m, &[], false);
+    let is = frame(&mut m, &[], true);
+    assert_eq!((is.0 - was.0, is.1 - was.1, is.2 - was.2, is.3 - was.3), (0, 0, 1, 2));
+    assert_eq!(m.w.list.head.invalidate, 0);
 }

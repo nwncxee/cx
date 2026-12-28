@@ -178,6 +178,7 @@ impl Casters {
             audited: 0,
         };
         self.stage_moving(p, &mut did);
+        self.staged_at = p.frame;
         did
     }
 

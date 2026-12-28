@@ -407,15 +407,20 @@ impl Casters {
         // Did somebody it has to know of come, go or, when it holds them, move?
         let events = if combined { self.within(self.head.movers) } else { self.still_events(a) };
         let list = if combined { &self.movers[..events] } else { &self.events[..events] };
-        let (mut event, mut outside) = (false, !combined);
+        let mut outside = !combined && !self.stirred;
         let mut look = |s: [f32; 4]| {
             let near = reaches(s, from, reach);
-            (event, outside) = (near == Some(true), outside && near == Some(false));
-            event
+            outside &= near == Some(false);
+            near == Some(true)
         };
+        // One that was of the moving ones alone was in no other's cube, but it was in the page.
         let ghosts = self.within(self.head.ghosts).min(super::super::GHOSTS);
-        let _ = list.iter().any(|i| look(self.rows[*i as usize].sphere))
-            || self.ghosts[..ghosts].iter().any(|g| look([g.cx, g.cy, g.cz, g.radius]));
+        let mut gone = self.ghosts[..ghosts].iter().zip(&self.ghost_moved[..ghosts]).zip(&self.ghost_slight[..ghosts]);
+        let event = combined && self.stirred
+            || list.iter().any(|i| look(self.rows[*i as usize].sphere))
+            || gone.any(|((g, moved), slight)| {
+                (combined || *slight == 0) && look([g.cx, g.cy, g.cz, g.radius]) && (combined || *moved == 0)
+            });
 
         let b = &mut self.bakes;
         let tail = caster_reuse_cube_tail(

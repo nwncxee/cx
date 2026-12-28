@@ -361,7 +361,6 @@ pub struct Shown {
 #[derive(Default)]
 struct Before {
     sun: Stamp,
-    split: Stamp,
     cubes: Stamp,
     /// The last frame whose views were recorded, below 0 for none.
     recorded: i32,
@@ -686,7 +685,7 @@ impl Casters {
             (b.shown.sun_ran != 0 && b.shown.sun_whole != 0, b.shown.cubes_ran != 0 && b.shown.cubes_whole != 0);
         let events = self.head.events > 0;
         let keep = |it: bool| if base && it { now } else { Stamp::default() };
-        (b.before.split, b.before.sun, b.before.cubes) = (keep(sun), keep(sun && events), keep(cubes && events));
+        (b.before.sun, b.before.cubes) = (keep(sun && events), keep(cubes && events));
     }
 
     fn stamp(&self, frame: i32) -> Stamp {
@@ -704,11 +703,10 @@ impl Casters {
         }
     }
 
-    /// The staging is of the list, nobody went, and no pair's shaders are on their way.
+    /// The staging is of the list, and no pair's shaders are on their way.
     fn steady(&self, a: &Ask) -> bool {
         a.has(asks::STAGED)
             && !a.has(asks::INVALIDATE)
-            && self.head.ghosts == 0
             && !a.has(asks::PENDING)
             && self.staging_stands()
     }

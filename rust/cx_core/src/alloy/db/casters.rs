@@ -217,14 +217,6 @@ pub struct Seat {
     pub moves: u8,
 }
 
-/// Who stood where, as the views have it.
-#[derive(Clone, Copy)]
-struct Was {
-    sphere: [f32; 4],
-    slot: i32,
-    enroll: i32,
-}
-
 /// Records that one draw takes.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -410,6 +402,10 @@ pub struct Casters {
     ghosts: Kept<[Sphere]>,
     /// Which of the ghosts were of the moving ones alone.
     ghost_moved: Kept<[u8]>,
+    /// The slight ones of the ghosts that moved, which the maps of what moves do not ask for.
+    ghost_slight: Kept<[u8]>,
+    /// More of the moving ones went on than there is room for: each map of theirs is baked.
+    stirred: bool,
     offs: Kept<[i32]>,
     /// The slots that were admitted, which workers write too.
     admits: Kept<[AtomicI32]>,
@@ -422,12 +418,16 @@ pub struct Casters {
     batches: Kept<[Batch]>,
     clusters: clusters::Clusters,
     bakes: bakes::Bakes,
-    /// Slots cast from in the last frame, and rows that moved in it.
-    before: Vec<Was>,
+    /// The rows of the last frame, as the views have them, and those that moved in it.
+    before: Vec<Caster>,
     moved_before: Vec<i32>,
+    /// Where those stood that moved in the last frame and in this one.
+    trail: Vec<Sphere>,
     visits: Vec<i32>,
     /// Rows whose staged words are to be written.
     noted: Vec<i32>,
+    /// The frame that was staged last.
+    staged_at: i32,
     changes: staging::Changes,
     /// Textures that arrived and may cut a caster otherwise.
     arrived: Vec<u32>,
@@ -522,6 +522,8 @@ impl Casters {
                 events: Kept::zeroed(n),
                 ghosts: Kept::zeroed(GHOSTS),
                 ghost_moved: Kept::zeroed(GHOSTS),
+                ghost_slight: Kept::zeroed(GHOSTS),
+                stirred: false,
                 offs: Kept::zeroed(QUEUED),
                 admits: Kept::zeroed(QUEUED),
                 admitted: Kept::new(Admitted::default()),
@@ -533,9 +535,11 @@ impl Casters {
                 clusters: clusters::Clusters::new(objects, n),
                 bakes: bakes::Bakes::new(),
                 before: Vec::new(),
+                trail: Vec::new(),
                 moved_before: Vec::new(),
                 visits: Vec::new(),
                 noted: Vec::new(),
+                staged_at: i32::MIN,
                 changes: staging::Changes::default(),
                 arrived: Vec::new(),
                 counted: alloc::vec![0; COUNTED],
@@ -616,7 +620,11 @@ impl Casters {
         self.seats.fill(Seat::default());
         self.source.fill(Source::default());
         self.ghost_moved.fill(0);
+        self.ghost_slight.fill(0);
+        self.stirred = false;
         self.before.clear();
+        self.staged_at = i32::MIN;
+        self.trail.clear();
         for v in [&mut self.moved_before, &mut self.visits, &mut self.noted] {
             v.clear();
         }
@@ -651,6 +659,9 @@ impl Casters {
     pub fn faces(&self, at: [f32; 3], far: f32, from: i32, asked: bool) -> i32 {
         let h = &*self.head;
         let n = |n: i32, of: usize| usize::try_from(n).unwrap_or(0).min(of);
+        if self.stirred {
+            return CASTER_ALL_FACES;
+        }
         let mut faces = caster_stage_event_faces_spheres(at, far, &self.clusters.events[..n(h.event_spheres, self.slots)], 0);
         for i in self.events[..n(h.events, self.slots)].iter().skip(usize::try_from(from).unwrap_or(0)) {
             if faces == CASTER_ALL_FACES {
