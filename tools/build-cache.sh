@@ -30,7 +30,7 @@ _cx_cache_init() {
   else
     CX_LOCK_DIR="$xdg/cx-build/locks"
   fi
-  CX_CACHE_KEEP="${CX_CACHE_KEEP:-4}"
+  CX_CACHE_KEEP="${CX_CACHE_KEEP:-12}"
   if cp --help 2>/dev/null | grep -q -- '--reflink'; then
     _CX_CP_FLAGS=(-a --reflink=auto)
   else
@@ -125,7 +125,7 @@ cx_cache_restore() {
 
 _cx_cache_prune() {
   local slot_dir=$1 keep_key=$2
-  local keep="${CX_CACHE_KEEP:-4}"
+  local keep="${CX_CACHE_KEEP:-12}"
   [ "$keep" -gt 0 ] 2>/dev/null || return 0
   local entries=()
   local f dir name

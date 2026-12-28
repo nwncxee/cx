@@ -2,6 +2,16 @@
 members = ["cx_core", "cx_host", "cx_vk", "cx_alloy", "cx_ffi"]
 resolver = "2"
 
+# Backtraces keep their lines; a debugger loses the variables. Full debug info, with cx_core optimised as below, takes one
+# rustc past the memory a desktop has free, and half as much disk again in every worktree.
+[profile.dev]
+debug = "line-tables-only"
+
+# cx_core's tests simulate: unoptimised they take 5 times the CPU. Assertions and overflow checks stay on. Only this crate:
+# optimising all of them costs a cold build more than the tests give back.
+[profile.dev.package.cx_core]
+opt-level = 1
+
 [profile.release]
 opt-level = 3
 codegen-units = 1

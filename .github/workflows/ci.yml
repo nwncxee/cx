@@ -1,9 +1,9 @@
-# Pull-request validation. `ci` builds the extender and proves it loads C# into a foreign process
-# (run-demo.sh + tools/selfcheck/run.sh, no game needed). `windows` builds the Windows leg with
-# build-win-native.sh, the script release.yml ships, beside `ci`. `rust-miri` and `rust-verus` run
-# Miri and Verus over rust/ in parallel. `gates` runs tools/gates/run.sh and check-shaders.py on every PR.
-# tools/ci-changes.sh maps changed paths to jobs; a draft PR runs none of them. Releases are built by
-# release.yml on a v* tag.
+# Pull-request validation. `build` builds the extender and proves it loads C# into a foreign process (run-demo.sh, no game
+# needed); `selfcheck` runs the same suites from IL (tools/selfcheck/run.sh); `rust-tests` runs cargo test. `ci` passes when
+# the three did. `windows` builds the Windows leg with build-win-native.sh, the script release.yml ships. `rust-miri` and
+# `rust-verus` run Miri, near what changed, and Verus over rust/. `gates` runs tools/gates/run.sh and check-shaders.py on
+# every PR. tools/ci-changes.sh maps changed paths to jobs; a draft PR runs none of them. Releases are built by release.yml
+# on a v* tag.
 name: ci
 
 # ready_for_review starts the run a draft never had; the other three are the default set.
@@ -52,13 +52,15 @@ jobs:
           files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate \
             --jq '.[] | .filename, (.previous_filename // empty)')
           printf '%s\n' "$files" | bash tools/ci-changes.sh | tee -a "$GITHUB_OUTPUT"
-          if printf '%s\n' "$files" | grep -qE '^(rust/|tools/verify-verus\.sh$|tools/miri\.py$|\.cargo/config\.toml$|\.github/workflows/ci\.yml$)'; then
+          if printf '%s\n' "$files" | grep -qE '^(rust/|tools/verify-verus\.sh$|tools/miri\.py$|\.cargo/config\.toml$|\.github/actions/miri/|\.github/workflows/ci\.yml$)'; then
             echo "rust=true" | tee -a "$GITHUB_OUTPUT"
           else
             echo "rust=false" | tee -a "$GITHUB_OUTPUT"
           fi
 
-  ci:
+  # The rule gates, the Rust tests and the fast self-checks run beside this, in jobs of their own: a boot of the suite takes
+  # minutes, and beside two more of them and the tests it took half as long again.
+  build:
     needs: changes
     if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-24.04
@@ -82,31 +84,108 @@ jobs:
       - uses: ./.github/actions/ffx-cache
       - uses: ./.github/actions/build-cache
 
-      # Rule gates run in parallel in the `gates` job, so build.sh skips them here.
-      # run-demo.sh and tools/selfcheck/run.sh overlap in parallel after build.sh stages the AOT build.
-      - name: Build + load smoke
+      - name: Build
+        run: nix develop -f . ci --command ./build.sh --no-gates --no-rust-tests
+
+      - name: Boot it
+        run: |
+          set -o pipefail
+          CX_NO_BUILD=1 nix develop -f . ci --command ./run-demo.sh 2>&1 | tee demo.out
+          cp build/demo/cx.log demo.log
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: demo-log, path: 'demo.*', if-no-files-found: error, retention-days: 3 }
+
+  selfcheck:
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive # funchook pulls diStorm3 as a nested submodule
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+
+      # Read-only: CI never pushes to the binary cache. docs/binary-cache.md says when a maintainer refills it.
+      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        with:
+          name: westgate
+          skipPush: true
+
+      # Restored from this PR's own runs, else from main's (ffx-cache.yml seeds them there).
+      - uses: ./.github/actions/ffx-cache
+      - uses: ./.github/actions/build-cache
+
+      - name: Libraries
+        run: nix develop -f . ci --command ./build.sh --libs-only --no-rust-tests
+
+      - name: Boot the IL build
+        run: |
+          set -o pipefail
+          nix develop -f . ci --command tools/selfcheck/run.sh 2>&1 | tee selfcheck.out
+          cp build/selfcheck/cx.log selfcheck.log
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: selfcheck-log, path: 'selfcheck.*', if-no-files-found: error, retention-days: 3 }
+
+  rust-tests:
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+
+      # Read-only: CI never pushes to the binary cache. docs/binary-cache.md says when a maintainer refills it.
+      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        with:
+          name: westgate
+          skipPush: true
+
+      # Without what a one-off build never reads: debug info and incremental state.
+      - name: Rust tests
+        env:
+          CARGO_INCREMENTAL: 0
+          CARGO_PROFILE_DEV_DEBUG: 0
         run: |
           nix develop -f . ci --command bash -c '
             set -euo pipefail
-            ./build.sh --no-gates
-            CX_NO_BUILD=1 ./run-demo.sh > demo.out 2>&1 &
-            pid_demo=$!
-            tools/selfcheck/run.sh > fast.out 2>&1 &
-            pid_fast=$!
-            rc=0
-            wait "$pid_demo" || rc=$?
-            cat demo.out
-            wait "$pid_fast" || rc=$?
-            cat fast.out
-            [ "$rc" -eq 0 ] || exit "$rc"
-            # The fast self-check path must run what the AOT image runs: the same verdict and the same suites.
-            want=$(grep -E "^>> [0-9]+ SelfCheck lines" demo.out)
-            got=$(grep -E "^>> [0-9]+ SelfCheck lines" fast.out)
-            [ "$want" = "$got" ] || { echo "fast self-checks: \"$got\", run-demo.sh: \"$want\""; exit 1; }
-            demolog=$(sed -n "s/^>> \(.*cx\.log\) (written from C#):\$/\1/p" demo.out)
-            suites() { grep -o "\[cx\] [A-Za-z0-9_.]*SelfCheck[ :A-Z]*" "$1" | sort | uniq -c; }
-            diff <(suites "$demolog") <(suites build/selfcheck/cx.log)
+            . tools/cargo-src.sh
+            cx_cargo_fetch
+            cargo test --manifest-path rust/Cargo.toml "${CX_CARGO_SRC[@]}" --offline --quiet
           '
+
+  # The one check of the Linux jobs that the branch rules name. It fails unless each of them passed.
+  ci:
+    needs: [changes, build, selfcheck, rust-tests]
+    if: always() && needs.changes.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every Linux job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: '*-log', merge-multiple: true }
+      # The fast self-check path must run what the AOT image runs: the same verdict and the same suites.
+      - name: Both boots ran the same suites
+        run: |
+          set -euo pipefail
+          want=$(grep -E "^>> [0-9]+ SelfCheck lines" demo.out)
+          got=$(grep -E "^>> [0-9]+ SelfCheck lines" selfcheck.out)
+          [ "$want" = "$got" ] || { echo "fast self-checks: \"$got\", run-demo.sh: \"$want\""; exit 1; }
+          suites() { grep -o "\[cx\] [A-Za-z0-9_.]*SelfCheck[ :A-Z]*" "$1" | sort | uniq -c; }
+          diff <(suites demo.log) <(suites selfcheck.log)
 
   windows:
     needs: changes
@@ -148,31 +227,22 @@ jobs:
     runs-on: ubuntu-24.04
     # A crash guard: tools/miri.py caps what each test may cost, on a clock that counts work and not time.
     timeout-minutes: 15
-    # The tests take longer than one machine should: a part each, and one that fails leaves the others to say what they find.
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2]
     steps:
+      # The merge of the pull request into its base, whose first parent is the base.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 2
           persist-credentials: false
 
-      # Seeded on main by ffx-cache.yml's miri-cache job, which holds the same nightly; bump the two and tools/miri.py together.
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/miri
-          key: miri-sysroot-nightly-2026-04-14
+      - uses: ./.github/actions/miri
 
+      # Near what changed; miri.yml runs every test when it lands on main.
       - name: Miri (FFI and host UB checks)
-        run: |
-          set -euo pipefail
-          rustup toolchain install nightly-2026-04-14 --component miri,rust-src --profile minimal --no-self-update
-          # No Nix vendor on this runner: the crates rust/Cargo.lock pins come from crates.io, checked against
-          # the lock's checksums, and --locked keeps the run on that lock. Not --offline: cargo-miri builds its
-          # own sysroot and fetches std's dependencies for it.
-          cargo +nightly-2026-04-14 fetch --locked --manifest-path rust/Cargo.toml
-          tools/miri.py --part ${{ matrix.part }}/3
+        run: tools/miri.py --since HEAD^1 --part ${{ matrix.part }}/2
 
   rust-verus:
     needs: changes

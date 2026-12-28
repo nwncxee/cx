@@ -1,0 +1,19 @@
+# The nightly tools/miri.py names, its sysroot and the crates rust/Cargo.lock pins, for ci.yml and miri.yml.
+# The sysroot is seeded on main by ffx-cache.yml's miri-cache job, which holds the same nightly; bump the two and
+# tools/miri.py together.
+name: miri
+description: Install the pinned Miri toolchain and fetch the locked crates.
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/miri
+        key: miri-sysroot-nightly-2026-04-14
+    # No Nix vendor on this runner: the crates come from crates.io, checked against the lock's checksums, and --locked
+    # keeps the run on that lock. Not --offline: cargo-miri builds its own sysroot and fetches std's dependencies for it.
+    - shell: bash
+      run: |
+        set -euo pipefail
+        rustup toolchain install nightly-2026-04-14 --component miri,rust-src --profile minimal --no-self-update
+        cargo +nightly-2026-04-14 fetch --locked --manifest-path rust/Cargo.toml

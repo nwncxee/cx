@@ -25,7 +25,7 @@ Repo skills under `.agents/skills/` (symlinked at `.claude/skills` for Claude Co
 | When | Command |
 | --- | --- |
 | Iterating on C# (`managed/`) | `tools/selfcheck/run.sh --build-only` (fast IL compile + `BannedSymbols.txt` + CX0001–CX0015; no NativeAOT, no suite boot) and `tools/gates/run.sh --for <path>` |
-| Iterating on Rust (`rust/`) | `cargo test --manifest-path rust/Cargo.toml --offline` (`--offline` reads `~/.cargo/registry`: on a fresh one, run `cargo fetch --locked --manifest-path rust/Cargo.toml` once first; + `tools/verify-verus.sh` when touching verified `cx_core` proofs) |
+| Iterating on Rust (`rust/`) | `tools/build-lock.sh rust cargo test --manifest-path rust/Cargo.toml --offline` (the lock is `build.sh`'s own: one Rust build at a time on this machine, because two exhaust its memory; add a test filter while iterating; `--offline` reads `~/.cargo/registry`: on a fresh one, run `cargo fetch --locked --manifest-path rust/Cargo.toml` once first; + `tools/verify-verus.sh` when touching verified `cx_core` proofs) |
 | Iterating on shaders (`managed/Alloy/Shaders/`) | `./check-shaders.py` |
 | Adding/changing hooks or offsets (`SymbolMap.cs`, `EngineLayout*.cs`, `Builds/*.tsv`) | `tools/abi/check-win-symbols.py` (<1s; checks `_win` exports, RVAs, `sret`) |
 | Adding/editing a `SelfCheck` suite, or testing logic/GPU goldens covered by one | `tools/selfcheck/run.sh` |

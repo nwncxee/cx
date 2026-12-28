@@ -148,8 +148,12 @@ if vi=$(command -v vulkaninfo) && command -v readelf > /dev/null; then
   done
 fi
 echo ">> booting the self-checks in the JIT host..."
-HOME="$home" XDG_DATA_HOME="$home/.local/share" DOTNET_ROOT="$dotnet_root" LD_LIBRARY_PATH="$native:$bin${vkdir:+:$vkdir}" \
-  "$host" "$fxr" "$bin/cx_managed.runtimeconfig.json" "$bin/cx_managed.dll" > "$out/host.log" 2>&1
+# One at a time across worktrees: a boot runs the whole suite with its GPU goldens and takes every core.
+_boot() {
+  HOME="$home" XDG_DATA_HOME="$home/.local/share" DOTNET_ROOT="$dotnet_root" LD_LIBRARY_PATH="$native:$bin${vkdir:+:$vkdir}" \
+    "$host" "$fxr" "$bin/cx_managed.runtimeconfig.json" "$bin/cx_managed.dll" > "$out/host.log" 2>&1
+}
+cx_with_lock selfcheck _boot
 rc=$?
 [ -f "$log" ] || { echo ">> FAIL: the host wrote no cx.log (exit $rc):"; tail -20 "$out/host.log"; exit 1; }
 cp "$log" "$out/cx.log"

@@ -20,7 +20,8 @@ then a stock default (your Steam library). `$NWN_DECOMP` and `$GHIDRA_PROJECT` b
 CI runs nothing on a draft pull request: its `changes` job fails first, and marking it ready starts the run.
 On a ready one, `tools/ci-changes.sh` maps the changed paths to the jobs they reach: the Linux build for a path
 on either of its lists, the Windows build for one on `both`, and neither for any other path (an allowlist, not
-"unknown paths build"). CI's build runs `build.sh --no-gates`: the rule gates run in `gates` beside it. When
+"unknown paths build"). CI's build runs `build.sh --no-gates --no-rust-tests`: the rule gates run in `gates` and the Rust
+tests in `rust-tests` beside it, and `selfcheck` builds with `--libs-only`, which stops before the managed build. When
 `build.sh` or a script it calls reads a new file, add it to `tools/ci-changes.sh`; when `build-win-native.sh` does, put it on `both`.
 
 `build.sh` stages a runtime folder `cx-linux-x64/` (launcher + 2 `.so` + the audio runtime) and a flat zip
@@ -56,7 +57,7 @@ checking, so a digest is proven by a staged build, not by a self-check run. The 
 in both `default.nix` and `managed/cx_managed.csproj`, held equal by `tools/gates/vk-native-versions.sh`; a bump
 changes both, and the digests.
 
-Local worktrees share a content-addressed build cache in `${XDG_CACHE_HOME:-$HOME/.cache}/cx-build` (`tools/build-cache.sh`) for funchook, xatlas, FidelityFX SDK/shaders/objects, and unchanged Rust builds (`libcx_rs.a`, `libcxrs.so`), and serialize `dotnet` (`csc`/`ilc`) across worktrees via a host-wide `flock` (`tools/build-lock.sh`) with Workstation GC (`DOTNET_gcServer=0`) so parallel sessions never spin-livelock or race on RAM. Override the cache path with `CX_BUILD_CACHE`, disable it with `CX_BUILD_CACHE=0` (it is off automatically when `CI` is set, so CI keeps `actions/cache` and releases build from scratch), and disable locking with `CX_NO_LOCK=1`.
+Local worktrees share a content-addressed build cache in `${XDG_CACHE_HOME:-$HOME/.cache}/cx-build` (`tools/build-cache.sh`) for funchook, xatlas, FidelityFX SDK/shaders/objects, and unchanged Rust builds (`libcx_rs.a`, `libcxrs.so`), and serialize `dotnet` (`csc`/`ilc`), Rust builds and self-check boots across worktrees via host-wide `flock`s (`tools/build-lock.sh`; run `cargo test` as `tools/build-lock.sh rust cargo test ...`) with Workstation GC (`DOTNET_gcServer=0`) so parallel sessions never spin-livelock or race on RAM. Override the cache path with `CX_BUILD_CACHE`, disable it with `CX_BUILD_CACHE=0` (it is off automatically when `CI` is set, so CI keeps `actions/cache` and releases build from scratch), and disable locking with `CX_NO_LOCK=1`.
 
 Every version-bound number (EngineLayout offsets, SymbolMap `At()` RVAs, build keys) lives in
 `managed/Framework/Builds/<name>.tsv`, one complete file per supported client build; code
