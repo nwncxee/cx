@@ -134,6 +134,16 @@ internal static class MtrParams
         check.Expect(DrawRecipe.SlotName(1, null, tanned) == "a_n", "a mesh whose file supplied tangents loses its texture1");
         MtrDef nm = MtrDef.Parse(System.Text.Encoding.ASCII.GetBytes("texture1 mtr_n\n"), "slotcheck");
         check.Expect(DrawRecipe.SlotName(1, nm, plain) == "mtr_n", "a .mtr's declared texture1 is gated on the MODEL's tangent frame");
+        // Given a material that names a colour picture and a normal map for CX alone
+        // When it draws
+        // Then those show in place of its own two, also where a script put the material there, and "null" names none
+        MtrDef pictured = MtrDef.Parse("texture0 own\ntexture1 own_n\ntexture13 cx\ntexture14 cx_n\n"u8, "picturecheck");
+        check.Expect(DrawRecipe.SlotName(0, pictured, plain) == "cx" && DrawRecipe.SlotName(1, pictured, plain) == "cx_n"
+                     && DrawRecipe.SlotName(0, pictured, tanned, swapped: true) == "cx" && DrawRecipe.SlotName(1, pictured, plain, swapped: true) == "",
+                     "texture13 or texture14 does not draw in the place of texture0 or texture1");
+        MtrDef unpictured = MtrDef.Parse("texture0 own\ntexture13 null\n"u8, "picturecheck");
+        check.Expect(DrawRecipe.SlotName(0, unpictured, plain) == "own" && DrawRecipe.SlotName(2, pictured, tanned) == "",
+                     "a null texture13 hides texture0, or a picture reaches another slot");
         // Given the same material on a model compiled with tangents
         // When it draws
         // Then its specular, roughness, height and self-illumination maps all show, as before

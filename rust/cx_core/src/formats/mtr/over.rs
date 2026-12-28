@@ -19,13 +19,26 @@ const GLASS: [&[u8]; 11] = [
     b"cxdispersion",
 ];
 
+/// The pictures only CX draws, `texture13` in the place of `texture0` and `texture14` in that of `texture1`: which of the two.
+fn picture_of(key: &[u8]) -> Option<usize> {
+    texture_of(key).and_then(|t| t.checked_sub(PICTURES)).filter(|&t| t < 2)
+}
+
 impl Material {
-    /// `over` laid over `own`, both files as they are read; `own` may be empty, for a mesh with no material file.
+    /// `over` laid over `own`, both files as they are read; `own` may be empty, for a mesh with no material file. Where `over`
+    /// states a colour or a normal map, `own`'s picture for CX goes too, which would else be drawn in its place.
     pub fn parse_over(own: &[u8], over: &[u8]) -> Option<Material> {
-        Material::parse_kept(own, |_, _| true, over)
+        let mut stated = [false; 2];
+        for line in over.split(|&b| b == b'\n' || b == b'\r') {
+            let (key, rest) = first_word(trim(&line[..line.len().min(LINE)]));
+            if let Some(t @ 0..2) = texture_of(key) {
+                stated[t] |= states(key, trim(rest));
+            }
+        }
+        Material::parse_kept(own, |key, _| !picture_of(key).is_some_and(|t| stated[t]), over)
     }
 
-    /// `own` with no word of glass.
+    /// `own` with no word of glass, nor the pictures only CX draws: a mesh kept off glass shows what the stock game does.
     pub fn parse_without_glass(own: &[u8]) -> Option<Material> {
         let glass = |key: &[u8], rest: &[u8]| {
             key.eq_ignore_ascii_case(b"parameter") && {
@@ -33,7 +46,7 @@ impl Material {
                 GLASS.iter().any(|g| name.eq_ignore_ascii_case(g))
             }
         };
-        Material::parse_kept(own, |key, rest| !glass(key, rest), b"")
+        Material::parse_kept(own, |key, rest| !glass(key, rest) && picture_of(key).is_none(), b"")
     }
 
     fn parse_kept(own: &[u8], keep: impl Fn(&[u8], &[u8]) -> bool, over: &[u8]) -> Option<Material> {
@@ -110,6 +123,22 @@ mod tests {
     fn a_material_over_nothing_is_itself() {
         let (own, laid) = (Material::parse(WINDOW).unwrap(), Material::parse_over(WINDOW, b"// says nothing\n").unwrap());
         assert_eq!((own.text, own.params, own.values, own.facts), (laid.text, laid.params, laid.values, laid.facts));
+    }
+
+    #[test]
+    fn a_colour_or_normal_map_laid_over_takes_the_place_of_the_picture_only_cx_draws() {
+        let own = b"texture0 ruby\ntexture1 ruby_n\ntexture11 ruby_o\ntexture13 cut\ntexture14 cut_n\n";
+        let pictures = |over: &[u8]| {
+            let m = Material::parse_over(own, over).unwrap();
+            [0, 1, 11, 13, 14].map(|t| m.word(m.facts.textures[t]).to_vec())
+        };
+        let said = |all: [&[u8]; 5]| all.map(<[u8]>::to_vec);
+        assert_eq!(pictures(b"parameter float CxIor 2\n"), said([b"ruby", b"ruby_n", b"ruby_o", b"cut", b"cut_n"]));
+        assert_eq!(pictures(b"texture0 ice\n"), said([b"ice", b"ruby_n", b"ruby_o", b"", b"cut_n"]));
+        assert_eq!(pictures(b"bitmap ice\ntexture13 ice_cx\n"), said([b"ice", b"ruby_n", b"ruby_o", b"ice_cx", b"cut_n"]));
+        assert_eq!(pictures(b"texture0 null\ntexture1 flat_n\n"), said([b"ruby", b"flat_n", b"ruby_o", b"cut", b""]));
+        let off = Material::parse_without_glass(own).unwrap();
+        assert_eq!([0, 11, 13, 14].map(|t| off.word(off.facts.textures[t])), [&b"ruby"[..], b"ruby_o", b"", b""]);
     }
 
     #[test]

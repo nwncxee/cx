@@ -51,4 +51,11 @@ without a mask gets the same value from it.
 A room behind a pane is laid out in world metres from the pane's plane, not from its texture. It is not in the scene: it replaces
 what the copy shows, takes the pane's own fog, and lies to neither the depth buffer nor the probe.
 
+## Addendum 2026-12-28: a picture of its own for CX
+
+A texture that suits glass looks wrong as a plain surface, so one `texture0` could not serve both clients, and a `.mtr` alone could
+not say what `cx_materials.2da` could. `texture13` and `texture14` are drawn by CX in the place of `texture0` and `texture1`, for
+any material and whether glass is on or off; the engine's parser ends at `texture10` and drops them. A row of the table that states
+one of the lower two takes the place of the picture as well, and a mesh a row keeps off glass loses both pictures.
+
 `tools/live/showcase/glass` is the area that shows the parameters side by side, with a stock surface as the control.

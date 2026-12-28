@@ -73,6 +73,9 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
     /// <summary>The <c>.mtr</c> line the AO map is declared on -- the first extender-owned slot
     /// (<see cref="MaterialExtraSlots.First"/>). A stock client parses and drops it.</summary>
     internal const int AoTexture = MaterialExtraSlots.First;
+    /// <summary>The <c>.mtr</c> texture CX draws in the place of <c>texture0</c>; the next one, <c>texture14</c>, takes that of
+    /// <c>texture1</c>. A stock client drops both, so a material can look like glass here and as it always did there.</summary>
+    internal const int PictureTexture = 13;
     /// <summary>The AO slot's MASK bit -- 1 &lt;&lt; 7, deliberately NOT <c>1 &lt;&lt; AoSlot</c>. Every other
     /// slot's bit is its index, but bit 6 is <see cref="EnvSlot"/>'s and the lit stage is content-overridable:
     /// a hak shipped against an older build still reads 64 as "env-mapped", so taking 64 for AO would render

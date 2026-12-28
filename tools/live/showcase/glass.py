@@ -15,7 +15,8 @@ AREA = "cxglass"
 W, H, FLOOR = 4, 10, [44, 159]       # tcn01's cobbles with nothing on them
 # the placeables.2da rows whose models our own stand in for: plain ones, and one the game gives its environment map
 SEATS = [(row + i, f"{name}{i + 1:02d}") for row, name, n in
-         ((436, "px2_c", 8), (452, "px2_e", 9), (461, "px2_f", 9), (402, "plc_shell", 3), (406, "plc_rock", 5), (411, "plc_fish", 3))
+         ((436, "px2_c", 8), (452, "px2_e", 9), (461, "px2_f", 9), (402, "plc_shell", 3), (406, "plc_rock", 5), (411, "plc_fish", 3),
+          (427, "px2_b", 1))
          for i in range(n)]
 MIRRORED = (444, "px2_d01")
 
@@ -75,8 +76,8 @@ TEXTURES = {
 
 
 # ---- the exhibits ------------------------------------------------------------------------------------------------
-def mat(texture, transmission=None, orm=None, normal=None, **params):
-    return dict(texture=texture, orm=orm, normal=normal,
+def mat(texture, transmission=None, orm=None, normal=None, picture=None, **params):
+    return dict(texture=texture, orm=orm, normal=normal, picture=picture,
                 params=({} if transmission is None else {"CxTransmission": transmission}) | params)
 
 
@@ -113,6 +114,7 @@ ROWS = [
         ("CxSolid 1", BALL, mat("cxg_white", 1.0, CxRoughness=0.0, CxSolid=1)),
         ("CxSolid 2, CxDispersion 0.36", STONE, mat("cxg_white", 1.0, CxRoughness=0.0, CxIor=2.4, CxSolid=2, CxDispersion=0.36)),
         ("A row of cx_materials.2da", PANE, mat("cxg_blue", 1.0) | dict(by_table=True)),
+        ("texture13, blue here and red in stock", PANE, mat("cxg_red", 1.0, picture="cxg_blue")),
     ]),
 ]
 WALL = "Wall"
@@ -171,6 +173,7 @@ def mtr(m):
     say = lambda v: " ".join(str(x) for x in v) if isinstance(v, tuple) else str(v)
     lines = (["renderhint NormalAndSpecMapped", f"texture1 {m['normal']}"] if m["normal"] else []) + [f"texture0 {m['texture']}", "transparency 1"]
     lines += [f"texture11 {m['orm']}", "parameter int CxOrm 1"] if m["orm"] else []
+    lines += [f"texture13 {m['picture']}"] if m["picture"] else []
     return "\n".join(lines + [f"parameter float {k} {say(v)}" for k, v in m["params"].items()] + [""])
 
 

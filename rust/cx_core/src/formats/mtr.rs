@@ -20,6 +20,8 @@ pub const TEXTURES: usize = 16;
 pub const SHADERS: usize = 3;
 /// The texture that is a flow map.
 const FLOW_MAP: usize = 12;
+/// The first of the two pictures only CX draws, in the place of `texture0` and `texture1`.
+const PICTURES: usize = 13;
 
 /// The characters of a line that count.
 const LINE: usize = 512;
