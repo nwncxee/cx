@@ -695,7 +695,7 @@ pub struct RecordUploadTrackerPod {
     pub _pad6: u8,
 }
 
-/// Exact 120-byte `ParamRow` POD matching C# `ParamRow`.
+/// Exact 184-byte `ParamRow` POD matching C# `ParamRow`.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub struct ParamRowPod {
@@ -714,6 +714,8 @@ pub struct ParamRowPod {
     pub displacement_multiplier: f32,
     /// `cx_core::alloy::db::glass::Glass`, all 0 for a material that is none.
     pub glass: [[f32; 4]; 2],
+    /// `cx_core::alloy::db::glass::Look`, all 0 for a material that states none of it.
+    pub look: [[f32; 4]; 4],
 }
 
 /// 3D float vector out-struct (12 bytes).

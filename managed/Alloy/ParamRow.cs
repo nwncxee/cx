@@ -57,6 +57,14 @@ internal struct ParamRow
     /// <c>CxAttenuationColor</c> with 1 beside it: a pane of glass, 0 = not declared (<c>cx_core::alloy::db::glass</c>). A material with no
     /// transmission is not glass, whatever else it states.</summary>
     public Vector4 Glass, GlassColour;
+    /// <summary>The look words (<c>cx_core::alloy::db::glass::Look</c>), 0 = not stated: <c>CxPaneMask</c> (mode, low, high) and
+    /// <c>CxDiffuseTransmission</c>; <c>CxBackingColor</c> and <c>CxBacking</c>; <c>CxBackingGlow</c> and 1 where the backing's colour
+    /// is stated; <c>CxSolid</c>, <c>CxDispersion</c>, nothing, nothing. Glass alone has them, but for the mask, which a
+    /// <c>CxClearcoat</c> keeps to as well.</summary>
+    public Vector4 Pane, Backing, BackingGlow, Body;
+
+    /// <summary>Whether any look word is stated.</summary>
+    public readonly bool HasLook => Pane != default || Backing != default || BackingGlow != default || Body != default;
 
     /// <summary>Whether <c>CxOrm</c> is enabled in <c>Ext2.Y</c> (bit 0).</summary>
     public readonly bool Orm => RustHost.P19BatchesParamExt2GetOrm(Ext.Ext2.Y);

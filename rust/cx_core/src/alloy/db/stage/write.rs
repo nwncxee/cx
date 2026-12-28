@@ -513,6 +513,9 @@ impl Stage {
             r.ext = m.ext;
             if c.cls.add(i).read() == recipe_class::GLASS {
                 [r.ext[0], r.ext[1]] = glass::lanes(&m.glass, m.ext[0][1]);
+                r.custom = glass::look(&m.look);
+            } else {
+                r.ext[0][2] = glass::coat(m.ext[0][2], &m.look);
             }
             (r.ambient[3], r.diffuse[3]) = (m.displacement[0], m.displacement[1]);
         }

@@ -1177,7 +1177,11 @@ internal static partial class TileHlod
            && a.DisplacementOffset == b.DisplacementOffset
            && a.DisplacementMultiplier == b.DisplacementMultiplier
            && a.Glass == b.Glass
-           && a.GlassColour == b.GlassColour;
+           && a.GlassColour == b.GlassColour
+           && a.Pane == b.Pane
+           && a.Backing == b.Backing
+           && a.BackingGlow == b.BackingGlow
+           && a.Body == b.Body;
 
     private static void AddParamHash(ref HashCode h, in ParamRow p)
     {
@@ -1196,6 +1200,10 @@ internal static partial class TileHlod
         h.Add(p.DisplacementMultiplier);
         h.Add(p.Glass);
         h.Add(p.GlassColour);
+        h.Add(p.Pane);
+        h.Add(p.Backing);
+        h.Add(p.BackingGlow);
+        h.Add(p.Body);
     }
 
     private static int NextCap(int cur, int need)

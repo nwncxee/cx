@@ -120,11 +120,11 @@ internal static unsafe partial class DrawRecipe
         return s.ToString();
     }
 
-    /// <summary>A parameter row's words, the glass ones only where a material has some.</summary>
+    /// <summary>A parameter row's words, those of glass and of its look only where a material has some.</summary>
     internal static string Words(ParamRow p)
     {
         ReadOnlySpan<float> all = MemoryMarshal.Cast<byte, float>(MemoryMarshal.AsBytes(new ReadOnlySpan<ParamRow>(in p)));
-        return Floats(p.Glass == default && p.GlassColour == default ? all[..^8] : all);
+        return Floats(p.HasLook ? all : p.Glass == default && p.GlassColour == default ? all[..^24] : all[..^16]);
     }
 
     /// <summary>Floats as one word; a negative zero and a NaN say so.</summary>

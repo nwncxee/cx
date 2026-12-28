@@ -8,7 +8,7 @@ fn pod_sizes_and_layouts_match_csharp_and_shaders() {
     assert_eq!(DRAW_BYTES, 288);
     assert_eq!(size_of::<CullSrcRecPod>(), 40);
     assert_eq!(size_of::<StaticWatchPod>(), 12);
-    assert_eq!(size_of::<ParamRowPod>(), 120);
+    assert_eq!(size_of::<ParamRowPod>(), 184);
     assert_eq!(size_of::<BatchCutKeyPod>(), 40);
     assert_eq!(align_of::<BatchCutKeyPod>(), 8);
     assert_eq!(size_of::<BatchCutDecision>(), 8);

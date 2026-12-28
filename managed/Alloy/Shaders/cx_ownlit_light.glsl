@@ -26,7 +26,7 @@
     {
         msc = CxMultiScatter(F0, NoV, sqrt(rough));
 #ifndef CX_GLASS
-        cxCoat = clamp(d.ext0.z, 0.0, 1.0);
+        cxCoat = CxPaneCoat(d.ext0.z, cxPaneTexel, slots, uv, tapDx, tapDy);
         if (cxCoat > 0.0)
         {
             float cp = d.ext0.w >= 0.0 ? d.ext0.w : CX_COAT_ROUGH_DEFAULT;

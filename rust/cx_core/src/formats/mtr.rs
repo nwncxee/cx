@@ -181,6 +181,8 @@ impl Material {
                 let bit = if name.len() == b"cxsnowcover".len() { NO_SNOW_BIT } else { NO_WET_BIT };
                 let on = if p.int != 0 { x != 0.0 } else { x >= 0.5 };
                 row.slot_flags = if on { row.slot_flags & !bit } else { row.slot_flags | bit };
+            } else if is(b"cxsolid") {
+                row.look[3][0] = f32::from(if p.int != 0 { x != 0.0 } else { x > 0.5 });
             } else if p.int != 0 {
                 continue;
             } else if is(b"cxmetallic") {
@@ -203,6 +205,12 @@ impl Material {
                 row.glass[0][2] = glass::metres(x);
             } else if is(b"cxattenuationdistance") {
                 row.glass[0][3] = glass::metres(x);
+            } else if is(b"cxdiffusetransmission") {
+                row.look[0][3] = unit(x);
+            } else if is(b"cxbacking") {
+                row.look[1][3] = glass::metres(x);
+            } else if is(b"cxdispersion") {
+                row.look[3][1] = unit(x);
             } else if is(b"specularity") {
                 row.specularity = x;
             } else if is(b"roughness") {
@@ -218,6 +226,12 @@ impl Material {
                     (row.ext1[0], row.ext1[1], row.ext1[2]) = (unit(r), unit(g), unit(b));
                 } else if is(b"cxattenuationcolor") {
                     row.glass[1] = [unit(r), unit(g), unit(b), 1.0];
+                } else if is(b"cxpanemask") {
+                    [row.look[0][0], row.look[0][1], row.look[0][2]] = glass::pane_mask(r, g, b);
+                } else if is(b"cxbackingcolor") {
+                    (row.look[1][0], row.look[1][1], row.look[1][2], row.look[2][3]) = (unit(r), unit(g), unit(b), 1.0);
+                } else if is(b"cxbackingglow") {
+                    (row.look[2][0], row.look[2][1], row.look[2][2]) = (glass::glow(r), glass::glow(g), glass::glow(b));
                 } else if is(b"customspecularcolor") {
                     (row.custom_r, row.custom_g, row.custom_b) = (r, g, b);
                     // black is the engine's "no custom colour": inc_material.shd compares against it

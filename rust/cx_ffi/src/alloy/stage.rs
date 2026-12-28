@@ -20,7 +20,7 @@ use cx_host::services::alloy::stage::live;
 use crate::{laid_out, layout};
 
 /// Every struct of this ABI, as `StageTable.Open` measures it.
-const LAYOUT: [usize; 220] = layout! {
+const LAYOUT: [usize; 221] = layout! {
     Pass { slot cls dissolves verdict drawn_dissolving row word left bone lit textures record params sphere entered composed wet bobs
         bob_up bob_by authored columns todo dirty touched bounds pose_now pose_before part_clock object_clock poses dangly_frame unseen_opacity unseen_glow
         outline_only leaves track routed slots objects epoch frame texture_serial level_epoch any_wet any_bobs lighting levels }
@@ -32,7 +32,7 @@ const LAYOUT: [usize; 220] = layout! {
     Shared { from left settled }
     Unseen { amount on }
     Record { model cos sin dissolve alpha ambient diffuse emissive pbr slots custom feat prev ext }
-    Params { specularity roughness metallicness slot_flags custom ext displacement glass }
+    Params { specularity roughness metallicness slot_flags custom ext displacement glass look }
     Columns { cls src dst wash decal no_cull moves entry feat cos sin tid slots index_at index_count base_vertex centre_x centre_y centre_z
         radius box_x box_y box_z box_radius world_box cull_box cast_sphere cast_slack cast_model cast_moved_at cast_ok cast_faded fading
         cast_key moved_at dangly_at }

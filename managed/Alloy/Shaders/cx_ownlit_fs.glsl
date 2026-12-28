@@ -8,6 +8,7 @@
 #include "cx_sunshadow.glsl"
 #include "cx_wx_lib.glsl"
 #include "cx_material.glsl"
+#include "cx_pane.glsl"
 #ifdef CX_GLASS
 #include "cx_glass.glsl"
 #endif

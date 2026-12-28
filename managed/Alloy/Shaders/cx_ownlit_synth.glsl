@@ -416,6 +416,7 @@ void main()
     // CasterPass already knew this and lowered its own env threshold for the same reason; the
     // colour path's turn.
     bool alphaIsEnv = (slots & CX_SLOT_ENV) != 0;
+    vec4 cxPaneTexel = texel;   // as stored: what CxPaneMask measures
 #ifdef CX_CONTENT_ENVMAP
     // a content stage's own ENVIRONMENT_MAP 1 is the define stock reads, whatever the material says
     alphaIsEnv = alphaIsEnv || feat >= CX_FEAT_CONTENT0;
@@ -426,7 +427,13 @@ void main()
     // glass mirrors by its index, not by an env map: the alpha that said how much is still how much of the pane the
     // texture's colour covers, but a texel that was all mirror is clear glass, never a hole
     if (alphaIsEnv) coverage = max(texel.a, CX_GLASS_HOLE);
-    alphaIsEnv = false;
+    // Off the pane the surface is the stock one, whole: its env map mirrors by its alpha again. An alpha that tells the
+    // pane from its frame is spent on that, and says nothing of how much of the pane is painted.
+    CxGlassLook look = CxGlassLookOf(d.spc);
+    float pane = CxPaneOf(look.word, cxPaneTexel, slots, uv, tapDx, tapDy);
+    if ((look.word & CX_PANE_MODES) == CX_PANE_ALPHA) coverage = 1.0;
+    coverage = mix(1.0, coverage, pane);
+    alphaIsEnv = alphaIsEnv && pane < 1.0;
 #endif
     // #126: the cutout, on the FINAL diffuse alpha and ahead of every other branch -- a discarded
     // fragment must cost neither the material synthesis nor a probe sample, and the probe capture
@@ -438,6 +445,9 @@ void main()
     // fEnvMapLevel = 1 - alpha). A diffuse with no alpha channel reads 1.0, i.e. level 0 -- which is
     // why this costs nothing on the parts that are not env-mapped.
     float envLevel = alphaIsEnv ? 1.0 - texel.a : 0.0;
+#ifdef CX_GLASS
+    envLevel *= 1.0 - pane;
+#endif
     texel.rgb = mix(texel.rgb, CX_ENV_GREY, envLevel);
     vec3 albedo = CxLinear(texel.rgb);
 #if !defined(CX_DECAL_WRITE) && !defined(CX_CONTENT_PROGRAM)
@@ -464,12 +474,28 @@ void main()
     vSurfaceNormal = normalize(vNrm);
     vViewToSurface_n = normalize(vWorld - uEyePos);
     fSpecularity = pbr.x; fRoughness = pbr.y; fMetallicness = pbr.z;
+#ifdef CX_GLASS
+    SpecularColor = CxSpecColor(vec4(0.0), albedo * matDiffuse, pbr.z, slots);   // the record's own carries the pane's look
+#else
     SpecularColor = CxSpecColor(d.spc, albedo * matDiffuse, pbr.z, slots);
+#endif
     // ADR 0026: a material that declares the glTF vocabulary is shaded by it under the modern model -- the
     // stock parameters above are its vanilla view, these its Alloy one. Ahead of the hosted body, which
     // edits the result in the engine's units like any other material's.
 #ifdef CX_GLASS
-    bool physical = true;   // glass has one model, whichever light.brdf picks: its reflectance is its index's
+    // glass has one model, whichever light.brdf picks: its reflectance is its index's; the frame around a pane has its own
+    bool framePhys = uMaterial.x > 0.5 && ormOn > 0.5;
+    bool physical = pane >= 0.5 || framePhys;
+    if (pane < 1.0)
+    {
+        vec3 frameSpec = SpecularColor, paneSpec;
+        vec3 frame = framePhys ? CxPhysicalPbr(vec4(-1.0), ormOn, orm, pbr, albedo * matDiffuse, frameSpec) : pbr;
+        pbr = CxGlassPbr(d.ext0, d.pbr.y, (slots & CX_SLOT_ROUGH) != 0, ormOn, orm, pbr, albedo * matDiffuse, paneSpec);
+        pbr = CxGlassFrame(pane, frame, frameSpec, pbr, paneSpec);
+        fSpecularity = pbr.x; fRoughness = pbr.y; fMetallicness = pbr.z;
+        SpecularColor = paneSpec;
+    }
+    else
 #else
     bool physical = uMaterial.x > 0.5 && CxPhysical(d.ext0, ormOn);
 #endif

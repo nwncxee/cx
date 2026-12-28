@@ -22,13 +22,13 @@ pub struct MtrView {
 }
 
 /// Every struct of this ABI, as `MtrDef.LaidOut` measures it.
-const LAYOUT: [usize; 39] = layout! {
+const LAYOUT: [usize; 40] = layout! {
     MtrView { text params values text_len param_count value_count cut_short }
     Facts { shaders render_hint alpha_mode sample_framebuffer flow_space fluid_mode bits flow turbulence foam viscosity thickness clarity
         texture emissive }
     Word { len }
     Param { first count int }
-    ParamRowPod { roughness metallicness slot_flags custom_r custom_declared ext0 displacement_offset glass }
+    ParamRowPod { roughness metallicness slot_flags custom_r custom_declared ext0 displacement_offset glass look }
 };
 
 /// Whether C# lays the structs out as they are here: `theirs` are its numbers for [`LAYOUT`]. Asked before the first parse.

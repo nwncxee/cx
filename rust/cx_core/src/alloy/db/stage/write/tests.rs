@@ -27,6 +27,7 @@ fn world() -> World {
             ext: [[5.0; 4], [6.0; 4], [7.0, 5.0, 8.0, 9.0]],
             displacement: [0.01, 0.02],
             glass: [[0.9, 0.0, 0.04, 2.0], [0.1, 0.2, 0.3, 1.0]],
+            look: [[0.0; 4], [0.0, 0.0, 0.0, 3.0], [0.0; 4], [0.0; 4]],
         };
     }
     recipe(&w, 0, [-1.0, -2.0, -3.0, 1.0, 2.0, 3.0], 5);
@@ -323,8 +324,14 @@ fn every_word_a_frame_changes_is_written_and_told() {
     assert_eq!(w.record[2].ext[2], [7.0, 69.0, 8.0, 0.75], "the material's low bits stay under the water");
     // glass has its own words where the others have their metal, coat and sheen, and keeps the rest
     assert_eq!(then(|_| ()).0.record[2].ext, [[5.0; 4], [6.0; 4], [7.0, 5.0, 8.0, 0.0]]);
+    assert_eq!(then(|_| ()).0.record[2].custom, [1.0, 2.0, 3.0, 4.0]);
     let (w, _) = once(|w| w.full.cls[2] = GLASS);
     assert_eq!(w.record[2].ext, [[0.9, 5.0, 1.5, 0.04], [0.1, 0.2, 0.3, 2.0], [7.0, 5.0, 8.0, 0.0]]);
+    // and its look where they have a specular colour
+    assert_eq!((w.record[2].custom, w.record[2].custom[3]), (glass::look(&w.params[2].look), 300.0));
+    // a mask on any other material is the coat's
+    let (w, _) = once(|w| (w.params[2].ext[0][2], w.params[2].look[0]) = (1.0, [1.0, 0.0, 1.0, 0.0]));
+    assert_eq!(w.record[2].ext[0], [5.0, 5.0, glass::coat(1.0, &w.params[2].look), 5.0]);
     // an unlit part has no colours, no slots and no water
     let (w, _) = once(|w| (w.lit[2], w.rest.any_wet, w.wet[3]) = (0, 1, 64));
     let r = w.record[2];

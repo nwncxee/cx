@@ -29,6 +29,26 @@ const float CX_GLASS_SSR_ROUGH = 0.5;
 float gGlassT, gGlassRough;
 vec3 gGlassTint;
 
+/// What a glass record says in place of a specular colour (cx_core alloy::db::glass::look), whole numbers all four: which
+/// texels are pane, the share of the scattered light that comes from the far side, and the room behind the pane, its
+/// albedo, the light it gives off and its depth in metres (0 = none, the scene shows). The last word also holds what
+/// stands for a solid body, which nothing draws yet: bit 14 CxSolid, the eight above it CxDispersion.
+struct CxGlassLook { int word; float far; vec3 room; vec3 glow; float deep; };
+
+/// A colour of 24 bits: 16 steps to a doubling, 255 = 16, 0 = none.
+vec3 CxGlassColour(float word)
+{
+    int w = int(word);
+    vec3 q = vec3(w & 255, (w >> 8) & 255, (w >> 16) & 255);
+    return exp2((q - 255.0) / 16.0 + 4.0) * step(0.5, q);
+}
+CxGlassLook CxGlassLookOf(vec4 rec)
+{
+    int word = int(rec.x);
+    return CxGlassLook(word, float(word >> CX_PANE_BITS) / 31.0, CxGlassColour(rec.y), CxGlassColour(rec.z),
+                       float(int(rec.w) & 16383) * 0.01);
+}
+
 /// The reflectance at normal incidence of one surface between air and index <paramref name="ior"/>.
 float CxGlassF0(float ior)
 {
@@ -59,6 +79,69 @@ vec3 CxGlassPbr(vec4 m0, float stockRough, bool roughMap, float ormOn, vec3 orm,
     gGlassRough = rough;
     gGlassTint = clamp(base, vec3(0.0), vec3(1.0));
     return vec3(spec, max(rough * rough, CX_ALPHA_MIN), metal);
+}
+
+/// A texel that is glass by <paramref name="pane"/> and the surface around it by the rest: each (specularity, roughness,
+/// metallicness) with its specular colour beside it, the reflectance of the two mixed as light. The frame lets nothing through.
+vec3 CxGlassFrame(float pane, vec3 frame, vec3 frameSpec, vec3 glass, inout vec3 glassSpec)
+{
+    vec3 f0 = mix(frameSpec * frame.x, glassSpec * glass.x, pane);
+    float spec = max(max(f0.r, f0.g), max(f0.b, 1e-4));
+    glassSpec = f0 / spec;
+    gGlassT *= pane;
+    gGlassRough = mix(sqrt(max(frame.y, 0.0)), gGlassRough, pane);
+    return vec3(spec, mix(frame.yz, glass.yz, pane));
+}
+
+/// The light on the far side of a pane, as its near side takes its own: the ambient, the sun and the lamps that face it.
+/// The maps' occlusion is the near side's and stays out.
+vec3 CxGlassFar(vec3 P, vec3 N, vec3 Ng, float viewDist, bool shaded, vec3 matAmbient, vec3 matDiffuse)
+{
+    // what the walks read of the surface is turned round for as long as they run
+    vec3 plane = cxShadowNg, near = cxAmbWalk;
+    vec4 fade = cxSurfFade;
+    cxShadowNg = -plane; cxSurfFade.xyz = -fade.xyz;
+    float d = dot(-N, uAreaDir), raw = clamp(d, 0.0, 1.0), ndl = CxWrap(d, uWrapN);
+    vec3 sun = uAreaDiffuse * (ndl * CxSurfFade(uAreaDir) * (shaded ? CxSunShadow(P, -N, ndl, raw) : 1.0));
+    vec3 lamps = CxClusteredDiffuse(P, -N, viewDist);
+    vec3 always = cxAmbWalk;   // the lamps of the ambient class, which have no side
+    cxShadowNg = plane; cxSurfFade = fade; cxAmbWalk = near;
+    vec3 shape = vec3(mix(0.15, 1.0, raw));
+    if (uMaterial.y > 0.0 && uProbeMips > 0.0) shape = mix(shape, max(CxAmbientShape(-N), vec3(0.15)), uMaterial.y);
+    return (uAreaAmbient * shape * CxSkyView(P, -Ng) + always) * matAmbient + (sun + lamps - always) * matDiffuse;
+}
+
+/// The room behind a pane that has one (CxBacking): boxes of CX_ROOM_M wide and high and <paramref name="look"/>.deep deep,
+/// set side by side behind the face. It is laid out from the world and not the texture, whose scale and turn say nothing of
+/// metres: along the face from the middle of the map's tile (a tile's mesh may be one of many merged into one), or from
+/// the model's own place for anything that can move, and up from the world's ground. Only the face's plane is asked of the
+/// mesh, by its vertex normal where that is the triangle's own: a normal from screen derivatives has the last bits of the
+/// position in it, and over a few metres the room would shiver.
+const float CX_ROOM_M = 3.0;
+vec3 CxGlassRoom(CxGlassLook look, vec3 P, vec3 V, vec3 Ng, vec3 dp1, vec3 dp2, vec4 place, float rough)
+{
+    vec3 c = cross(dp1, dp2);
+    float l2 = dot(c, c);
+    vec3 n = l2 > 0.0 ? c * inversesqrt(l2) : Ng;
+    if (abs(dot(n, Ng)) > 0.95) n = Ng;
+    if (dot(n, V) < 0.0) n = -n;
+    vec3 across = normalize(cross(abs(n.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0), n)), up = cross(n, across);
+    // half a metre behind the face, for walls stand on the very edge of their tile
+    vec3 from = place.w > 0.5 ? vec3(floor((P.xy - 0.5 * n.xy) * 0.1) * 10.0 + 5.0, 0.0) : place.xyz;
+    vec2 at = vec2(dot(P - from, across), dot(P - from, up));
+    vec3 ray = vec3(dot(-V, across), dot(-V, up), max(dot(V, n), 1e-3));
+    vec2 in01 = fract(at / CX_ROOM_M);
+    vec2 to = (step(vec2(0.0), ray.xy) - in01) * CX_ROOM_M / mix(vec2(-1.0), vec2(1.0), step(vec2(0.0), ray.xy))
+              / max(abs(ray.xy), vec2(1e-4));
+    float back = look.deep / ray.z, t = min(back, min(to.x, to.y));
+    // the back wall faces the window; a floor takes more of its light than a ceiling, and one side wall more than the other
+    float shade = t >= back ? 0.85 : to.y <= to.x ? (ray.y < 0.0 ? 1.0 : 0.45) : (ray.x < 0.0 ? 0.7 : 0.6);
+    shade *= 1.0 - 0.65 * clamp(t * ray.z / look.deep, 0.0, 1.0);
+    // a frosted pane shows no corners, and a room smaller than a few pixels has none to show
+    float px = max(length(dp1), length(dp2)) / CX_ROOM_M;
+    shade = mix(shade, 0.5, max(smoothstep(0.0, 0.6, rough), smoothstep(0.1, 0.4, px)));
+    // lamps stand at uDayDim of their strength by day (1 at night and indoors); a lit window gives way to the sun twice over
+    return (look.room * uAreaAmbient + look.glow * (uDayDim * uDayDim)) * shade;
 }
 
 /// The frame so far at <paramref name="uv"/>, blurred as roughness <paramref name="rough"/> scatters it.

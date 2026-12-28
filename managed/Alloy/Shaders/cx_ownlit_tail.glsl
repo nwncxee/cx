@@ -114,6 +114,11 @@
     //     from "the surface is dark", which no composite frame can do.
     if (uViz == 9) { frag = vec4(total, 1.0); return; }
 #ifdef CX_GLASS
+    // of the light the paint scatters, CxDiffuseTransmission's share came in from the far side in place of the near one
+    float farShare = look.far * pane;
+    if (farShare > 0.0)
+        total = mix(total, CxLitFloor(CxGlassFar(vWorld, N, Ng, vDepth, (slots & CX_SLOT_NOSHADOW) == 0, matAmbient, matDiffuse)
+                                      * (kd * coatT * wxTransmit) + d.emi.rgb), farShare);
     // the light that goes through is not scattered back: what is left is the share that stays, and the glass's own glow
     total = mix(total, max(d.emi.rgb, vec3(0.0)), gGlassT) * coverage;
     // the texture's alpha is how much of the pane its colour covers, but a texel with none is a hole, not a clear pane
@@ -261,11 +266,18 @@
         float thick = max(d.ext0.w, 0.0) * length(d.model[0].xyz) * glassHere;
         vec3 thru = (1.0 - reflW) * CxGlassAbsorb(d.ext1, thick) * mix(vec3(1.0), gGlassTint * gGlassT, coverage);
         vec3 veil = CxFogReveal(vec3(0.0), vWorld, vDepth, d.ext2.w);
-        vec3 behind = CxGlassBehind(vWorld, V, N, vDepth, max(d.ext0.z, CX_GLASS_IOR_MIN), thick, gGlassRough * glassHere);
+        // a room stands at the pane, so it takes the pane's own fog; through a hole in the texture the scene still shows
+        bool room = look.deep > 0.0;
+        vec3 behind = vec3(0.0);
+        if (!room || glassHere < 1.0)
+            behind = CxGlassBehind(vWorld, V, N, vDepth, max(d.ext0.z, CX_GLASS_IOR_MIN), thick, gGlassRough * glassHere);
+        if (room)
+            behind = mix(behind, CxFogReveal(CxGlassRoom(look, vWorld, V, Ng, dp1, dp2, vec4(d.model[3].xyz, d.emi.w), gGlassRough) * kh,
+                                             vWorld, vDepth, d.ext2.w), glassHere);
         outC = vec4(outC.rgb + thru * max(behind - veil, vec3(0.0)), d.rot.w);
         // how much of the pixel is not the scene standing where its motion says: what the pane mirrors and scatters, and
-        // half of a view it has bent
-        float share = max(max(reflW.r, max(reflW.g, reflW.b)), max((1.0 - gGlassT) * coverage, thick > 0.0 ? 0.5 : 0.0));
+        // half of a view it has bent, or of a room that is not in the scene
+        float share = max(max(reflW.r, max(reflW.g, reflW.b)), max((1.0 - gGlassT) * coverage, thick > 0.0 || room ? 0.5 : 0.0));
         fragReact = CxReactiveAlpha(share * glassHere * d.rot.w);
     }
 #endif
