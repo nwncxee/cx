@@ -114,11 +114,11 @@ internal static class Shadows
         FadeSlots = G.Slider("fadeslots", "Fade reserve", 0, 16, 1, 4, tier: Tier.ChatOnly).AllowServer();
         Mask = G.Dropdown("mask", "Cut-out shadows", new[] { -1, 0, 1, 2 }, 2, new[] { "skip", "solid", "alpha-tested", "auto" },
                           tier: Tier.ChatOnly, help: "Auto = alpha-tested where the texture is mostly holes, solid elsewhere.",
-                          changed: CasterPass.ListChanged).AllowServer();
-        MaskHoles = G.Slider("maskholes", "Auto threshold", 0f, 1f, 0.05f, 0.65f, tier: Tier.ChatOnly, changed: CasterPass.ListChanged).AllowServer();
-        MaskGraded = G.Slider("maskgraded", "Glass threshold", 0f, 1f, 0.05f, 0.15f, tier: Tier.ChatOnly, changed: CasterPass.ListChanged).AllowServer();
+                          changed: Recut).AllowServer();
+        MaskHoles = G.Slider("maskholes", "Auto threshold", 0f, 1f, 0.05f, 0.65f, tier: Tier.ChatOnly, changed: Recut).AllowServer();
+        MaskGraded = G.Slider("maskgraded", "Glass threshold", 0f, 1f, 0.05f, 0.15f, tier: Tier.ChatOnly, changed: Recut).AllowServer();
         MaskDither = G.Slider("maskdither", "Translucent shadow dither", 0, CasterPass.MaskDitherMax, 1, 1, tier: Tier.ChatOnly,
-                              changed: () => { CasterPass.ListChanged(); CasterPass.ShadowInvalidate(); }).AllowServer();
+                              changed: Recut).AllowServer();
         FocusDist = G.Slider("focusdist", "Cascade look-ahead", 0f, 100f, 1f, 24f, "m", Tier.ChatOnly).AllowServer();
         StaticCap = G.Slider("staticcap", "Static re-bakes per frame", 0, 16, 1, 3, tier: Tier.ChatOnly, help: "0 = unbounded (hitches).").AllowServer();
         DynHold = G.Slider("dynhold", "Mover hold", 0, 120, 1, 30, "frames", Tier.ChatOnly).AllowServer();
@@ -144,5 +144,12 @@ internal static class Shadows
         // otherwise the A/B measures the detail the maps were already baked at
         Detail = G.Toggle("detail", "detail", true, Tier.ChatOnly, changed: CasterPass.ShadowInvalidate).AllowServer();
         Movers = G.Button("movers", "movers", CasterPass.DumpMoversNext, Tier.ChatOnly);
+    }
+
+    /// <summary>What cuts a caster is another: the list goes into other batches, and what is baked was cut as before.</summary>
+    private static void Recut()
+    {
+        CasterPass.ListChanged();
+        CasterPass.ShadowInvalidate();
     }
 }
