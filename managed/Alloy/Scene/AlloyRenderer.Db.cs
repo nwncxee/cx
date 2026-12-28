@@ -483,6 +483,7 @@ public sealed unsafe partial class AlloyRenderer
                 if (PoseTable.OwnerOf(b) == i) FreeBoneSlot(b);
                 _oBone[i] = -1;
                 DbWriteColumns(i, line.Row, _oDbRecipe[i]);
+                AppendCasterTouched(i);   // it casts another mesh now: a list that takes in who came looks only at the touched
                 CasterGen++;
                 CasterPass.ListChanged();
                 break;
@@ -503,6 +504,7 @@ public sealed unsafe partial class AlloyRenderer
         bool world = SeatTable.Retold(part, recipe);
         DbWriteColumns(held, part, recipe);
         DbTexDirty(held);
+        AppendCasterTouched(held);
         CasterGen++;
         CasterPass.ListChanged();
         if (world) CasterPass.ShadowInvalidate();
@@ -640,7 +642,7 @@ public sealed unsafe partial class AlloyRenderer
                 bool castMoved = _oCls[i] != cls || _oDecal[i] != decal;
                 _oDecal[i] = decal; _oCls[i] = cls; _oWash[i] = wash;
                 if (wash != 0) DbNoteWash(recipe, rf, of, _oLit[i], cls, decal, wash, env, slotFlags, footprints);
-                if (castMoved) { DbSyncCastOk(i); CasterGen++; CasterPass.ListChanged(); }
+                if (castMoved) { DbSyncCastOk(i); AppendCasterTouched(i); CasterGen++; CasterPass.ListChanged(); }
                 if (!IsMover(i)) InvalidateStaticOrder();
                 DbSetGen++;
                 routeMoved = true;
@@ -857,7 +859,10 @@ public sealed unsafe partial class AlloyRenderer
                 DbSyncCastOk(i);
                 int wantContent = CasterContentFeature(i, _oCls[i] == (byte)AlloyClass.Blended);
                 if (_castOk[i] != wasOk || (_castOk[i] && CasterPass.SlotContent(i) != wantContent))
+                {
                     castListDirty = true;
+                    AppendCasterTouched(i);
+                }
             }
             return false;
         }
@@ -882,7 +887,10 @@ public sealed unsafe partial class AlloyRenderer
             if (_castOk[i] != oldCastOk || _castFaded[i] != oldCastFaded
                 || oldCover != newCover || oldBlended != newBlended
                 || (_castOk[i] && CasterPass.SlotContent(i) != wantContent))
+            {
                 castListDirty = true;
+                AppendCasterTouched(i);
+            }
         }
         // The slot moves between passes, so its staged record and batch row are both stale.
         UnstampRecord(i);

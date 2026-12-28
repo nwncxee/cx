@@ -816,10 +816,13 @@ fn what_happens_in_a_frame_that_is_left_out_waits() {
 /// that cuts it as before changes nothing.
 #[test]
 fn who_casts_otherwise_is_baked_again() {
+    use super::super::tests::mesh;
+    use crate::alloy::db::arena::layout::Fmt;
     use crate::graphics::tex_coverage::COV_CUTOUT;
-    let changes: [(&str, fn(&mut World)); 4] = [
+    let changes: [(&str, fn(&mut World)); 5] = [
         ("nothing", |_| ()),
         ("texture", |w| _ = w.texture(0, 9, COV_CUTOUT, 200, 0)),
+        ("mesh", |w| mesh(&w.meshes, 1, [77, 0, 0], Fmt::Static)),
         ("class", |w| w.cls[0] = 0),
         ("coverage", |w| w.coverage[0] = 1),
     ];
@@ -839,6 +842,7 @@ fn who_casts_otherwise_is_baked_again() {
             let sun = m.w.list.bakes.shown.tally.sun_baked - was;
             let want = i32::from(!["nothing", "class"].contains(&what));
             assert_eq!((baked, sun), (want, 2 * i64::from(want)), "{what}, collected {collects}");
+            mesh(&m.w.meshes, 1, [30, 0, 0], Fmt::Static);
         }
     }
 }

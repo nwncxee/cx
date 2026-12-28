@@ -425,6 +425,8 @@ pub struct Casters {
     /// The rows of the last frame, as the views have them, and those that moved in it.
     before: Vec<Caster>,
     moved_before: Vec<i32>,
+    /// By slot: the mesh range it was last cast with.
+    mesh: Kept<[i32]>,
     /// Where those stood that moved in the last frame and in this one.
     trail: Vec<Sphere>,
     /// Rows that changed among the moving ones, which nobody else has to know of.
@@ -504,6 +506,7 @@ struct Facts {
 /// Where the mesh of a caster lies.
 #[derive(Clone, Copy, PartialEq)]
 struct Lies {
+    mesh: i32,
     format: u8,
     count: i32,
     first: u32,
@@ -542,9 +545,10 @@ impl Casters {
                 bakes: bakes::Bakes::new(),
                 audit: audit::Audit::default(),
                 before: Vec::new(),
+                mesh: Kept::zeroed(n),
                 trail: Vec::new(),
-                moved_before: Vec::new(),
                 alone: Vec::new(),
+                moved_before: Vec::new(),
                 visits: Vec::new(),
                 noted: Vec::new(),
                 staged_at: i32::MIN,
@@ -745,6 +749,7 @@ impl Casters {
         let row = self.arena().row(usize::try_from(range).ok()?);
         let runs = row.draw(range as u32)?;
         (runs.count[0] > 0).then(|| Lies {
+            mesh: range,
             format: row.format(range as u32) as u8,
             count: runs.count[0],
             first: runs.first[0] as u32,

@@ -66,12 +66,13 @@ impl Casters {
             let came = self.head.fresh_at != p.frame.wrapping_sub(1)
                 || seat.cast_at < self.head.collected_at
                 || seat.enroll != self.enroll(slot);
+            let mesh = self.mesh[slot];
             self.fill(p, n, slot, &f, lies);
             let row = usize::try_from(seat.row).ok().filter(|i| seat.of == last && *i < before && seat.enroll == self.rows[n].enroll);
             let (mut went, mut other, mut alone) = (false, false, false);
             if let Some((i, was)) = row.map(|i| (i, self.before[i])).filter(|(_, r)| r.off == 0 && r.slot == slot as i32) {
                 went = elsewhere(was.sphere, f.sphere);
-                other = self.casts_otherwise(p, n, &was);
+                other = self.casts_otherwise(p, n, &was, mesh);
                 if went || other {
                     alone = self.of_moving(&was, i, last);
                 }
@@ -175,6 +176,7 @@ impl Casters {
             noted,
         };
         (self.seats[slot].row, self.seats[slot].of) = (i as i32, self.head.collect);
+        self.mesh[slot] = lies.mesh;
     }
 
     /// Looks again at whoever may have changed in a list that stands. False when a caster got or lost its skeleton, or more were
@@ -317,6 +319,7 @@ impl Casters {
             || f.cls != r.cls
             || u8::from(f.faded) != r.faded
             || f.content != r.content;
+        let mesh = core::mem::replace(&mut self.mesh[slot], lies.mesh);
         let mut restage = false;
         if moved || other || lies.count != r.count {
             let (object, creature) = self.owner(f.part);
@@ -332,16 +335,20 @@ impl Casters {
                 restage = !self.staging_stands() || !self.changes.move_mask(i as i32);
             }
         }
-        let otherwise = !back && self.casts_otherwise(p, i, &was);
+        let otherwise = !back && self.casts_otherwise(p, i, &was, mesh);
         let alone = otherwise && self.of_moving(&was, i, self.head.collect);
         self.classify(p, i, slot, (back, otherwise, alone), f.turned || went, f.cloth, did);
         restage
     }
 
-    /// Is the shadow of row `i` another than that of `was`, which it was? Another picture that cuts nothing casts as before. Not told of
-    /// here: a fade, and a picture that arrived in this frame, whose casters `masks_landed` names.
-    fn casts_otherwise(&mut self, p: &Pass, i: usize, was: &Caster) -> bool {
+    /// Is the shadow of row `i` another than that of `was`, which it was, when its slot drew `mesh`? A mesh that only lies elsewhere
+    /// casts as before, and so does another picture that cuts nothing. Not told of here: a fade, which moves (`Stage::write`), and a
+    /// picture that arrived in this frame, whose casters `masks_landed` names.
+    fn casts_otherwise(&mut self, p: &Pass, i: usize, was: &Caster, mesh: i32) -> bool {
         let r = self.rows[i];
+        if self.mesh[r.slot as usize] != mesh || r.count != was.count {
+            return true;
+        }
         if (r.texture, r.cut, r.cls, r.content) == (was.texture, was.cut, was.cls, was.content)
             || self.arrived.binary_search(&(r.texture as u32)).is_ok()
         {

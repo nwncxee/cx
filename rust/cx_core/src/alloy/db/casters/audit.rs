@@ -87,7 +87,7 @@ impl Casters {
         let recipe = self.recipe(slot);
         match self.lies(recipe) {
             None => wrong(Kind::Gone, true),
-            Some(l) => wrong(Kind::Torn, l != Lies { format: row.format, count: row.count, first: row.first, base: row.base }),
+            Some(l) => wrong(Kind::Torn, l != Lies { mesh: l.mesh, format: row.format, count: row.count, first: row.first, base: row.base }),
         }
         wrong(Kind::Texture, row.texture != 0 && row.texture as u32 != self.diffuse(part, recipe));
     }
