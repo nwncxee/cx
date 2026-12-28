@@ -362,14 +362,9 @@ impl Casters {
             && ranked
             && a.frame.wrapping_sub(c.moved_at) <= a.hold
             && c.moved_at.wrapping_sub(c.moved_before) <= a.hold.max(1);
-        let from = if !roams && !rekeyed { was.at } else { at };
-        let reach = if roams {
-            far
-        } else if !rekeyed {
-            was.far
-        } else {
-            bake_far
-        };
+        // What is in its cube is what was near when that was baked, and what is in the page of one that moves is near it now.
+        let stands = if rekeyed { (at, bake_far) } else { (was.at, was.far) };
+        let (mut from, mut reach) = if roams { (at, far) } else { stands };
 
         let (mut moving, mut n, mut boxes) = (roams, 0, [Around::default(); BALLS]);
         if p.split && !off && ranked {
@@ -396,7 +391,9 @@ impl Casters {
         }
         b.cube[slot].page = page;
         // No page is left: it is baked where it stands, as one that does not move.
-        roams &= page >= 0;
+        if roams && page < 0 {
+            (roams, (from, reach)) = (false, stands);
+        }
         let mode = caster_combined_mode_transition(p.split, moving, page, off, was.combined != 0);
         let combined = mode.combined != 0;
         if mode.force_rekey != 0 {

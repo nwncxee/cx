@@ -979,3 +979,25 @@ fn a_crowd_that_goes_on_costs_no_map_of_who_stands() {
     assert_eq!((is.0 - was.0, is.1 - was.1, is.2 - was.2, is.3 - was.3), (0, 0, 1, 2));
     assert_eq!(m.w.list.head.invalidate, 0);
 }
+
+/// A lamp was carried here a moment ago, its flame is smaller than when its cube was baked, and no page is left for it: who walks where
+/// the light no longer reaches is in the cube all the same, for that is as wide as it was.
+#[test]
+fn a_cube_hears_of_all_that_is_in_it() {
+    let mut m = Maps::new();
+    (m.ask.pages, m.ask.hold, m.w.pass.hold) = (1, 30, 30);
+    // The nearer lamp has the page, for who walks at it.
+    (m.w.sphere[0], m.w.sphere[1]) = ([51.5, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0]);
+    let frame = |m: &mut Maps| {
+        (m.walks(0), m.walks(1));
+        m.cubes_after(&[0, 1]).baked
+    };
+    for x in [40.0, 40.5, 41.0] {
+        m.lights = vec![([x, 0.0, 2.0], 12.0, 7), ([0.0, 0.0, 2.0], 5.0, 8)];
+        frame(&mut m);
+    }
+    m.lights[0].1 = 9.0;
+    for _ in 0..3 {
+        assert_eq!((frame(&mut m), m.w.list.bakes.cube[1].far, m.w.list.bakes.cube[1].combined), (1, 12.0, 1));
+    }
+}
