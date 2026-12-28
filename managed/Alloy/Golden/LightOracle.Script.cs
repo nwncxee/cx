@@ -65,6 +65,7 @@ internal static partial class RecipeOracle
             Lit("a tile's lamp that stands", LitDusk);
             Lit("a campfire that is moved", LitCampfire);
             Lit("brighter than white", LitOverbright);
+            Lit("a script's first colour", LitFirstColour);
         }
 
         private void Lit(string name, Action play) => Seats(name, () =>
@@ -986,6 +987,17 @@ internal static partial class RecipeOracle
         {
             Lights(LampModel("orc_bright", LampNode(new Vector3(2f, 1f, 0.5f), 8f)), new Vector3(10, 10, 2), Still); Folds("one that stands", 3);
             foreach (float v in (float[])[1f, 0.25f, 0f]) { Lighting.Overbright.V = v; Folds(string.Create(CultureInfo.InvariantCulture, $"overbright {v}"), 2); }
+        }
+
+        private void LitFirstColour()
+        {
+            Lights(Sun(), new Vector3(0, 300, 900), Still); _rig!.Hoist = Outside(); Folds("a day", 3);
+            foreach (bool ambient in (bool[])[true, false])
+            {
+                string what = ambient ? "ambient" : "diffuse";
+                DbLights.SunColour(ambient, Vector3.Zero); Folds($"a script puts out the {what}", 2);
+                DbLights.SunColour(ambient, Blue); Folds($"and colours it, {what}", 2);
+            }
         }
 
         private void LitQuiet()

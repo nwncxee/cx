@@ -86,7 +86,8 @@ pub(super) struct Header {
     blind: u32,
     rev: u32,
     numbers: [f32; 3],
-    sun: [[f32; 3]; 2],
+    /// What a script coloured, black as well.
+    sun: [Option<[f32; 3]>; 2],
     area: Option<(bool, [[f32; 3]; 2])>,
     /// The light table: rows, those that live, and its marks. Nobody takes its marks, so that a row is marked says nothing new; when does.
     lights: ([i32; 2], [i64; 2]),
@@ -307,7 +308,7 @@ impl Rig {
             blind: p.blind,
             rev: self.head.rev,
             numbers: [p.radius_mult, p.flicker, p.overbright],
-            sun: [p.sun_ambient, p.sun_diffuse],
+            sun: [has(flags::SUN_AMBIENT).then_some(p.sun_ambient), has(flags::SUN_DIFFUSE).then_some(p.sun_diffuse)],
             area: has(flags::HAVE_AREA).then_some((has(flags::NIGHT), [p.diffuse, p.ambient])),
             lights: ([lights.high, lights.live], [lights.mark, lights.re_mark]),
             tiles: [tiles.high, tiles.live],

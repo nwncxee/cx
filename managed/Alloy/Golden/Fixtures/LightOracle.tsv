@@ -4538,3 +4538,35 @@ set	brighter than white: everybody leaves, frame 1	static 0 dynamic 0 unsettled 
 filed	brighter than white: everybody leaves, frame 1	lights , emitters , rows 0, spilled 0
 lights	brighter than white: everybody leaves, frame 2	0+1: p2 10/10/2 r14.476191 0.9047619/0.45238096/0.22619048
 set	brighter than white: everybody leaves, frame 2	static 0 dynamic 0 unsettled 0, open 6, set 0 0, re-closed 0+0
+lights	a script's first colour: a day, frame 1	0: 
+casters	a script's first colour: a day, frame 1	0: 
+terms	a script's first colour: a day, frame 1	scene this, ambient 0.13321/0.13321/0.0993, diffuse 1/0.79311/0.45626 from 0/0.31622776/0.9486833, sun -0/-0.31622776/-0.9486833, fading False, at the focus 1/1/1
+counts	a script's first colour: a day, frame 1	walked 2 (0 0), in 0 (0), out 0 (0 0 0 0 0), area 1 1
+set	a script's first colour: a day, frame 1	static 0 dynamic 0 unsettled 0, open 1, set 0 0, re-closed 0+0
+cubes	a script's first colour: a day, frame 1	0 of 0: 
+focus	a script's first colour: a day, frame 1	20/28.8/-6.9186
+view	a script's first colour: a day, frame 1	outside, area 7 80x60, lightning 0, sky 0/0/0, fog 20..90 0.6/0.7/0.8 amount 2, camera 20/10/8 looks 0/0.78333/-0.62161 50 1.5 0.1..80 960x640
+filed	a script's first colour: a day, frame 1	lights 2 3, emitters , rows 0, spilled 0
+said	a script's first colour: a day, frame 1	-
+counts	a script's first colour: a day, frame 2	kept 2 (0 0), in 0 (0), out 0 (0 0 0 0 0), area 1 1
+terms	a script's first colour: a script puts out the ambient, frame 1	scene this, ambient 0/0/0, diffuse 1/0.79311/0.45626 from 0/0.31622776/0.9486833, sun -0/-0.31622776/-0.9486833, fading False, at the focus 1/0.9/0.7
+counts	a script's first colour: a script puts out the ambient, frame 1	walked 2 (0 0), in 0 (0), out 0 (0 0 0 0 0), area 1 1
+set	a script's first colour: a script puts out the ambient, frame 1	static 0 dynamic 0 unsettled 0, open 2, set 0 0, re-closed 0+0
+counts	a script's first colour: a script puts out the ambient, frame 2	kept 2 (0 0), in 0 (0), out 0 (0 0 0 0 0), area 1 1
+terms	a script's first colour: and colours it, ambient, frame 1	scene this, ambient 0.047366/0.21764/1, diffuse 1/0.79311/0.45626 from 0/0.31622776/0.9486833, sun -0/-0.31622776/-0.9486833, fading False, at the focus 1/1/1
+counts	a script's first colour: and colours it, ambient, frame 1	walked 2 (0 0), in 0 (0), out 0 (0 0 0 0 0), area 1 1
+set	a script's first colour: and colours it, ambient, frame 1	static 0 dynamic 0 unsettled 0, open 3, set 0 0, re-closed 0+0
+counts	a script's first colour: and colours it, ambient, frame 2	kept 2 (0 0), in 0 (0), out 0 (0 0 0 0 0), area 1 1
+terms	a script's first colour: a script puts out the diffuse, frame 1	scene this, ambient 0.047366/0.21764/1, diffuse 0/0/0 from 0/0.31622776/0.9486833, sun -0/-0.31622776/-0.9486833, fading False, at the focus 0.25/0.5/1
+counts	a script's first colour: a script puts out the diffuse, frame 1	walked 2 (0 0), in 0 (0), out 0 (0 0 0 0 0), area 1 1
+set	a script's first colour: a script puts out the diffuse, frame 1	static 0 dynamic 0 unsettled 0, open 4, set 0 0, re-closed 0+0
+counts	a script's first colour: a script puts out the diffuse, frame 2	kept 2 (0 0), in 0 (0), out 0 (0 0 0 0 0), area 1 1
+terms	a script's first colour: and colours it, diffuse, frame 1	scene this, ambient 0.047366/0.21764/1, diffuse 0.047366/0.21764/1 from 0/0.31622776/0.9486833, sun -0/-0.31622776/-0.9486833, fading False, at the focus 0.5/1/1
+counts	a script's first colour: and colours it, diffuse, frame 1	walked 2 (0 0), in 0 (0), out 0 (0 0 0 0 0), area 1 1
+set	a script's first colour: and colours it, diffuse, frame 1	static 0 dynamic 0 unsettled 0, open 5, set 0 0, re-closed 0+0
+counts	a script's first colour: and colours it, diffuse, frame 2	kept 2 (0 0), in 0 (0), out 0 (0 0 0 0 0), area 1 1
+terms	a script's first colour: everybody leaves, frame 1	scene this, ambient none (0.047366/0.21764/1), diffuse none (0.047366/0.21764/1) from 0/0.31622776/0.9486833, sun -0/-0.31622776/-0.9486833, fading False, at the focus 0/0/0
+counts	a script's first colour: everybody leaves, frame 1	walked 0 (0 0), in 0 (0), out 0 (0 0 0 0 0), area 0 0
+set	a script's first colour: everybody leaves, frame 1	static 0 dynamic 0 unsettled 0, open 6, set 0 0, re-closed 0+0
+filed	a script's first colour: everybody leaves, frame 1	lights , emitters , rows 0, spilled 0
+counts	a script's first colour: everybody leaves, frame 2	kept 0 (0 0), in 0 (0), out 0 (0 0 0 0 0), area 0 0

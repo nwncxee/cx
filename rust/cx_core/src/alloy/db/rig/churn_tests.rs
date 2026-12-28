@@ -35,12 +35,23 @@ struct Lamp {
 
 /// A row, floats by their bits.
 type Row = (i64, [u32; 3], u32, [u32; 3], bool);
+/// The area's ambient light and that of its sun, by their bits.
+type Terms = [Option<[u32; 3]>; 2];
+
+/// What the area's own lights have by themselves.
+const SKY: [f32; 3] = [0.5, 0.75, 1.0];
+
 struct Session {
     /// The rig reads it where it lies.
     w: Box<World>,
     rig: Rig,
     rand: u64,
     objects: Vec<u32>,
+    /// The object the area's own two lights are of, and what C# was last told of them.
+    sky: u32,
+    terms: Terms,
+    /// Which of the two a script has coloured.
+    sun: u32,
     lamps: Vec<Lamp>,
     tiles: Vec<u32>,
     p: Pass,
@@ -57,11 +68,14 @@ impl Session {
         let w = Box::new(World::new());
         let rig = Rig::over(w.scene());
         let p = Pass { fade: 4, ..pass() };
-        Self {
+        let mut s = Self {
             w,
             rig,
             rand: seed,
             objects: Vec::new(),
+            sky: 0,
+            terms: [None; 2],
+            sun: 0,
             lamps: Vec::new(),
             tiles: Vec::new(),
             p,
@@ -70,7 +84,13 @@ impl Session {
             past: BTreeMap::new(),
             ghosts: BTreeMap::new(),
             hows: [0; 5],
+        };
+        s.sky = s.w.object(0);
+        for (ambient, pos) in [(1, [0.0; 3]), (0, [3.0, 0.0, 4.0])] {
+            let l = s.w.row(s.sky, 0.0);
+            (s.w.lit_pos[l], s.w.lit_colour[l], s.w.lit_range[l], s.w.lit_ambient[l]) = (pos, SKY, 5000.0, ambient);
         }
+        s
     }
 
     fn roll(&mut self, n: usize) -> usize {
@@ -209,7 +229,7 @@ impl Session {
     /// Something happens.
     fn event(&mut self) {
         let (n, m) = (self.lamps.len(), self.objects.len());
-        match self.roll(23) {
+        match self.roll(24) {
             0 if m < 20 => {
                 let flags = [STATIC, STATIC, 0, CREATURE][self.roll(4)];
                 let id = self.w.object(flags);
@@ -303,6 +323,14 @@ impl Session {
                 (self.past.clear(), self.ghosts.clear());
             }
             22 if self.roll(8) == 0 => self.p.overbright = [0.0, 0.5, 1.0][self.roll(3)],
+            23 if self.roll(8) == 0 => {
+                // a script colours the area's light or lets go of it, black being a colour as any other
+                let (k, set, black) = (self.roll(2), self.roll(3) != 0, self.roll(2) == 0);
+                let c = if set && !black { [0.25, 0.5, self.roll(4) as f32 * 0.25] } else { [0.0; 3] };
+                *[&mut self.p.sun_ambient, &mut self.p.sun_diffuse][k] = c;
+                let bit = [flags::SUN_AMBIENT, flags::SUN_DIFFUSE][k];
+                self.sun = if set { self.sun | bit } else { self.sun & !bit };
+            }
             19 if n > 0 && self.tiles.len() < 3 => {
                 // a lamp becomes a tile's, and so ambient
                 let k = self.roll(n);
@@ -365,6 +393,15 @@ impl Session {
         self.past = now.clone();
     }
 
+    /// The area's own light: a script's, or that of the lights themselves.
+    fn area(&self) -> Terms {
+        if self.p.scene != 7 || self.p.blind != 0 {
+            return [None; 2];
+        }
+        [(flags::SUN_AMBIENT, self.p.sun_ambient), (flags::SUN_DIFFUSE, self.p.sun_diffuse)]
+            .map(|(bit, c)| Some(if self.sun & bit != 0 { c } else { SKY }.map(f32::to_bits)))
+    }
+
     /// A frame as `DbLights.Walk` makes it. The bake takes whom it is told of when all is walked, and has none of the others.
     fn frame(&mut self) {
         self.p.time += 0.05;
@@ -373,7 +410,7 @@ impl Session {
             let l = self.lamps[k];
             self.facts(&l);
         }
-        self.p.flags = if self.synced { flags::SYNCED } else { 0 } | if self.roll(40) == 0 { flags::WANTS } else { 0 };
+        self.p.flags = self.sun | if self.synced { flags::SYNCED } else { 0 } | if self.roll(40) == 0 { flags::WANTS } else { 0 };
         let mut did = self.w.frame(&mut self.rig, &self.p);
         // SAFETY: the rig has not been called since.
         let heard = |did: &Did| match did.count {
@@ -403,6 +440,11 @@ impl Session {
             let stand = self.lamps.iter().filter(|l| self.fixed(l) && self.bakes(l)).map(|l| self.who(l));
             assert_eq!(heard(&did).into_iter().collect::<BTreeSet<_>>(), stand.collect());
         }
+        if did.how != how::KEPT {
+            let of = |bit, c: [f32; 3]| (did.flags & bit != 0).then_some(c.map(f32::to_bits));
+            self.terms = [of(did::AMBIENT, did.ambient), of(did::DIFFUSE, did.diffuse)];
+        }
+        assert_eq!(self.terms, self.area());
         self.hows[did.how as usize] += 1;
         self.compare();
     }
@@ -430,6 +472,7 @@ impl Session {
 
         // each is on one list, and none stands that is looked at
         let looked_at = rig.was.iter().filter(|w| **w != Seen::default()).count();
+        let here = here + if self.p.scene == 7 { 2 } else { 0 };
         assert_eq!((rig.still_refs.len() + looked_at, rig.was.len(), h.spilled), (here, h.refs as usize, 0));
         assert_eq!(h.filed as usize, self.lamps.iter().filter(|l| l.part.is_some()).count());
         assert!(rig.demoted.ids.len() <= self.w.obj_flags.len());
@@ -442,11 +485,15 @@ impl Session {
         while !self.lamps.is_empty() {
             self.put_out(0);
         }
-        for obj in core::mem::take(&mut self.objects) {
+        for l in 1..3 {
+            let id = l as u32 | (self.w.lights.gen_word(l) & 0xfff) << 20;
+            assert!(self.w.lights.free(id, |_| false), "the area's own have the first rows");
+        }
+        for obj in core::mem::take(&mut self.objects).into_iter().chain([self.sky]) {
             assert!(self.w.objects.free(obj, |_| true));
         }
         (self.p.fade, self.p.blind) = (3, 0);
-        (0..5).for_each(|_| self.frame());
+        (0..5).for_each(|_| _ = self.w.frame(&mut self.rig, &self.p));
         self.p.flags = flags::WANTS;
         self.w.frame(&mut self.rig, &self.p);
         let (r, h) = (&self.rig, &*self.rig.head);

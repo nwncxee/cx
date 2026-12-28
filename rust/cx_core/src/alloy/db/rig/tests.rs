@@ -251,14 +251,18 @@ fn what_changes_for_all_is_walked_for_all() {
     let p = pass();
     w.frame(&mut rig, &p);
     let area = Pass { flags: flags::HAVE_AREA, ..p };
+    let sun = Pass { flags: flags::SUN_AMBIENT | flags::SUN_DIFFUSE, ..p };
     // one thing at a time
     for (was, changed) in [
         (p, Pass { radius_mult: 2.0, ..p }),
         (p, Pass { flicker: 0.5, ..p }),
         (p, Pass { overbright: 0.5, ..p }),
         (p, Pass { blind: 99, ..p }),
-        (p, Pass { sun_ambient: [0.1; 3], ..p }),
-        (p, Pass { sun_diffuse: [0.1; 3], ..p }),
+        // the first colour a script sets may be black
+        (p, Pass { flags: flags::SUN_AMBIENT, ..p }),
+        (sun, Pass { sun_ambient: [0.1; 3], ..sun }),
+        (p, Pass { flags: flags::SUN_DIFFUSE, ..p }),
+        (sun, Pass { sun_diffuse: [0.1; 3], ..sun }),
         (p, Pass { flags: flags::WANTS, ..p }),
         (p, Pass { flags: flags::BAKE_MOVED, ..p }),
         (p, area),
