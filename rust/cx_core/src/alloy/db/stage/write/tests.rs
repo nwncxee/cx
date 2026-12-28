@@ -322,7 +322,35 @@ fn every_word_a_frame_changes_is_written_and_told() {
     assert_eq!((did.before, did.after, w.record[2].alpha), (was, now, 0.5));
     let (w, _) = then(|w| (w.full.reveal[3], w.rest.any_wet, w.wet[3]) = (0.25, 1, 64));
     assert_eq!(w.record[2].ext[2], [7.0, 69.0, 8.0, 0.75], "the material's low bits stay under the water");
-    // glass has its own words where the others have their metal, coat and sheen, and keeps the rest
+    // an unlit part has no colours, no slots and no water
+    let (w, _) = once(|w| (w.lit[2], w.rest.any_wet, w.wet[3]) = (0, 1, 64));
+    let r = w.record[2];
+    assert_eq!((r.ambient, r.emissive, r.slots, r.pbr, r.ext[2]), ([0.0; 4], [0.0; 4], 0.0, [0.0; 3], [0.0; 4]));
+    // but whether it reflects, with the map it does, and none of its other bits; a content pair takes the mask its own way
+    let reflects = |feat: f32, slots: i32| once(|w| (w.lit[2], w.full.slots[2], w.full.feat[2][0]) = (0, slots, feat)).0.record[2].slots;
+    assert_eq!([reflects(0.0, 64 | 32 | 6), reflects(0.0, 64 | 6), reflects(0.0, 32 | 6)], [96.0, 64.0, 0.0]);
+    let (w, did) = then(|w| (w.lit[2], w.full.track, w.full.slots[2]) = (0, 1, 64));
+    assert_eq!((w.record[2].slots, did.dirty, w.full.todo[1].why), (64.0, 1, why::SLOTS), "and is told when that moves");
+    // a settled part's audit tells of itself whether anybody asked or not
+    let mut w = world();
+    let mut stage = stage_of(&w);
+    go(&mut w, &mut stage, 1, |_| ());
+    assert_eq!(go(&mut w, &mut stage, 2, |t| t.facts = facts::SETTLED).misses, 0);
+    assert_eq!(w.full.todo[1].why, 0);
+    w.full.alpha[3] = 0.5;
+    assert_eq!(go(&mut w, &mut stage, 3, |t| t.facts = facts::SETTLED).misses, 1);
+    assert_eq!(w.full.todo[1].why, why::ALPHA | MISS);
+    // and of its textures, which C# asked
+    for told in [facts::RENAMED, facts::RESTATED] {
+        let did = go(&mut w, &mut stage, 4, |t| t.facts = facts::SETTLED | told);
+        assert_eq!((did.misses, w.full.todo[1].why & (why::NAMES | MISS)), (1, why::NAMES | MISS));
+        assert_eq!(go(&mut w, &mut stage, 5, |t| t.facts = told).misses, 0, "one that is not at rest may change");
+    }
+}
+
+#[test]
+fn glass_has_words_of_its_own() {
+    // where the others have their metal, coat and sheen, and it keeps the rest
     assert_eq!(then(|_| ()).0.record[2].ext, [[5.0, 5.0, 1.0, 5.0], [6.0; 4], [7.0, 5.0, 8.0, 0.0]]);
     assert_eq!(then(|_| ()).0.record[2].custom, [1.0, 2.0, 3.0, 4.0]);
     let (w, _) = once(|w| w.full.cls[2] = GLASS);
@@ -351,30 +379,6 @@ fn every_word_a_frame_changes_is_written_and_told() {
     // a mask on any other material is the coat's
     let (w, _) = once(|w| (w.params[2].ext[0][2], w.params[2].look[0]) = (1.0, [1.0, 0.0, 1.0, 0.0]));
     assert_eq!(w.record[2].ext[0], [5.0, 5.0, glass::coat(1.0, &w.params[2].look), 5.0]);
-    // an unlit part has no colours, no slots and no water
-    let (w, _) = once(|w| (w.lit[2], w.rest.any_wet, w.wet[3]) = (0, 1, 64));
-    let r = w.record[2];
-    assert_eq!((r.ambient, r.emissive, r.slots, r.pbr, r.ext[2]), ([0.0; 4], [0.0; 4], 0.0, [0.0; 3], [0.0; 4]));
-    // but whether it reflects, with the map it does, and none of its other bits; a content pair takes the mask its own way
-    let reflects = |feat: f32, slots: i32| once(|w| (w.lit[2], w.full.slots[2], w.full.feat[2][0]) = (0, slots, feat)).0.record[2].slots;
-    assert_eq!([reflects(0.0, 64 | 32 | 6), reflects(0.0, 64 | 6), reflects(0.0, 32 | 6)], [96.0, 64.0, 0.0]);
-    let (w, did) = then(|w| (w.lit[2], w.full.track, w.full.slots[2]) = (0, 1, 64));
-    assert_eq!((w.record[2].slots, did.dirty, w.full.todo[1].why), (64.0, 1, why::SLOTS), "and is told when that moves");
-    // a settled part's audit tells of itself whether anybody asked or not
-    let mut w = world();
-    let mut stage = stage_of(&w);
-    go(&mut w, &mut stage, 1, |_| ());
-    assert_eq!(go(&mut w, &mut stage, 2, |t| t.facts = facts::SETTLED).misses, 0);
-    assert_eq!(w.full.todo[1].why, 0);
-    w.full.alpha[3] = 0.5;
-    assert_eq!(go(&mut w, &mut stage, 3, |t| t.facts = facts::SETTLED).misses, 1);
-    assert_eq!(w.full.todo[1].why, why::ALPHA | MISS);
-    // and of its textures, which C# asked
-    for told in [facts::RENAMED, facts::RESTATED] {
-        let did = go(&mut w, &mut stage, 4, |t| t.facts = facts::SETTLED | told);
-        assert_eq!((did.misses, w.full.todo[1].why & (why::NAMES | MISS)), (1, why::NAMES | MISS));
-        assert_eq!(go(&mut w, &mut stage, 5, |t| t.facts = told).misses, 0, "one that is not at rest may change");
-    }
 }
 
 #[test]
