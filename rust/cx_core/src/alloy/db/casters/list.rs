@@ -14,6 +14,12 @@ impl Casters {
     /// # Safety
     /// `p`'s columns have a row for each slot and object there can be, its lists as many as it says.
     pub unsafe fn refresh(&mut self, p: &Pass, order: &[i32]) -> Did {
+        let did = self.up_to_date(p, order);
+        self.audit(p);
+        did
+    }
+
+    fn up_to_date(&mut self, p: &Pass, order: &[i32]) -> Did {
         let mut did = Did::default();
         self.arrived.sort_unstable();
         let stood = self.head.fresh_at == p.frame.wrapping_sub(1);

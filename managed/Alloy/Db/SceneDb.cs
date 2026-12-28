@@ -131,7 +131,9 @@ public static partial class SceneDb
         string staged = StageTable.Audited();
         if (staged.Length != 0) all += " | staged:" + staged;
         string drawn = BatchTable.Audited();
-        return drawn.Length == 0 ? all : all + " | batches:" + drawn;
+        if (drawn.Length != 0) all += " | batches:" + drawn;
+        string cast = CasterTable.Audited();
+        return cast.Length == 0 ? all : all + " | casters:" + cast;
     }
 
     /// <summary><see cref="TableStats"/> without the audit's part.</summary>

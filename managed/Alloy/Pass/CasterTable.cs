@@ -175,6 +175,8 @@ internal static unsafe class CasterTable
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_casters_arrived(IntPtr t, uint id);
     [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_casters_awaits(IntPtr t, uint id, byte forget);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_casters_drop(IntPtr t, byte how);
+    [DllImport("cxrs")] private static extern void cxrs_casters_audit(IntPtr t, Pass* pass);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_casters_audited(IntPtr t, int k, byte** name, int* len);
 
     private static readonly IntPtr _table = Open(out _view);
     private static readonly View _view;
@@ -287,5 +289,20 @@ internal static unsafe class CasterTable
     internal static void NewForCheck() => cxrs_casters_drop(_table, 2);
     /// <summary>...because the world went: every view is baked again, and nobody who was there is a ghost.</summary>
     internal static void Release() => cxrs_casters_drop(_table, 1);
+
+    /// <summary>What the last whole walk through the list and the maps found that speaks of a part, an object, a mesh, a texture or a light that
+    /// is gone, by kind; the kinds it found none of are left out. The refresh walks a share of them a frame, and all of it in 1024.</summary>
+    internal static string Audited()
+    {
+        var said = new System.Text.StringBuilder();
+        byte* name;
+        int len;
+        for (int k = 0, found; (found = cxrs_casters_audited(_table, k, &name, &len)) >= 0; k++)
+            if (found != 0) said.Append(said.Length == 0 ? " " : ", ").Append(System.Text.Encoding.UTF8.GetString(name, len)).Append(' ').Append(found);
+        return said.ToString();
+    }
+
+    /// <summary>As <see cref="Audited"/>, of all of it as it is now, for a check. The list was brought up to date with <paramref name="pass"/>.</summary>
+    internal static string AuditedNow(Pass* pass) { cxrs_casters_audit(_table, pass); return Audited(); }
 
 }

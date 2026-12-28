@@ -208,6 +208,10 @@ impl Churn {
         let touched = core::mem::take(&mut self.touched);
         let did = self.w.next(&touched);
         let staged = self.w.stage();
+        // SAFETY: the pass it was brought up to date with.
+        unsafe { self.w.list.audit_all(&self.w.pass) };
+        let wrong: Vec<_> = (0..).map_while(|k| self.w.list.audited(k)).filter(|f| f.1 != 0).collect();
+        assert!(wrong.is_empty(), "frame {n}: {wrong:?}");
         let (now, should) = (self.does(), self.should());
         assert_eq!(now, should, "frame {n}, {did:?}");
         assert_eq!(staged.count, self.w.list.head.staged);

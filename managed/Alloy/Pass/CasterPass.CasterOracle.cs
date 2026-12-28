@@ -174,6 +174,12 @@ public sealed unsafe partial class CasterPass
             AlloyStand stand = AlloyGate.StandForCheck(AlloyStand.Alloy);
             try { OnPassSlot(); }
             finally { AlloyGate.StandForCheck(stand); }
+            if (CasterTable.Now.FreshAt == _frameSeq)
+            {
+                CasterTable.Pass pass = Asked();
+                string wrong = CasterTable.AuditedNow(&pass);
+                _expect(wrong.Length == 0, $"the list speaks of who is gone:{wrong}");
+            }
             if (CasterTable.Now.FreshAt != _frameSeq) { _rows.Add(("list", "not looked at")); }
             else
             {

@@ -93,6 +93,25 @@ pub unsafe extern "C" fn cxrs_casters_refresh(t: *mut Casters, pass: *const Pass
     }
 }
 
+/// Looks through all of the list at once, for a check: see [`Casters::audit_all`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_casters_audit(t: *mut Casters, pass: *const Pass) {
+    // SAFETY: see the module's; the list was brought up to date with `pass`.
+    unsafe { (*t).audit_all(&*pass) };
+}
+
+/// How many of the `k`th kind the last whole walk found, below 0 past the last, and what that is called: see [`Casters::audited`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_casters_audited(t: *const Casters, k: i32, name: *mut *const u8, len: *mut i32) -> i32 {
+    // SAFETY: see the module's; `name` and `len` have room for one each.
+    unsafe {
+        let Some((called, found)) = usize::try_from(k).ok().and_then(|k| (*t).audited(k)) else { return -1 };
+        name.write(called.as_ptr());
+        len.write(called.len() as i32);
+        found
+    }
+}
+
 /// Stages the list for the frame's views: see [`Casters::stage`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_casters_stage(t: *mut Casters, pass: *const Pass, did: *mut Staged) {
@@ -200,6 +219,12 @@ mod tests {
             cxrs_casters_stage(t, &pass, staged.as_mut_ptr());
             let s = staged.assume_init();
             assert_eq!((s.whole, s.count, (*view.source).index_count, (*view.batches).len), (1, 1, 30, 1));
+
+            let (mut called, mut len) = (null(), 0);
+            let mut audited = |k| (cxrs_casters_audited(t, k, &mut called, &mut len), len);
+            cxrs_casters_audit(t, &pass);
+            assert_eq!(((0..8).map(|k| audited(k).0).collect::<Vec<_>>(), audited(0).1), (vec![0; 8], "casters in another's seat".len() as i32));
+            assert_eq!((audited(8).0, audited(-1).0), (-1, -1));
 
             let mut says = [Says::default(); 4];
             for (slot, s) in [0, 1, 2, -1].into_iter().zip(&mut says) {

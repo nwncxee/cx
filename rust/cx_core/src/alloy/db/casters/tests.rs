@@ -1096,3 +1096,50 @@ fn who_wears_another_texture_is_baked_again() {
     w.next(&[1]);
     assert_eq!(w.who()[2], []);
 }
+
+/// What the audit counts, one of each kind: whoever is told of nothing and yet changed.
+#[test]
+fn what_speaks_of_who_is_gone_is_counted() {
+    let found = |w: &mut World| {
+        w.lend();
+        // SAFETY: a pass of this world.
+        unsafe { w.list.audit_all(&w.pass) };
+        (0..).map_while(|k| w.list.audited(k)).map(|f| f.1).collect::<Vec<_>>()
+    };
+    let mut w = World::standing(3);
+    w.texture(0, 5, COV_CUTOUT, 200, 0);
+    w.pass.generation += 1;
+    w.next(&[]);
+    assert_eq!(found(&mut w), [0; 8]);
+    w.tenancy(1, 9);
+    assert_eq!(found(&mut w), [1, 0, 0, 0, 0, 0, 0, 0], "of who has the seat now nothing is asked");
+    w.tenancy(1, 0);
+    w.casts[2] = 0;
+    w.objects.free(w.ids[3], |_| false);
+    assert_eq!(found(&mut w), [0, 1, 1, 0, 0, 0, 0, 0]);
+    (0..2).for_each(|_| mesh(&w.meshes, 1, [31, 0, 0], Fmt::Static));
+    mesh(&w.meshes, 2, [0, 0, 0], Fmt::Static);
+    w.texture(0, 6, COV_CUTOUT, 200, 0);
+    let b = &mut w.list.bakes;
+    (b.cube[4].page, b.page[1].cube) = (1, 3);
+    (b.shown.cubes, b.cube[0].id, b.lit.cube_id[0], b.lit.cube_id[1]) = (1, 7, 8, 9);
+    assert_eq!(found(&mut w), [0, 1, 1, 1, 1, 1, 2, 1], "the cube past the last that is read is nobody's matter");
+    // Who is off is not drawn, whatever it speaks of.
+    w.next(&[2]);
+    assert_eq!(found(&mut w)[1..3], [0, 0]);
+}
+
+/// A walk takes so many frames, and is told of when it is done.
+#[test]
+fn a_walk_of_the_audit_is_as_long_as_it_is() {
+    let mut w = World::standing(3);
+    w.tenancy(1, 9);
+    let told = |w: &World| w.list.audited(0).map(|f| f.1);
+    // Two frames are behind it.
+    for _ in 2..audit::SHARES {
+        assert_eq!(told(&w), Some(0));
+        w.lend();
+        w.list.audit(&w.pass);
+    }
+    assert_eq!((told(&w), w.list.audited(audit::KINDS)), (Some(1), None));
+}

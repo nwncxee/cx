@@ -26,6 +26,7 @@ use crate::alloy::tails::types::{CasterSrcRecPod as Source, MoverSpherePod as Sp
 use crate::graphics::tex_slots::shared::{Cell, Shared as Textures};
 use crate::graphics::tex_slots::slot_of;
 
+mod audit;
 pub mod bakes;
 pub mod clusters;
 pub mod list;
@@ -420,6 +421,7 @@ pub struct Casters {
     batches: Kept<[Batch]>,
     clusters: clusters::Clusters,
     bakes: bakes::Bakes,
+    audit: audit::Audit,
     /// The rows of the last frame, as the views have them, and those that moved in it.
     before: Vec<Caster>,
     moved_before: Vec<i32>,
@@ -538,6 +540,7 @@ impl Casters {
                 batches: Kept::zeroed(n),
                 clusters: clusters::Clusters::new(objects, n),
                 bakes: bakes::Bakes::new(),
+                audit: audit::Audit::default(),
                 before: Vec::new(),
                 trail: Vec::new(),
                 moved_before: Vec::new(),
