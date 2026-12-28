@@ -82,13 +82,21 @@ struct On {
     device: u32,
     /// The device takes no ask.
     refuses: bool,
+    /// The device has growing buffers, and this many bytes for each.
+    grows: Option<i64>,
+    /// Bytes sent, and the times a want of memory was to be said.
+    sent: usize,
+    said: i32,
 }
+
+/// The bytes the device here gives a growing buffer at once.
+const PIECE: u64 = 1 << 10;
 
 impl On {
     fn new(caps: Caps) -> Self {
         let mut arena = Arena { caps, ..Arena::default() };
         arena.reset().unwrap();
-        Self { arena, submits: 0, passed: 0, asks: vec![], drawn: vec![], memory: BTreeMap::new(), device: 1, refuses: false }
+        Self { arena, submits: 0, passed: 0, asks: vec![], drawn: vec![], memory: BTreeMap::new(), device: 1, refuses: false, grows: None, sent: 0, said: 0 }
     }
     fn load(&mut self, m: &mut Made, later: bool) -> Filed {
         if let Some(r) = self.arena.again(&mut m.key, false) {
@@ -145,13 +153,28 @@ impl On {
         let work = self.arena.pump(d);
         for n in 0..=INDICES {
             let bytes = if work >> n & 1 != 0 { self.arena.grow(n, d, frame) } else { 0 };
-            if bytes > 0 {
+            if bytes > 0 && let Some(room) = self.grows {
+                let mut id = self.arena.growing(n);
+                if id == 0 {
+                    assert!(self.arena.reserve(n) >= self.arena.reach(n));
+                    id = 1 + self.memory.keys().max().copied().unwrap_or(0);
+                    self.memory.insert(id, vec![]);
+                }
+                // as the backend does it: whole pieces from the front, and only ever more
+                let have = self.memory[&id].len() as i64;
+                let backed = (self.arena.reach(n) as u64).next_multiple_of(PIECE) as i64;
+                let backed = backed.min(room).max(have);
+                self.memory.get_mut(&id).unwrap().resize(backed as usize, 0);
+                self.said += i32::from(self.arena.backed(n, d, id, backed, frame + 2));
+            } else if bytes > 0 {
                 let id = 1 + self.memory.keys().max().copied().unwrap_or(0);
                 self.memory.insert(id, vec![0; bytes as usize]);
                 self.arena.grew(n, d, id, bytes, 0);
             }
             let m = &mut self.memory;
+            let sent = &mut self.sent;
             self.arena.send(n, d, &mut |id, at, bytes| {
+                *sent += bytes.len();
                 m.get_mut(&id).unwrap()[at as usize..][..bytes.len()].copy_from_slice(bytes);
                 true
             });
@@ -509,12 +532,63 @@ fn a_lost_device_gives_back_what_waited_and_sends_all_again() {
     assert_eq!(on.arena.grew(0, 1, 77, 480, 0), Grown { gone: 77, say: 0 }, "a buffer of the device before is not taken");
 }
 
+#[test]
+fn a_growing_buffer_keeps_what_it_was_sent() {
+    let mut on = On::new(Caps::default());
+    on.grows = Some(i64::MAX);
+    let a = on.load(&mut Made::new(1, 10, 1), false).unwrap();
+    on.pump();
+    let id = on.arena.shared().buffers[0].load(Relaxed);
+    assert_eq!((on.sent, on.memory[&id].len()), (10 * 48 + 3 * 2, 1024));
+    // 40 more vertices go past the first piece: the buffer stays, and only they are sent
+    let b = on.load(&mut Made::new(2, 40, 1), false).unwrap();
+    on.pump();
+    assert_eq!((on.sent, on.memory[&id].len()), (50 * 48 + 6 * 2, 3072));
+    assert_eq!(on.arena.shared().buffers[0].load(Relaxed), id);
+    assert_eq!((on.on_device(a)[9], on.on_device(b)[39]), ([1.0, 9.0, 0.0], [2.0, 39.0, 0.0]));
+    assert_eq!(on.said, 0);
+}
+
+#[test]
+fn a_growing_buffer_short_of_memory_takes_the_rest_when_it_comes() {
+    let mut on = On::new(Caps::default());
+    on.grows = Some(0);
+    let a = on.load(&mut Made::new(1, 10, 1), false).unwrap();
+    on.pump();
+    assert_eq!((on.arena.shared().buffers[0].load(Relaxed), on.sent, on.said), (0, 0, 1), "nothing to draw from");
+    // room for 21 vertices of 50
+    on.grows = Some(1024);
+    let b = on.load(&mut Made::new(2, 40, 1), false).unwrap();
+    on.pump();
+    let id = on.arena.shared().buffers[0].load(Relaxed);
+    assert_eq!((on.on_device(a)[9], on.memory[&id].len()), ([1.0, 9.0, 0.0], 1024));
+    // room comes, and is asked for once the wait is over
+    on.grows = Some(i64::MAX);
+    on.pump();
+    assert_eq!(on.memory[&id].len(), 1024, "asked again too soon");
+    on.submit(&[a]);
+    on.submit(&[a]);
+    on.pump();
+    let all: Vec<[f32; 3]> = (0..40).map(|i| [2.0, i as f32, (i % 3) as f32]).collect();
+    assert_eq!((on.on_device(b), on.said), (all, 1));
+}
+
 /// Thousands of loads, frees, frames and losses against a list of who should be there. Nothing stays behind.
 #[test]
 fn a_long_session_leaves_nothing_behind() {
+    long_session(None);
+}
+
+#[test]
+fn nor_does_one_on_growing_buffers() {
+    long_session(Some(i64::MAX));
+}
+
+fn long_session(grows: Option<i64>) {
     // full sooner under Miri, which gets through a few steps only
     let room = if cfg!(miri) { 100 } else { 400 };
     let mut on = On::new(Caps { verts: Some(room), indices: Some(2000), ..Caps::default() });
+    on.grows = grows;
     let mut meshes: Vec<Made> = (0..40).map(|k| Made::new(k, 5 + k as usize % 23, 1 + k as usize % 7)).collect();
     // by mesh: its range and the holders this side has
     let mut held: BTreeMap<usize, (i32, i32)> = BTreeMap::new();

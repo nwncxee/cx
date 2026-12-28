@@ -228,6 +228,15 @@ impl Default for WhenDoneLedger {
     }
 }
 
+/// The binds' own timeline, made with the first of them: they are no submit of any lane, and nothing's lifetime waits
+/// on them alone.
+struct Binds {
+    sem: vk::Semaphore,
+    /// The last bind queued, and the last one seen done.
+    sent: u64,
+    done: u64,
+}
+
 /// Timeline and slot state with the semaphores behind it.
 pub struct SyncState {
     pub(crate) timeline: TimelineState,
@@ -240,6 +249,8 @@ pub struct SyncState {
     pub(crate) sems: [vk::Semaphore; LANES],
     /// The last value each lane's semaphore was read at (completed; the graphics one as the frame hold shows it).
     pub(crate) completed: [u64; LANES],
+    /// The memory binds of growing buffers ([`bind_sparse`]).
+    binds: Binds,
     pub(crate) ledger: WhenDoneLedger,
     /// FNV-1a hashes of the list names already said to be submitted mid-frame (logged once per name).
     pub(crate) mid_frame_said: Vec<u64>,
@@ -255,6 +266,7 @@ impl SyncState {
             rides_held: false,
             sems: [vk::Semaphore::null(); LANES],
             completed: [0; LANES],
+            binds: Binds { sem: vk::Semaphore::null(), sent: 0, done: 0 },
             ledger: WhenDoneLedger::new(),
             mid_frame_said: Vec::new(),
         }
@@ -712,6 +724,59 @@ fn submit_failed(sh: &Shared, b: &mut Backend, r: vk::Result, queue: &str, name:
     b.faults.note(Refusal::Driver, format_args!("vkQueueSubmit2 on the {queue} queue returned {r:?} ({name})"))
 }
 
+/// Queues `binds`, which give `buffer` memory; every submit on any lane from here on waits for them. The caller keeps
+/// the memory until the buffer is destroyed. A failure binds nothing.
+pub(crate) fn bind_sparse(sh: &Shared, b: &mut Backend, buffer: vk::Buffer, binds: &[vk::SparseMemoryBind]) -> Outcome<()> {
+    if sh.is_lost() {
+        return Err(Refusal::DeviceLost);
+    }
+    if b.dev.sync.binds.sem == vk::Semaphore::null() {
+        b.dev.sync.binds.sem = match make_timeline(sh) {
+            Ok(s) => s,
+            Err(e) => return Err(b.faults.note(e, format_args!("vkCreateSemaphore refused the memory binds' timeline"))),
+        };
+        crate::device::labels::name_object(sh, b.dev.sync.binds.sem, "memory binds timeline");
+    }
+    let value = b.dev.sync.binds.sent + 1;
+    let (signals, values) = ([b.dev.sync.binds.sem], [value]);
+    let buffers = [vk::SparseBufferMemoryBindInfo::default().buffer(buffer).binds(binds)];
+    let mut timeline = vk::TimelineSemaphoreSubmitInfo::default().signal_semaphore_values(&values);
+    let info = vk::BindSparseInfo::default().buffer_binds(&buffers).signal_semaphores(&signals).push_next(&mut timeline);
+    let r = {
+        let _one = sh.graphics.lock();
+        // SAFETY: every array `info` points at lives across the call; the buffer, its memory and the semaphore are
+        // live; the graphics family binds sparse memory (`probe::growing_most`); the lock makes this the queue's only
+        // caller.
+        unsafe { sh.gpu.device.queue_bind_sparse(sh.gpu.queues.graphics.queue, core::slice::from_ref(&info), vk::Fence::null()) }
+    };
+    match r {
+        Ok(()) => {
+            b.dev.sync.binds.sent = value;
+            Ok(())
+        }
+        Err(vk::Result::ERROR_DEVICE_LOST) => {
+            mark_lost(sh, b);
+            Err(b.faults.note(Refusal::DeviceLost, format_args!("vkQueueBindSparse lost the device")))
+        }
+        Err(r) => Err(b.faults.note(Refusal::Driver, format_args!("vkQueueBindSparse returned {r:?}"))),
+    }
+}
+
+/// The wait a submit makes for the last memory bind; `None` once that is done. No Vulkan call when none is under way.
+fn bind_wait(sh: &Shared, b: &mut Backend) -> Option<vk::SemaphoreSubmitInfo<'static>> {
+    let k = &mut b.dev.sync.binds;
+    if k.done == k.sent {
+        return None;
+    }
+    // SAFETY: `sem` is a live timeline semaphore of this device: a bind was sent.
+    if let Ok(v) = unsafe { sh.gpu.device.get_semaphore_counter_value(k.sem) } {
+        k.done = v.min(k.sent);
+    }
+    (k.done != k.sent).then(|| {
+        vk::SemaphoreSubmitInfo::default().semaphore(k.sem).value(k.sent).stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
+    })
+}
+
 /// Queues one graphics submit: waits the acquire, the unjoined async work and the shipped
 /// transfer join as planned, signals the graphics timeline when counted and `signal` when set. The plan, the
 /// slot and the acquire are committed only after `vkQueueSubmit2` succeeded; a failure changes none of them,
@@ -725,7 +790,8 @@ pub(crate) fn submit_graphics(sh: &Shared, b: &mut Backend, s: &GraphicsSubmit<'
     let before = b.dev.sync.timeline.submits;
     let plan = b.dev.sync.timeline.plan_graphics_submit(has_cb, s.counted, s.beside_asked);
     let sems = b.dev.sync.sems;
-    let mut waits: ArrayVec<vk::SemaphoreSubmitInfo<'static>, 3> = ArrayVec::new();
+    let mut waits: ArrayVec<vk::SemaphoreSubmitInfo<'static>, 4> = ArrayVec::new();
+    waits.extend(bind_wait(sh, b));
     if s.wait != vk::Semaphore::null() {
         waits.push(vk::SemaphoreSubmitInfo::default().semaphore(s.wait).stage_mask(ACQUIRE_STAGES));
     }
@@ -813,7 +879,8 @@ pub(crate) fn submit_async(sh: &Shared, b: &mut Backend, cmd: vk::CommandBuffer,
     };
     let plan = b.dev.sync.timeline.plan_async_submit();
     let sems = b.dev.sync.sems;
-    let mut waits: ArrayVec<vk::SemaphoreSubmitInfo<'static>, 1> = ArrayVec::new();
+    let mut waits: ArrayVec<vk::SemaphoreSubmitInfo<'static>, 2> = ArrayVec::new();
+    waits.extend(bind_wait(sh, b));
     if plan.wait_graphics > 0 {
         waits.push(
             vk::SemaphoreSubmitInfo::default()
@@ -863,8 +930,9 @@ pub(crate) fn submit_transfer(
         .value(value as u64)
         .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)];
     let cmds = [vk::CommandBufferSubmitInfo::default().command_buffer(cmd)];
-    let info = vk::SubmitInfo2::default().command_buffer_infos(&cmds).signal_semaphore_infos(&signals);
-    // SAFETY: the arrays `info` points at live across the call; the semaphore and `cmd` are live.
+    let waits: ArrayVec<vk::SemaphoreSubmitInfo<'static>, 1> = bind_wait(sh, b).into_iter().collect();
+    let info = vk::SubmitInfo2::default().wait_semaphore_infos(&waits).command_buffer_infos(&cmds).signal_semaphore_infos(&signals);
+    // SAFETY: the arrays `info` points at live across the call; the semaphores and `cmd` are live.
     let r = unsafe { sh.gpu.device.queue_submit2(q.queue, core::slice::from_ref(&info), vk::Fence::null()) };
     if let Err(r) = r {
         return Err(submit_failed(sh, b, r, "transfer", name));
@@ -1001,6 +1069,11 @@ pub(crate) fn destroy(sh: &Shared, b: &mut Backend) {
             // SAFETY: the device is idle; nothing waits or signals `sem` any more.
             unsafe { sh.gpu.device.destroy_semaphore(sem, None) };
         }
+    }
+    let binds = core::mem::replace(&mut b.dev.sync.binds, Binds { sem: vk::Semaphore::null(), sent: 0, done: 0 });
+    if binds.sem != vk::Semaphore::null() {
+        // SAFETY: as the lanes' semaphores.
+        unsafe { sh.gpu.device.destroy_semaphore(binds.sem, None) };
     }
 }
 

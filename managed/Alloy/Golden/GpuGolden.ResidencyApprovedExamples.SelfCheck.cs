@@ -32,10 +32,11 @@ internal static partial class GpuGolden
     private const int Period = 300;
 
     /// <summary>Vertices a mesh grow places, in <see cref="GrowParts"/> meshes under the arena's per-mesh limit: past
-    /// 2^18, so the static mirror doubles to 2^19 vertices of 48 bytes, 24 MiB by hand.</summary>
+    /// 2^18, so the static mirror doubles to 2^19 vertices of 48 bytes, 24 MiB by hand. A growing buffer is asked for
+    /// these and the first mesh's 1000 alone: 14,448,000 bytes, 13 whole MiB.</summary>
     private const int GrowVerts = 300_000;
     private const int GrowParts = 5;
-    private const int GrowMiB = 24;
+    private const int GrowMiB = 24, GrowingMiB = 13;
     private const int StaticFloats = 12;
 
     private static readonly ushort[] ResidencyTri = [0, 1, 2];
@@ -185,6 +186,8 @@ internal static partial class GpuGolden
             foreach (BufferId b in slack) dev.Destroy(b);
             Settle(dev, log, rb);
             Example(check, log, "E11", c => OwnImageBack(dev, c, log, refused));
+            Settle(dev, log, rb);
+            Example(check, log, "GrowsIntoHoles", c => GrowsIntoHoles(dev, c, log, rb));
         }
         finally
         {
@@ -269,14 +272,19 @@ internal static partial class GpuGolden
         check.Expect(afterTexture >= 1, "E1: the texture past the cap fitted without an idle texture being evicted");
         if (!arena) return;
         BufferId others = OtherHeapsFiller(dev, "golden residency other heaps");
+        // a growing buffer takes any room left in a block, so none is left
+        List<BufferId> holes = HoleFillers(dev, "golden residency hole");
+        holes.AddRange(HoleFillers(dev, "golden residency small hole", LeastPiece, CapMib));
+        long backed = dev.Backed(MeshArena.VkVbo(MeshArena.Fmt.Static));
         int beforeGrow = Evicted(names);
         int[] big = GrowMeshes(6400);
         MeshArena.VkPumpForCheck(dev);
         BufferId vbo = MeshArena.VkVbo(MeshArena.Fmt.Static);
-        check.Expect(!vbo.IsNull, $"E1: the {GrowMiB}MiB mesh grow past the cap was refused, not given room by an eviction");
+        check.Expect(dev.Backed(vbo) > backed, $"E1: the {GrowMiB}MiB mesh grow past the cap was refused, not given room by an eviction");
         check.Expect(vbo.IsNull || !dev.InSystemRam(vbo), $"E1: the {GrowMiB}MiB mesh grow was placed in system RAM");
         check.Expect(Evicted(names) > beforeGrow, "E1: the mesh grow past the cap fitted without an idle texture being evicted");
         if (!others.IsNull) dev.Destroy(others);
+        foreach (BufferId b in holes) dev.Destroy(b);
         MeshArena.Release(small);
         Release(big);
         MeshArena.FrameEdgeForCheck();
@@ -360,11 +368,15 @@ internal static partial class GpuGolden
             Example(check, log, "E6", c => BackInDevice(dev, c, log, rb, s!));
             Example(check, log, "E7", c => MoveBackRefused(dev, c, log, rb));
             Example(check, log, "E8", c => NeitherHeap(dev, c, log, rb, heard));
-            Example(check, log, "E9", c => GrowRefused(dev, c, log, rb, heard));
-            Example(check, log, "GrowWaits", c => GrowWaits(dev, c, log, rb, heard));
+            Example(check, log, "E9", c => GrowRefused(dev, c, log, rb, heard, Growing(dev) ? GrowingMiB : GrowMiB));
+            Example(check, log, "GrowWaits", c => GrowWaits(dev, c, log, rb, heard, Growing(dev) ? GrowingMiB : GrowMiB));
+            MeshArena.WholeBuffersForCheck(true);
+            Example(check, log, "E9Whole", c => GrowRefused(dev, c, log, rb, heard, GrowMiB));
+            Example(check, log, "GrowWaitsWhole", c => GrowWaits(dev, c, log, rb, heard, GrowMiB));
         }
         finally
         {
+            MeshArena.WholeBuffersForCheck(false);
             CasterPass.VkResetForCheck();
             CasterPass.VkLogForCheck(casterLog);
             VkTextures.DeviceForCheck(null);
@@ -574,9 +586,9 @@ internal static partial class GpuGolden
     // Given a mesh arena grow that does not fit after eviction
     // When it is tried
     // Then the meshes already uploaded keep drawing, and cx.log names the grow and its MiB once
-    /// <summary>E9: a mesh uploads, filler leaves 8 MiB with nothing idle to evict, then a 24 MiB grow over two
-    /// pumps. Oracle: the vertex buffer the first mesh drew from, kept, and "24 MiB" by hand.</summary>
-    private static void GrowRefused(VkBackend dev, Checker check, ExtenderLog log, BufferId rb, List<string> heard)
+    /// <summary>E9: a mesh uploads, filler leaves no room with nothing idle to evict, then a grow over two pumps.
+    /// Oracle: the vertex buffer the first mesh drew from, kept, and the MiB by hand.</summary>
+    private static void GrowRefused(VkBackend dev, Checker check, ExtenderLog log, BufferId rb, List<string> heard, int growMiB)
     {
         bool reset = MeshArena.ResetForCheck();
         check.Expect(reset, "E9: the arena holds live meshes");
@@ -586,16 +598,19 @@ internal static partial class GpuGolden
         MeshArena.VkPumpForCheck(dev);
         BufferId before = MeshArena.VkVbo(MeshArena.Fmt.Static);
         check.Expect(!before.IsNull, "E9: precondition: the first mesh did not upload");
-        BufferId fill = Filler(dev, 8 * MiB, "golden grow filler");
+        long backed = dev.Backed(before);
+        int before0 = Count(heard, MeshArena.GrowRefusedTag, $"to {growMiB} MiB");
+        List<BufferId> fill = FullHeap(dev, "golden grow filler");
         int[] big = GrowMeshes(6410);
         MeshArena.VkPumpForCheck(dev);
         ResidencyFrame(dev, log);
         MeshArena.VkPumpForCheck(dev);
         BufferId after = MeshArena.VkVbo(MeshArena.Fmt.Static);
         check.Expect(!after.IsNull && after == before, "E9: the refused grow did not leave the uploaded meshes on their own vertex buffer");
-        int named = Count(heard, MeshArena.GrowRefusedTag, $"{GrowMiB} MiB");
-        check.Expect(named == 1, $"E9: cx.log names the {GrowMiB} MiB grow {named} times, not once");
-        dev.Destroy(fill);
+        check.Expect(dev.Backed(after) == backed, $"E9: precondition: the full heap gave the arena {dev.Backed(after) - backed} bytes more");
+        int named = Count(heard, MeshArena.GrowRefusedTag, $"to {growMiB} MiB") - before0;
+        check.Expect(named == 1, $"E9: cx.log names the {growMiB} MiB grow {named} times, not once");
+        foreach (BufferId b in fill) dev.Destroy(b);
         MeshArena.Release(small);
         Release(big);
         MeshArena.FrameEdgeForCheck();
@@ -607,33 +622,128 @@ internal static partial class GpuGolden
     // When it is refused again a period later, and room returns inside the next period
     // Then cx.log still names it once, and the arena keeps its buffer until that period ends, then grows
     /// <summary>GrowWaits: E9's refusal held for a period, then the filler goes. Oracle: one log line by hand, the
-    /// first mesh's vertex buffer kept half a period, past the freed filler and replaced a period after.</summary>
-    private static void GrowWaits(VkBackend dev, Checker check, ExtenderLog log, BufferId rb, List<string> heard)
+    /// first mesh's vertices kept as they are half a period, past the freed filler, and longer a period after.</summary>
+    private static void GrowWaits(VkBackend dev, Checker check, ExtenderLog log, BufferId rb, List<string> heard, int growMiB)
     {
         bool reset = MeshArena.ResetForCheck();
         check.Expect(reset, "GrowWaits: the arena holds live meshes");
         if (!reset) return;
         MeshArena.VkForgetForCheck();
-        int before0 = Count(heard, MeshArena.GrowRefusedTag, $"{GrowMiB} MiB");
+        int before0 = Count(heard, MeshArena.GrowRefusedTag, $"to {growMiB} MiB");
         int small = ResidencyMesh(6393, 1000);
         MeshArena.VkPumpForCheck(dev);
         BufferId before = MeshArena.VkVbo(MeshArena.Fmt.Static);
-        BufferId fill = Filler(dev, 8 * MiB, "golden grow-wait filler");
+        long backed = dev.Backed(before);
+        List<BufferId> fill = FullHeap(dev, "golden grow-wait filler");
         int[] big = GrowMeshes(6410);
         for (int f = 0; f <= Period + 1; f++) { MeshArena.VkPumpForCheck(dev); ResidencyFrame(dev, log); }
-        int named = Count(heard, MeshArena.GrowRefusedTag, $"{GrowMiB} MiB") - before0;
+        int named = Count(heard, MeshArena.GrowRefusedTag, $"to {growMiB} MiB") - before0;
         check.Expect(named == 1, $"GrowWaits: two refused periods named the grow {named} times, not once");
-        dev.Destroy(fill);
+        foreach (BufferId b in fill) dev.Destroy(b);
         for (int f = 0; f < Period / 2; f++) { MeshArena.VkPumpForCheck(dev); ResidencyFrame(dev, log); }
-        check.Expect(MeshArena.VkVbo(MeshArena.Fmt.Static) == before, "GrowWaits: the arena tried the grow again inside the period");
+        check.Expect(MeshArena.VkVbo(MeshArena.Fmt.Static) == before && dev.Backed(before) == backed, "GrowWaits: the arena tried the grow again inside the period");
         for (int f = 0; f <= Period; f++) { MeshArena.VkPumpForCheck(dev); ResidencyFrame(dev, log); }
         BufferId after = MeshArena.VkVbo(MeshArena.Fmt.Static);
-        check.Expect(!after.IsNull && after != before, "GrowWaits: the arena did not grow a period after room returned");
+        check.Expect(dev.Backed(after) > backed, "GrowWaits: the arena did not grow a period after room returned");
         MeshArena.Release(small);
         Release(big);
         MeshArena.FrameEdgeForCheck();
         MeshArena.VkForgetForCheck();
         Settle(dev, log, rb);
+    }
+
+    /// <summary>Does <paramref name="dev"/> have buffers that take memory a piece at a time?</summary>
+    private static bool Growing(VkBackend dev)
+    {
+        BufferId b = dev.Reserve(new BufferDesc(MiB, BufferUse.Vertex, MemoryKind.Device, "golden growing"));
+        dev.Destroy(b);
+        return !b.IsNull;
+    }
+
+    /// <summary>The least room a growing buffer takes, 256 KiB by hand.</summary>
+    private const long LeastPiece = 256 << 10;
+
+    /// <summary>The device-local heaps filled until there is no room for that, no texture evicted for it.</summary>
+    private static List<BufferId> FullHeap(VkBackend dev, string label)
+    {
+        BufferId most = Filler(dev, 8 * MiB, label);
+        List<BufferId> fill = HoleFillers(dev, label);
+        fill.AddRange(HoleFillers(dev, label, LeastPiece, EveryMiB));
+        if (!most.IsNull) fill.Add(most);
+        return fill;
+    }
+
+    /// <summary>MiB buffers enough to fill what the fillers leave of the capped device-local heaps, and the MiB the
+    /// scattered-holes example leaves of the largest: enough that the allocator shares blocks out rather than give each buffer
+    /// memory of its own.</summary>
+    private const int EveryMiB = 4 * SpillCapMiB, HolesMiB = 1024;
+
+    // Given a full device where room came back in many places and in none of them more than a MiB, as evicted textures leave it
+    // When meshes grow the arena past what it holds
+    // Then all of them have room at once, in the buffer it had, and such a buffer keeps what it held and reads zero where nothing was written
+    /// <summary>#935, at 3072 MiB: a mesh uploads, a filler and MiB buffers fill the heaps, every other one goes and 2 MiB buffers take what holes
+    /// are as large, then the grow. Oracle: a buffer
+    /// of the grow's size is refused there, and the bytes of <see cref="GrowingKeepsBytes"/>.</summary>
+    private static void GrowsIntoHoles(VkBackend dev, Checker check, ExtenderLog log, BufferId rb)
+    {
+        if (!Growing(dev)) { check.Skip("this device has no sparse residency for buffers, so its arena is made again to grow"); return; }
+        bool reset = MeshArena.ResetForCheck();
+        check.Expect(reset, "GrowsIntoHoles: the arena holds live meshes");
+        if (!reset) return;
+        MeshArena.VkForgetForCheck();
+        int small = ResidencyMesh(6420, 1000);
+        MeshArena.VkPumpForCheck(dev);
+        BufferId vbo = MeshArena.VkVbo(MeshArena.Fmt.Static);
+        BufferId most = Filler(dev, HolesMiB * MiB, "golden grow most"), others = OtherHeapsFiller(dev, "golden grow other heaps");
+        List<BufferId> fill = HoleFillers(dev, "golden grow hole", MiB, EveryMiB);
+        for (int i = 0; i < fill.Count; i += 2) dev.Destroy(fill[i]);
+        Settle(dev, log, rb);
+        // buffers that had memory of their own gave it back to the heap: what is 2 MiB or more in one place is taken again
+        List<BufferId> plugs = HoleFillers(dev, "golden grow plug", 2 * MiB, EveryMiB);
+        VkBackend.IResidents? residents = dev.Residents;
+        dev.Residents = null;
+        BufferId whole = dev.CreateBuffer(new BufferDesc(GrowingMiB * MiB, BufferUse.Vertex, MemoryKind.Device, "golden grow whole"));
+        dev.Residents = residents;
+        check.Expect(whole.IsNull, $"GrowsIntoHoles: precondition: the heap still has {GrowingMiB}MiB in one place");
+        dev.Destroy(whole);
+        int free = (fill.Count + 1) / 2 - 2 * plugs.Count;
+        check.Expect(free >= 2 * GrowingMiB, $"GrowsIntoHoles: precondition: {free}MiB is free in small holes, of {fill.Count}MiB of buffers and {plugs.Count} plugs");
+        int[] big = GrowMeshes(6421);
+        MeshArena.VkPumpForCheck(dev);
+        check.Expect(MeshArena.VkVbo(MeshArena.Fmt.Static) == vbo && !vbo.IsNull, "GrowsIntoHoles: the arena's vertex buffer was replaced");
+        check.Expect(dev.Backed(vbo) >= GrowingMiB * MiB, $"GrowsIntoHoles: the arena has {dev.Backed(vbo) / MiB}MiB, with {free}MiB free in small holes");
+        GrowingKeepsBytes(dev, check);
+        for (int i = 1; i < fill.Count; i += 2) dev.Destroy(fill[i]);
+        foreach (BufferId b in plugs) dev.Destroy(b);
+        dev.Destroy(most);
+        dev.Destroy(others);
+        MeshArena.Release(small);
+        Release(big);
+        MeshArena.FrameEdgeForCheck();
+        MeshArena.VkForgetForCheck();
+        dev.Destroy(vbo);
+        Settle(dev, log, rb);
+    }
+
+    /// <summary>A buffer of the arena's kind that can be read back, grown twice in small holes. Oracle: the bytes written at
+    /// its start before the second grow and at its end after, 0 between them, and a write past its end refused.</summary>
+    private static void GrowingKeepsBytes(VkBackend dev, Checker check)
+    {
+        const int First = 5 * (int)MiB, Second = 14 * (int)MiB, Written = 4096;
+        BufferId b = dev.Reserve(new BufferDesc(64 * MiB, BufferUse.Vertex | BufferUse.CopySrc, MemoryKind.Device, "golden growing bytes"));
+        var ones = new byte[Written];
+        var twos = new byte[Written];
+        Array.Fill(ones, (byte)1);
+        Array.Fill(twos, (byte)2);
+        bool first = dev.Back(b, First) >= First && dev.Upload(b, 0, ones);
+        check.Expect(first && !dev.Upload(b, dev.Backed(b), twos), "GrowsIntoHoles: the first pieces were refused, or a write past them was not");
+        bool second = dev.Back(b, Second) >= Second && dev.Upload(b, Second - Written, twos);
+        var got = new byte[Second];
+        check.Expect(second && dev.ReadBack(b, got), "GrowsIntoHoles: the later pieces or the readback were refused");
+        bool kept = got.AsSpan(0, Written).SequenceEqual(ones) && got.AsSpan(Second - Written).SequenceEqual(twos);
+        check.Expect(kept && !got.AsSpan(Written, Second - 2 * Written).ContainsAnyExcept((byte)0),
+                     "GrowsIntoHoles: a grown buffer lost what it held, or its new pieces do not read zero");
+        dev.Destroy(b);
     }
 
     // Given a device whose only heap is host-visible (an integrated GPU)

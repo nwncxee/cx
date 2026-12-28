@@ -6,6 +6,7 @@ use cx_core::graphics::vk::backend::vk_read_mapped_valid;
 use crate::backend::{Backend, Shared};
 use crate::device::sync::{self, Lane};
 use crate::error::{Outcome, Refusal};
+use crate::resources::buffers::Memory;
 use crate::resources::retire::Dead;
 use crate::resources::{buffers, copy};
 use crate::types::BufferId;
@@ -39,7 +40,10 @@ pub(crate) fn read_mapped(sh: &Shared, b: &mut Backend, id: BufferId, offset: i6
         .buffers
         .get(id.0)
         .filter(|x| vk_read_mapped_valid(x.desc.memory, offset, len, x.desc.bytes))
-        .map(|x| x.alloc)
+        .and_then(|x| match x.memory {
+            Memory::Own(a) => Some(a),
+            Memory::Pieces(_) => None,
+        })
     else {
         return Err(b.faults.note(Refusal::BadArg, format_args!("ReadMapped: stale, short or not a readback buffer")));
     };
@@ -58,7 +62,7 @@ pub(crate) fn read_mapped(sh: &Shared, b: &mut Backend, id: BufferId, offset: i6
 /// The copy rides a one-shot graphics submit behind the uploads still queued (ahead of them it reads the bytes
 /// from before) and a list held for the present.
 pub(crate) fn read_back(sh: &Shared, b: &mut Backend, id: BufferId, dst: &mut [u8]) -> Outcome<()> {
-    let fits = b.res.buffers.get(id.0).is_some_and(|x| u64::try_from(x.desc.bytes).is_ok_and(|n| dst.len() as u64 <= n));
+    let fits = b.res.buffers.get(id.0).is_some_and(|x| u64::try_from(x.reach()).is_ok_and(|n| dst.len() as u64 <= n));
     if !fits {
         return Err(b.faults.note(Refusal::Stale, format_args!("ReadBack: stale or short buffer")));
     }

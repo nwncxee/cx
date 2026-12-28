@@ -486,6 +486,8 @@ fn build(
         image_cube_array: vk::TRUE,
         independent_blend: vk::TRUE,
         robust_buffer_access: vk::TRUE,
+        sparse_binding: b32(props.growing_most > 0),
+        sparse_residency_buffer: b32(props.growing_most > 0),
         fragment_stores_and_atomics: hasf.fragment_stores_and_atomics,
         geometry_shader: vk::TRUE,
         shader_int16: b32(fp16),

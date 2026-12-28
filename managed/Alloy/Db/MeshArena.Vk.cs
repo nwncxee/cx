@@ -70,7 +70,7 @@ public static unsafe partial class MeshArena
         {
             if ((work & 1u << s) == 0) continue;
             long bytes = cxrs_arena_grow(s, key, on.Frame);
-            if (bytes > 0) Grow(on, s, bytes);
+            if (bytes > 0 && !Back(on, s)) Grow(on, s, bytes);
             cxrs_arena_send(s, key, &Upload);
         }
         if ((work & Moved) != 0) cxrs_arena_send_moved(key, &Upload);
@@ -81,16 +81,37 @@ public static unsafe partial class MeshArena
     /// <summary>The bit of a pump's work for ranges whose vertices moved.</summary>
     private const uint Moved = 1u << (Formats + 1);
 
+    /// <summary>Memory for all that store <paramref name="s"/> holds, in the one buffer it reserves the first time. What
+    /// there is no memory for waits a period, and its MiB are said once. False where the device has no such buffers.</summary>
+    private static bool Back(Device on, int s)
+    {
+        uint id = cxrs_arena_growing(s);
+        if (id == 0)
+        {
+            long whole = cxrs_arena_reserve(s);
+            if (whole == 0 || (id = on.Reserve(whole, UseOf(s), LabelOf(s)).Value) == 0) return false;
+        }
+        long reach = cxrs_arena_reach(s), backed = on.Back(new BufferId(id), reach);
+        if (cxrs_arena_backed(s, on.Key, id, backed, on.Frame + VkBackend.MoveBackPeriod) != 0) SayRefused(s, reach);
+        return true;
+    }
+
+    private static BufferUse UseOf(int s) => s < Formats ? BufferUse.Vertex : BufferUse.Index;
+
+    private static string LabelOf(int s) => s < Formats ? $"arena {(Fmt)s} vertices" : "arena indices";
+
+    private static void SayRefused(int s, long bytes)
+        => Log?.Always($"MeshArena: {GrowRefusedTag}: the device REFUSED the grow of {LabelOf(s)} to {bytes >> 20} MiB -- the meshes it holds "
+                       + "keep drawing, and the ones past its end wait for room");
+
     /// <summary>A buffer of <paramref name="bytes"/> for store <paramref name="s"/>. A refused one leaves the old drawing and
     /// waits a period, so the meshes past its end wait too; it says its MiB once.</summary>
     private static void Grow(Device on, int s, long bytes)
     {
-        string label = s < Formats ? $"arena {(Fmt)s} vertices" : "arena indices";
-        BufferId made = on.Create(bytes, s < Formats ? BufferUse.Vertex : BufferUse.Index, label);
+        BufferId made = on.Create(bytes, UseOf(s), LabelOf(s));
         Grown g;
         cxrs_arena_grew(s, on.Key, made.Value, bytes, on.Frame + VkBackend.MoveBackPeriod, &g);
-        if (g.Say != 0) Log?.Always($"MeshArena: {GrowRefusedTag}: the device REFUSED the grow of {label} to {bytes >> 20} MiB -- the meshes it holds "
-                                  + "keep drawing, and the ones past its end wait for room");
+        if (g.Say != 0) SayRefused(s, bytes);
         if (g.Gone != 0) on.Destroy(new BufferId(g.Gone));
     }
 

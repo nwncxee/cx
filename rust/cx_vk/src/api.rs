@@ -24,7 +24,7 @@ use crate::device::{fault, interlude, latency, open, pacer, present, probe, sync
 use crate::error::{LineBuf, Outcome, Refusal, TextOut};
 use crate::execute::{dof, frame_gen, record, upscale};
 use crate::pipeline::{cache, jobs, layout, library, pipeline, shaders};
-use crate::resources::{alias, buffers, copy, images, memory, readback, residency, samplers, transfer};
+use crate::resources::{alias, buffers, copy, growing, images, memory, readback, residency, samplers, transfer};
 use crate::toolchain::shaderc::{self, CompileResult};
 use crate::toolchain::vma::{VirtualAlloc, VirtualBlock};
 use crate::toolchain::Toolchain;
@@ -312,6 +312,21 @@ pub fn buf_create(dev: &Device, desc: &BufferDescFfi, label: &str, last_try: boo
 /// A readback buffer of `want` bytes or the largest half of it, down to `least`, that has room, with its size.
 pub fn buf_create_readback(dev: &Device, want: i64, least: i64, label: &str) -> Outcome<(BufferId, i64)> {
     dev.game("buf_create_readback", |sh, b| buffers::create_readback(sh, b, want, least, label))
+}
+
+/// A buffer that may grow to `desc.bytes` and has no memory yet; `Unsupported` where the device has no such buffers.
+pub fn buf_reserve(dev: &Device, desc: &BufferDescFfi, label: &str) -> Outcome<BufferId> {
+    dev.game("buf_reserve", |sh, b| growing::reserve(sh, b, desc, label))
+}
+
+/// Memory for the first `bytes` of a growing buffer: the bytes backed now. `NoRoom` as buffers, what was found kept.
+pub fn buf_back(dev: &Device, id: BufferId, bytes: i64, last_try: bool) -> Outcome<i64> {
+    dev.game("buf_back", |sh, b| growing::back(sh, b, id, bytes, last_try))
+}
+
+/// The bytes a buffer has memory for; 0 for a stale id.
+pub fn buf_backed(dev: &Device, id: BufferId) -> Outcome<i64> {
+    dev.game("buf_backed", |_, b| Ok(growing::backed(b, id)))
 }
 
 /// Destroys a buffer.

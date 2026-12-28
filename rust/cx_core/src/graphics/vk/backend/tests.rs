@@ -338,3 +338,14 @@ fn one_slow_frame_after_a_load_does_not_hold_the_game_back() {
     assert!(shown > 105, "{shown} frames in the first second");
     assert!((GAME * 7 / 8..GAME * 3 / 2).contains(&interval), "{interval}");
 }
+
+#[test]
+fn a_growing_buffer_is_backed_in_whole_pieces() {
+    const MIB: i64 = 1 << 20;
+    let aim = |asked: i64, size: i64| vk_growing_aim(asked, size) / MIB;
+    assert_eq!((aim(0, 100 * MIB), aim(-1, 100 * MIB), aim(5, 0)), (0, 0, 0));
+    assert_eq!((aim(1, 100 * MIB), aim(8 * MIB, 100 * MIB), aim(8 * MIB + 1, 100 * MIB)), (8, 8, 16));
+    // the last piece ends with the buffer
+    assert_eq!((aim(97 * MIB, 100 * MIB), aim(100 * MIB, 100 * MIB), aim(i64::MAX, 100 * MIB)), (100, 100, 100));
+    assert_eq!(vk_growing_aim(i64::MAX - 1, i64::MAX), i64::MAX);
+}

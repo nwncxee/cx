@@ -296,7 +296,7 @@ pub(crate) fn image_in_system_ram(sh: &Shared, b: &Backend, id: ImageId) -> bool
 
 /// As [`image_in_system_ram`] for a buffer.
 pub(crate) fn buffer_in_system_ram(sh: &Shared, b: &Backend, id: crate::types::BufferId) -> bool {
-    b.res.buffers.get(id.0).is_some_and(|x| memory::off_device(sh, x.alloc))
+    b.res.buffers.get(id.0).is_some_and(|x| !memory::type_on_device(sh, x.info.memory_type))
 }
 
 /// Self-check hook: moves `id` back now, as a move-back period does a spilled image;

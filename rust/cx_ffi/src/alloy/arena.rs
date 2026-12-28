@@ -207,6 +207,12 @@ exports! {
 
     fn cxrs_arena_pump(a, device: u32) -> u32 { a.pump(device) }
     fn cxrs_arena_grow(a, store: i32, device: u32, frame: i64) -> i64 { a.grow(store as usize, device, frame) }
+    fn cxrs_arena_growing(a, store: i32) -> u32 { a.growing(store as usize) }
+    fn cxrs_arena_reserve(a, store: i32) -> i64 { a.reserve(store as usize) }
+    fn cxrs_arena_reach(a, store: i32) -> i64 { a.reach(store as usize) }
+    fn cxrs_arena_backed(a, store: i32, device: u32, id: u32, bytes: i64, retry_at: i64) -> i32 {
+        i32::from(a.backed(store as usize, device, id, bytes, retry_at))
+    }
     fn cxrs_arena_grew(a, store: i32, device: u32, id: u32, bytes: i64, retry_at: i64, out: *mut Grown) {
         out.write(a.grew(store as usize, device, id, bytes, retry_at));
     }
