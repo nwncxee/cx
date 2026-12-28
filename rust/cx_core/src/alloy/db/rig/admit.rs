@@ -1,8 +1,8 @@
 //! The walk: which lights come into the rows, and as what.
 
-use super::{Candidate, Counts, DEMOTED, Did, Fact, Flame, Holder, Pass, ROWS, RESYNC, Ref, Rig, Scene, StillRef, did, facts, flags, how};
+use super::{Candidate, Counts, Did, Fact, Flame, Holder, Pass, ROWS, RESYNC, Ref, Rig, Scene, StillRef, did, facts, flags, how};
 use crate::alloy::db::arena::layout::sqrt;
-use crate::alloy::db::db_table::INDEX_MASK;
+use crate::alloy::db::db_table::{GEN_MASK, INDEX_MASK};
 use crate::alloy::db::lights::{light_adjust, light_area_term_clamp, light_classify_admit, light_subtracts};
 use crate::alloy::db::scene_db::{LIT_ANIM_COLOR, LIT_ANIM_MUL, LIT_ANIM_RADIUS, flicker_phase_from_id, flicker_wave};
 use crate::alloy::db::types::{LIGHT_ADMIT_DIR, LIGHT_ADMIT_REJECT};
@@ -20,6 +20,8 @@ pub(super) const HOPS: usize = 8;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Light {
     pub id: i64,
+    /// How often its row was handed on, of which [`Candidate::id`] makes its own.
+    pub turn: u32,
     pub pos: [f32; 3],
     pub colour: [f32; 3],
     pub radius: f32,
@@ -66,6 +68,7 @@ impl Seen {
 #[derive(Clone, Copy)]
 pub(super) struct Still {
     id: i64,
+    turn: u32,
     pos: [f32; 3],
     colour: [f32; 3],
     radius: f32,
@@ -108,7 +111,7 @@ impl Header {
 ///
 /// # Safety
 /// The column has more than `i`.
-unsafe fn at<T: Copy>(column: *const T, i: usize) -> T {
+pub(super) unsafe fn at<T: Copy>(column: *const T, i: usize) -> T {
     // SAFETY: as said.
     unsafe { *column.add(i) }
 }
@@ -127,7 +130,7 @@ impl Scene {
         unsafe { ((*self.objects).valid(id) && index(id) < self.object_count).then(|| at(self.obj_scene, index(id))) }
     }
 
-    unsafe fn part_lives(&self, part: i32) -> Option<usize> {
+    pub(super) unsafe fn part_lives(&self, part: i32) -> Option<usize> {
         let part = usize::try_from(part).ok().filter(|p| *p < self.part_count)?;
         // SAFETY: as said.
         unsafe { (*self.parts).live_at(part) }.then_some(part)
@@ -137,6 +140,12 @@ impl Scene {
         let lit = usize::try_from(lit).ok().filter(|l| *l < self.light_count)?;
         // SAFETY: as said.
         unsafe { (*self.lights).live_at(lit) }.then_some(lit)
+    }
+
+    /// The part of row `lit` of the light table: the one that names it back.
+    pub(super) unsafe fn part_of(&self, lit: usize) -> Option<usize> {
+        // SAFETY: as said; `lit` is a row.
+        unsafe { self.part_lives(at(self.lit_part, lit)).filter(|p| at(self.part_lit, *p) == lit as i32) }
     }
 
     /// The row of the light table that part `part` is the part of.
@@ -193,6 +202,7 @@ impl Scene {
             let tiles_own = at(self.lit_tile, lit) != 0;
             let l = Light {
                 id: self.part_count as i64 + 1 + lit as i64,
+                turn: (*self.lights).gen_word(lit),
                 pos: at(self.lit_pos, lit),
                 colour: at(self.lit_colour, lit),
                 radius: at(self.lit_range, lit),
@@ -200,7 +210,7 @@ impl Scene {
                 keep: 1.0,
                 phase: 0.0,
                 obj,
-                part: self.part_lives(at(self.lit_part, lit)),
+                part: self.part_of(lit),
                 enabled: !(*self.objects).valid(obj) || at(self.obj_visible, index(obj)) != 0,
                 fixed: fact.flags & facts::STATIC != 0,
                 tile: true,
@@ -222,12 +232,6 @@ enum Filed {
     Light(Light),
 }
 
-fn demote(who: &mut alloc::vec::Vec<usize>, o: usize) {
-    if who.len() < DEMOTED && !who.contains(&o) {
-        who.push(o);
-    }
-}
-
 impl Rig {
     /// The `k`th light that is filed.
     unsafe fn of_part(&self, k: usize, fact: &Fact, flicker: f32) -> Filed {
@@ -235,7 +239,7 @@ impl Rig {
         // SAFETY: as [`Rig::walk`].
         unsafe {
             let Some(part) = self.of.part_lives(self.part[k]) else { return Filed::Gone };
-            if fact.flags & facts::KNOWN == 0 {
+            if fact.flags & facts::KNOWN == 0 || (*self.of.parts).gen_word(part) != self.whose[k] {
                 return Filed::Gone;
             }
             if self.of.lit_of(part).is_some() {
@@ -244,6 +248,7 @@ impl Rig {
             let (obj, world) = (at(self.of.part_obj, part), at(self.of.part_world, part));
             let l = Light {
                 id: part as i64 + 1,
+                turn: self.whose[k],
                 pos: [world[12], world[13], world[14]],
                 colour: rest.colour,
                 radius: rest.radius,
@@ -272,6 +277,9 @@ impl Rig {
         // SAFETY: as said.
         unsafe {
             let had = core::mem::take(&mut self.asked);
+            if !had {
+                self.audit();
+            }
             let fits = had || self.fits(p);
             if p.flags & flags::WHOLE != 0 {
                 return self.whole(p);
@@ -318,27 +326,30 @@ impl Rig {
                 return false;
             }
             let (parts, objects) = (&*self.of.parts, &*self.of.objects);
-            if self.marks == (parts.head.mark, objects.head.mark) {
+            if self.marks == (parts.head.mark, objects.head.mark, (*self.of.scenes).head.mark) {
                 return true;
             }
             let mut stand = true;
             for r in &self.still_refs {
                 let o = index(r.obj);
-                let stands = objects.valid(r.obj)
+                // a scene that an object leaves is marked, and the object need not be
+                let stands = self.of.scene_of(r.obj) == Some(p.scene)
                     && objects.marked_at(o) <= self.marks.1
                     && at(self.of.obj_flags, o) & STANDS != 0
                     && (r.part < 0
                         || self.of.part_lives(r.part).is_some_and(|p| parts.marked_at(p) <= self.marks.0 && at(self.of.part_lit_anim, p) == 0));
                 if !stands {
                     stand = false;
-                    demote(&mut self.demoted, o);
+                    if objects.valid(r.obj) {
+                        self.demoted.add(r.obj);
+                    }
                 }
             }
             for h in &self.holders {
                 if !(objects.valid(h.who) && objects.marked_at(index(h.who)) <= self.marks.1) {
                     stand = false;
                     if objects.valid(h.of) {
-                        demote(&mut self.demoted, index(h.of));
+                        self.demoted.add(h.of);
                     }
                 }
             }
@@ -431,9 +442,9 @@ impl Rig {
     /// Every light there is.
     unsafe fn whole(&mut self, p: &Pass) -> Did {
         let mut did = Did::of(how::WHOLE);
-        if !self.knows || self.header.scene != p.scene {
-            self.demoted.clear();
-        }
+        let knows = self.knows && self.header.scene == p.scene;
+        // SAFETY: as [`Rig::walk`].
+        self.demoted.keep(|id| knows && unsafe { (*self.of.objects).valid(id) });
         self.begin(p);
         self.still_refs.clear();
         self.holders.clear();
@@ -464,7 +475,7 @@ impl Rig {
                 };
                 self.sort(&l, scene, Ref { index: k as i32, tile: 0 }, p, (&mut still, &mut others), &mut did);
             }
-            self.marks = ((*self.of.parts).head.mark, (*self.of.objects).head.mark);
+            self.marks = ((*self.of.parts).head.mark, (*self.of.objects).head.mark, (*self.of.scenes).head.mark);
         }
         self.head.refs = self.was.len() as i32;
         self.head.counts = still.and(&others);
@@ -489,7 +500,7 @@ impl Rig {
                 && at(self.of.obj_flags, o) & STANDS != 0
                 && l.radius < p.directional
                 && l.part.is_none_or(|p| at(self.of.part_lit_anim, p) == 0)
-                && !self.demoted.contains(&o)
+                && !self.demoted.has(l.obj)
         };
         if stands {
             self.still_refs.push(StillRef { obj: l.obj, part: l.part.map_or(-1, |p| p as i32) });
@@ -573,6 +584,7 @@ impl Rig {
         let row = self.lit(
             &Still {
                 id: l.id,
+                turn: l.turn,
                 pos: l.pos,
                 colour,
                 radius: l.radius,
@@ -618,7 +630,7 @@ impl Rig {
         }
         if !takes && fixed && !s.ambient {
             let row = row.map_or(-1, |r| r as i32);
-            self.candidates.push(Candidate { id: s.id, pos: s.pos, reach: a.adj_radius, colour, row });
+            self.candidates.push(Candidate { id: s.id | i64::from(s.turn & GEN_MASK) << 32, pos: s.pos, reach: a.adj_radius, colour, row });
         } else if !takes {
             did.plain += 1;
         }

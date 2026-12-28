@@ -282,8 +282,8 @@ public static partial class TileBuild
             int baseL = t * SceneDb.TileLightStride;
             for (int c = 0; c < SceneDb.TileLightCount[t]; c++)
             {
-                int k = SceneDb.TileLightIds[baseL + c];
-                if (k < 0 || !SceneDb.Lights.LiveAt(k)) continue;
+                int k = LightAt(t, c);
+                if (k < 0) continue;
                 int slot = SceneDb.LitMainSlot[k];
                 if (slot == 0) { hasM1 = true; m1 = SceneDb.LitColour[k]; }
                 else if (slot == 1) { hasM2 = true; m2 = SceneDb.LitColour[k]; }
@@ -338,15 +338,15 @@ public static partial class TileBuild
 
                 if (!border)
                 {
-                    SceneDb.TileLightIds.AsSpan(baseL, SceneDb.TileLightStride).Fill(-1);
+                    SceneDb.TileLightIds.AsSpan(baseL, SceneDb.TileLightStride).Clear();
                     RegisterLights(id, obj, plan, place, _lightScratch);
                     _lightScratch.CopyTo(SceneDb.TileLightIds.AsSpan(baseL, SceneDb.TileLightStride));
                     if (hasM1 || hasM2)
                     {
                         for (int c = 0; c < SceneDb.TileLightCount[t]; c++)
                         {
-                            int k = SceneDb.TileLightIds[baseL + c];
-                            if (k < 0 || !SceneDb.Lights.LiveAt(k)) continue;
+                            int k = LightAt(t, c);
+                            if (k < 0) continue;
                             int slot = SceneDb.LitMainSlot[k];
                             if (slot == 0 && hasM1)
                             {
@@ -700,7 +700,7 @@ public static partial class TileBuild
         // @0x570970 deletes every non-trimesh part when its `border` argument is non-zero.
         if (border == 0)
         {
-            SceneDb.TileLightIds.AsSpan(t * SceneDb.TileLightStride, SceneDb.TileLightStride).Fill(-1);
+            SceneDb.TileLightIds.AsSpan(t * SceneDb.TileLightStride, SceneDb.TileLightStride).Clear();
             RegisterLights(id, obj, plan, place, _lightScratch);
             _lightScratch.CopyTo(SceneDb.TileLightIds.AsSpan(t * SceneDb.TileLightStride, SceneDb.TileLightStride));
         }

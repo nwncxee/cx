@@ -83,6 +83,25 @@ pub unsafe extern "C" fn cxrs_rig_drop(t: *mut Rig, part: i32) {
     unsafe { (*t).drop_part(part) };
 }
 
+/// Looks through all lights at once, for a check: see [`Rig::audit_all`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_rig_audit(t: *mut Rig) {
+    // SAFETY: see the module's.
+    unsafe { (*t).audit_all() };
+}
+
+/// How many of the `k`th kind the last whole walk found, below 0 past the last, and what that is called: see [`Rig::audited`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_rig_audited(t: *const Rig, k: i32, name: *mut *const u8, len: *mut i32) -> i32 {
+    // SAFETY: see the module's; `name` and `len` have room for one each.
+    unsafe {
+        let Some((called, found)) = usize::try_from(k).ok().and_then(|k| (*t).audited(k)) else { return -1 };
+        name.write(called.as_ptr());
+        len.write(called.len() as i32);
+        found
+    }
+}
+
 /// For 0 [`Rig::changed`], for 1 [`Rig::drop_all`], for 2 [`Rig::revoke`], and for 3 and 4, which checks ask, [`Rig::forget`], for 4 all.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_rig_tell(t: *mut Rig, what: u8) {
@@ -99,7 +118,7 @@ pub unsafe extern "C" fn cxrs_rig_tell(t: *mut Rig, what: u8) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use core::ptr::null_mut;
+    use core::ptr::{null, null_mut};
     use cx_core::alloy::db::record_table::RecordTable;
     use cx_core::alloy::db::rig::{flags, how};
 
@@ -120,6 +139,7 @@ mod tests {
             objects: &objects,
             lights: &lights,
             tiles: &tiles,
+            scenes: &tiles,
             part_count: 3,
             object_count: 3,
             light_count: 3,
@@ -143,6 +163,7 @@ mod tests {
             lit_multiplier: one.as_ptr(),
             lit_shadow: yes.as_ptr(),
             lit_ambient_only: no.as_ptr(),
+            tile_light_ids: zero.as_ptr(),
         };
         let mut view = core::mem::MaybeUninit::<View>::uninit();
         let mut did = core::mem::MaybeUninit::<Did>::uninit();
@@ -177,6 +198,10 @@ mod tests {
             let rev = (*view.head).rev;
             (0..5).for_each(|what| cxrs_rig_tell(t, what));
             assert_eq!(((*view.head).rev, (*view.head).filed), (rev + 2, 0));
+            cxrs_rig_audit(t);
+            let (mut called, mut len) = (null(), 0);
+            let mut audited = |k| (cxrs_rig_audited(t, k, &mut called, &mut len), len);
+            assert_eq!([-1, 0, 3, 4].map(&mut audited), [(-1, 0), (0, 25), (0, 25), (-1, 25)]);
             cxrs_rig_free(t);
             cxrs_rig_free(null_mut());
         }

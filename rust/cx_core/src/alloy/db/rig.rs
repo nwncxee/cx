@@ -10,12 +10,17 @@
 //! them than it was told of answers [`how::ASKS`], and is called once more.
 
 mod admit;
+mod audit;
 mod fade;
+#[cfg(test)]
+mod churn_tests;
 #[cfg(test)]
 mod tests;
 
+use alloc::vec;
 use alloc::vec::Vec;
 
+use super::db_table::INDEX_MASK;
 use super::kept::Kept;
 use super::record_table::RecordTable;
 use admit::{Header, Light, Seen, Still};
@@ -25,8 +30,6 @@ use fade::Fades;
 pub const ROWS: usize = if cfg!(miri) { 64 } else { 1 << 17 };
 /// Frames after which everything is walked whatever is known to stand.
 const RESYNC: i32 = 300;
-/// Objects that are kept out of the lights that stand, because one of theirs was seen to change.
-const DEMOTED: usize = 64;
 
 /// The scene database as the rig reads it. The columns have a row for every part, object or light there can be.
 #[derive(Clone, Copy)]
@@ -35,6 +38,7 @@ pub struct Scene {
     pub objects: *const RecordTable,
     pub lights: *const RecordTable,
     pub tiles: *const RecordTable,
+    pub scenes: *const RecordTable,
     pub part_count: usize,
     pub object_count: usize,
     pub light_count: usize,
@@ -59,7 +63,12 @@ pub struct Scene {
     pub lit_multiplier: *const f32,
     pub lit_shadow: *const u8,
     pub lit_ambient_only: *const u8,
+    /// [`TILE_LIGHTS`] ids to a tile.
+    pub tile_light_ids: *const u32,
 }
+
+/// Lights a tile may have.
+pub const TILE_LIGHTS: usize = 8;
 
 /// [`Pass::flags`].
 pub mod flags {
@@ -161,6 +170,8 @@ pub mod how {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[repr(C)]
 pub struct Candidate {
+    /// The id its row has, and above its 32 bits whose turn it is to have that row: the next in it is another light to the bake, which
+    /// remembers those that went.
     pub id: i64,
     pub pos: [f32; 3],
     pub reach: f32,
@@ -360,6 +371,8 @@ pub struct Rig {
     casters: Casters,
     part: Kept<[i32]>,
     index_of: Kept<[i32]>,
+    /// The generation word each part had when it was filed: a part that comes to live in its row is another light.
+    whose: Vec<u32>,
     rest: Vec<Rest>,
     facts: Kept<[Fact]>,
     looked_at: Kept<[Ref]>,
@@ -377,17 +390,51 @@ pub struct Rig {
     still_rows: (usize, usize),
     /// Lights of another scene, by their object.
     elsewhere: Vec<u32>,
-    demoted: Vec<usize>,
+    demoted: Demoted,
     candidates: Vec<Candidate>,
     header: Header,
-    /// The marks there had been in the part table and in the object table when all was walked.
-    marks: (i64, i64),
+    /// The marks there had been in the part table, in the object table and in that of the scenes when all was walked.
+    marks: (i64, i64, i64),
     since: i32,
     /// The rig may be kept, and those that are demoted are of its scene.
     stands: bool,
     knows: bool,
     asked: bool,
     fades: Fades,
+    audit: audit::Audit,
+}
+
+/// Objects that are kept out of the lights that stand, because one of theirs was seen to change, by their ids. One that is gone makes
+/// room when all is walked, so there are never more than live.
+struct Demoted {
+    ids: Vec<u32>,
+    /// By row of the object table, who of `ids` it is.
+    at: Vec<u32>,
+}
+
+impl Demoted {
+    fn has(&self, id: u32) -> bool {
+        self.at.get((id & INDEX_MASK) as usize) == Some(&id)
+    }
+
+    fn add(&mut self, id: u32) {
+        if !self.has(id) && let Some(at) = self.at.get_mut((id & INDEX_MASK) as usize) {
+            *at = id;
+            self.ids.push(id);
+        }
+    }
+
+    /// Lets go of whoever is not to `stay`.
+    fn keep(&mut self, stay: impl Fn(u32) -> bool) {
+        self.ids.retain(|id| {
+            let (at, stays) = (&mut self.at[(id & INDEX_MASK) as usize], stay(*id));
+            if !stays && *at == *id {
+                *at = 0;
+            }
+            // whoever has the row now is on the list himself
+            stays && *at == *id
+        });
+    }
 }
 
 impl Rig {
@@ -414,6 +461,7 @@ impl Rig {
                 },
                 part: Kept::zeroed(ROWS),
                 index_of: Kept::zeroed(of.part_count),
+                whose: Vec::new(),
                 rest: Vec::new(),
                 facts: Kept::zeroed(ROWS),
                 looked_at: Kept::zeroed(ROWS),
@@ -427,15 +475,16 @@ impl Rig {
                 still_counts: Counts::default(),
                 still_rows: (0, 0),
                 elsewhere: Vec::new(),
-                demoted: Vec::with_capacity(DEMOTED),
+                demoted: Demoted { ids: Vec::new(), at: vec![0; of.object_count] },
                 candidates: Vec::new(),
                 header: Header::default(),
-                marks: (0, 0),
+                marks: (0, 0, 0),
                 since: 0,
                 stands: false,
                 knows: false,
                 asked: false,
                 fades: Fades::default(),
+                audit: audit::Audit::default(),
                 of,
             }
         }
@@ -470,10 +519,16 @@ impl Rig {
         &self.head
     }
 
-    /// Part `part` is a light. One that is filed already stays as it is.
+    /// Part `part` is a light. One that is filed already stays as it is, unless another lives in its row now.
     pub fn file(&mut self, part: i32, rest: Rest) {
         let Some(at) = usize::try_from(part).ok().filter(|p| *p < self.of.part_count) else { return };
-        if self.index_of[at] != 0 {
+        // SAFETY: the tables live as long as the rig.
+        let whose = unsafe { (*self.of.parts).gen_word(at) };
+        if let Some(k) = usize::try_from(self.index_of[at] - 1).ok().filter(|k| *k < self.rest.len()) {
+            if self.whose[k] != whose {
+                (self.whose[k], self.rest[k]) = (whose, rest);
+                self.changed();
+            }
             return;
         }
         let k = self.rest.len();
@@ -483,6 +538,7 @@ impl Rig {
         }
         self.part[k] = part;
         self.rest.push(rest);
+        self.whose.push(whose);
         self.index_of[at] = k as i32 + 1;
         self.head.filed = k as i32 + 1;
         self.changed();
@@ -494,6 +550,7 @@ impl Rig {
         let Some(k) = usize::try_from(self.index_of[at] - 1).ok().filter(|k| *k < self.rest.len()) else { return };
         self.index_of[at] = 0;
         self.rest.swap_remove(k);
+        self.whose.swap_remove(k);
         let last = self.rest.len();
         if k != last {
             let moved = self.part[last];
@@ -516,6 +573,7 @@ impl Rig {
             self.index_of[self.part[k] as usize] = 0;
         }
         self.rest.clear();
+        self.whose.clear();
         (self.head.filed, self.head.spilled) = (0, 0);
         self.changed();
     }

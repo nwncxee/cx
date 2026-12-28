@@ -63,6 +63,7 @@ internal static partial class RecipeOracle
             Lit("a long session", LitLong);
             Lit("a lamp on a cart", LitCart);
             Lit("a tile's lamp that stands", LitDusk);
+            Lit("a campfire that is moved", LitCampfire);
         }
 
         private void Lit(string name, Action play) => Seats(name, () =>
@@ -215,6 +216,14 @@ internal static partial class RecipeOracle
 
         // ---- the script's words ----
 
+        /// <summary>Into another scene, or none. The scene it leaves is marked, as the seam does.</summary>
+        private static void Goes(DbId id, DbId scene)
+        {
+            DbId was = SceneDb.ObjScene[id.Index];
+            SceneDb.ObjScene[id.Index] = scene;
+            SceneDb.TouchScene(was.IsNull ? scene : was, Dirty.Tree);
+        }
+
         private void Tell(string what) => _rig!.Heard.Add(what);
 
         private static readonly Vector3 Warm = new(1f, 0.75f, 0.5f), Blue = new(0.25f, 0.5f, 1f);
@@ -351,9 +360,9 @@ internal static partial class RecipeOracle
                 Posed(p, radius: 6f); Folds($"{who}: reach again", 3);
                 Shown(a, false); Folds($"{who}: hidden", 3);
                 Shown(a, true); Folds($"{who}: shown", 3);
-                SceneDb.ObjScene[a.Index] = default; Folds($"{who}: in no scene", 3);
-                SceneDb.ObjScene[a.Index] = _panel; Folds($"{who}: in another", 2);
-                SceneDb.ObjScene[a.Index] = _world; Folds($"{who}: back", 3);
+                Goes(a, default); Folds($"{who}: in no scene", 3);
+                Goes(a, _panel); Folds($"{who}: in another", 2);
+                Goes(a, _world); Folds($"{who}: back", 3);
                 SceneDb.ObjFlags[a.Index] ^= ObjFlag.Static; SceneDb.Touch(a, Dirty.Visible); Folds($"{who}: stands no more, or stands", 3);
                 DbAnim.ControlLightColour(p, new Vector3(0.1f, 0.9f, 0.1f)); Folds($"{who}: coloured by a script", 3);
                 Posed(p, keyed: true); Folds($"{who}: driven by keys", 3);
@@ -368,7 +377,7 @@ internal static partial class RecipeOracle
             Action<DbId>[] ways =
             [
                 static a => Place(a, SceneDb.ObjPos[a.Index] + Vector3.UnitX), static a => Posed(PartOf(a), colour: Blue), static a => Posed(PartOf(a), radius: 3f), static a => Shown(a, !SceneDb.ObjVisible[a.Index]),
-                a => SceneDb.ObjScene[a.Index] = SceneDb.ObjScene[a.Index] == _world ? _panel : _world, static a => { SceneDb.ObjFlags[a.Index] ^= ObjFlag.Static; SceneDb.Touch(a, Dirty.Visible); }, Leaves,
+                a => Goes(a, SceneDb.ObjScene[a.Index] == _world ? _panel : _world), static a => { SceneDb.ObjFlags[a.Index] ^= ObjFlag.Static; SceneDb.Touch(a, Dirty.Visible); }, Leaves,
                 a => Lights(t, SceneDb.ObjPos[a.Index] + Vector3.UnitY), a => _rig!.Hoist.Night ^= true, static _ => DbLights.SunColour(false, Warm * (1 + SceneDb.Parts.Live)), static _ => SceneInputs.Revoke(),
             ];
             DbId s = Lights(sun, new Vector3(0, 300, 900), ObjFlag.None);
@@ -837,11 +846,11 @@ internal static partial class RecipeOracle
             _rig.Scene = _world; Folds("the world again", 5);
             for (int k = 0; k < 4; k++) { _rig.Scene = k % 2 == 0 ? _panel : _world; Fold($"by turns, {k}"); }
             _rig.Scene = _world; Folds("the world stays", 4);
-            SceneDb.ObjScene[p.Index] = _world; Folds("one is taken over", 2);
+            Goes(p, _world); Folds("one is taken over", 2);
             Leaves(w); Leaves(q); Folds("two go", 4);
             DbId lamp = TileBuild.PlaceStatic(_panel, t, new Vector3(3, 3, 1), Quaternion.Identity); Folds("a lamp in the panel", 3);
-            SceneDb.ObjScene[lamp.Index] = _world; Folds("the lamp is taken over", 3);
-            SceneDb.ObjScene[lamp.Index] = _panel; Folds("and given back", 3);
+            Goes(lamp, _world); Folds("the lamp is taken over", 3);
+            Goes(lamp, _panel); Folds("and given back", 3);
             TileBuild.ResetAll(); Folds("it goes", 2);
         }
 
@@ -952,6 +961,26 @@ internal static partial class RecipeOracle
             TileBuild.ResetAll(); Folds("all go", 2);
         }
 
+        /// <summary>A placeable that is destroyed and made anew elsewhere has the rows it had, and is another light: the bake lets go of the first
+        /// however often that is.</summary>
+        private void LitCampfire()
+        {
+            Lighting.Fadeout.V = 0;
+            ModelDef t = Torch();
+            DbId wall = Lights(t, new Vector3(50, 40, 2), Still), fire = Lights(t, new Vector3(10, 10, 2), Still);
+            _rig!.Hoist = Outside();
+            LightmapBake.LightsForCheck.Charted = true; LightmapBake.LightsForCheck.Loaded = true; Folds("the area is loaded", 4);
+            for (int k = 1; k <= 12; k++)
+            {
+                Leaves(fire); Folds($"it is taken, {k}", 2);
+                fire = Lights(t, new Vector3(10 + 8 * (k % 3), 10, 2), Still); Folds($"and made again, {k}", 2);
+                LightmapBake.OnTileChanged(); Folds($"and baked, {k}", 2);
+            }
+            int row = fire.Index;
+            Leaves(fire); fire = Lights(t, SceneDb.ObjPos[row], Still); Folds("made anew where it is", 3);
+            Leaves(wall); Folds("the lamp on the wall goes", 3);
+        }
+
         private void LitQuiet()
         {
             Baked();
@@ -998,7 +1027,7 @@ internal static partial class RecipeOracle
                     case 11: if (lit) Posed(PartOf(id), radius: rng.Next(10)); break;
                     case 12: Shown(id, rng.Next(2) == 0); break;
                     case 13: Holds(id, rng.Next(3) == 0 ? default : all[rng.Next(all.Count)]); break;
-                    case 14: SceneDb.ObjScene[id.Index] = rng.Next(3) == 0 ? _panel : _world; break;
+                    case 14: Goes(id, rng.Next(3) == 0 ? _panel : _world); break;
                     case 15: SceneDb.ObjFlags[id.Index] ^= rng.Next(2) == 0 ? ObjFlag.Static : ObjFlag.Creature; SceneDb.Touch(id, Dirty.Visible); break;
                     case 16: if (rng.Next(3) == 0) _rig!.Hoist = Outside(rng.Next(7, 9), rng.Next(2) == 0); else SceneDb.BlindLights = rng.Next(3) == 0 ? id : default; break;
                     case 17: TileBuild.Place(_world, tile, TileBuild.CellPos(rng.Next(6), rng.Next(6), 0), rng.Next(4), 0); break;

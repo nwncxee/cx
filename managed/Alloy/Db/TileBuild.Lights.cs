@@ -25,8 +25,8 @@ public static partial class TileBuild
         bool moved = false;
         for (int c = 0; c < SceneDb.TileLightCount[t]; c++)
         {
-            int k = SceneDb.TileLightIds[t * SceneDb.TileLightStride + c];
-            if (k < 0 || !SceneDb.Lights.LiveAt(k)) continue;
+            int k = LightAt(t, c);
+            if (k < 0) continue;
             int slot = SceneDb.LitMainSlot[k];
             if (slot != 0 && slot != 1) continue;
             Vector3 want = slot == 0 ? c1 : c2;
@@ -97,8 +97,8 @@ public static partial class TileBuild
     /// static lighting a flame contributes has to be recomputed where it used to stand and where it now does.</summary>
     private static void MarkLightsOf(DbId obj)
     {
-        if (!_objLights.TryGetValue(obj.Value, out List<int>? list)) return;
-        foreach (int k in list) if (SceneDb.Lights.LiveAt(k)) SceneDb.Lights.Mark(k, Dirty.Xform | Dirty.Material);
+        if (!_objLights.TryGetValue(obj.Value, out List<DbId>? list)) return;
+        foreach (DbId l in list) if (SceneDb.Lights.Valid(l)) SceneDb.Lights.Mark(l.Index, Dirty.Xform | Dirty.Material);
     }
 
     private static int _flames, _flamesNoSl, _modelPulled, _swapOther;
@@ -123,9 +123,9 @@ public static partial class TileBuild
     /// <summary>File the tile's lights into <see cref="SceneDb.Lights"/> AS THE TILE IS BUILT: the plan's
     /// light nodes are still reachable here, where a part-tree walk of the engine's collapsed tile could not
     /// reach them.</summary>
-    private static void RegisterLights(DbId tile, DbId obj, MergePlan plan, in Matrix4x4 place, int[]? into)
+    private static void RegisterLights(DbId tile, DbId obj, MergePlan plan, in Matrix4x4 place, DbId[]? into)
     {
-        if (into != null) Array.Fill(into, -1);
+        if (into != null) Array.Clear(into);
         if (plan.Lights.Length == 0) { if (into != null) SceneDb.TileLightCount[tile.Index] = 0; return; }
         int count = 0;
         foreach (PlanLight pl in plan.Lights)
@@ -155,8 +155,8 @@ public static partial class TileBuild
             SceneDb.LitDynamic[k] = pl.Dynamic;
             SceneDb.LitMainSlot[k] = pl.MainSlot;
             SceneDb.LitDef[k] = pl.Def;
-            if (into != null) into[count] = k;
-            else { if (!_objLights.TryGetValue(obj.Value, out List<int>? l)) _objLights[obj.Value] = l = new List<int>(2); l.Add(k); }
+            if (into != null) into[count] = id;
+            else { if (!_objLights.TryGetValue(obj.Value, out List<DbId>? l)) _objLights[obj.Value] = l = new List<DbId>(2); l.Add(id); }
             count++;
             _litRegistered++;
         }
@@ -165,10 +165,10 @@ public static partial class TileBuild
 
     /// <summary>A static placeable's lights, by its object handle: the list that frees them when the
     /// placeable goes, so an area change leaks no row per placeable lamp.</summary>
-    private static readonly Dictionary<uint, List<int>> _objLights = new();
+    private static readonly Dictionary<uint, List<DbId>> _objLights = new();
     /// <summary>One tile's light slots while they are being filled: the game thread is the only writer, so a
     /// single buffer serves and the fill allocates nothing.</summary>
-    private static readonly int[] _lightScratch = new int[SceneDb.TileLightStride];
+    private static readonly DbId[] _lightScratch = new DbId[SceneDb.TileLightStride];
     private static int _noPartForLight;
 
     /// <summary>Free every light row <paramref name="obj"/> owns (a tile's through its slots, a static's
@@ -181,30 +181,30 @@ public static partial class TileBuild
             for (int c = 0; c < SceneDb.TileLightCount[tileSlot]; c++)
             {
                 DropLight(SceneDb.TileLightIds[baseAt + c]);
-                SceneDb.TileLightIds[baseAt + c] = -1;
+                SceneDb.TileLightIds[baseAt + c] = default;
             }
             SceneDb.TileLightCount[tileSlot] = 0;
             return;
         }
-        if (!_objLights.Remove(obj.Value, out List<int>? list)) return;
-        foreach (int k in list) DropLight(k);
+        if (!_objLights.Remove(obj.Value, out List<DbId>? list)) return;
+        foreach (DbId l in list) DropLight(l);
     }
 
-    private static void DropLight(int k)
+    private static void DropLight(DbId id)
     {
-        if (k < 0 || !SceneDb.Lights.LiveAt(k)) return;
-        int lp = SceneDb.LitPart[k];
+        if (!SceneDb.Lights.Valid(id)) return;
+        int k = id.Index, lp = DbInputs.PartOfLit(k);
         if (lp >= 0) DbInputs.PartDestroyed(lp);
         SceneDb.LitPart[k] = -1;
         SceneDb.LitTile[k] = default;
         SceneDb.LitDef[k] = null;
-        SceneDb.Lights.Free(SceneDb.Lights.IdAt(k));
+        SceneDb.Lights.Free(id);
     }
 
-    /// <summary>The light rows a tile owns, as slot indices (-1 for an empty slot).</summary>
+    /// <summary>The light rows a tile owns, as slot indices (-1 for an empty slot, or a light that is gone).</summary>
     public static int LightAt(int tileSlot, int which)
         => (uint)which < (uint)SceneDb.TileLightCount[tileSlot]
-           ? SceneDb.TileLightIds[tileSlot * SceneDb.TileLightStride + which] : -1;
+           && SceneDb.TileLightIds[tileSlot * SceneDb.TileLightStride + which] is var id && SceneDb.Lights.Valid(id) ? id.Index : -1;
 
     /// <summary>The part in <paramref name="obj"/>'s range that instances model node
     /// <paramref name="node"/>, or -1 while <see cref="PartTree.Build"/> is a stub. Scanned rather than

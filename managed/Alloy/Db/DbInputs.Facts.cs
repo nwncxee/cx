@@ -43,8 +43,7 @@ internal static partial class DbInputs
     private static LightRig.Fact FactOfLit(int lit)
     {
         if (!SceneDb.Lights.LiveAt(lit)) return default;
-        int part = SceneDb.LitPart[lit];
-        if (part >= 0 && !SceneDb.Parts.LiveAt(part)) part = -1;
+        int part = PartOfLit(lit);
         bool casts = SceneDb.LitShadow[lit] && !SceneDb.LitAmbientOnly[lit] && SceneDb.LitTile[lit].IsNull;
         return Fact(TileLitStatic(lit), casts && Carried(SceneDb.LitObj[lit], part), part);
     }

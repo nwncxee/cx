@@ -113,8 +113,7 @@ internal static partial class DbInputs
         DbId obj = SceneDb.LitObj[lit];
         // The tile's own animations (Day/Night, AnimLoop) drive the light through its part, as they drive an
         // object light: the window lights are radius 0 until "Night" plays.
-        int lp = SceneDb.LitPart[lit];
-        if (lp >= 0 && !SceneDb.Parts.LiveAt(lp)) lp = -1;
+        int lp = PartOfLit(lit);
         light = new DbLight
         {
             Part = lp,
@@ -144,13 +143,13 @@ internal static partial class DbInputs
         if (!SceneDb.LitTile[lit].IsNull)
         {
             if (SceneDb.LitDynamic[lit]) return false;
-            int tlp = SceneDb.LitPart[lit];
-            return tlp < 0 || !SceneDb.Parts.LiveAt(tlp) || !HasAnimatedLight(tlp) && DbAnim.Settled(SceneDb.PartObj[tlp]);
+            int tlp = PartOfLit(lit);
+            return tlp < 0 || !HasAnimatedLight(tlp) && DbAnim.Settled(SceneDb.PartObj[tlp]);
         }
         DbId obj = SceneDb.LitObj[lit];
         if (SceneDb.Objects.Valid(obj) && CarriedByDynamicOwner(obj)) return false;
-        int lp = SceneDb.LitPart[lit];
-        if (lp >= 0 && SceneDb.Parts.LiveAt(lp))
+        int lp = PartOfLit(lit);
+        if (lp >= 0)
         {
             if (HasAnimatedLight(lp)) return false;
             obj = SceneDb.PartObj[lp];
@@ -438,8 +437,7 @@ internal static partial class DbInputs
         // Part::AsPartLight answers for). Requiring NodeDef.Light left every one of those dark.
         if (nd.Kind == NodeKind.Light)
         {
-            if (LightRig.IndexOf[p] != 0) return;
-            if (nd.Light == null) _lightNoDef++;
+            if (nd.Light == null && LightRig.IndexOf[p] == 0) _lightNoDef++;
             LightRig.File(p, RestOf(nd));
         }
         else if (nd.Kind == NodeKind.Emitter)
@@ -508,6 +506,14 @@ internal static partial class DbInputs
     {
         int l = SceneDb.PartLit[p];
         return l >= 0 && SceneDb.Lights.LiveAt(l) && SceneDb.LitPart[l] == p && SceneDb.LitObj[l] == SceneDb.PartObj[p] ? l : -1;
+    }
+
+    /// <summary>The part that instances row <paramref name="lit"/> of <see cref="SceneDb.Lights"/>, or -1: the one that names it back. A row of
+    /// the part table goes to another tenant, whose animations are not this light's.</summary>
+    internal static int PartOfLit(int lit)
+    {
+        int p = SceneDb.LitPart[lit];
+        return p >= 0 && SceneDb.Parts.LiveAt(p) && SceneDb.PartLit[p] == lit ? p : -1;
     }
 
     /// <summary>A TILE light: link record <paramref name="lit"/> (-1 unlinks) and part both ways, and file the

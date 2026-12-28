@@ -83,6 +83,7 @@ internal static unsafe class LightRig
     [StructLayout(LayoutKind.Sequential)]
     internal struct Candidate
     {
+        /// <summary>The id its row has, and above its 32 bits whose turn it is to have that row.</summary>
         public IntPtr Id;
         public Vector3 Pos;
         public float Reach;
@@ -146,7 +147,11 @@ internal static unsafe class LightRig
     [DllImport("cxrs")] private static extern void cxrs_rig_fade(IntPtr t, int frames);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_rig_file(IntPtr t, int part, Rest* rest);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_rig_drop(IntPtr t, int part);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_rig_bind(IntPtr t, IntPtr* cubes, int n);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_rig_tell(IntPtr t, byte what);
+
+    [DllImport("cxrs")] private static extern void cxrs_rig_audit(IntPtr t);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_rig_audited(IntPtr t, int k, byte** name, int* len);
 
     private static readonly IntPtr _table = Open(out _view);
     private static readonly View _view;
@@ -207,6 +212,10 @@ internal static unsafe class LightRig
         return did;
     }
 
+    /// <summary>Writes into <see cref="Slot"/> which of <paramref name="cubes"/> each light has, with which the shadow slot of the frame is
+    /// done; how many have one.</summary>
+    internal static int Bind(ReadOnlySpan<IntPtr> cubes) { fixed (IntPtr* at = cubes) return cxrs_rig_bind(_table, at, cubes.Length); }
+
     /// <summary>Fades out who is gone over <paramref name="frames"/>: when the walk left it for later, and for a check.</summary>
     internal static void Fade(int frames) => cxrs_rig_fade(_table, frames);
     internal static void File(int part, Rest rest) => cxrs_rig_file(_table, part, &rest);
@@ -218,4 +227,19 @@ internal static unsafe class LightRig
     internal static void Revoke() => cxrs_rig_tell(_table, 2);
     /// <summary>For a check: the next walk is a whole one, and with <paramref name="all"/> as if it were the first.</summary>
     internal static void ForgetForCheck(bool all) => cxrs_rig_tell(_table, all ? (byte)4 : (byte)3);
+
+    /// <summary>What the last whole walk through the lights found that speaks of a part or a tile that does not know of it, by kind; the kinds it
+    /// found none of are left out. A walk of the rig looks at a share of them, and at all of them in 256.</summary>
+    internal static string Audited()
+    {
+        var said = new System.Text.StringBuilder();
+        byte* name;
+        int len;
+        for (int k = 0, found; (found = cxrs_rig_audited(_table, k, &name, &len)) >= 0; k++)
+            if (found != 0) said.Append(said.Length == 0 ? " " : ", ").Append(System.Text.Encoding.UTF8.GetString(name, len)).Append(' ').Append(found);
+        return said.ToString();
+    }
+
+    /// <summary>As <see cref="Audited"/>, of all of them as they are now, for a check.</summary>
+    internal static string AuditedNow() { cxrs_rig_audit(_table); return Audited(); }
 }

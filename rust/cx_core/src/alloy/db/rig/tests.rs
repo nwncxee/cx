@@ -18,6 +18,7 @@ pub(super) struct World {
     pub objects: RecordTable,
     pub lights: RecordTable,
     pub tiles: RecordTable,
+    pub scenes: RecordTable,
     pub part_obj: Vec<u32>,
     pub part_world: Vec<[f32; 16]>,
     pub part_lit: Vec<i32>,
@@ -38,6 +39,7 @@ pub(super) struct World {
     pub lit_mul: Vec<f32>,
     pub lit_shadow: Vec<u8>,
     pub lit_ambient: Vec<u8>,
+    pub tile_ids: Vec<u32>,
     pub part_fact: Vec<Fact>,
     pub lit_fact: Vec<Fact>,
 }
@@ -49,6 +51,7 @@ impl World {
             objects: RecordTable::new(OBJECTS, false, true),
             lights: RecordTable::new(LIGHTS, false, false),
             tiles: RecordTable::new(4, false, false),
+            scenes: RecordTable::new(4, false, false),
             part_obj: vec![0; PARTS],
             part_world: vec![[0.0; 16]; PARTS],
             part_lit: vec![-1; PARTS],
@@ -69,6 +72,7 @@ impl World {
             lit_mul: vec![1.0; LIGHTS],
             lit_shadow: vec![0; LIGHTS],
             lit_ambient: vec![0; LIGHTS],
+            tile_ids: vec![0; 4 * TILE_LIGHTS],
             part_fact: vec![Fact { flags: facts::KNOWN, ..Fact::default() }; PARTS],
             lit_fact: vec![Fact { flags: facts::KNOWN | facts::STATIC, ..Fact::default() }; LIGHTS],
         }
@@ -80,6 +84,7 @@ impl World {
             objects: &self.objects,
             lights: &self.lights,
             tiles: &self.tiles,
+            scenes: &self.scenes,
             part_count: PARTS,
             object_count: OBJECTS,
             light_count: LIGHTS,
@@ -103,6 +108,7 @@ impl World {
             lit_multiplier: self.lit_mul.as_ptr(),
             lit_shadow: self.lit_shadow.as_ptr(),
             lit_ambient_only: self.lit_ambient.as_ptr(),
+            tile_light_ids: self.tile_ids.as_ptr(),
         }
     }
 
@@ -150,6 +156,11 @@ impl World {
                 }
             }
         }
+    }
+
+    /// The marks of parts and objects are taken before the lights are walked, those of the light table never.
+    pub fn folded(&mut self) {
+        [&mut self.parts, &mut self.objects].into_iter().for_each(RecordTable::take_dirty);
     }
 
     /// A frame as C# makes it, none of whose lights the bake takes.

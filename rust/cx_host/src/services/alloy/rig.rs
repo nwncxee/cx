@@ -25,6 +25,7 @@ const LIT_RANGE: usize = column_named("LitRange", 4);
 const LIT_MULTIPLIER: usize = column_named("LitMultiplier", 4);
 const LIT_SHADOW: usize = column_named("LitShadow", 1);
 const LIT_AMBIENT_ONLY: usize = column_named("LitAmbientOnly", 1);
+const TILE_LIGHT_IDS: usize = column_named("TileLightIds", 4);
 
 /// The scene database there is, which lives as long as the process.
 pub fn live() -> Scene {
@@ -36,6 +37,7 @@ pub fn live() -> Scene {
         objects: table(SceneTable::Objects),
         lights: table(SceneTable::Lights),
         tiles: table(SceneTable::Tiles),
+        scenes: table(SceneTable::Scenes),
         part_count: SceneTable::Parts.rows(),
         object_count: SceneTable::Objects.rows(),
         light_count: SceneTable::Lights.rows(),
@@ -59,5 +61,6 @@ pub fn live() -> Scene {
         lit_multiplier: s.columns[LIT_MULTIPLIER].cast(),
         lit_shadow: s.columns[LIT_SHADOW].cast(),
         lit_ambient_only: s.columns[LIT_AMBIENT_ONLY].cast(),
+        tile_light_ids: s.columns[TILE_LIGHT_IDS].cast(),
     }
 }

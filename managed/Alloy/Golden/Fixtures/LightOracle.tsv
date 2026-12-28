@@ -35,6 +35,12 @@
 # Changed on purpose: a row of the light table that changes is heard each time, where only its first mark was, which it has from the day it
 # is made. A tile's lamp that stands is coloured by day and by night (the last scene, which was not there before), a placeable's moves with
 # its row, and more frames walk all lights, so that lamps that stand come in the table's order again and the bake counts those walks.
+#
+# Changed on purpose: who was seen to change is known by an id, where the row alone was kept, and so for whoever lived in it next. A lamp
+# that stands in the place of one that moved stands, so it comes among those that do, and the bake counts the walks that hears of it. Which
+# lights there are, and what they are, has not moved, but for two that fade where they went in the frame after a world was left.
+# The bake knows by the same ids whom it baked and who left, so in the long session a light that went is taken from the set though the one
+# before it in its row had left already (the set, what the bake says, and who is of it). "A campfire that is moved" was not there before.
 lights	lights of each kind: a lamp, frame 1	1: p2 11/5/3 r8 1/0.75/0.5
 casters	lights of each kind: a lamp, frame 1	1: p2 11/5/3 r8 1/0.75/0.5
 terms	lights of each kind: a lamp, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 0/0/0
@@ -466,117 +472,117 @@ filed	what a light becomes: one that stands: gone, frame 1	lights , emitters , r
 counts	what a light becomes: one that stands: gone, frame 2	kept 0 (0 0), in 0 (0), out 0 (0 0 0 0 0), area 0 0
 digest	two changes at once: 0 of one and 1 of another	5f548f2c
 digest	two changes at once: 0 of one and 2 of another	3600aeef
-digest	two changes at once: 0 of one and 3 of another	7f3474c1
-digest	two changes at once: 0 of one and 4 of another	2beb0282
-digest	two changes at once: 0 of one and 5 of another	6bb44f40
-digest	two changes at once: 0 of one and 6 of another	1c103def
-digest	two changes at once: 0 of one and 7 of another	af9e5278
-digest	two changes at once: 0 of one and 8 of another	3565443d
-digest	two changes at once: 0 of one and 9 of another	ae54efa2
-digest	two changes at once: 0 of one and 10 of another	671821f1
-digest	two changes at once: 1 of one and 0 of another	84944113
-digest	two changes at once: 1 of one and 2 of another	c05f6914
-digest	two changes at once: 1 of one and 3 of another	17f460ac
-digest	two changes at once: 1 of one and 4 of another	13333198
-digest	two changes at once: 1 of one and 5 of another	d2537b43
-digest	two changes at once: 1 of one and 6 of another	81668509
-digest	two changes at once: 1 of one and 7 of another	732ee7fd
-digest	two changes at once: 1 of one and 8 of another	42ed0f55
-digest	two changes at once: 1 of one and 9 of another	1138850f
-digest	two changes at once: 1 of one and 10 of another	0851d930
-digest	two changes at once: 2 of one and 0 of another	c252e944
-digest	two changes at once: 2 of one and 1 of another	73efd06e
-digest	two changes at once: 2 of one and 3 of another	243d030c
-digest	two changes at once: 2 of one and 4 of another	8783ed75
-digest	two changes at once: 2 of one and 5 of another	daf83288
-digest	two changes at once: 2 of one and 6 of another	12c91110
-digest	two changes at once: 2 of one and 7 of another	51301b02
-digest	two changes at once: 2 of one and 8 of another	f2a12807
-digest	two changes at once: 2 of one and 9 of another	c25f518d
-digest	two changes at once: 2 of one and 10 of another	5d9cf0cb
-digest	two changes at once: 3 of one and 0 of another	e1a685a4
-digest	two changes at once: 3 of one and 1 of another	619c639c
-digest	two changes at once: 3 of one and 2 of another	7242744c
-digest	two changes at once: 3 of one and 4 of another	35e9cd58
-digest	two changes at once: 3 of one and 5 of another	347a46ca
-digest	two changes at once: 3 of one and 6 of another	3fe30980
-digest	two changes at once: 3 of one and 7 of another	452b0fd4
-digest	two changes at once: 3 of one and 8 of another	3a6e043d
-digest	two changes at once: 3 of one and 9 of another	5235276c
-digest	two changes at once: 3 of one and 10 of another	93b2b514
-digest	two changes at once: 4 of one and 0 of another	11e19797
-digest	two changes at once: 4 of one and 1 of another	27a2f101
-digest	two changes at once: 4 of one and 2 of another	db4d5450
-digest	two changes at once: 4 of one and 3 of another	ca4fbc9b
-digest	two changes at once: 4 of one and 5 of another	eb39e63b
-digest	two changes at once: 4 of one and 6 of another	02552f82
-digest	two changes at once: 4 of one and 7 of another	04ea7f0f
-digest	two changes at once: 4 of one and 8 of another	361a21b7
-digest	two changes at once: 4 of one and 9 of another	d63a4a40
-digest	two changes at once: 4 of one and 10 of another	470e6de4
-digest	two changes at once: 5 of one and 0 of another	f4093917
-digest	two changes at once: 5 of one and 1 of another	47c5c7be
-digest	two changes at once: 5 of one and 2 of another	7e76b9a7
-digest	two changes at once: 5 of one and 3 of another	88aea8c1
-digest	two changes at once: 5 of one and 4 of another	9c367108
-digest	two changes at once: 5 of one and 6 of another	20854e11
-digest	two changes at once: 5 of one and 7 of another	9a4a671b
-digest	two changes at once: 5 of one and 8 of another	838d3425
-digest	two changes at once: 5 of one and 9 of another	97cbc209
-digest	two changes at once: 5 of one and 10 of another	55ce8eb7
-digest	two changes at once: 6 of one and 0 of another	adf56d7a
-digest	two changes at once: 6 of one and 1 of another	2e4d1b69
-digest	two changes at once: 6 of one and 2 of another	9eef51c3
-digest	two changes at once: 6 of one and 3 of another	f2afb3c2
-digest	two changes at once: 6 of one and 4 of another	f12f6812
-digest	two changes at once: 6 of one and 5 of another	0a34e605
-digest	two changes at once: 6 of one and 7 of another	741e1469
-digest	two changes at once: 6 of one and 8 of another	49639277
-digest	two changes at once: 6 of one and 9 of another	b42cead0
-digest	two changes at once: 6 of one and 10 of another	380d6a82
-digest	two changes at once: 7 of one and 0 of another	125d365d
-digest	two changes at once: 7 of one and 1 of another	e5233df6
-digest	two changes at once: 7 of one and 2 of another	c77d8fde
-digest	two changes at once: 7 of one and 3 of another	adecc6fe
-digest	two changes at once: 7 of one and 4 of another	294d270a
-digest	two changes at once: 7 of one and 5 of another	983ec986
-digest	two changes at once: 7 of one and 6 of another	79f0c2eb
-digest	two changes at once: 7 of one and 8 of another	5d5318f8
-digest	two changes at once: 7 of one and 9 of another	985f33d2
-digest	two changes at once: 7 of one and 10 of another	cb1aedf6
-digest	two changes at once: 8 of one and 0 of another	c4370a57
-digest	two changes at once: 8 of one and 1 of another	a212adc3
-digest	two changes at once: 8 of one and 2 of another	39ec75b5
-digest	two changes at once: 8 of one and 3 of another	8e1bf498
-digest	two changes at once: 8 of one and 4 of another	4f7e7ac4
-digest	two changes at once: 8 of one and 5 of another	f663c6b9
-digest	two changes at once: 8 of one and 6 of another	47dd76b2
-digest	two changes at once: 8 of one and 7 of another	311ec107
-digest	two changes at once: 8 of one and 9 of another	fff8583b
-digest	two changes at once: 8 of one and 10 of another	e73f583b
-digest	two changes at once: 9 of one and 0 of another	7a2bdc50
-digest	two changes at once: 9 of one and 1 of another	1defbb6b
-digest	two changes at once: 9 of one and 2 of another	1cd7fd6b
-digest	two changes at once: 9 of one and 3 of another	cb5b37c0
-digest	two changes at once: 9 of one and 4 of another	908e0c7a
-digest	two changes at once: 9 of one and 5 of another	3d594e1e
-digest	two changes at once: 9 of one and 6 of another	d2defa88
-digest	two changes at once: 9 of one and 7 of another	69a6e995
-digest	two changes at once: 9 of one and 8 of another	7724aa1f
-digest	two changes at once: 9 of one and 10 of another	dfad0072
-digest	two changes at once: 10 of one and 0 of another	aa10c48c
-digest	two changes at once: 10 of one and 1 of another	9cdfaf50
-digest	two changes at once: 10 of one and 2 of another	ca487303
-digest	two changes at once: 10 of one and 3 of another	cc6e43ae
-digest	two changes at once: 10 of one and 4 of another	e7b079fc
-digest	two changes at once: 10 of one and 5 of another	ade85db7
-digest	two changes at once: 10 of one and 6 of another	613cc020
-digest	two changes at once: 10 of one and 7 of another	b9f49add
-digest	two changes at once: 10 of one and 8 of another	6edf5793
-digest	two changes at once: 10 of one and 9 of another	ca3994a6
+digest	two changes at once: 0 of one and 3 of another	e80ffdab
+digest	two changes at once: 0 of one and 4 of another	0b16ed7e
+digest	two changes at once: 0 of one and 5 of another	39b99c62
+digest	two changes at once: 0 of one and 6 of another	2569a8cc
+digest	two changes at once: 0 of one and 7 of another	0625dd72
+digest	two changes at once: 0 of one and 8 of another	f11c2894
+digest	two changes at once: 0 of one and 9 of another	f7682b74
+digest	two changes at once: 0 of one and 10 of another	03447432
+digest	two changes at once: 1 of one and 0 of another	7227047d
+digest	two changes at once: 1 of one and 2 of another	fc074c24
+digest	two changes at once: 1 of one and 3 of another	70b9323b
+digest	two changes at once: 1 of one and 4 of another	6bb0b6de
+digest	two changes at once: 1 of one and 5 of another	f45a8924
+digest	two changes at once: 1 of one and 6 of another	1c58c61c
+digest	two changes at once: 1 of one and 7 of another	c47f6a4e
+digest	two changes at once: 1 of one and 8 of another	da26ce35
+digest	two changes at once: 1 of one and 9 of another	896fbe92
+digest	two changes at once: 1 of one and 10 of another	9b5be828
+digest	two changes at once: 2 of one and 0 of another	69792621
+digest	two changes at once: 2 of one and 1 of another	165473a6
+digest	two changes at once: 2 of one and 3 of another	313644f9
+digest	two changes at once: 2 of one and 4 of another	14f95d69
+digest	two changes at once: 2 of one and 5 of another	fc5db14c
+digest	two changes at once: 2 of one and 6 of another	38fdbe6d
+digest	two changes at once: 2 of one and 7 of another	ebec4199
+digest	two changes at once: 2 of one and 8 of another	3d727b03
+digest	two changes at once: 2 of one and 9 of another	f45f9ee6
+digest	two changes at once: 2 of one and 10 of another	9b1976d9
+digest	two changes at once: 3 of one and 0 of another	69909e9a
+digest	two changes at once: 3 of one and 1 of another	ab286e4e
+digest	two changes at once: 3 of one and 2 of another	0d549a6b
+digest	two changes at once: 3 of one and 4 of another	e6134622
+digest	two changes at once: 3 of one and 5 of another	4fac358d
+digest	two changes at once: 3 of one and 6 of another	7ebd3101
+digest	two changes at once: 3 of one and 7 of another	39160655
+digest	two changes at once: 3 of one and 8 of another	cd0a9a4e
+digest	two changes at once: 3 of one and 9 of another	3882951c
+digest	two changes at once: 3 of one and 10 of another	82ca98c0
+digest	two changes at once: 4 of one and 0 of another	4ea6ec83
+digest	two changes at once: 4 of one and 1 of another	2c9adc4e
+digest	two changes at once: 4 of one and 2 of another	d72f1263
+digest	two changes at once: 4 of one and 3 of another	a9ea793e
+digest	two changes at once: 4 of one and 5 of another	2d9d4f5b
+digest	two changes at once: 4 of one and 6 of another	202f759d
+digest	two changes at once: 4 of one and 7 of another	1a1b29a9
+digest	two changes at once: 4 of one and 8 of another	4b6cefb5
+digest	two changes at once: 4 of one and 9 of another	b9be566d
+digest	two changes at once: 4 of one and 10 of another	cd421de8
+digest	two changes at once: 5 of one and 0 of another	9f6ac9b5
+digest	two changes at once: 5 of one and 1 of another	1804e7f9
+digest	two changes at once: 5 of one and 2 of another	ebae4353
+digest	two changes at once: 5 of one and 3 of another	eb8062d7
+digest	two changes at once: 5 of one and 4 of another	75cb09b2
+digest	two changes at once: 5 of one and 6 of another	9c23be7c
+digest	two changes at once: 5 of one and 7 of another	d61aedc1
+digest	two changes at once: 5 of one and 8 of another	838b0ef7
+digest	two changes at once: 5 of one and 9 of another	c5d3c587
+digest	two changes at once: 5 of one and 10 of another	9ae29fe9
+digest	two changes at once: 6 of one and 0 of another	519f0fab
+digest	two changes at once: 6 of one and 1 of another	371e6f7e
+digest	two changes at once: 6 of one and 2 of another	61c87b29
+digest	two changes at once: 6 of one and 3 of another	cb0aeec8
+digest	two changes at once: 6 of one and 4 of another	e298a2c4
+digest	two changes at once: 6 of one and 5 of another	bf4042e2
+digest	two changes at once: 6 of one and 7 of another	b66c5ec1
+digest	two changes at once: 6 of one and 8 of another	4975d8c3
+digest	two changes at once: 6 of one and 9 of another	9b4bbc58
+digest	two changes at once: 6 of one and 10 of another	30a5b472
+digest	two changes at once: 7 of one and 0 of another	d9453607
+digest	two changes at once: 7 of one and 1 of another	3225f751
+digest	two changes at once: 7 of one and 2 of another	5723a75d
+digest	two changes at once: 7 of one and 3 of another	ee15b138
+digest	two changes at once: 7 of one and 4 of another	54b52771
+digest	two changes at once: 7 of one and 5 of another	4e9a4aa8
+digest	two changes at once: 7 of one and 6 of another	489df7b0
+digest	two changes at once: 7 of one and 8 of another	cc224ede
+digest	two changes at once: 7 of one and 9 of another	772acd8c
+digest	two changes at once: 7 of one and 10 of another	633b183f
+digest	two changes at once: 8 of one and 0 of another	0aad3d0d
+digest	two changes at once: 8 of one and 1 of another	57ae8dbb
+digest	two changes at once: 8 of one and 2 of another	75128d9e
+digest	two changes at once: 8 of one and 3 of another	a7881493
+digest	two changes at once: 8 of one and 4 of another	dc7c7c29
+digest	two changes at once: 8 of one and 5 of another	ec457a4e
+digest	two changes at once: 8 of one and 6 of another	37893fa0
+digest	two changes at once: 8 of one and 7 of another	21bf8f26
+digest	two changes at once: 8 of one and 9 of another	c6ae362b
+digest	two changes at once: 8 of one and 10 of another	315f4ab8
+digest	two changes at once: 9 of one and 0 of another	8ecae967
+digest	two changes at once: 9 of one and 1 of another	3b419488
+digest	two changes at once: 9 of one and 2 of another	39426fd1
+digest	two changes at once: 9 of one and 3 of another	4a563f28
+digest	two changes at once: 9 of one and 4 of another	b71acf8a
+digest	two changes at once: 9 of one and 5 of another	504fe10c
+digest	two changes at once: 9 of one and 6 of another	ad41e179
+digest	two changes at once: 9 of one and 7 of another	912a857e
+digest	two changes at once: 9 of one and 8 of another	ed9261b0
+digest	two changes at once: 9 of one and 10 of another	29c5966a
+digest	two changes at once: 10 of one and 0 of another	b550b964
+digest	two changes at once: 10 of one and 1 of another	bc358de8
+digest	two changes at once: 10 of one and 2 of another	20e2b69c
+digest	two changes at once: 10 of one and 3 of another	02c6b3be
+digest	two changes at once: 10 of one and 4 of another	5cfb2bf0
+digest	two changes at once: 10 of one and 5 of another	e05fd8c3
+digest	two changes at once: 10 of one and 6 of another	697a92f7
+digest	two changes at once: 10 of one and 7 of another	8f5a3810
+digest	two changes at once: 10 of one and 8 of another	0102df2b
+digest	two changes at once: 10 of one and 9 of another	4d435613
 terms	two changes at once: everybody leaves, frame 1	scene this, ambient none (0.13321/0.13321/0.0993), diffuse none (97.006/51.515/21.112) from 0/0.31622776/0.9486833, sun -0/-0.31622776/-0.9486833, fading False, at the focus 0/0/0
 counts	two changes at once: everybody leaves, frame 1	walked 0 (0 0), in 0 (0), out 0 (0 0 0 0 0), area 0 0
-set	two changes at once: everybody leaves, frame 1	static 0 dynamic 0 unsettled 0, open 369, set 0 0, re-closed 0+0
+set	two changes at once: everybody leaves, frame 1	static 0 dynamic 0 unsettled 0, open 393, set 0 0, re-closed 0+0
 filed	two changes at once: everybody leaves, frame 1	lights , emitters , rows 0, spilled 0
 counts	two changes at once: everybody leaves, frame 2	kept 0 (0 0), in 0 (0), out 0 (0 0 0 0 0), area 0 0
 lights	a flame: carried about: not lit yet, frame 1	3: p2 10/10/2 r8 1/0.75/0.5, p4 15/10/2 r8 1/0.75/0.5, p6 20/10/2 r8 1/0.75/0.5
@@ -3379,14 +3385,11 @@ counts	not finite: standing Infinity: colour, frame 1	walked 2 (0 0), in 1 (0), 
 set	not finite: standing Infinity: colour, frame 1	static 0 dynamic 1 unsettled 0, open 41, set 0 0, re-closed 0+0
 cubes	not finite: standing Infinity: colour, frame 1	1 of 4: - p4 - -
 lights	not finite: standing Infinity: colour, frame 2	1+1: p4 20/10/2 r8 1/0.75/0.5 c1, p2 Infinity/10/2 r2.6666667 0.33333334/0.25/0.16666667
-set	not finite: standing Infinity: colour, frame 2	static 0 dynamic 2 unsettled 0, open 41, set 0 0, re-closed 0+0
 lights	not finite: standing Infinity: reach, frame 1	1: p4 20/10/2 r8 1/0.75/0.5 c1
 terms	not finite: standing Infinity: reach, frame 1	scene this, ambient none (0/0/0), diffuse none (1/0.53105/0.21764) from 0.70014006/0.70014006/0.14002801, sun -0.70014006/-0.70014006/-0.14002801, fading False, at the focus 0/0/0
 counts	not finite: standing Infinity: reach, frame 1	walked 2 (0 0), in 1 (0), out 1 (0 1 0 0 1), area 0 0
-set	not finite: standing Infinity: reach, frame 1	static 0 dynamic 3 unsettled 0, open 41, set 0 0, re-closed 0+0
 counts	not finite: standing Infinity: reach, frame 2	kept 2 (0 0), in 1 (0), out 1 (0 1 0 0 1), area 0 0
 counts	not finite: standing Infinity: strength, frame 1	walked 2 (0 0), in 1 (0), out 1 (0 0 1 0 1), area 0 0
-set	not finite: standing Infinity: strength, frame 1	static 0 dynamic 4 unsettled 0, open 41, set 0 0, re-closed 0+0
 counts	not finite: standing Infinity: strength, frame 2	kept 2 (0 0), in 1 (0), out 1 (0 0 1 0 1), area 0 0
 lights	not finite: standing Infinity: the game's reach, frame 1	1: p4 20/10/2 r0 0/0/0 c1
 casters	not finite: standing Infinity: the game's reach, frame 1	1: p4 20/10/2 r0 0/0/0
@@ -3417,160 +3420,152 @@ lights	not finite: standing -Infinity: colour, frame 1	1+1: p4 20/10/2 r8 1/0.75
 casters	not finite: standing -Infinity: colour, frame 1	1: p4 20/10/2 r8 1/0.75/0.5
 terms	not finite: standing -Infinity: colour, frame 1	scene this, ambient none (0/0/0), diffuse none (1/0.53105/0.21764) from 0.70014006/0.70014006/0.14002801, sun -0.70014006/-0.70014006/-0.14002801, fading True, at the focus 0/0/0
 counts	not finite: standing -Infinity: colour, frame 1	walked 2 (0 0), in 1 (0), out 1 (0 0 0 1 1), area 0 0
-set	not finite: standing -Infinity: colour, frame 1	static 0 dynamic 3 unsettled 0, open 46, set 0 0, re-closed 0+0
+set	not finite: standing -Infinity: colour, frame 1	static 0 dynamic 1 unsettled 0, open 47, set 0 0, re-closed 0+0
 cubes	not finite: standing -Infinity: colour, frame 1	1 of 4: - p4 - -
 lights	not finite: standing -Infinity: colour, frame 2	1+1: p4 20/10/2 r8 1/0.75/0.5 c1, p2 -Infinity/10/2 r2.6666667 0.33333334/0.25/0.16666667
-set	not finite: standing -Infinity: colour, frame 2	static 0 dynamic 4 unsettled 0, open 46, set 0 0, re-closed 0+0
 lights	not finite: standing -Infinity: reach, frame 1	1: p4 20/10/2 r8 1/0.75/0.5 c1
 terms	not finite: standing -Infinity: reach, frame 1	scene this, ambient none (0/0/0), diffuse none (1/0.53105/0.21764) from 0.70014006/0.70014006/0.14002801, sun -0.70014006/-0.70014006/-0.14002801, fading False, at the focus 0/0/0
 counts	not finite: standing -Infinity: reach, frame 1	walked 2 (0 0), in 1 (0), out 1 (0 1 0 0 1), area 0 0
-set	not finite: standing -Infinity: reach, frame 1	static 0 dynamic 5 unsettled 0, open 46, set 0 0, re-closed 0+0
 counts	not finite: standing -Infinity: reach, frame 2	kept 2 (0 0), in 1 (0), out 1 (0 1 0 0 1), area 0 0
 counts	not finite: standing -Infinity: strength, frame 1	walked 2 (0 0), in 1 (0), out 1 (0 0 1 0 1), area 0 0
-set	not finite: standing -Infinity: strength, frame 1	static 0 dynamic 6 unsettled 0, open 46, set 0 0, re-closed 0+0
 counts	not finite: standing -Infinity: strength, frame 2	kept 2 (0 0), in 1 (0), out 1 (0 0 1 0 1), area 0 0
 lights	not finite: standing -Infinity: the game's reach, frame 1	1: p4 20/10/2 r0 0/0/0 c1
 casters	not finite: standing -Infinity: the game's reach, frame 1	1: p4 20/10/2 r0 0/0/0
 counts	not finite: standing -Infinity: the game's reach, frame 1	walked 2 (0 0), in 1 (0), out 1 (0 0 1 0 1), area 0 0
-set	not finite: standing -Infinity: the game's reach, frame 1	static 0 dynamic 1 unsettled 0, open 47, set 0 0, re-closed 0+0
+set	not finite: standing -Infinity: the game's reach, frame 1	static 0 dynamic 1 unsettled 0, open 48, set 0 0, re-closed 0+0
 counts	not finite: standing -Infinity: the game's reach, frame 2	kept 2 (0 0), in 1 (0), out 1 (0 0 1 0 1), area 0 0
 lights	not finite: standing -Infinity: gone, frame 1	0+1: p4 20/10/2 r0 0/0/0
 casters	not finite: standing -Infinity: gone, frame 1	0: 
 terms	not finite: standing -Infinity: gone, frame 1	scene this, ambient none (0/0/0), diffuse none (1/0.53105/0.21764) from 0.70014006/0.70014006/0.14002801, sun -0.70014006/-0.70014006/-0.14002801, fading True, at the focus 0/0/0
 counts	not finite: standing -Infinity: gone, frame 1	walked 0 (0 0), in 0 (0), out 0 (0 0 0 0 0), area 0 0
-set	not finite: standing -Infinity: gone, frame 1	static 0 dynamic 0 unsettled 0, open 48, set 0 0, re-closed 0+0
+set	not finite: standing -Infinity: gone, frame 1	static 0 dynamic 0 unsettled 0, open 49, set 0 0, re-closed 0+0
 cubes	not finite: standing -Infinity: gone, frame 1	0 of 4: - - - -
 filed	not finite: standing -Infinity: gone, frame 1	lights , emitters , rows 0, spilled 0
-set	not finite: standing -Infinity: gone, frame 2	static 0 dynamic 0 unsettled 0, open 49, set 0 0, re-closed 0+0
+set	not finite: standing -Infinity: gone, frame 2	static 0 dynamic 0 unsettled 0, open 50, set 0 0, re-closed 0+0
 lights	not finite: standing -Infinity: gone, frame 3	0: 
 terms	not finite: standing -Infinity: gone, frame 3	scene this, ambient none (0/0/0), diffuse none (1/0.53105/0.21764) from 0.70014006/0.70014006/0.14002801, sun -0.70014006/-0.70014006/-0.14002801, fading False, at the focus 0/0/0
 lights	not finite: standing 3.4028235E+38: two	2: p2 10/10/2 r8 1/0.75/0.5 c0, p4 20/10/2 r8 1/0.75/0.5 c1
 casters	not finite: standing 3.4028235E+38: two	2: p2 10/10/2 r8 1/0.75/0.5, p4 20/10/2 r8 1/0.75/0.5
 counts	not finite: standing 3.4028235E+38: two	walked 2 (0 0), in 2 (0), out 0 (0 0 0 0 0), area 0 0
-set	not finite: standing 3.4028235E+38: two	static 0 dynamic 2 unsettled 0, open 50, set 0 0, re-closed 0+0
+set	not finite: standing 3.4028235E+38: two	static 0 dynamic 2 unsettled 0, open 51, set 0 0, re-closed 0+0
 cubes	not finite: standing 3.4028235E+38: two	2 of 4: p2 p4 - -
 filed	not finite: standing 3.4028235E+38: two	lights 2 4, emitters , rows 0, spilled 0
 lights	not finite: standing 3.4028235E+38: place, frame 1	2: p2 3.4028235E+38/10/2 r8 1/0.75/0.5 c0, p4 20/10/2 r8 1/0.75/0.5 c1
 casters	not finite: standing 3.4028235E+38: place, frame 1	2: p2 3.4028235E+38/10/2 r8 1/0.75/0.5, p4 20/10/2 r8 1/0.75/0.5
-set	not finite: standing 3.4028235E+38: place, frame 1	static 0 dynamic 2 unsettled 0, open 51, set 0 0, re-closed 0+0
+set	not finite: standing 3.4028235E+38: place, frame 1	static 0 dynamic 2 unsettled 0, open 52, set 0 0, re-closed 0+0
 counts	not finite: standing 3.4028235E+38: place, frame 2	kept 2 (0 0), in 2 (0), out 0 (0 0 0 0 0), area 0 0
-lights	not finite: standing 3.4028235E+38: colour, frame 1	2: p2 10/10/2 r0 0/0/0 c0, p4 20/10/2 r8 1/0.75/0.5 c1
-casters	not finite: standing 3.4028235E+38: colour, frame 1	2: p2 10/10/2 r0 0/0/0, p4 20/10/2 r8 1/0.75/0.5
+lights	not finite: standing 3.4028235E+38: colour, frame 1	2: p4 20/10/2 r8 1/0.75/0.5 c1, p2 10/10/2 r0 0/0/0 c0
+casters	not finite: standing 3.4028235E+38: colour, frame 1	2: p4 20/10/2 r8 1/0.75/0.5, p2 10/10/2 r0 0/0/0
 counts	not finite: standing 3.4028235E+38: colour, frame 1	walked 2 (0 0), in 2 (0), out 0 (0 0 0 0 0), area 0 0
-set	not finite: standing 3.4028235E+38: colour, frame 1	static 0 dynamic 4 unsettled 0, open 51, set 0 0, re-closed 0+0
+set	not finite: standing 3.4028235E+38: colour, frame 1	static 0 dynamic 2 unsettled 0, open 53, set 0 0, re-closed 0+0
 counts	not finite: standing 3.4028235E+38: colour, frame 2	kept 2 (0 0), in 2 (0), out 0 (0 0 0 0 0), area 0 0
 lights	not finite: standing 3.4028235E+38: reach, frame 1	1+1: p4 20/10/2 r8 1/0.75/0.5 c1, p2 10/10/2 r0 0/0/0
 casters	not finite: standing 3.4028235E+38: reach, frame 1	1: p4 20/10/2 r8 1/0.75/0.5
 terms	not finite: standing 3.4028235E+38: reach, frame 1	scene this, ambient none (0/0/0), diffuse 1/0.53105/0.21764 from 0.70014006/0.70014006/0.14002801, sun -0.70014006/-0.70014006/-0.14002801, fading True, at the focus 1/0.75/0.5
 counts	not finite: standing 3.4028235E+38: reach, frame 1	walked 2 (0 0), in 1 (0), out 0 (0 0 0 0 0), area 0 1
-set	not finite: standing 3.4028235E+38: reach, frame 1	static 0 dynamic 5 unsettled 0, open 51, set 0 0, re-closed 0+0
 cubes	not finite: standing 3.4028235E+38: reach, frame 1	1 of 4: - p4 - -
-set	not finite: standing 3.4028235E+38: reach, frame 2	static 0 dynamic 6 unsettled 0, open 51, set 0 0, re-closed 0+0
-lights	not finite: standing 3.4028235E+38: strength, frame 1	2: p2 10/10/2 r0 0/0/0 c0, p4 20/10/2 r8 1/0.75/0.5 c1
-casters	not finite: standing 3.4028235E+38: strength, frame 1	2: p2 10/10/2 r0 0/0/0, p4 20/10/2 r8 1/0.75/0.5
+lights	not finite: standing 3.4028235E+38: strength, frame 1	2: p4 20/10/2 r8 1/0.75/0.5 c1, p2 10/10/2 r0 0/0/0 c0
+casters	not finite: standing 3.4028235E+38: strength, frame 1	2: p4 20/10/2 r8 1/0.75/0.5, p2 10/10/2 r0 0/0/0
 terms	not finite: standing 3.4028235E+38: strength, frame 1	scene this, ambient none (0/0/0), diffuse none (1/0.53105/0.21764) from 0.70014006/0.70014006/0.14002801, sun -0.70014006/-0.70014006/-0.14002801, fading False, at the focus 0/0/0
 counts	not finite: standing 3.4028235E+38: strength, frame 1	walked 2 (0 0), in 2 (0), out 0 (0 0 0 0 0), area 0 0
-set	not finite: standing 3.4028235E+38: strength, frame 1	static 0 dynamic 8 unsettled 0, open 51, set 0 0, re-closed 0+0
+set	not finite: standing 3.4028235E+38: strength, frame 1	static 0 dynamic 3 unsettled 0, open 53, set 0 0, re-closed 0+0
 cubes	not finite: standing 3.4028235E+38: strength, frame 1	2 of 4: p2 p4 - -
 counts	not finite: standing 3.4028235E+38: strength, frame 2	kept 2 (0 0), in 2 (0), out 0 (0 0 0 0 0), area 0 0
 lights	not finite: standing 3.4028235E+38: the game's reach, frame 1	2: p2 10/10/2 r0 0/0/0 c0, p4 20/10/2 r0 0/0/0 c1
 casters	not finite: standing 3.4028235E+38: the game's reach, frame 1	2: p2 10/10/2 r0 0/0/0, p4 20/10/2 r0 0/0/0
 counts	not finite: standing 3.4028235E+38: the game's reach, frame 1	walked 2 (0 0), in 2 (0), out 0 (0 0 0 0 0), area 0 0
-set	not finite: standing 3.4028235E+38: the game's reach, frame 1	static 0 dynamic 2 unsettled 0, open 52, set 0 0, re-closed 0+0
+set	not finite: standing 3.4028235E+38: the game's reach, frame 1	static 0 dynamic 2 unsettled 0, open 54, set 0 0, re-closed 0+0
 counts	not finite: standing 3.4028235E+38: the game's reach, frame 2	kept 2 (0 0), in 2 (0), out 0 (0 0 0 0 0), area 0 0
 lights	not finite: standing 3.4028235E+38: gone, frame 1	0+2: p2 10/10/2 r0 0/0/0, p4 20/10/2 r0 0/0/0
 casters	not finite: standing 3.4028235E+38: gone, frame 1	0: 
 terms	not finite: standing 3.4028235E+38: gone, frame 1	scene this, ambient none (0/0/0), diffuse none (1/0.53105/0.21764) from 0.70014006/0.70014006/0.14002801, sun -0.70014006/-0.70014006/-0.14002801, fading True, at the focus 0/0/0
 counts	not finite: standing 3.4028235E+38: gone, frame 1	walked 0 (0 0), in 0 (0), out 0 (0 0 0 0 0), area 0 0
-set	not finite: standing 3.4028235E+38: gone, frame 1	static 0 dynamic 0 unsettled 0, open 53, set 0 0, re-closed 0+0
+set	not finite: standing 3.4028235E+38: gone, frame 1	static 0 dynamic 0 unsettled 0, open 55, set 0 0, re-closed 0+0
 cubes	not finite: standing 3.4028235E+38: gone, frame 1	0 of 4: - - - -
 filed	not finite: standing 3.4028235E+38: gone, frame 1	lights , emitters , rows 0, spilled 0
-set	not finite: standing 3.4028235E+38: gone, frame 2	static 0 dynamic 0 unsettled 0, open 54, set 0 0, re-closed 0+0
+set	not finite: standing 3.4028235E+38: gone, frame 2	static 0 dynamic 0 unsettled 0, open 56, set 0 0, re-closed 0+0
 lights	not finite: standing 3.4028235E+38: gone, frame 3	0: 
 terms	not finite: standing 3.4028235E+38: gone, frame 3	scene this, ambient none (0/0/0), diffuse none (1/0.53105/0.21764) from 0.70014006/0.70014006/0.14002801, sun -0.70014006/-0.70014006/-0.14002801, fading False, at the focus 0/0/0
 lights	not finite: standing 1E-45: two	2: p2 10/10/2 r8 1/0.75/0.5 c0, p4 20/10/2 r8 1/0.75/0.5 c1
 casters	not finite: standing 1E-45: two	2: p2 10/10/2 r8 1/0.75/0.5, p4 20/10/2 r8 1/0.75/0.5
 counts	not finite: standing 1E-45: two	walked 2 (0 0), in 2 (0), out 0 (0 0 0 0 0), area 0 0
-set	not finite: standing 1E-45: two	static 0 dynamic 2 unsettled 0, open 55, set 0 0, re-closed 0+0
+set	not finite: standing 1E-45: two	static 0 dynamic 2 unsettled 0, open 57, set 0 0, re-closed 0+0
 cubes	not finite: standing 1E-45: two	2 of 4: p2 p4 - -
 filed	not finite: standing 1E-45: two	lights 2 4, emitters , rows 0, spilled 0
 lights	not finite: standing 1E-45: place, frame 1	2: p2 1E-45/10/2 r8 1/0.75/0.5 c0, p4 20/10/2 r8 1/0.75/0.5 c1
 casters	not finite: standing 1E-45: place, frame 1	2: p2 1E-45/10/2 r8 1/0.75/0.5, p4 20/10/2 r8 1/0.75/0.5
-set	not finite: standing 1E-45: place, frame 1	static 0 dynamic 2 unsettled 0, open 56, set 0 0, re-closed 0+0
+set	not finite: standing 1E-45: place, frame 1	static 0 dynamic 2 unsettled 0, open 58, set 0 0, re-closed 0+0
 counts	not finite: standing 1E-45: place, frame 2	kept 2 (0 0), in 2 (0), out 0 (0 0 0 0 0), area 0 0
-lights	not finite: standing 1E-45: colour, frame 1	2: p2 10/10/2 r8 1/1E-45/0.5 c0, p4 20/10/2 r8 1/0.75/0.5 c1
-casters	not finite: standing 1E-45: colour, frame 1	2: p2 10/10/2 r8 1/1E-45/0.5, p4 20/10/2 r8 1/0.75/0.5
+lights	not finite: standing 1E-45: colour, frame 1	2: p4 20/10/2 r8 1/0.75/0.5 c1, p2 10/10/2 r8 1/1E-45/0.5 c0
+casters	not finite: standing 1E-45: colour, frame 1	2: p4 20/10/2 r8 1/0.75/0.5, p2 10/10/2 r8 1/1E-45/0.5
 counts	not finite: standing 1E-45: colour, frame 1	walked 2 (0 0), in 2 (0), out 0 (0 0 0 0 0), area 0 0
-set	not finite: standing 1E-45: colour, frame 1	static 0 dynamic 4 unsettled 0, open 56, set 0 0, re-closed 0+0
+set	not finite: standing 1E-45: colour, frame 1	static 0 dynamic 2 unsettled 0, open 59, set 0 0, re-closed 0+0
 counts	not finite: standing 1E-45: colour, frame 2	kept 2 (0 0), in 2 (0), out 0 (0 0 0 0 0), area 0 0
-lights	not finite: standing 1E-45: reach, frame 1	2: p2 10/10/2 r1E-45 1/0.75/0.5 c0, p4 20/10/2 r8 1/0.75/0.5 c1
-casters	not finite: standing 1E-45: reach, frame 1	2: p2 10/10/2 r1E-45 1/0.75/0.5, p4 20/10/2 r8 1/0.75/0.5
+lights	not finite: standing 1E-45: reach, frame 1	2: p4 20/10/2 r8 1/0.75/0.5 c1, p2 10/10/2 r1E-45 1/0.75/0.5 c0
+casters	not finite: standing 1E-45: reach, frame 1	2: p4 20/10/2 r8 1/0.75/0.5, p2 10/10/2 r1E-45 1/0.75/0.5
 counts	not finite: standing 1E-45: reach, frame 1	walked 2 (0 0), in 2 (0), out 0 (0 0 0 0 0), area 0 0
-set	not finite: standing 1E-45: reach, frame 1	static 0 dynamic 6 unsettled 0, open 56, set 0 0, re-closed 0+0
+set	not finite: standing 1E-45: reach, frame 1	static 0 dynamic 3 unsettled 0, open 59, set 0 0, re-closed 0+0
 counts	not finite: standing 1E-45: reach, frame 2	kept 2 (0 0), in 2 (0), out 0 (0 0 0 0 0), area 0 0
-lights	not finite: standing 1E-45: strength, frame 1	2: p2 10/10/2 r7E-45 1/0.75/0.5 c0, p4 20/10/2 r8 1/0.75/0.5 c1
-casters	not finite: standing 1E-45: strength, frame 1	2: p2 10/10/2 r7E-45 1/0.75/0.5, p4 20/10/2 r8 1/0.75/0.5
+lights	not finite: standing 1E-45: strength, frame 1	2: p4 20/10/2 r8 1/0.75/0.5 c1, p2 10/10/2 r7E-45 1/0.75/0.5 c0
+casters	not finite: standing 1E-45: strength, frame 1	2: p4 20/10/2 r8 1/0.75/0.5, p2 10/10/2 r7E-45 1/0.75/0.5
 counts	not finite: standing 1E-45: strength, frame 1	walked 2 (0 0), in 2 (0), out 0 (0 0 0 0 0), area 0 0
-set	not finite: standing 1E-45: strength, frame 1	static 0 dynamic 8 unsettled 0, open 56, set 0 0, re-closed 0+0
+set	not finite: standing 1E-45: strength, frame 1	static 0 dynamic 4 unsettled 0, open 59, set 0 0, re-closed 0+0
 counts	not finite: standing 1E-45: strength, frame 2	kept 2 (0 0), in 2 (0), out 0 (0 0 0 0 0), area 0 0
 lights	not finite: standing 1E-45: the game's reach, frame 1	2: p2 10/10/2 r0 1/0.75/0.5 c0, p4 20/10/2 r1.1E-44 1/0.75/0.5 c1
 casters	not finite: standing 1E-45: the game's reach, frame 1	2: p2 10/10/2 r0 1/0.75/0.5, p4 20/10/2 r1.1E-44 1/0.75/0.5
 counts	not finite: standing 1E-45: the game's reach, frame 1	walked 2 (0 0), in 2 (0), out 0 (0 0 0 0 0), area 0 0
-set	not finite: standing 1E-45: the game's reach, frame 1	static 0 dynamic 2 unsettled 0, open 57, set 0 0, re-closed 0+0
+set	not finite: standing 1E-45: the game's reach, frame 1	static 0 dynamic 2 unsettled 0, open 60, set 0 0, re-closed 0+0
 counts	not finite: standing 1E-45: the game's reach, frame 2	kept 2 (0 0), in 2 (0), out 0 (0 0 0 0 0), area 0 0
 lights	not finite: standing 1E-45: gone, frame 1	0+2: p2 10/10/2 r0 0.6666667/0.5/0.33333334, p4 20/10/2 r7E-45 0.6666667/0.5/0.33333334
 casters	not finite: standing 1E-45: gone, frame 1	0: 
 terms	not finite: standing 1E-45: gone, frame 1	scene this, ambient none (0/0/0), diffuse none (1/0.53105/0.21764) from 0.70014006/0.70014006/0.14002801, sun -0.70014006/-0.70014006/-0.14002801, fading True, at the focus 0/0/0
 counts	not finite: standing 1E-45: gone, frame 1	walked 0 (0 0), in 0 (0), out 0 (0 0 0 0 0), area 0 0
-set	not finite: standing 1E-45: gone, frame 1	static 0 dynamic 0 unsettled 0, open 58, set 0 0, re-closed 0+0
+set	not finite: standing 1E-45: gone, frame 1	static 0 dynamic 0 unsettled 0, open 61, set 0 0, re-closed 0+0
 cubes	not finite: standing 1E-45: gone, frame 1	0 of 4: - - - -
 filed	not finite: standing 1E-45: gone, frame 1	lights , emitters , rows 0, spilled 0
 lights	not finite: standing 1E-45: gone, frame 2	0+2: p2 10/10/2 r0 0.33333334/0.25/0.16666667, p4 20/10/2 r4E-45 0.33333334/0.25/0.16666667
-set	not finite: standing 1E-45: gone, frame 2	static 0 dynamic 0 unsettled 0, open 59, set 0 0, re-closed 0+0
+set	not finite: standing 1E-45: gone, frame 2	static 0 dynamic 0 unsettled 0, open 62, set 0 0, re-closed 0+0
 lights	not finite: standing 1E-45: gone, frame 3	0: 
 terms	not finite: standing 1E-45: gone, frame 3	scene this, ambient none (0/0/0), diffuse none (1/0.53105/0.21764) from 0.70014006/0.70014006/0.14002801, sun -0.70014006/-0.70014006/-0.14002801, fading False, at the focus 0/0/0
 lights	not finite: standing minus nothing: two	2: p2 10/10/2 r8 1/0.75/0.5 c0, p4 20/10/2 r8 1/0.75/0.5 c1
 casters	not finite: standing minus nothing: two	2: p2 10/10/2 r8 1/0.75/0.5, p4 20/10/2 r8 1/0.75/0.5
 counts	not finite: standing minus nothing: two	walked 2 (0 0), in 2 (0), out 0 (0 0 0 0 0), area 0 0
-set	not finite: standing minus nothing: two	static 0 dynamic 2 unsettled 0, open 60, set 0 0, re-closed 0+0
+set	not finite: standing minus nothing: two	static 0 dynamic 2 unsettled 0, open 63, set 0 0, re-closed 0+0
 cubes	not finite: standing minus nothing: two	2 of 4: p2 p4 - -
 filed	not finite: standing minus nothing: two	lights 2 4, emitters , rows 0, spilled 0
 lights	not finite: standing minus nothing: place, frame 1	2: p2 -0/10/2 r8 1/0.75/0.5 c0, p4 20/10/2 r8 1/0.75/0.5 c1
 casters	not finite: standing minus nothing: place, frame 1	2: p2 -0/10/2 r8 1/0.75/0.5, p4 20/10/2 r8 1/0.75/0.5
-set	not finite: standing minus nothing: place, frame 1	static 0 dynamic 2 unsettled 0, open 61, set 0 0, re-closed 0+0
+set	not finite: standing minus nothing: place, frame 1	static 0 dynamic 2 unsettled 0, open 64, set 0 0, re-closed 0+0
 counts	not finite: standing minus nothing: place, frame 2	kept 2 (0 0), in 2 (0), out 0 (0 0 0 0 0), area 0 0
-lights	not finite: standing minus nothing: colour, frame 1	2: p2 10/10/2 r8 1/-0/0.5 c0, p4 20/10/2 r8 1/0.75/0.5 c1
-casters	not finite: standing minus nothing: colour, frame 1	2: p2 10/10/2 r8 1/-0/0.5, p4 20/10/2 r8 1/0.75/0.5
+lights	not finite: standing minus nothing: colour, frame 1	2: p4 20/10/2 r8 1/0.75/0.5 c1, p2 10/10/2 r8 1/-0/0.5 c0
+casters	not finite: standing minus nothing: colour, frame 1	2: p4 20/10/2 r8 1/0.75/0.5, p2 10/10/2 r8 1/-0/0.5
 counts	not finite: standing minus nothing: colour, frame 1	walked 2 (0 0), in 2 (0), out 0 (0 0 0 0 0), area 0 0
-set	not finite: standing minus nothing: colour, frame 1	static 0 dynamic 4 unsettled 0, open 61, set 0 0, re-closed 0+0
+set	not finite: standing minus nothing: colour, frame 1	static 0 dynamic 2 unsettled 0, open 65, set 0 0, re-closed 0+0
 counts	not finite: standing minus nothing: colour, frame 2	kept 2 (0 0), in 2 (0), out 0 (0 0 0 0 0), area 0 0
 lights	not finite: standing minus nothing: reach, frame 1	1+1: p4 20/10/2 r8 1/0.75/0.5 c1, p2 10/10/2 r5.3333335 0.6666667/-0/0.33333334
 casters	not finite: standing minus nothing: reach, frame 1	1: p4 20/10/2 r8 1/0.75/0.5
 terms	not finite: standing minus nothing: reach, frame 1	scene this, ambient none (0/0/0), diffuse none (1/0.53105/0.21764) from 0.70014006/0.70014006/0.14002801, sun -0.70014006/-0.70014006/-0.14002801, fading True, at the focus 0/0/0
 counts	not finite: standing minus nothing: reach, frame 1	walked 2 (0 0), in 1 (0), out 1 (0 1 0 0 1), area 0 0
-set	not finite: standing minus nothing: reach, frame 1	static 0 dynamic 5 unsettled 0, open 61, set 0 0, re-closed 0+0
 cubes	not finite: standing minus nothing: reach, frame 1	1 of 4: - p4 - -
 lights	not finite: standing minus nothing: reach, frame 2	1+1: p4 20/10/2 r8 1/0.75/0.5 c1, p2 10/10/2 r2.6666667 0.33333334/-0/0.16666667
-set	not finite: standing minus nothing: reach, frame 2	static 0 dynamic 6 unsettled 0, open 61, set 0 0, re-closed 0+0
 lights	not finite: standing minus nothing: strength, frame 1	1: p4 20/10/2 r8 1/0.75/0.5 c1
 terms	not finite: standing minus nothing: strength, frame 1	scene this, ambient none (0/0/0), diffuse none (1/0.53105/0.21764) from 0.70014006/0.70014006/0.14002801, sun -0.70014006/-0.70014006/-0.14002801, fading False, at the focus 0/0/0
 counts	not finite: standing minus nothing: strength, frame 1	walked 2 (0 0), in 1 (0), out 1 (0 0 1 0 1), area 0 0
-set	not finite: standing minus nothing: strength, frame 1	static 0 dynamic 7 unsettled 0, open 61, set 0 0, re-closed 0+0
 counts	not finite: standing minus nothing: strength, frame 2	kept 2 (0 0), in 1 (0), out 1 (0 0 1 0 1), area 0 0
 lights	not finite: standing minus nothing: the game's reach, frame 1	1: p4 20/10/2 r-0 1/0.75/0.5 c1
 casters	not finite: standing minus nothing: the game's reach, frame 1	1: p4 20/10/2 r-0 1/0.75/0.5
 counts	not finite: standing minus nothing: the game's reach, frame 1	walked 2 (0 0), in 1 (0), out 1 (0 0 1 0 1), area 0 0
-set	not finite: standing minus nothing: the game's reach, frame 1	static 0 dynamic 1 unsettled 0, open 62, set 0 0, re-closed 0+0
+set	not finite: standing minus nothing: the game's reach, frame 1	static 0 dynamic 1 unsettled 0, open 66, set 0 0, re-closed 0+0
 counts	not finite: standing minus nothing: the game's reach, frame 2	kept 2 (0 0), in 1 (0), out 1 (0 0 1 0 1), area 0 0
 lights	not finite: standing minus nothing: gone, frame 1	0+1: p4 20/10/2 r-0 0.6666667/0.5/0.33333334
 casters	not finite: standing minus nothing: gone, frame 1	0: 
 terms	not finite: standing minus nothing: gone, frame 1	scene this, ambient none (0/0/0), diffuse none (1/0.53105/0.21764) from 0.70014006/0.70014006/0.14002801, sun -0.70014006/-0.70014006/-0.14002801, fading True, at the focus 0/0/0
 counts	not finite: standing minus nothing: gone, frame 1	walked 0 (0 0), in 0 (0), out 0 (0 0 0 0 0), area 0 0
-set	not finite: standing minus nothing: gone, frame 1	static 0 dynamic 0 unsettled 0, open 63, set 0 0, re-closed 0+0
+set	not finite: standing minus nothing: gone, frame 1	static 0 dynamic 0 unsettled 0, open 67, set 0 0, re-closed 0+0
 cubes	not finite: standing minus nothing: gone, frame 1	0 of 4: - - - -
 filed	not finite: standing minus nothing: gone, frame 1	lights , emitters , rows 0, spilled 0
 lights	not finite: standing minus nothing: gone, frame 2	0+1: p4 20/10/2 r-0 0.33333334/0.25/0.16666667
-set	not finite: standing minus nothing: gone, frame 2	static 0 dynamic 0 unsettled 0, open 64, set 0 0, re-closed 0+0
+set	not finite: standing minus nothing: gone, frame 2	static 0 dynamic 0 unsettled 0, open 68, set 0 0, re-closed 0+0
 lights	not finite: standing minus nothing: gone, frame 3	0: 
 terms	not finite: standing minus nothing: gone, frame 3	scene this, ambient none (0/0/0), diffuse none (1/0.53105/0.21764) from 0.70014006/0.70014006/0.14002801, sun -0.70014006/-0.70014006/-0.14002801, fading False, at the focus 0/0/0
 terms	not finite: sun NaN: day	scene this, ambient 0.13321/0.13321/0.0993, diffuse 1/0.79311/0.45626 from 0/0.31622776/0.9486833, sun -0/-0.31622776/-0.9486833, fading False, at the focus 1/1/1
@@ -3779,22 +3774,29 @@ terms	a panel: the lamp is taken over, frame 1	scene this, ambient none (0/0/0),
 counts	a panel: the lamp is taken over, frame 1	walked 2 (1 1), in 2 (0), out 0 (0 0 0 0 0), area 0 0
 set	a panel: the lamp is taken over, frame 1	static 0 dynamic 2 unsettled 0, open 15, set 0 0, re-closed 0+0
 counts	a panel: the lamp is taken over, frame 2	kept 2 (1 1), in 2 (0), out 0 (0 0 0 0 0), area 0 0
-lights	a panel: it goes, frame 1	1+1: p4 1/2/1 r8 1/0.75/0.5, t1 3/3/1 r6 0.75/0.5625/0.375
-casters	a panel: it goes, frame 1	1: p4 1/2/1 r8 1/0.75/0.5
-terms	a panel: it goes, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading True, at the focus 0.69381/0.52036/0.34691
+lights	a panel: and given back, frame 1	1+1: p4 1/2/1 r8 1/0.75/0.5, t1 3/3/1 r6 0.75/0.5625/0.375
+casters	a panel: and given back, frame 1	1: p4 1/2/1 r8 1/0.75/0.5
+terms	a panel: and given back, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading True, at the focus 0.69381/0.52036/0.34691
+counts	a panel: and given back, frame 1	walked 1 (0 1), in 1 (0), out 0 (0 0 0 0 0), area 0 0
+set	a panel: and given back, frame 1	static 0 dynamic 1 unsettled 0, open 16, set 0 0, re-closed 0+0
+lights	a panel: and given back, frame 2	1+1: p4 1/2/1 r8 1/0.75/0.5, t1 3/3/1 r4 0.5/0.375/0.25
+set	a panel: and given back, frame 2	static 0 dynamic 1 unsettled 0, open 17, set 0 0, re-closed 0+0
+lights	a panel: and given back, frame 3	1+1: p4 1/2/1 r8 1/0.75/0.5, t1 3/3/1 r2 0.25/0.1875/0.125
+set	a panel: and given back, frame 3	static 0 dynamic 2 unsettled 0, open 17, set 0 0, re-closed 0+0
+lights	a panel: it goes, frame 1	1: p4 1/2/1 r8 1/0.75/0.5
+terms	a panel: it goes, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 0.69381/0.52036/0.34691
 counts	a panel: it goes, frame 1	walked 1 (0 0), in 1 (0), out 0 (0 0 0 0 0), area 0 0
-set	a panel: it goes, frame 1	static 0 dynamic 1 unsettled 0, open 16, set 0 0, re-closed 0+0
+set	a panel: it goes, frame 1	static 0 dynamic 1 unsettled 0, open 18, set 0 0, re-closed 0+0
 filed	a panel: it goes, frame 1	lights 4, emitters , rows 0, spilled 0
-lights	a panel: it goes, frame 2	1+1: p4 1/2/1 r8 1/0.75/0.5, t1 3/3/1 r4 0.5/0.375/0.25
-set	a panel: it goes, frame 2	static 0 dynamic 1 unsettled 0, open 17, set 0 0, re-closed 0+0
-lights	a panel: everybody leaves, frame 1	0+2: t1 3/3/1 r2 0.25/0.1875/0.125, p4 1/2/1 r6 0.75/0.5625/0.375
+counts	a panel: it goes, frame 2	kept 1 (0 0), in 1 (0), out 0 (0 0 0 0 0), area 0 0
+lights	a panel: everybody leaves, frame 1	0+1: p4 1/2/1 r6 0.75/0.5625/0.375
 casters	a panel: everybody leaves, frame 1	0: 
 terms	a panel: everybody leaves, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading True, at the focus 0/0/0
 counts	a panel: everybody leaves, frame 1	walked 0 (0 0), in 0 (0), out 0 (0 0 0 0 0), area 0 0
-set	a panel: everybody leaves, frame 1	static 0 dynamic 0 unsettled 0, open 18, set 0 0, re-closed 0+0
+set	a panel: everybody leaves, frame 1	static 0 dynamic 0 unsettled 0, open 19, set 0 0, re-closed 0+0
 filed	a panel: everybody leaves, frame 1	lights , emitters , rows 0, spilled 0
 lights	a panel: everybody leaves, frame 2	0+1: p4 1/2/1 r4 0.5/0.375/0.25
-set	a panel: everybody leaves, frame 2	static 0 dynamic 0 unsettled 0, open 19, set 0 0, re-closed 0+0
+set	a panel: everybody leaves, frame 2	static 0 dynamic 0 unsettled 0, open 20, set 0 0, re-closed 0+0
 lights	cubes: no cube, frame 1	9: p2 0/10/2 r8 1/0.75/0.5, p4 5/10/2 r8 1/0.75/0.5, p6 10/10/2 r8 1/0.75/0.5, p8 15/10/2 r8 1/0.75/0.5, p10 20/10/2 r8 1/0.75/0.5, p12 25/10/2 r8 1/0.75/0.5, p14 30/10/2 r8 1/0.75/0.5, p16 35/10/2 r8 1/0.75/0.5, p18 40/10/2 r8 1/0.75/0.5
 casters	cubes: no cube, frame 1	9: p2 0/10/2 r8 1/0.75/0.5, p4 5/10/2 r8 1/0.75/0.5, p6 10/10/2 r8 1/0.75/0.5, p8 15/10/2 r8 1/0.75/0.5, p10 20/10/2 r8 1/0.75/0.5, p12 25/10/2 r8 1/0.75/0.5, p14 30/10/2 r8 1/0.75/0.5, p16 35/10/2 r8 1/0.75/0.5, p18 40/10/2 r8 1/0.75/0.5
 terms	cubes: no cube, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 0/0/0
@@ -4072,27 +4074,27 @@ said	a quiet area: everybody leaves, frame 2	LightmapBake: static set closed on 
 digest	a long session: part 0	eb146978
 digest	a long session: part 1	a2d9649d
 digest	a long session: part 2	5b9a274b
-digest	a long session: part 3	6bca0563
-digest	a long session: part 4	9efa4cd2
-digest	a long session: part 5	b21ddb09
-digest	a long session: part 6	9eb8b624
-digest	a long session: part 7	e56d2132
-digest	a long session: part 8	19d80e6e
+digest	a long session: part 3	4a32b3ef
+digest	a long session: part 4	8fc6ddb4
+digest	a long session: part 5	0c9c848e
+digest	a long session: part 6	b90253c2
+digest	a long session: part 7	2a1724d1
+digest	a long session: part 8	c15fed0b
 digest	a long session: part 9	35a6423d
-digest	a long session: part 10	3c1569d4
-digest	a long session: part 11	bc201f88
-digest	a long session: part 12	a195154b
-digest	a long session: part 13	9e8f282e
-digest	a long session: part 14	6268b5e1
-digest	a long session: part 15	0beb0525
-digest	a long session: part 16	038d8a4f
-digest	a long session: part 17	443b2848
-digest	a long session: part 18	2c7d523e
-digest	a long session: part 19	995d0361
-digest	a long session: part 20	b8663bcf
-digest	a long session: part 21	4f3b1041
-digest	a long session: part 22	997aaba0
-digest	a long session: part 23	a98638fd
+digest	a long session: part 10	5b0c7675
+digest	a long session: part 11	b5441ac0
+digest	a long session: part 12	8ade28a5
+digest	a long session: part 13	03cbb25e
+digest	a long session: part 14	cc9d20be
+digest	a long session: part 15	8fc8a208
+digest	a long session: part 16	c21264ba
+digest	a long session: part 17	f5dab9b1
+digest	a long session: part 18	ffad2d58
+digest	a long session: part 19	1e0f3444
+digest	a long session: part 20	2b98a2c1
+digest	a long session: part 21	e7052ec0
+digest	a long session: part 22	bd7ed356
+digest	a long session: part 23	4f91f2cd
 lights	a long session: everybody leaves, frame 1	0: 
 casters	a long session: everybody leaves, frame 1	0: 
 terms	a long session: everybody leaves, frame 1	scene this, ambient none (0.13321/0.13321/0.0993), diffuse none (1/0.79311/0.45626) from 0.7217966/0.6889876/0.065617874, sun -0.7217966/-0.6889876/-0.065617874, fading False, at the focus 0/0/0
@@ -4184,3 +4186,301 @@ counts	a tile's lamp that stands: all go, frame 1	walked 0 (0 0), in 0 (0), out 
 set	a tile's lamp that stands: all go, frame 1	static 0 dynamic 0 unsettled 0, open 8, set 0 0, re-closed 0+0
 filed	a tile's lamp that stands: all go, frame 1	lights , emitters , rows 0, spilled 0
 counts	a tile's lamp that stands: all go, frame 2	kept 0 (0 0), in 0 (0), out 0 (0 0 0 0 0), area 0 0
+lights	a campfire that is moved: the area is loaded, frame 1	2: p2 50/40/2 r8 1/0.75/0.5 s, p4 10/10/2 r8 1/0.75/0.5 s
+casters	a campfire that is moved: the area is loaded, frame 1	2: p2 50/40/2 r8 1/0.75/0.5, p4 10/10/2 r8 1/0.75/0.5
+terms	a campfire that is moved: the area is loaded, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 0/0/0
+counts	a campfire that is moved: the area is loaded, frame 1	walked 2 (0 0), in 2 (2), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: the area is loaded, frame 1	static 2 dynamic 0 unsettled 0, closed, set 2 60fb7d9788593989: 50 40 2 r8 1 0.75 0.5, 10 10 2 r8 1 0.75 0.5, re-closed 0+0
+cubes	a campfire that is moved: the area is loaded, frame 1	0 of 0: 
+focus	a campfire that is moved: the area is loaded, frame 1	20/28.8/-6.9186
+view	a campfire that is moved: the area is loaded, frame 1	outside, area 7 80x60, lightning 0, sky 0/0/0, fog 20..90 0.6/0.7/0.8 amount 2, camera 20/10/8 looks 0/0.78333/-0.62161 50 1.5 0.1..80 960x640
+filed	a campfire that is moved: the area is loaded, frame 1	lights 2 4, emitters , rows 0, spilled 0
+said	a campfire that is moved: the area is loaded, frame 1	LightmapBake: static set closed on final values -- walk 1 past LoadArea's return, 2 lights (3 placeable lights registered, class NOT asked), 0 dynamic
+counts	a campfire that is moved: the area is loaded, frame 2	kept 2 (0 0), in 2 (2), out 0 (0 0 0 0 0), area 0 0
+said	a campfire that is moved: the area is loaded, frame 2	-
+lights	a campfire that is moved: it is taken, 1, frame 1	1: p2 50/40/2 r8 1/0.75/0.5 s i0
+casters	a campfire that is moved: it is taken, 1, frame 1	1: p2 50/40/2 r8 1/0.75/0.5
+counts	a campfire that is moved: it is taken, 1, frame 1	walked 1 (0 0), in 1 (1), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: it is taken, 1, frame 1	static 1 dynamic 0 unsettled 0, closed, set 2 60fb7d9788593989: 50 40 2 r8 1 0.75 0.5, 10 10 2 r8 1 0.75 0.5, re-closed 0+1, asks for a walk
+filed	a campfire that is moved: it is taken, 1, frame 1	lights 2, emitters , rows 0, spilled 0
+said	a campfire that is moved: it is taken, 1, frame 1	LightmapBake: static light db light 5 left the set after the close (moved, animated, off, hidden or black) -- (10.00,10.00,2.00) r 8.00 col (1.00,0.75,0.50); the set re-closes without it
+lights	a campfire that is moved: it is taken, 1, frame 2	1: p2 50/40/2 r8 1/0.75/0.5 s
+set	a campfire that is moved: it is taken, 1, frame 2	static 1 dynamic 0 unsettled 0, closed, set 1 f9213eee60a2f3ab: 50 40 2 r8 1 0.75 0.5, re-closed 0+1, all keyed again
+said	a campfire that is moved: it is taken, 1, frame 2	LightmapBake: static set closed on final values -- walk 1 past LoadArea's return, 1 lights (3 placeable lights registered, class NOT asked), 0 dynamic
+lights	a campfire that is moved: and made again, 1, frame 1	2: p2 50/40/2 r8 1/0.75/0.5 s i0, p4 18/10/2 r8 1/0.75/0.5
+casters	a campfire that is moved: and made again, 1, frame 1	2: p2 50/40/2 r8 1/0.75/0.5, p4 18/10/2 r8 1/0.75/0.5
+counts	a campfire that is moved: and made again, 1, frame 1	walked 2 (0 0), in 2 (1), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: and made again, 1, frame 1	static 1 dynamic 1 unsettled 0, closed, set 1 f9213eee60a2f3ab: 50 40 2 r8 1 0.75 0.5, re-closed 0+1, all keyed again
+filed	a campfire that is moved: and made again, 1, frame 1	lights 2 4, emitters , rows 0, spilled 0
+said	a campfire that is moved: and made again, 1, frame 1	-
+counts	a campfire that is moved: and made again, 1, frame 2	kept 2 (0 0), in 2 (1), out 0 (0 0 0 0 0), area 0 0
+lights	a campfire that is moved: and baked, 1, frame 1	2: p2 50/40/2 r8 1/0.75/0.5 s, p4 18/10/2 r8 1/0.75/0.5 s
+counts	a campfire that is moved: and baked, 1, frame 1	walked 2 (0 0), in 2 (2), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: and baked, 1, frame 1	static 2 dynamic 0 unsettled 0, closed, set 2 127fd12a2ecf47cf: 50 40 2 r8 1 0.75 0.5, 18 10 2 r8 1 0.75 0.5, re-closed 0+1, all keyed again
+said	a campfire that is moved: and baked, 1, frame 1	LightmapBake: static set closed on final values -- walk 1 past LoadArea's return, 2 lights (3 placeable lights registered, class NOT asked), 0 dynamic
+counts	a campfire that is moved: and baked, 1, frame 2	kept 2 (0 0), in 2 (2), out 0 (0 0 0 0 0), area 0 0
+said	a campfire that is moved: and baked, 1, frame 2	-
+lights	a campfire that is moved: it is taken, 2, frame 1	1: p2 50/40/2 r8 1/0.75/0.5 s i0
+casters	a campfire that is moved: it is taken, 2, frame 1	1: p2 50/40/2 r8 1/0.75/0.5
+counts	a campfire that is moved: it is taken, 2, frame 1	walked 1 (0 0), in 1 (1), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: it is taken, 2, frame 1	static 1 dynamic 0 unsettled 0, closed, set 2 127fd12a2ecf47cf: 50 40 2 r8 1 0.75 0.5, 18 10 2 r8 1 0.75 0.5, re-closed 0+2, all keyed again, asks for a walk
+filed	a campfire that is moved: it is taken, 2, frame 1	lights 2, emitters , rows 0, spilled 0
+said	a campfire that is moved: it is taken, 2, frame 1	LightmapBake: static light db light 5 left the set after the close (moved, animated, off, hidden or black) -- (18.00,10.00,2.00) r 8.00 col (1.00,0.75,0.50); the set re-closes without it
+lights	a campfire that is moved: it is taken, 2, frame 2	1: p2 50/40/2 r8 1/0.75/0.5 s
+set	a campfire that is moved: it is taken, 2, frame 2	static 1 dynamic 0 unsettled 0, closed, set 1 f9213eee60a2f3ab: 50 40 2 r8 1 0.75 0.5, re-closed 0+2, all keyed again
+said	a campfire that is moved: it is taken, 2, frame 2	LightmapBake: static set closed on final values -- walk 1 past LoadArea's return, 1 lights (3 placeable lights registered, class NOT asked), 0 dynamic
+lights	a campfire that is moved: and made again, 2, frame 1	2: p2 50/40/2 r8 1/0.75/0.5 s i0, p4 26/10/2 r8 1/0.75/0.5
+casters	a campfire that is moved: and made again, 2, frame 1	2: p2 50/40/2 r8 1/0.75/0.5, p4 26/10/2 r8 1/0.75/0.5
+counts	a campfire that is moved: and made again, 2, frame 1	walked 2 (0 0), in 2 (1), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: and made again, 2, frame 1	static 1 dynamic 1 unsettled 0, closed, set 1 f9213eee60a2f3ab: 50 40 2 r8 1 0.75 0.5, re-closed 0+2, all keyed again
+filed	a campfire that is moved: and made again, 2, frame 1	lights 2 4, emitters , rows 0, spilled 0
+said	a campfire that is moved: and made again, 2, frame 1	-
+counts	a campfire that is moved: and made again, 2, frame 2	kept 2 (0 0), in 2 (1), out 0 (0 0 0 0 0), area 0 0
+lights	a campfire that is moved: and baked, 2, frame 1	2: p2 50/40/2 r8 1/0.75/0.5 s, p4 26/10/2 r8 1/0.75/0.5 s
+counts	a campfire that is moved: and baked, 2, frame 1	walked 2 (0 0), in 2 (2), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: and baked, 2, frame 1	static 2 dynamic 0 unsettled 0, closed, set 2 943a77c0dc99abad: 50 40 2 r8 1 0.75 0.5, 26 10 2 r8 1 0.75 0.5, re-closed 0+2, all keyed again
+said	a campfire that is moved: and baked, 2, frame 1	LightmapBake: static set closed on final values -- walk 1 past LoadArea's return, 2 lights (3 placeable lights registered, class NOT asked), 0 dynamic
+counts	a campfire that is moved: and baked, 2, frame 2	kept 2 (0 0), in 2 (2), out 0 (0 0 0 0 0), area 0 0
+said	a campfire that is moved: and baked, 2, frame 2	-
+lights	a campfire that is moved: it is taken, 3, frame 1	1: p2 50/40/2 r8 1/0.75/0.5 s i0
+casters	a campfire that is moved: it is taken, 3, frame 1	1: p2 50/40/2 r8 1/0.75/0.5
+counts	a campfire that is moved: it is taken, 3, frame 1	walked 1 (0 0), in 1 (1), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: it is taken, 3, frame 1	static 1 dynamic 0 unsettled 0, closed, set 2 943a77c0dc99abad: 50 40 2 r8 1 0.75 0.5, 26 10 2 r8 1 0.75 0.5, re-closed 0+3, all keyed again, asks for a walk
+filed	a campfire that is moved: it is taken, 3, frame 1	lights 2, emitters , rows 0, spilled 0
+said	a campfire that is moved: it is taken, 3, frame 1	LightmapBake: static light db light 5 left the set after the close (moved, animated, off, hidden or black) -- (26.00,10.00,2.00) r 8.00 col (1.00,0.75,0.50); the set re-closes without it
+lights	a campfire that is moved: it is taken, 3, frame 2	1: p2 50/40/2 r8 1/0.75/0.5 s
+set	a campfire that is moved: it is taken, 3, frame 2	static 1 dynamic 0 unsettled 0, closed, set 1 f9213eee60a2f3ab: 50 40 2 r8 1 0.75 0.5, re-closed 0+3, all keyed again
+said	a campfire that is moved: it is taken, 3, frame 2	LightmapBake: static set closed on final values -- walk 1 past LoadArea's return, 1 lights (3 placeable lights registered, class NOT asked), 0 dynamic
+lights	a campfire that is moved: and made again, 3, frame 1	2: p2 50/40/2 r8 1/0.75/0.5 s i0, p4 10/10/2 r8 1/0.75/0.5
+casters	a campfire that is moved: and made again, 3, frame 1	2: p2 50/40/2 r8 1/0.75/0.5, p4 10/10/2 r8 1/0.75/0.5
+counts	a campfire that is moved: and made again, 3, frame 1	walked 2 (0 0), in 2 (1), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: and made again, 3, frame 1	static 1 dynamic 1 unsettled 0, closed, set 1 f9213eee60a2f3ab: 50 40 2 r8 1 0.75 0.5, re-closed 0+3, all keyed again
+filed	a campfire that is moved: and made again, 3, frame 1	lights 2 4, emitters , rows 0, spilled 0
+said	a campfire that is moved: and made again, 3, frame 1	-
+counts	a campfire that is moved: and made again, 3, frame 2	kept 2 (0 0), in 2 (1), out 0 (0 0 0 0 0), area 0 0
+lights	a campfire that is moved: and baked, 3, frame 1	2: p2 50/40/2 r8 1/0.75/0.5 s, p4 10/10/2 r8 1/0.75/0.5 s
+counts	a campfire that is moved: and baked, 3, frame 1	walked 2 (0 0), in 2 (2), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: and baked, 3, frame 1	static 2 dynamic 0 unsettled 0, closed, set 2 60fb7d9788593989: 50 40 2 r8 1 0.75 0.5, 10 10 2 r8 1 0.75 0.5, re-closed 0+3, all keyed again
+said	a campfire that is moved: and baked, 3, frame 1	LightmapBake: static set closed on final values -- walk 1 past LoadArea's return, 2 lights (3 placeable lights registered, class NOT asked), 0 dynamic
+counts	a campfire that is moved: and baked, 3, frame 2	kept 2 (0 0), in 2 (2), out 0 (0 0 0 0 0), area 0 0
+said	a campfire that is moved: and baked, 3, frame 2	-
+lights	a campfire that is moved: it is taken, 4, frame 1	1: p2 50/40/2 r8 1/0.75/0.5 s i0
+casters	a campfire that is moved: it is taken, 4, frame 1	1: p2 50/40/2 r8 1/0.75/0.5
+counts	a campfire that is moved: it is taken, 4, frame 1	walked 1 (0 0), in 1 (1), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: it is taken, 4, frame 1	static 1 dynamic 0 unsettled 0, closed, set 2 60fb7d9788593989: 50 40 2 r8 1 0.75 0.5, 10 10 2 r8 1 0.75 0.5, re-closed 0+4, all keyed again, asks for a walk
+filed	a campfire that is moved: it is taken, 4, frame 1	lights 2, emitters , rows 0, spilled 0
+said	a campfire that is moved: it is taken, 4, frame 1	LightmapBake: static light db light 5 left the set after the close (moved, animated, off, hidden or black) -- (10.00,10.00,2.00) r 8.00 col (1.00,0.75,0.50); the set re-closes without it
+lights	a campfire that is moved: it is taken, 4, frame 2	1: p2 50/40/2 r8 1/0.75/0.5 s
+set	a campfire that is moved: it is taken, 4, frame 2	static 1 dynamic 0 unsettled 0, closed, set 1 f9213eee60a2f3ab: 50 40 2 r8 1 0.75 0.5, re-closed 0+4, all keyed again
+said	a campfire that is moved: it is taken, 4, frame 2	LightmapBake: static set closed on final values -- walk 1 past LoadArea's return, 1 lights (3 placeable lights registered, class NOT asked), 0 dynamic
+lights	a campfire that is moved: and made again, 4, frame 1	2: p2 50/40/2 r8 1/0.75/0.5 s i0, p4 18/10/2 r8 1/0.75/0.5
+casters	a campfire that is moved: and made again, 4, frame 1	2: p2 50/40/2 r8 1/0.75/0.5, p4 18/10/2 r8 1/0.75/0.5
+counts	a campfire that is moved: and made again, 4, frame 1	walked 2 (0 0), in 2 (1), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: and made again, 4, frame 1	static 1 dynamic 1 unsettled 0, closed, set 1 f9213eee60a2f3ab: 50 40 2 r8 1 0.75 0.5, re-closed 0+4, all keyed again
+filed	a campfire that is moved: and made again, 4, frame 1	lights 2 4, emitters , rows 0, spilled 0
+said	a campfire that is moved: and made again, 4, frame 1	-
+counts	a campfire that is moved: and made again, 4, frame 2	kept 2 (0 0), in 2 (1), out 0 (0 0 0 0 0), area 0 0
+lights	a campfire that is moved: and baked, 4, frame 1	2: p2 50/40/2 r8 1/0.75/0.5 s, p4 18/10/2 r8 1/0.75/0.5 s
+counts	a campfire that is moved: and baked, 4, frame 1	walked 2 (0 0), in 2 (2), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: and baked, 4, frame 1	static 2 dynamic 0 unsettled 0, closed, set 2 127fd12a2ecf47cf: 50 40 2 r8 1 0.75 0.5, 18 10 2 r8 1 0.75 0.5, re-closed 0+4, all keyed again
+said	a campfire that is moved: and baked, 4, frame 1	LightmapBake: static set closed on final values -- walk 1 past LoadArea's return, 2 lights (3 placeable lights registered, class NOT asked), 0 dynamic
+counts	a campfire that is moved: and baked, 4, frame 2	kept 2 (0 0), in 2 (2), out 0 (0 0 0 0 0), area 0 0
+said	a campfire that is moved: and baked, 4, frame 2	-
+lights	a campfire that is moved: it is taken, 5, frame 1	1: p2 50/40/2 r8 1/0.75/0.5 s i0
+casters	a campfire that is moved: it is taken, 5, frame 1	1: p2 50/40/2 r8 1/0.75/0.5
+counts	a campfire that is moved: it is taken, 5, frame 1	walked 1 (0 0), in 1 (1), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: it is taken, 5, frame 1	static 1 dynamic 0 unsettled 0, closed, set 2 127fd12a2ecf47cf: 50 40 2 r8 1 0.75 0.5, 18 10 2 r8 1 0.75 0.5, re-closed 0+5, all keyed again, asks for a walk
+filed	a campfire that is moved: it is taken, 5, frame 1	lights 2, emitters , rows 0, spilled 0
+said	a campfire that is moved: it is taken, 5, frame 1	LightmapBake: static light db light 5 left the set after the close (moved, animated, off, hidden or black) -- (18.00,10.00,2.00) r 8.00 col (1.00,0.75,0.50); the set re-closes without it
+lights	a campfire that is moved: it is taken, 5, frame 2	1: p2 50/40/2 r8 1/0.75/0.5 s
+set	a campfire that is moved: it is taken, 5, frame 2	static 1 dynamic 0 unsettled 0, closed, set 1 f9213eee60a2f3ab: 50 40 2 r8 1 0.75 0.5, re-closed 0+5, all keyed again
+said	a campfire that is moved: it is taken, 5, frame 2	LightmapBake: static set closed on final values -- walk 1 past LoadArea's return, 1 lights (3 placeable lights registered, class NOT asked), 0 dynamic
+lights	a campfire that is moved: and made again, 5, frame 1	2: p2 50/40/2 r8 1/0.75/0.5 s i0, p4 26/10/2 r8 1/0.75/0.5
+casters	a campfire that is moved: and made again, 5, frame 1	2: p2 50/40/2 r8 1/0.75/0.5, p4 26/10/2 r8 1/0.75/0.5
+counts	a campfire that is moved: and made again, 5, frame 1	walked 2 (0 0), in 2 (1), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: and made again, 5, frame 1	static 1 dynamic 1 unsettled 0, closed, set 1 f9213eee60a2f3ab: 50 40 2 r8 1 0.75 0.5, re-closed 0+5, all keyed again
+filed	a campfire that is moved: and made again, 5, frame 1	lights 2 4, emitters , rows 0, spilled 0
+said	a campfire that is moved: and made again, 5, frame 1	-
+counts	a campfire that is moved: and made again, 5, frame 2	kept 2 (0 0), in 2 (1), out 0 (0 0 0 0 0), area 0 0
+lights	a campfire that is moved: and baked, 5, frame 1	2: p2 50/40/2 r8 1/0.75/0.5 s, p4 26/10/2 r8 1/0.75/0.5 s
+counts	a campfire that is moved: and baked, 5, frame 1	walked 2 (0 0), in 2 (2), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: and baked, 5, frame 1	static 2 dynamic 0 unsettled 0, closed, set 2 943a77c0dc99abad: 50 40 2 r8 1 0.75 0.5, 26 10 2 r8 1 0.75 0.5, re-closed 0+5, all keyed again
+said	a campfire that is moved: and baked, 5, frame 1	LightmapBake: static set closed on final values -- walk 1 past LoadArea's return, 2 lights (3 placeable lights registered, class NOT asked), 0 dynamic
+counts	a campfire that is moved: and baked, 5, frame 2	kept 2 (0 0), in 2 (2), out 0 (0 0 0 0 0), area 0 0
+said	a campfire that is moved: and baked, 5, frame 2	-
+lights	a campfire that is moved: it is taken, 6, frame 1	1: p2 50/40/2 r8 1/0.75/0.5 s i0
+casters	a campfire that is moved: it is taken, 6, frame 1	1: p2 50/40/2 r8 1/0.75/0.5
+counts	a campfire that is moved: it is taken, 6, frame 1	walked 1 (0 0), in 1 (1), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: it is taken, 6, frame 1	static 1 dynamic 0 unsettled 0, closed, set 2 943a77c0dc99abad: 50 40 2 r8 1 0.75 0.5, 26 10 2 r8 1 0.75 0.5, re-closed 0+6, all keyed again, asks for a walk
+filed	a campfire that is moved: it is taken, 6, frame 1	lights 2, emitters , rows 0, spilled 0
+said	a campfire that is moved: it is taken, 6, frame 1	LightmapBake: static light db light 5 left the set after the close (moved, animated, off, hidden or black) -- (26.00,10.00,2.00) r 8.00 col (1.00,0.75,0.50); the set re-closes without it
+lights	a campfire that is moved: it is taken, 6, frame 2	1: p2 50/40/2 r8 1/0.75/0.5 s
+set	a campfire that is moved: it is taken, 6, frame 2	static 1 dynamic 0 unsettled 0, closed, set 1 f9213eee60a2f3ab: 50 40 2 r8 1 0.75 0.5, re-closed 0+6, all keyed again
+said	a campfire that is moved: it is taken, 6, frame 2	LightmapBake: static set closed on final values -- walk 1 past LoadArea's return, 1 lights (3 placeable lights registered, class NOT asked), 0 dynamic
+lights	a campfire that is moved: and made again, 6, frame 1	2: p2 50/40/2 r8 1/0.75/0.5 s i0, p4 10/10/2 r8 1/0.75/0.5
+casters	a campfire that is moved: and made again, 6, frame 1	2: p2 50/40/2 r8 1/0.75/0.5, p4 10/10/2 r8 1/0.75/0.5
+counts	a campfire that is moved: and made again, 6, frame 1	walked 2 (0 0), in 2 (1), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: and made again, 6, frame 1	static 1 dynamic 1 unsettled 0, closed, set 1 f9213eee60a2f3ab: 50 40 2 r8 1 0.75 0.5, re-closed 0+6, all keyed again
+filed	a campfire that is moved: and made again, 6, frame 1	lights 2 4, emitters , rows 0, spilled 0
+said	a campfire that is moved: and made again, 6, frame 1	-
+counts	a campfire that is moved: and made again, 6, frame 2	kept 2 (0 0), in 2 (1), out 0 (0 0 0 0 0), area 0 0
+lights	a campfire that is moved: and baked, 6, frame 1	2: p2 50/40/2 r8 1/0.75/0.5 s, p4 10/10/2 r8 1/0.75/0.5 s
+counts	a campfire that is moved: and baked, 6, frame 1	walked 2 (0 0), in 2 (2), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: and baked, 6, frame 1	static 2 dynamic 0 unsettled 0, closed, set 2 60fb7d9788593989: 50 40 2 r8 1 0.75 0.5, 10 10 2 r8 1 0.75 0.5, re-closed 0+6, all keyed again
+said	a campfire that is moved: and baked, 6, frame 1	LightmapBake: static set closed on final values -- walk 1 past LoadArea's return, 2 lights (3 placeable lights registered, class NOT asked), 0 dynamic
+counts	a campfire that is moved: and baked, 6, frame 2	kept 2 (0 0), in 2 (2), out 0 (0 0 0 0 0), area 0 0
+said	a campfire that is moved: and baked, 6, frame 2	-
+lights	a campfire that is moved: it is taken, 7, frame 1	1: p2 50/40/2 r8 1/0.75/0.5 s i0
+casters	a campfire that is moved: it is taken, 7, frame 1	1: p2 50/40/2 r8 1/0.75/0.5
+counts	a campfire that is moved: it is taken, 7, frame 1	walked 1 (0 0), in 1 (1), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: it is taken, 7, frame 1	static 1 dynamic 0 unsettled 0, closed, set 2 60fb7d9788593989: 50 40 2 r8 1 0.75 0.5, 10 10 2 r8 1 0.75 0.5, re-closed 0+7, all keyed again, asks for a walk
+filed	a campfire that is moved: it is taken, 7, frame 1	lights 2, emitters , rows 0, spilled 0
+said	a campfire that is moved: it is taken, 7, frame 1	LightmapBake: static light db light 5 left the set after the close (moved, animated, off, hidden or black) -- (10.00,10.00,2.00) r 8.00 col (1.00,0.75,0.50); the set re-closes without it
+lights	a campfire that is moved: it is taken, 7, frame 2	1: p2 50/40/2 r8 1/0.75/0.5 s
+set	a campfire that is moved: it is taken, 7, frame 2	static 1 dynamic 0 unsettled 0, closed, set 1 f9213eee60a2f3ab: 50 40 2 r8 1 0.75 0.5, re-closed 0+7, all keyed again
+said	a campfire that is moved: it is taken, 7, frame 2	LightmapBake: static set closed on final values -- walk 1 past LoadArea's return, 1 lights (3 placeable lights registered, class NOT asked), 0 dynamic
+lights	a campfire that is moved: and made again, 7, frame 1	2: p2 50/40/2 r8 1/0.75/0.5 s i0, p4 18/10/2 r8 1/0.75/0.5
+casters	a campfire that is moved: and made again, 7, frame 1	2: p2 50/40/2 r8 1/0.75/0.5, p4 18/10/2 r8 1/0.75/0.5
+counts	a campfire that is moved: and made again, 7, frame 1	walked 2 (0 0), in 2 (1), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: and made again, 7, frame 1	static 1 dynamic 1 unsettled 0, closed, set 1 f9213eee60a2f3ab: 50 40 2 r8 1 0.75 0.5, re-closed 0+7, all keyed again
+filed	a campfire that is moved: and made again, 7, frame 1	lights 2 4, emitters , rows 0, spilled 0
+said	a campfire that is moved: and made again, 7, frame 1	-
+counts	a campfire that is moved: and made again, 7, frame 2	kept 2 (0 0), in 2 (1), out 0 (0 0 0 0 0), area 0 0
+lights	a campfire that is moved: and baked, 7, frame 1	2: p2 50/40/2 r8 1/0.75/0.5 s, p4 18/10/2 r8 1/0.75/0.5 s
+counts	a campfire that is moved: and baked, 7, frame 1	walked 2 (0 0), in 2 (2), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: and baked, 7, frame 1	static 2 dynamic 0 unsettled 0, closed, set 2 127fd12a2ecf47cf: 50 40 2 r8 1 0.75 0.5, 18 10 2 r8 1 0.75 0.5, re-closed 0+7, all keyed again
+said	a campfire that is moved: and baked, 7, frame 1	LightmapBake: static set closed on final values -- walk 1 past LoadArea's return, 2 lights (3 placeable lights registered, class NOT asked), 0 dynamic
+counts	a campfire that is moved: and baked, 7, frame 2	kept 2 (0 0), in 2 (2), out 0 (0 0 0 0 0), area 0 0
+said	a campfire that is moved: and baked, 7, frame 2	-
+lights	a campfire that is moved: it is taken, 8, frame 1	1: p2 50/40/2 r8 1/0.75/0.5 s i0
+casters	a campfire that is moved: it is taken, 8, frame 1	1: p2 50/40/2 r8 1/0.75/0.5
+counts	a campfire that is moved: it is taken, 8, frame 1	walked 1 (0 0), in 1 (1), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: it is taken, 8, frame 1	static 1 dynamic 0 unsettled 0, closed, set 2 127fd12a2ecf47cf: 50 40 2 r8 1 0.75 0.5, 18 10 2 r8 1 0.75 0.5, re-closed 0+8, all keyed again, asks for a walk
+filed	a campfire that is moved: it is taken, 8, frame 1	lights 2, emitters , rows 0, spilled 0
+said	a campfire that is moved: it is taken, 8, frame 1	LightmapBake: static light db light 5 left the set after the close (moved, animated, off, hidden or black) -- (18.00,10.00,2.00) r 8.00 col (1.00,0.75,0.50); the set re-closes without it
+lights	a campfire that is moved: it is taken, 8, frame 2	1: p2 50/40/2 r8 1/0.75/0.5 s
+set	a campfire that is moved: it is taken, 8, frame 2	static 1 dynamic 0 unsettled 0, closed, set 1 f9213eee60a2f3ab: 50 40 2 r8 1 0.75 0.5, re-closed 0+8, all keyed again
+said	a campfire that is moved: it is taken, 8, frame 2	LightmapBake: static set closed on final values -- walk 1 past LoadArea's return, 1 lights (3 placeable lights registered, class NOT asked), 0 dynamic
+lights	a campfire that is moved: and made again, 8, frame 1	2: p2 50/40/2 r8 1/0.75/0.5 s i0, p4 26/10/2 r8 1/0.75/0.5
+casters	a campfire that is moved: and made again, 8, frame 1	2: p2 50/40/2 r8 1/0.75/0.5, p4 26/10/2 r8 1/0.75/0.5
+counts	a campfire that is moved: and made again, 8, frame 1	walked 2 (0 0), in 2 (1), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: and made again, 8, frame 1	static 1 dynamic 1 unsettled 0, closed, set 1 f9213eee60a2f3ab: 50 40 2 r8 1 0.75 0.5, re-closed 0+8, all keyed again
+filed	a campfire that is moved: and made again, 8, frame 1	lights 2 4, emitters , rows 0, spilled 0
+said	a campfire that is moved: and made again, 8, frame 1	-
+counts	a campfire that is moved: and made again, 8, frame 2	kept 2 (0 0), in 2 (1), out 0 (0 0 0 0 0), area 0 0
+lights	a campfire that is moved: and baked, 8, frame 1	2: p2 50/40/2 r8 1/0.75/0.5 s, p4 26/10/2 r8 1/0.75/0.5 s
+counts	a campfire that is moved: and baked, 8, frame 1	walked 2 (0 0), in 2 (2), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: and baked, 8, frame 1	static 2 dynamic 0 unsettled 0, closed, set 2 943a77c0dc99abad: 50 40 2 r8 1 0.75 0.5, 26 10 2 r8 1 0.75 0.5, re-closed 0+8, all keyed again
+said	a campfire that is moved: and baked, 8, frame 1	LightmapBake: static set closed on final values -- walk 1 past LoadArea's return, 2 lights (3 placeable lights registered, class NOT asked), 0 dynamic
+counts	a campfire that is moved: and baked, 8, frame 2	kept 2 (0 0), in 2 (2), out 0 (0 0 0 0 0), area 0 0
+said	a campfire that is moved: and baked, 8, frame 2	-
+lights	a campfire that is moved: it is taken, 9, frame 1	1: p2 50/40/2 r8 1/0.75/0.5 s i0
+casters	a campfire that is moved: it is taken, 9, frame 1	1: p2 50/40/2 r8 1/0.75/0.5
+counts	a campfire that is moved: it is taken, 9, frame 1	walked 1 (0 0), in 1 (1), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: it is taken, 9, frame 1	static 1 dynamic 0 unsettled 0, closed, set 2 943a77c0dc99abad: 50 40 2 r8 1 0.75 0.5, 26 10 2 r8 1 0.75 0.5, re-closed 0+9, all keyed again, asks for a walk
+filed	a campfire that is moved: it is taken, 9, frame 1	lights 2, emitters , rows 0, spilled 0
+said	a campfire that is moved: it is taken, 9, frame 1	LightmapBake: static light db light 5 left the set after the close (moved, animated, off, hidden or black) -- (26.00,10.00,2.00) r 8.00 col (1.00,0.75,0.50); the set re-closes without it
+lights	a campfire that is moved: it is taken, 9, frame 2	1: p2 50/40/2 r8 1/0.75/0.5 s
+set	a campfire that is moved: it is taken, 9, frame 2	static 1 dynamic 0 unsettled 0, closed, set 1 f9213eee60a2f3ab: 50 40 2 r8 1 0.75 0.5, re-closed 0+9, all keyed again
+said	a campfire that is moved: it is taken, 9, frame 2	LightmapBake: static set closed on final values -- walk 1 past LoadArea's return, 1 lights (3 placeable lights registered, class NOT asked), 0 dynamic
+lights	a campfire that is moved: and made again, 9, frame 1	2: p2 50/40/2 r8 1/0.75/0.5 s i0, p4 10/10/2 r8 1/0.75/0.5
+casters	a campfire that is moved: and made again, 9, frame 1	2: p2 50/40/2 r8 1/0.75/0.5, p4 10/10/2 r8 1/0.75/0.5
+counts	a campfire that is moved: and made again, 9, frame 1	walked 2 (0 0), in 2 (1), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: and made again, 9, frame 1	static 1 dynamic 1 unsettled 0, closed, set 1 f9213eee60a2f3ab: 50 40 2 r8 1 0.75 0.5, re-closed 0+9, all keyed again
+filed	a campfire that is moved: and made again, 9, frame 1	lights 2 4, emitters , rows 0, spilled 0
+said	a campfire that is moved: and made again, 9, frame 1	-
+counts	a campfire that is moved: and made again, 9, frame 2	kept 2 (0 0), in 2 (1), out 0 (0 0 0 0 0), area 0 0
+lights	a campfire that is moved: and baked, 9, frame 1	2: p2 50/40/2 r8 1/0.75/0.5 s, p4 10/10/2 r8 1/0.75/0.5 s
+counts	a campfire that is moved: and baked, 9, frame 1	walked 2 (0 0), in 2 (2), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: and baked, 9, frame 1	static 2 dynamic 0 unsettled 0, closed, set 2 60fb7d9788593989: 50 40 2 r8 1 0.75 0.5, 10 10 2 r8 1 0.75 0.5, re-closed 0+9, all keyed again
+said	a campfire that is moved: and baked, 9, frame 1	LightmapBake: static set closed on final values -- walk 1 past LoadArea's return, 2 lights (3 placeable lights registered, class NOT asked), 0 dynamic
+counts	a campfire that is moved: and baked, 9, frame 2	kept 2 (0 0), in 2 (2), out 0 (0 0 0 0 0), area 0 0
+said	a campfire that is moved: and baked, 9, frame 2	-
+lights	a campfire that is moved: it is taken, 10, frame 1	1: p2 50/40/2 r8 1/0.75/0.5 s i0
+casters	a campfire that is moved: it is taken, 10, frame 1	1: p2 50/40/2 r8 1/0.75/0.5
+counts	a campfire that is moved: it is taken, 10, frame 1	walked 1 (0 0), in 1 (1), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: it is taken, 10, frame 1	static 1 dynamic 0 unsettled 0, closed, set 2 60fb7d9788593989: 50 40 2 r8 1 0.75 0.5, 10 10 2 r8 1 0.75 0.5, re-closed 0+10, all keyed again, asks for a walk
+filed	a campfire that is moved: it is taken, 10, frame 1	lights 2, emitters , rows 0, spilled 0
+said	a campfire that is moved: it is taken, 10, frame 1	LightmapBake: static light db light 5 left the set after the close (moved, animated, off, hidden or black) -- (10.00,10.00,2.00) r 8.00 col (1.00,0.75,0.50); the set re-closes without it
+lights	a campfire that is moved: it is taken, 10, frame 2	1: p2 50/40/2 r8 1/0.75/0.5 s
+set	a campfire that is moved: it is taken, 10, frame 2	static 1 dynamic 0 unsettled 0, closed, set 1 f9213eee60a2f3ab: 50 40 2 r8 1 0.75 0.5, re-closed 0+10, all keyed again
+said	a campfire that is moved: it is taken, 10, frame 2	LightmapBake: static set closed on final values -- walk 1 past LoadArea's return, 1 lights (3 placeable lights registered, class NOT asked), 0 dynamic
+lights	a campfire that is moved: and made again, 10, frame 1	2: p2 50/40/2 r8 1/0.75/0.5 s i0, p4 18/10/2 r8 1/0.75/0.5
+casters	a campfire that is moved: and made again, 10, frame 1	2: p2 50/40/2 r8 1/0.75/0.5, p4 18/10/2 r8 1/0.75/0.5
+counts	a campfire that is moved: and made again, 10, frame 1	walked 2 (0 0), in 2 (1), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: and made again, 10, frame 1	static 1 dynamic 1 unsettled 0, closed, set 1 f9213eee60a2f3ab: 50 40 2 r8 1 0.75 0.5, re-closed 0+10, all keyed again
+filed	a campfire that is moved: and made again, 10, frame 1	lights 2 4, emitters , rows 0, spilled 0
+said	a campfire that is moved: and made again, 10, frame 1	-
+counts	a campfire that is moved: and made again, 10, frame 2	kept 2 (0 0), in 2 (1), out 0 (0 0 0 0 0), area 0 0
+lights	a campfire that is moved: and baked, 10, frame 1	2: p2 50/40/2 r8 1/0.75/0.5 s, p4 18/10/2 r8 1/0.75/0.5 s
+counts	a campfire that is moved: and baked, 10, frame 1	walked 2 (0 0), in 2 (2), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: and baked, 10, frame 1	static 2 dynamic 0 unsettled 0, closed, set 2 127fd12a2ecf47cf: 50 40 2 r8 1 0.75 0.5, 18 10 2 r8 1 0.75 0.5, re-closed 0+10, all keyed again
+said	a campfire that is moved: and baked, 10, frame 1	LightmapBake: static set closed on final values -- walk 1 past LoadArea's return, 2 lights (3 placeable lights registered, class NOT asked), 0 dynamic
+counts	a campfire that is moved: and baked, 10, frame 2	kept 2 (0 0), in 2 (2), out 0 (0 0 0 0 0), area 0 0
+said	a campfire that is moved: and baked, 10, frame 2	-
+lights	a campfire that is moved: it is taken, 11, frame 1	1: p2 50/40/2 r8 1/0.75/0.5 s i0
+casters	a campfire that is moved: it is taken, 11, frame 1	1: p2 50/40/2 r8 1/0.75/0.5
+counts	a campfire that is moved: it is taken, 11, frame 1	walked 1 (0 0), in 1 (1), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: it is taken, 11, frame 1	static 1 dynamic 0 unsettled 0, closed, set 2 127fd12a2ecf47cf: 50 40 2 r8 1 0.75 0.5, 18 10 2 r8 1 0.75 0.5, re-closed 0+11, all keyed again, asks for a walk
+filed	a campfire that is moved: it is taken, 11, frame 1	lights 2, emitters , rows 0, spilled 0
+said	a campfire that is moved: it is taken, 11, frame 1	LightmapBake: static light db light 5 left the set after the close (moved, animated, off, hidden or black) -- (18.00,10.00,2.00) r 8.00 col (1.00,0.75,0.50); the set re-closes without it
+lights	a campfire that is moved: it is taken, 11, frame 2	1: p2 50/40/2 r8 1/0.75/0.5 s
+set	a campfire that is moved: it is taken, 11, frame 2	static 1 dynamic 0 unsettled 0, closed, set 1 f9213eee60a2f3ab: 50 40 2 r8 1 0.75 0.5, re-closed 0+11, all keyed again
+said	a campfire that is moved: it is taken, 11, frame 2	LightmapBake: static set closed on final values -- walk 1 past LoadArea's return, 1 lights (3 placeable lights registered, class NOT asked), 0 dynamic
+lights	a campfire that is moved: and made again, 11, frame 1	2: p2 50/40/2 r8 1/0.75/0.5 s i0, p4 26/10/2 r8 1/0.75/0.5
+casters	a campfire that is moved: and made again, 11, frame 1	2: p2 50/40/2 r8 1/0.75/0.5, p4 26/10/2 r8 1/0.75/0.5
+counts	a campfire that is moved: and made again, 11, frame 1	walked 2 (0 0), in 2 (1), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: and made again, 11, frame 1	static 1 dynamic 1 unsettled 0, closed, set 1 f9213eee60a2f3ab: 50 40 2 r8 1 0.75 0.5, re-closed 0+11, all keyed again
+filed	a campfire that is moved: and made again, 11, frame 1	lights 2 4, emitters , rows 0, spilled 0
+said	a campfire that is moved: and made again, 11, frame 1	-
+counts	a campfire that is moved: and made again, 11, frame 2	kept 2 (0 0), in 2 (1), out 0 (0 0 0 0 0), area 0 0
+lights	a campfire that is moved: and baked, 11, frame 1	2: p2 50/40/2 r8 1/0.75/0.5 s, p4 26/10/2 r8 1/0.75/0.5 s
+counts	a campfire that is moved: and baked, 11, frame 1	walked 2 (0 0), in 2 (2), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: and baked, 11, frame 1	static 2 dynamic 0 unsettled 0, closed, set 2 943a77c0dc99abad: 50 40 2 r8 1 0.75 0.5, 26 10 2 r8 1 0.75 0.5, re-closed 0+11, all keyed again
+said	a campfire that is moved: and baked, 11, frame 1	LightmapBake: static set closed on final values -- walk 1 past LoadArea's return, 2 lights (3 placeable lights registered, class NOT asked), 0 dynamic
+counts	a campfire that is moved: and baked, 11, frame 2	kept 2 (0 0), in 2 (2), out 0 (0 0 0 0 0), area 0 0
+said	a campfire that is moved: and baked, 11, frame 2	-
+lights	a campfire that is moved: it is taken, 12, frame 1	1: p2 50/40/2 r8 1/0.75/0.5 s i0
+casters	a campfire that is moved: it is taken, 12, frame 1	1: p2 50/40/2 r8 1/0.75/0.5
+counts	a campfire that is moved: it is taken, 12, frame 1	walked 1 (0 0), in 1 (1), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: it is taken, 12, frame 1	static 1 dynamic 0 unsettled 0, closed, set 2 943a77c0dc99abad: 50 40 2 r8 1 0.75 0.5, 26 10 2 r8 1 0.75 0.5, re-closed 0+12, all keyed again, asks for a walk
+filed	a campfire that is moved: it is taken, 12, frame 1	lights 2, emitters , rows 0, spilled 0
+said	a campfire that is moved: it is taken, 12, frame 1	LightmapBake: static light db light 5 left the set after the close (moved, animated, off, hidden or black) -- (26.00,10.00,2.00) r 8.00 col (1.00,0.75,0.50); the set re-closes without it
+lights	a campfire that is moved: it is taken, 12, frame 2	1: p2 50/40/2 r8 1/0.75/0.5 s
+set	a campfire that is moved: it is taken, 12, frame 2	static 1 dynamic 0 unsettled 0, closed, set 1 f9213eee60a2f3ab: 50 40 2 r8 1 0.75 0.5, re-closed 0+12, all keyed again
+said	a campfire that is moved: it is taken, 12, frame 2	LightmapBake: static set closed on final values -- walk 1 past LoadArea's return, 1 lights (3 placeable lights registered, class NOT asked), 0 dynamic
+lights	a campfire that is moved: and made again, 12, frame 1	2: p2 50/40/2 r8 1/0.75/0.5 s i0, p4 10/10/2 r8 1/0.75/0.5
+casters	a campfire that is moved: and made again, 12, frame 1	2: p2 50/40/2 r8 1/0.75/0.5, p4 10/10/2 r8 1/0.75/0.5
+counts	a campfire that is moved: and made again, 12, frame 1	walked 2 (0 0), in 2 (1), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: and made again, 12, frame 1	static 1 dynamic 1 unsettled 0, closed, set 1 f9213eee60a2f3ab: 50 40 2 r8 1 0.75 0.5, re-closed 0+12, all keyed again
+filed	a campfire that is moved: and made again, 12, frame 1	lights 2 4, emitters , rows 0, spilled 0
+said	a campfire that is moved: and made again, 12, frame 1	-
+counts	a campfire that is moved: and made again, 12, frame 2	kept 2 (0 0), in 2 (1), out 0 (0 0 0 0 0), area 0 0
+lights	a campfire that is moved: and baked, 12, frame 1	2: p2 50/40/2 r8 1/0.75/0.5 s, p4 10/10/2 r8 1/0.75/0.5 s
+counts	a campfire that is moved: and baked, 12, frame 1	walked 2 (0 0), in 2 (2), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: and baked, 12, frame 1	static 2 dynamic 0 unsettled 0, closed, set 2 60fb7d9788593989: 50 40 2 r8 1 0.75 0.5, 10 10 2 r8 1 0.75 0.5, re-closed 0+12, all keyed again
+said	a campfire that is moved: and baked, 12, frame 1	LightmapBake: static set closed on final values -- walk 1 past LoadArea's return, 2 lights (3 placeable lights registered, class NOT asked), 0 dynamic
+counts	a campfire that is moved: and baked, 12, frame 2	kept 2 (0 0), in 2 (2), out 0 (0 0 0 0 0), area 0 0
+said	a campfire that is moved: and baked, 12, frame 2	-
+lights	a campfire that is moved: made anew where it is, frame 1	2: p2 50/40/2 r8 1/0.75/0.5 s i0, p4 10/10/2 r8 1/0.75/0.5 s i1
+counts	a campfire that is moved: made anew where it is, frame 1	walked 2 (0 0), in 2 (2), out 0 (0 0 0 0 0), area 0 0
+counts	a campfire that is moved: made anew where it is, frame 2	kept 2 (0 0), in 2 (2), out 0 (0 0 0 0 0), area 0 0
+lights	a campfire that is moved: the lamp on the wall goes, frame 1	1: p4 10/10/2 r8 1/0.75/0.5 s i1
+casters	a campfire that is moved: the lamp on the wall goes, frame 1	1: p4 10/10/2 r8 1/0.75/0.5
+counts	a campfire that is moved: the lamp on the wall goes, frame 1	walked 1 (0 0), in 1 (1), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: the lamp on the wall goes, frame 1	static 1 dynamic 0 unsettled 0, closed, set 2 60fb7d9788593989: 50 40 2 r8 1 0.75 0.5, 10 10 2 r8 1 0.75 0.5, re-closed 0+13, all keyed again, asks for a walk
+filed	a campfire that is moved: the lamp on the wall goes, frame 1	lights 4, emitters , rows 0, spilled 0
+said	a campfire that is moved: the lamp on the wall goes, frame 1	LightmapBake: static light db light 3 left the set after the close (moved, animated, off, hidden or black) -- (50.00,40.00,2.00) r 8.00 col (1.00,0.75,0.50); the set re-closes without it
+lights	a campfire that is moved: the lamp on the wall goes, frame 2	1: p4 10/10/2 r8 1/0.75/0.5 s
+set	a campfire that is moved: the lamp on the wall goes, frame 2	static 1 dynamic 0 unsettled 0, closed, set 1 194c66da3e658789: 10 10 2 r8 1 0.75 0.5, re-closed 0+13, all keyed again
+said	a campfire that is moved: the lamp on the wall goes, frame 2	LightmapBake: static set closed on final values -- walk 1 past LoadArea's return, 1 lights (3 placeable lights registered, class NOT asked), 0 dynamic
+counts	a campfire that is moved: the lamp on the wall goes, frame 3	kept 1 (0 0), in 1 (1), out 0 (0 0 0 0 0), area 0 0
+said	a campfire that is moved: the lamp on the wall goes, frame 3	-
+lights	a campfire that is moved: everybody leaves, frame 1	0: 
+casters	a campfire that is moved: everybody leaves, frame 1	0: 
+counts	a campfire that is moved: everybody leaves, frame 1	walked 0 (0 0), in 0 (0), out 0 (0 0 0 0 0), area 0 0
+set	a campfire that is moved: everybody leaves, frame 1	static 0 dynamic 0 unsettled 0, closed, set 1 194c66da3e658789: 10 10 2 r8 1 0.75 0.5, re-closed 0+14, all keyed again, asks for a walk
+filed	a campfire that is moved: everybody leaves, frame 1	lights , emitters , rows 0, spilled 0
+said	a campfire that is moved: everybody leaves, frame 1	LightmapBake: static light db light 5 left the set after the close (moved, animated, off, hidden or black) -- (10.00,10.00,2.00) r 8.00 col (1.00,0.75,0.50); the set re-closes without it
+set	a campfire that is moved: everybody leaves, frame 2	static 0 dynamic 0 unsettled 0, closed, set 0 0, re-closed 0+14, all keyed again
+said	a campfire that is moved: everybody leaves, frame 2	LightmapBake: static set closed on final values -- walk 1 past LoadArea's return, 0 lights (3 placeable lights registered, class NOT asked), 0 dynamic -- no static light, nothing to bake
