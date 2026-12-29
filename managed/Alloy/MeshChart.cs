@@ -48,9 +48,9 @@ internal static class Lightmap
                           help: "Lets characters and creatures cast shadows from static lamps onto baked floors and walls. Turn off to improve frame rate.").AllowServer();
         MoverTaps = G.Toggle("movertaps", "movertaps", true, Tier.ChatOnly,
                              help: "Diagnostic: 0 keeps creature-hot baked lights in the light loop (the ray test) but skips their light body and shadow reads, so /alloy bench splits the creature-shadow cost.");
-        // 2048: a smaller budget prunes the live files of the area being walked
-        Disk = G.Slider("disk", "Chart cache size", 64, 8192, 64, 2048, "MiB", tier: Tier.ChatOnly,
-                        help: "Disk the chart and bake caches may hold; the oldest files go first. One area's lightmap is roughly 500 MiB.");
+        // a folder of 2048 was full after two weeks of play, and each area that is dropped from it is charted and baked again
+        Disk = G.Slider("disk", "Chart cache size", 64, 65536, 64, 8192, "MiB", tier: Tier.ChatOnly,
+                        help: "Disk the baked lighting's cache may hold: a quarter of it mesh charts, the rest baked pages. Past that the files unused for longest are deleted, in the background and never while an area loads. It holds less on a disk that is nearly full.");
     }
 }
 

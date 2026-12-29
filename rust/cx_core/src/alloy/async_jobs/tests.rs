@@ -356,10 +356,77 @@ fn mesh_lod_monotonicity_nan_guards_and_chart_ledger_roundtrip() {
         chart_ledger_unpack_body(&bad_blob[..written], &hdr, &mut ox, &mut ouv, &mut o0, &mut o1, &mut o2),
         CHART_DESER_TRUNCATION
     );
+}
 
-    // Budget & prune plan
-    assert_eq!(chart_ledger_budget_bytes(2048 << 20, 25, CHART_MIN_BUDGET_BYTES), 512 << 20);
+#[test]
+fn a_prune_starts_past_the_budget_and_goes_down_to_nine_tenths_of_it() {
+    assert_eq!(chart_ledger_prune_plan(&[], 0), (0, 0));
+    assert_eq!(chart_ledger_prune_plan(&[100; 10], 1000), (0, 1000), "at its budget nothing goes");
+    // 1100 is past 1000, whose nine tenths are 900
+    assert_eq!(chart_ledger_prune_plan(&[100; 11], 1000), (2, 900));
+    // 250 leaves 225: 200 is the first sum that fits
     assert_eq!(chart_ledger_prune_plan(&[100, 100, 100], 250), (1, 200));
+    // the last file is larger than the whole budget
+    assert_eq!(chart_ledger_prune_plan(&[10, 5000], 1000), (2, 0));
+}
+
+#[test]
+fn a_quarter_of_the_chart_cache_is_charts_and_the_rest_bakes() {
+    const MIB: u64 = 1 << 20;
+    let roomy = 500 << 30;
+    assert_eq!(chart_ledger_shares(8192 << 20, 0, roomy), (2048 * MIB, 6144 * MIB));
+    assert_eq!(chart_ledger_shares(65536 << 20, 0, roomy), (16384 * MIB, 49152 * MIB));
+    assert_eq!(chart_ledger_shares(0, 0, roomy), (16 * MIB, 48 * MIB), "neither share goes below its least");
+}
+
+#[test]
+fn a_nearly_full_disk_lowers_the_chart_cache() {
+    const GIB: u64 = 1 << 30;
+    let limit = 8 << 30;
+    // 3 GiB held and 7 free: filled to its 8, the cache leaves the disk exactly the 2 it reserves
+    assert_eq!(chart_ledger_shares(limit, 3 * GIB, 7 * GIB), (2 * GIB, 6 * GIB));
+    // 3 held and 3 free: 4 may be held, a quarter of it charts
+    assert_eq!(chart_ledger_shares(limit, 3 * GIB, 3 * GIB), (GIB, 3 * GIB));
+    // 1 held and none free: the least of each share
+    assert_eq!(chart_ledger_shares(limit, GIB, 0), (16 << 20, 48 << 20));
+    assert_eq!(chart_ledger_shares(limit, 3 * GIB, u64::MAX), (2 * GIB, 6 * GIB), "a disk nobody could ask");
+}
+
+#[test]
+fn a_saved_tally_spares_the_count_of_the_chart_cache() {
+    const NOW: i64 = 1_800_000_000;
+    let limit = 8192 << 20;
+    let roomy = 500 << 30;
+    let yesterday = ChartTally { charts: 2000 << 20, bakes: 100 << 20, counted: NOW - 86_400 };
+    let saved = chart_tally_encode(&yesterday);
+    let after = |charts: i64, bakes: i64| chart_tally_add(&saved, charts, bakes, limit, roomy, NOW);
+
+    // written files are added, deleted ones taken off, and the day of the count stays
+    assert_eq!(after(5 << 20, -(1 << 20)), Some(ChartTally { charts: 2005 << 20, bakes: 99 << 20, ..yesterday }));
+    assert_eq!(after(0, -(1 << 40)), Some(ChartTally { bakes: 0, ..yesterday }), "it never falls below nothing");
+    // each share has its own budget: 2048 MiB of charts, 6144 of bakes
+    assert!(after(48 << 20, 0).is_some());
+    assert_eq!(after(49 << 20, 0), None, "charts past their share");
+    assert!(after(0, 6044 << 20).is_some());
+    assert_eq!(after(0, 6045 << 20), None, "bakes past theirs");
+    // 1 GiB is left on the disk: the 2100 MiB held are more than it may keep
+    assert_eq!(chart_tally_add(&saved, 0, 0, limit, 1 << 30, NOW), None);
+}
+
+#[test]
+fn a_missing_damaged_or_old_tally_has_the_chart_cache_counted() {
+    const NOW: i64 = 1_800_000_000;
+    let day = 86_400;
+    let of = |counted: i64| chart_tally_encode(&ChartTally { charts: 1, bakes: 2, counted });
+    let read = |saved: &[u8]| chart_tally_add(saved, 0, 0, 8192 << 20, 500 << 30, NOW).is_some();
+    assert!(read(&of(NOW)));
+    assert!(!read(&[]), "none was saved");
+    assert!(!read(&of(NOW)[..27]), "cut short");
+    let mut other = of(NOW);
+    other[0] += 1;
+    assert!(!read(&other), "another version's");
+    assert!(read(&of(NOW - 30 * day)) && !read(&of(NOW - 31 * day)), "a count is good for 30 days");
+    assert!(!read(&of(NOW + day)), "counted by a clock that was put back since");
 }
 
 #[test]
