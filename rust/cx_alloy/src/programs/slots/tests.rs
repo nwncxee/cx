@@ -111,7 +111,7 @@ fn every_slot_has_a_program_and_no_other_does() {
     let want = [
         (PASS_RESOLVE, 1),
         (PASS_BLOOM, 2),
-        (PASS_POST_AUX, 6),
+        (PASS_POST_AUX, 7),
         (PASS_STACK, stack::SLOTS),
         (PASS_COVER, 2),
         (PASS_OIT, 2),

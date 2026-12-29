@@ -15,8 +15,18 @@ internal static unsafe partial class PostStack
         _gspF = on ? &StockParamf : EngineFn.RiGetGlobalShaderParamf;
     }
 
+    /// <summary>Answer the getters as that client with the Toon option on; <see cref="StockGettersFixture"/> puts them back.</summary>
+    internal static void ToonGettersFixture()
+    {
+        StockGettersFixture(true);
+        _gspI = &ToonParami;
+    }
+
     [UnmanagedCallersOnly]
     private static int StockParami(uint param) => 0;
+
+    [UnmanagedCallersOnly]
+    private static int ToonParami(uint param) => param == PostMaskParam ? MaskToon : 0;
 
     [UnmanagedCallersOnly]
     private static float StockParamf(uint param) => param == GammaParam ? EngineGamma : 0f;

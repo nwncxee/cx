@@ -9,7 +9,8 @@ namespace CX.Alloy;
 /// <summary>Cel shading as a post-stack stage, on the client's own Toon video option and its three sliders;
 /// nothing of the engine's <c>inc_postpr_toon</c> is carried over. The ink is a plane fit -- each neighbour
 /// pair PREDICTS this pixel's depth in raw window z and only the residual inks, taken relative to view
-/// distance -- so a flat surface at a grazing angle predicts itself. Ahead of taa/aa, so the ink is smoothed.</summary>
+/// distance -- so a flat surface at a grazing angle predicts itself. Ahead of taa/aa, so the ink is smoothed; FSR runs
+/// before it, so there its depth is one averaged over the jitter (<c>cx_steadydepth_f</c>).</summary>
 internal static unsafe class ToonStage
 {
     /// <summary><c>POSTPROCESSING_TOON 0x0020</c> in <c>inc_postpr.shd</c>; confirmed as the bit the
