@@ -350,15 +350,7 @@ public sealed unsafe partial class CasterPass
         if (moves != s.Moves) { s.Moves = moves; _invalidate = true; }
         if (s.Links.Count != 0) VkPollCasterLinks(s);
         if (s.DepthWaits != 0) VkPollDepthPipes(vk, s);
-        if (s.PendingContent.Count > 0)
-        {
-            Span<int> done = stackalloc int[Math.Min(s.PendingContent.Count, 32)];
-            int nd = 0;
-            foreach (int feat in s.PendingContent)
-                if ((vk.Fake?.Twin is { } twin ? twin(feat) != null : ContentPrograms.Compiled(feat, ContentVariant.CasterLayer)) && nd < done.Length) done[nd++] = feat;
-            for (int i = 0; i < nd; i++) s.PendingContent.Remove(done[i]);
-            if (nd > 0) _invalidate = true;
-        }
+        if (s.PendingContent.Count != 0) VkPollPendingContent(vk, s);
         // the maps are kept without the casters these draw, or with plain ones
         if (s.Links.Count != 0 || s.DepthWaits != 0 || s.PendingContent.Count != 0) LoadProgress.BuildWaits("the shadow maps");
         // the bounds FIRST: sizing them here keeps every dispatch below naming a live id
@@ -880,6 +872,18 @@ public sealed unsafe partial class CasterPass
             done[n++] = key;
         }
         for (int i = 0; i < n; i++) s.Links.Remove(done[i]);
+        if (n != 0) _invalidate = true;
+    }
+
+    /// <summary>The layered twins on their way, looked at once a frame: the maps bake anew when one is there, was refused, or is gone with its
+    /// pair. A pair that is still drawn is asked for again by that bake.</summary>
+    private static void VkPollPendingContent(VkBackend vk, CasterVkState s)
+    {
+        Span<int> done = stackalloc int[Math.Min(s.PendingContent.Count, 32)];
+        int n = 0;
+        foreach (int feat in s.PendingContent)
+            if (n < done.Length && !(vk.Fake?.Twin is { } twin ? twin(feat) == null : ContentPrograms.Compiling(feat, ContentVariant.CasterLayer))) done[n++] = feat;
+        for (int i = 0; i < n; i++) s.PendingContent.Remove(done[i]);
         if (n != 0) _invalidate = true;
     }
 
