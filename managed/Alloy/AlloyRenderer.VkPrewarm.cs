@@ -50,21 +50,28 @@ public sealed unsafe partial class AlloyRenderer
         FeatDepthSets = [VkTargets.Prepass, VkTargets.ForwardDepth, VkTargets.OitDepth], DecalSets = [VkTargets.Decal], MaskSets = [VkTargets.Mask],
         VelocitySets = [VkTargets.Velocity], GlowSets = [VkTargets.Glow];
 
-    /// <summary>The pipelines the solid world draws into <paramref name="colour"/> with. Nothing stands in for one that is missing
-    /// once the picture is down, and a program's first takes the driver seconds. What it makes of that one's shaders serves the
-    /// others, so every program's first is asked for ahead of any second.</summary>
+    /// <summary>The pipelines the solid world draws into <paramref name="colour"/> with, which nothing stands in for once the
+    /// picture is down.</summary>
     private static void VkPrewarmSolid(VkColourState s, VkTargets colour)
     {
         ReadOnlySpan<VkTargets> solid = [colour, VkTargets.Prepass, VkTargets.Cover];
         bool waits = false;
+        foreach (VkProg? p in s.Progs) waits |= p != null && VkPipesWait(s, p, solid);
+        if (waits) LoadProgress.BuildWaits();
+    }
+
+    /// <summary>Asks the workers for the pipelines <paramref name="p"/> draws with into those of <paramref name="sets"/> that are
+    /// its own. True while one is still to come.</summary>
+    private static bool VkPipesWait(VkColourState s, VkProg p, ReadOnlySpan<VkTargets> sets)
+    {
+        bool waits = false;
         for (int f = 0; f < MeshArena.Formats; f++)
         {
             if (MeshArena.VkVbo((MeshArena.Fmt)f).IsNull || s.Layouts[f].IsNull) continue;
-            foreach (VkTargets t in solid)
-                foreach (VkProg? p in s.Progs)
-                    if (p != null && VkPrewarms(p, t)) waits |= VkPipeline(p, f, t, 0) == WorldPipe.Building;
+            foreach (VkTargets t in sets)
+                if (VkPrewarms(p, t)) waits |= VkPipeline(p, f, t, 0) == WorldPipe.Building;
         }
-        if (waits) LoadProgress.BuildWaits();
+        return waits;
     }
 
     /// <summary>Does <paramref name="p"/> draw into <paramref name="t"/>, whose samples are known? The coverage layer's are once
@@ -89,7 +96,8 @@ public sealed unsafe partial class AlloyRenderer
             if (vk.UnderHold)
             {
                 VkWarmCoverage(vk, deadline);
-                VkPrewarmSolid(_vkc, colour);
+                // programs about to be replaced are asked for nothing more
+                if (!_vkc.Follows) VkPrewarmSolid(_vkc, colour);
             }
             // a short loading screen ends before its turn below would come
             if (Spills.MayRun) VkPrewarmSpills(vk, log);
@@ -155,7 +163,7 @@ public sealed unsafe partial class AlloyRenderer
         int formats = 0;
         for (int f = 0; f < MeshArena.Formats; f++) formats += (live[f] = !MeshArena.VkVbo((MeshArena.Fmt)f).IsNull && !s.Layouts[f].IsNull) ? 1 : 0;
         if (formats == 0) return true;
-        foreach (VkProg? p in s.Progs) if (p != null && !VkPrewarmProgram(p, live, since)) return false;
+        if (!s.Follows) foreach (VkProg? p in s.Progs) if (p != null && !VkPrewarmProgram(p, live, since)) return false;
         VkDecalState d = VkDecalOwner(vk);
         if (VkDecalWriter(vk, d, log) && !VkPrewarmProgram(d.Prog!, live, since)) return false;
         VkMvState mv = VkMvOwner(vk);

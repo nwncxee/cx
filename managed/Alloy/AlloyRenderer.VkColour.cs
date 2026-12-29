@@ -66,6 +66,8 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>The material parameters a content sky declares, each by the lane it reads.</summary>
         public ContentStage.Param[] SkyParams = [];
         public readonly Dictionary<long, PipelineId> Pipes = new();
+        /// <summary>The one of them asked for first (<see cref="VkPipeline"/>), 0 before any.</summary>
+        public long First;
         /// <summary>The native stages it is built from (-1: none), and its declarations that are their images
         /// (<see cref="VkStageAttach"/>).</summary>
         public int StageA = -1, StageB = -1;
@@ -237,6 +239,7 @@ public sealed unsafe partial class AlloyRenderer
                 kept++;
             }
         }
+        VkDropNext(vk, s);
         foreach (VkProg? cp in s.Content.Values) VkProgFree(vk, cp);
         s.Content.Clear();
         s.ContentFailed.Clear();
@@ -248,8 +251,8 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>Vulkan counterpart of <see cref="Programs.DropSpliced"/>: the hosted sky and the content pairs, whose native
-    /// stages have gone, are dropped; the rest of the world's programs draw on until the workers have compiled what the
-    /// active resource chain makes of them (<see cref="VkFollowChain"/>).</summary>
+    /// stages have gone, are dropped; the rest of the world's programs draw on until what the active resource chain makes of
+    /// them can take their place (<see cref="VkFollowChain"/>).</summary>
     internal static void VkDropSpliced()
     {
         VkColourState s = _vkc;
@@ -258,19 +261,28 @@ public sealed unsafe partial class AlloyRenderer
         foreach (VkProg? cp in s.Content.Values) VkProgFree(vk, cp);
         s.Content.Clear();
         s.ContentFailed.Clear();
+        VkDropNext(vk, s);
         SlotPrograms.WarmWorld(vk);
-        s.Followed = -1;
+        (s.Follows, s.Loaded) = (true, -1);
     }
 
-    /// <summary>The world's programs after the resource chain changed: compiled by the workers, then each in place of its old
-    /// one, a program a frame. They are owed until the last is there.</summary>
+    /// <summary>Drops the programs still to take their old ones' place: newer ones are here or on their way.</summary>
+    private static void VkDropNext(VkBackend vk, VkColourState s)
+    {
+        foreach (VkProg? next in s.Next) VkProgFree(vk, next);
+        Array.Clear(s.Next);
+        s.Follows = false;
+    }
+
+    /// <summary>The world's programs after the resource chain changed: compiled by the workers, then loaded, one a frame, and
+    /// each put in place of its old one once the workers have its pipelines too. They are owed until the last is.</summary>
     private static void VkFollowChain()
     {
         VkColourState s = _vkc;
-        if (s.Followed == VkSplicedPrograms.Length || s.Dev is not VkBackend vk) return;
+        if (!s.Follows || s.Dev is not VkBackend vk) return;
         LoadProgress.BuildWaits();
         if (RustHost.ProgWarming) return;
-        if (s.Followed < 0)
+        if (s.Loaded < 0)
         {
             VkDecalDropPrograms(vk, contentEdge: true);
             VkWaterDropPrograms(vk, contentEdge: true);
@@ -278,14 +290,24 @@ public sealed unsafe partial class AlloyRenderer
             VkFluidWaterDropPrograms(vk, contentEdge: true);
             VkGrassDropPrograms(vk, contentEdge: true);
             VkGlowDropOccluder(vk);
-            s.Followed = s.ZeroUbo.IsNull ? VkSplicedPrograms.Length : 0;
+            s.Loaded = 0;
+            s.Follows = !s.ZeroUbo.IsNull;
             return;
         }
-        ProgId id = VkSplicedPrograms[s.Followed++];
-        VkProg? prev = s.Progs[(int)id], next = VkGet(vk, id, reuse: prev);
-        if (next == null || ReferenceEquals(next, prev)) return;
-        VkProgFree(vk, prev);
-        s.Progs[(int)id] = next;
+        if (s.Loaded < VkSplicedPrograms.Length)
+        {
+            ProgId id = VkSplicedPrograms[s.Loaded++];
+            VkProg? prev = s.Progs[(int)id], made = VkGet(vk, id, reuse: prev);
+            if (!ReferenceEquals(made, prev)) s.Next[(int)id] = made;
+        }
+        s.Follows = s.Loaded < VkSplicedPrograms.Length;
+        for (int i = 0; i < s.Next.Length; i++)
+        {
+            if (s.Next[i] is not { } next) continue;
+            if (VkPipesWait(s, next, VkPrewarmSets(next))) { s.Follows = true; continue; }
+            VkProgFree(vk, s.Progs[i]);
+            (s.Progs[i], s.Next[i]) = (next, null);
+        }
     }
 
     /// <summary>The programs every frame draws through, built with the colour bracket; the rest are built by the pass that
@@ -303,9 +325,12 @@ public sealed unsafe partial class AlloyRenderer
         public VkBackend? Dev;
         public bool Failed, Live;
         public readonly VkProg?[] Progs = new VkProg?[VkFramePrograms.Length];
-        /// <summary>How many of <see cref="VkSplicedPrograms"/> have followed the resource chain's last change; -1 while the
-        /// workers compile.</summary>
-        public int Followed = VkSplicedPrograms.Length;
+        /// <summary>The programs have yet to follow the resource chain's last change: how many of <see cref="VkSplicedPrograms"/> are
+        /// loaded as it has them, -1 while the workers compile, and, by <see cref="Progs"/>' places, those whose pipelines are
+        /// still being built.</summary>
+        public bool Follows;
+        public int Loaded;
+        public readonly VkProg?[] Next = new VkProg?[VkFramePrograms.Length];
         /// <summary>Content programs by <see cref="VkContentKey"/>; null for one that did not build (logged once).</summary>
         public readonly Dictionary<int, VkProg?> Content = new();
         /// <summary>The pair build generation a content program last failed at: it is tried again when GL rebuilds.</summary>
@@ -1176,6 +1201,10 @@ public sealed unsafe partial class AlloyRenderer
         long key = fmt | (long)targets << 4 | (long)blend << 10 | (long)samples << 24;
         if (p.Pipes.TryGetValue(key, out PipelineId id)) return id.IsNull ? WorldPipe.Refused : WorldPipe.Made;
         VkColourState s = _vkc;
+        // the driver takes seconds over a program's first, and next to nothing over another after it: until it is there, asking for
+        // one more would only have a second worker do the same
+        if (p.Pipes.Count == 0 && p.First != 0 && p.First != key && s.Dev!.BuildsQueued > 0) return WorldPipe.Building;
+        p.First = key;
         var d = new PipelineDesc
         {
             Vs = p.Vs, Fs = p.Fs, Layout = s.Layouts[fmt], Topo = Topology.Triangles,

@@ -81,7 +81,8 @@ pub enum Waits {
     /// Every one: a check looks at them all.
     #[default]
     All = 0,
-    /// Those with nothing to stand in for them ([`ColourState::pipeline`]): the frame is seen.
+    /// Those with nothing to stand in for them ([`ColourState::pipeline`]), once the driver has been through their program's
+    /// stages, which takes it seconds: the frame is seen.
     Bare = 1,
     /// None: the loading picture is over the frame.
     None = 2,
@@ -213,7 +214,12 @@ impl ColourState {
     /// device's log). `None` for an unknown program, a pipeline still being built ([`Waits`]), or one the device refused: one
     /// it tries again is asked for at the next call, any other stays refused for this program.
     pub fn pipeline(&mut self, dev: &impl PassDevice, h: ProgHandle, st: &PipeState, what: &str) -> Option<PipelineId> {
-        self.draw(dev, h, st, what, self.waits != Waits::None).ok()
+        let here = match self.waits {
+            Waits::All => true,
+            Waits::Bare => self.slot(h).and_then(|i| self.progs[i].as_ref()).is_some_and(ColourProg::begun),
+            Waits::None => false,
+        };
+        self.draw(dev, h, st, what, here).ok()
     }
 
     /// The same for a draw that can sit out, saying why there is none: [`Ahead::Building`] for one being built or tried
@@ -271,6 +277,11 @@ impl ColourProg {
     /// The pipeline under `st`, null for a refused one; `None` when it was not asked for yet.
     fn made(&self, st: &PipeState) -> Option<PipelineId> {
         self.pipes.iter().find(|(s, _)| s == st).map(|&(_, id)| id)
+    }
+
+    /// The driver has been through its stages, for a pipeline that was made: another takes it next to no time.
+    fn begun(&self) -> bool {
+        self.pipes.iter().any(|(_, id)| !id.is_null())
     }
 
     /// What to ask the device for, and its name in the device's log.

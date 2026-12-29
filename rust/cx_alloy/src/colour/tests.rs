@@ -167,16 +167,21 @@ fn a_pipeline_the_device_tries_again_is_asked_for_until_it_is_made() {
 }
 
 #[test]
-fn a_seen_frame_waits_for_a_bare_draw_alone_and_a_covered_one_for_none() {
+fn a_seen_frame_waits_for_a_bare_draw_alone_and_never_for_a_programs_first() {
     let dev = FakeDevice::new(1);
-    dev.s.borrow_mut().busy = true;
-    // what each way to ask finds while the worker is busy, of a program that has no pipeline yet
-    let asks = |waits| {
-        let mut c = ColourState::fresh(0);
-        let mut h = || c.add(&dev, ShaderId(1), ShaderId(2), &[], "dome");
+    // what each way to ask finds while the worker is busy, of a program with no pipeline or, `begun`, with another one made
+    let asks = |waits, begun: bool| {
+        let (mut c, st) = (ColourState::fresh(0), PipeState::default());
+        let other = PipeState { alpha_to_coverage: 1, ..st };
+        let mut h = || {
+            let h = c.add(&dev, ShaderId(1), ShaderId(2), &[], "dome");
+            dev.s.borrow_mut().busy = !begun;
+            assert_eq!(c.pipeline_ahead(&dev, h, &other, "sky") == Ahead::Made, begun);
+            h
+        };
         let (bare, sits, warm, ahead) = (h(), h(), h(), h());
+        dev.s.borrow_mut().busy = true;
         c.set_waits(waits);
-        let st = PipeState::default();
         (
             c.pipeline(&dev, bare, &st, "sky").is_some(),
             c.try_pipeline(&dev, sits, &st, "sky").is_ok(),
@@ -185,10 +190,12 @@ fn a_seen_frame_waits_for_a_bare_draw_alone_and_a_covered_one_for_none() {
         )
     };
     let before = load_builds::so_far();
-    assert_eq!(asks(Waits::All), (true, true, Ahead::Made, Ahead::Building));
-    assert_eq!(asks(Waits::Bare), (true, false, Ahead::Building, Ahead::Building));
-    assert_eq!(asks(Waits::None), (false, false, Ahead::Building, Ahead::Building));
-    assert!(load_builds::so_far() - before >= 3, "each draw left out counts");
+    for begun in [false, true] {
+        assert_eq!(asks(Waits::All, begun), (true, true, Ahead::Made, Ahead::Building));
+        assert_eq!(asks(Waits::Bare, begun), (begun, false, Ahead::Building, Ahead::Building));
+        assert_eq!(asks(Waits::None, begun), (false, false, Ahead::Building, Ahead::Building));
+    }
+    assert!(load_builds::so_far() - before >= 7, "each draw left out counts");
 }
 
 #[test]

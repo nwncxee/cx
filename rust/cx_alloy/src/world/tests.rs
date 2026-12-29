@@ -325,19 +325,23 @@ fn a_batch_whose_pipeline_is_tried_again_draws_once_it_is_made() {
 }
 
 #[test]
-fn a_seen_frame_waits_for_the_opaque_world_and_not_for_its_water() {
+fn a_seen_frame_waits_for_the_opaque_world_and_not_for_its_water_or_a_programs_first() {
     let _serial = TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);
     let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
     c.set_waits(Waits::Bare);
-    dev.s.borrow_mut().busy = true;
-    let mut drawn = |kind| {
+    let mut drawn = |kind, begun: bool| {
         let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "lit");
+        dev.s.borrow_mut().busy = !begun;
+        let _ = c.pipeline_ahead(&dev, h, &PipeState::default(), "another");
+        dev.s.borrow_mut().busy = true;
         let r = run(&mut s, &mut c, &dev, &WorldFrame { kind, ..frame() }, &mut [batch(0, 0, 1, targets::FORWARD)], &[bind(h)]);
         r.out.drawn
     };
-    assert_eq!([kind::GBUF, kind::PREPASS, kind::COVER].map(&mut drawn), [1; 3]);
-    assert_eq!([kind::WATER, kind::GLASS, kind::PARTICLES, kind::PROBE].map(&mut drawn), [0; 4]);
+    let opaque = [kind::GBUF, kind::PREPASS, kind::COVER];
+    assert_eq!(opaque.map(|k| drawn(k, true)), [1; 3]);
+    assert_eq!(opaque.map(|k| drawn(k, false)), [0; 3], "the driver takes seconds over it");
+    assert_eq!([kind::WATER, kind::GLASS, kind::PARTICLES, kind::PROBE].map(|k| drawn(k, true)), [0; 4]);
 }
 
 #[test]
