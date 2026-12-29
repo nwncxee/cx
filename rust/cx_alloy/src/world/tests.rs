@@ -1053,3 +1053,43 @@ fn the_frames_own_draws_are_recorded_as_a_table_of_the_same() {
     assert_eq!((table.1, table.2), ([1, 1, 0], 5));
     assert_eq!(recorded(&draws, &[], &[], &[]), table);
 }
+
+#[test]
+fn the_jitter_moves_the_viewport_of_the_worlds_surfaces_alone() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "lit");
+    let mut shift = |f: WorldFrame| {
+        let f = WorldFrame { indirect: 1, ..f };
+        let r = run(&mut s, &mut c, &dev, &f, &mut [batch(0, 0, 1, targets::PREPASS)], &[bind(h)]);
+        assert_eq!((r.out.status, r.out.drawn), (status::RECORDED, 1));
+        let seen = cmds(&r.words);
+        let draw = seen.iter().position(|c| matches!(c, Cmd::DrawIndexedIndirect(_))).expect("it draws");
+        seen[..draw].iter().find_map(|c| if let Cmd::SetViewportShift(v) = c { Some((v.x, v.y)) } else { None })
+    };
+    // a quarter of a pixel right and an eighth down, of 640 x 360
+    let jitter = [0.5 / 640.0, -0.25 / 360.0];
+    for kind in [
+        kind::GBUF,
+        kind::PREPASS,
+        kind::DECAL,
+        kind::COVER,
+        kind::OIT_FRONT,
+        kind::OIT,
+        kind::BLENDED,
+        kind::WATER,
+        kind::GLOW,
+        kind::MOVER,
+        kind::HIGHLIGHT_MASK,
+        kind::GLASS,
+    ] {
+        let (x, y) = shift(WorldFrame { kind, jitter, ..frame() }).expect("shifted ahead of the first draw");
+        assert!((x - 0.25).abs() < 1e-6 && (y + 0.125).abs() < 1e-6, "{}: {x}, {y}", kind::name(kind));
+        assert_eq!(shift(WorldFrame { kind, ..frame() }), None, "{} with no jitter", kind::name(kind));
+    }
+    // another camera's passes, and those whose own camera holds the jitter
+    for kind in [kind::PROBE, kind::MIRROR, kind::GRASS, kind::PARTICLES, kind::BEAMS, kind::WEATHER, kind::FLUID_WATER] {
+        assert_eq!(shift(WorldFrame { kind, jitter, ..frame() }), None, "{}", kind::name(kind));
+    }
+}

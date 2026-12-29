@@ -198,7 +198,8 @@ public sealed unsafe partial class AlloyRenderer
         VkArenaRewind();
         Matrix4x4 vp = r.Vp, prev = r.Proj;
         VkProg mover = e.Mover.Prog!;
-        int one = VkMvStageLoose(mover, &vp, in prev, OracleW, OracleH, 640, 32), two = VkMvStageLoose(mover, &vp, in prev, OracleW, OracleH, 704, 16);
+        int one = VkMvStageLoose(mover, in vp, in prev, default, OracleW, OracleH, 640, 32),
+            two = VkMvStageLoose(mover, in vp, in prev, default, OracleW, OracleH, 704, 16);
         LooseMember at = Array.Find(VkMembers(mover), m => m.Name == "uDangly");
         r.To.Check.Expect(one >= 0 && two > one, "two swaying parts have a block each");
         if (one < 0 || two < 0) return;
@@ -240,7 +241,7 @@ public sealed unsafe partial class AlloyRenderer
             {
                 VkArenaRewind();
                 VkWorldBegin(WorldKindParticles);
-                VkMvStageLoose(mover, &m, in prev, OracleW, OracleH, f, 32);
+                VkMvStageLoose(mover, in m, in prev, default, OracleW, OracleH, f, 32);
                 VkStormDrawSky(e.Storm, in m, in p, 0, in look);
                 VkStormDrawBolts(e.Storm, in v, in p, OracleW, OracleH, 9, in look);
                 for (int g = 0; g < 4; g++) e.Part.Emissive[g] = g;

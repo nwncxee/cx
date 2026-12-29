@@ -242,14 +242,15 @@ pub(crate) const fn layer_outside(layer: i32, layers: i32) -> bool {
 }
 
 /// The viewport a rectangle records as: GL's numbers when the target is not flipped (both put framebuffer row 0
-/// at y 0), else mirrored about the flip height so a top-down target reads back the same way up.
-pub(crate) fn viewport_of(v: Rect, flip: i32, min: f32, max: f32) -> vk::Viewport {
+/// at y 0), else mirrored about the flip height so a top-down target reads back the same way up. `shift` moves it by a
+/// part of a pixel along GL's axes, so its y is mirrored with the rectangle.
+pub(crate) fn viewport_of(v: Rect, shift: (f32, f32), flip: i32, min: f32, max: f32) -> vk::Viewport {
     if flip == 0 {
-        vk::Viewport { x: v.x as f32, y: v.y as f32, width: v.w as f32, height: v.h as f32, min_depth: min, max_depth: max }
+        vk::Viewport { x: v.x as f32 + shift.0, y: v.y as f32 + shift.1, width: v.w as f32, height: v.h as f32, min_depth: min, max_depth: max }
     } else {
         vk::Viewport {
-            x: v.x as f32,
-            y: (flip - v.y) as f32,
+            x: v.x as f32 + shift.0,
+            y: (flip - v.y) as f32 - shift.1,
             width: v.w as f32,
             height: -(v.h as f32),
             min_depth: min,
@@ -599,11 +600,12 @@ fn begin_pass(sh: &Shared, b: &mut Backend, cx: Ctx, pass: &RenderPassCmd, color
     s.in_render_pass = true;
     s.scissor_set = false;
     s.scissor = None;
-    let range_moved = s.depth_range != (0.0, 1.0);
+    let moved = s.depth_range != (0.0, 1.0) || s.shift != (0.0, 0.0);
     s.depth_range = (0.0, 1.0);
+    s.shift = (0.0, 0.0);
     let flipped = s.flip != flip;
     s.flip = flip;
-    if (flipped || range_moved) && s.viewport.is_some() {
+    if (flipped || moved) && s.viewport.is_some() {
         let v = s.last_viewport;
         viewport(sh, b, cx, v);
     }
@@ -915,11 +917,11 @@ fn raster(sh: &Shared, b: &mut Backend, cx: Ctx, r: RasterState) {
 fn viewport(sh: &Shared, b: &mut Backend, cx: Ctx, v: Rect) {
     let s = &mut b.exec.state;
     s.last_viewport = v;
-    let key = ViewportKey { rect: v, flip: s.flip, min: s.depth_range.0, max: s.depth_range.1 };
+    let key = ViewportKey { rect: v, shift: s.shift, flip: s.flip, min: s.depth_range.0, max: s.depth_range.1 };
     if s.viewport == Some(key) {
         return;
     }
-    let vp = viewport_of(v, s.flip, key.min, key.max);
+    let vp = viewport_of(v, s.shift, s.flip, key.min, key.max);
     // SAFETY: `cx.cmd` is recording; the viewport is dynamic state of every graphics pipeline here.
     unsafe { sh.gpu.device.cmd_set_viewport(cx.cmd, 0, &[vp]) };
     s.viewport = Some(key);
@@ -951,6 +953,14 @@ fn depth_range(sh: &Shared, b: &mut Backend, cx: Ctx, min: f32, max: f32) {
     let c = vk_depth_range_clamp(min, max);
     b.exec.state.depth_range = (c.min, c.max);
     let v = b.exec.state.last_viewport;
+    viewport(sh, b, cx, v);
+}
+
+fn viewport_shift(sh: &Shared, b: &mut Backend, cx: Ctx, x: f32, y: f32) {
+    let s = &mut b.exec.state;
+    // a viewport must be finite: a shift that is not is dropped
+    s.shift = if x.is_finite() && y.is_finite() { (x, y) } else { (0.0, 0.0) };
+    let v = s.last_viewport;
     viewport(sh, b, cx, v);
 }
 
@@ -1803,6 +1813,7 @@ const fn op_index(c: &Cmd<'_>) -> usize {
         Cmd::DepthOfField(_) => 33,
         Cmd::ClearDepthLayers(_) => 34,
         Cmd::FrameGenPrepare(_) => 35,
+        Cmd::SetViewportShift(_) => 36,
     }
 }
 
@@ -1866,6 +1877,10 @@ fn record_one(sh: &Shared, b: &mut Backend, cx: Ctx, c: Cmd<'_>) -> Outcome<()> 
         }
         Cmd::SetDepthRange(r) => {
             depth_range(sh, b, cx, r.min, r.max);
+            Ok(())
+        }
+        Cmd::SetViewportShift(s) => {
+            viewport_shift(sh, b, cx, s.x, s.y);
             Ok(())
         }
         Cmd::ReadImages { head, images } => read_images(b, head.access, images),
@@ -2459,11 +2474,20 @@ mod tests {
     #[test]
     fn viewport_mirrors_about_the_flip_height() {
         let r = Rect { x: 5, y: 10, w: 30, h: 20 };
-        let v = viewport_of(r, 0, 0.0, 1.0);
+        let v = viewport_of(r, (0.0, 0.0), 0, 0.0, 1.0);
         assert_eq!((v.x, v.y, v.width, v.height), (5.0, 10.0, 30.0, 20.0));
-        let f = viewport_of(r, 100, 0.25, 0.75);
+        let f = viewport_of(r, (0.0, 0.0), 100, 0.25, 0.75);
         assert_eq!((f.x, f.y, f.width, f.height), (5.0, 90.0, 30.0, -20.0));
         assert_eq!((f.min_depth, f.max_depth), (0.25, 0.75));
+    }
+
+    #[test]
+    fn a_viewport_shift_goes_right_and_up_whichever_way_the_target_is_held() {
+        let r = Rect { x: 5, y: 10, w: 30, h: 20 };
+        let v = viewport_of(r, (0.25, 0.5), 0, 0.0, 1.0);
+        assert_eq!((v.x, v.y, v.width, v.height), (5.25, 10.5, 30.0, 20.0));
+        let f = viewport_of(r, (0.25, 0.5), 100, 0.0, 1.0);
+        assert_eq!((f.x, f.y, f.width, f.height), (5.25, 89.5, 30.0, -20.0));
     }
 
     #[test]

@@ -184,13 +184,19 @@ fn halton(mut i: i32, b: i32) -> f32 {
     r
 }
 
+/// Steps to a pixel the jitter keeps to: the rasteriser snaps a triangle's corners to this grid, so a jitter on it moves
+/// every corner alike. One off it moves each by its own rounding, which tilts the triangle's depth another way each frame
+/// and has two surfaces of one plane take turns in front.
+pub const JITTER_GRID: f32 = 256.0;
+
 /// This frame's projection jitter in NDC for a `w` x `h` render: Halton(2,3) over `phases` frames (index from 1,
-/// so the first point is not the origin), centred on zero, at most one render pixel either way.
+/// so the first point is not the origin), centred on zero, at most half a render pixel either way, on [`JITTER_GRID`].
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn jitter(seq: i32, w: i32, h: i32, phases: i32) -> (f32, f32) {
     let i = (seq & 0x7fff_ffff) % if phases > 1 { phases } else { 1 } + 1;
-    let jx = (halton(i, 2) - 0.5) * 2.0 / (if w > 1 { w } else { 1 }) as f32;
-    let jy = (halton(i, 3) - 0.5) * 2.0 / (if h > 1 { h } else { 1 }) as f32;
+    let px = |h: f32| round_ties_even_f32((h - 0.5) * JITTER_GRID) / JITTER_GRID;
+    let jx = px(halton(i, 2)) * 2.0 / (if w > 1 { w } else { 1 }) as f32;
+    let jy = px(halton(i, 3)) * 2.0 / (if h > 1 { h } else { 1 }) as f32;
     (jx, jy)
 }
 
@@ -276,12 +282,30 @@ mod tests {
         }
         assert!(sx.abs() * 500.0 / JITTER_COUNT as f32 <= 0.1 && sy.abs() * 250.0 / JITTER_COUNT as f32 <= 0.1);
         assert_eq!(jitter(0, 1000, 500, JITTER_COUNT), jitter(JITTER_COUNT, 1000, 500, JITTER_COUNT));
-        // the first point is Halton index 1: (0.5, 1/3)
+        // the first point is Halton index 1: (0.5, 1/3), whose y is 42.67 steps under the centre
         let (jx, jy) = jitter(0, 2, 3, JITTER_COUNT);
         assert_eq!(jx, 0.0);
-        assert!((jy - (1.0 / 3.0 - 0.5) * 2.0 / 3.0).abs() < 1e-7);
+        assert!((jy + 43.0 / 256.0 * 2.0 / 3.0).abs() < 1e-7);
         // a negative sequence number masks into range rather than indexing below 1
         assert_eq!(jitter(i32::MIN, 1000, 500, JITTER_COUNT), jitter(0, 1000, 500, JITTER_COUNT));
         assert_eq!(jitter(5, 1000, 500, 0), jitter(0, 1000, 500, 1));
+    }
+
+    #[test]
+    fn jitter_keeps_to_the_rasterisers_grid_and_still_spreads() {
+        for (w, h, phases) in [(1280, 720, JITTER_COUNT), (1707, 960, 18), (853, 480, 72)] {
+            let at = |f| {
+                let (jx, jy) = jitter(f, w, h, phases);
+                (jx * w as f32 * 0.5 * JITTER_GRID, jy * h as f32 * 0.5 * JITTER_GRID)
+            };
+            for f in 0..phases {
+                let (x, y) = at(f);
+                assert!((x - x.round()).abs() < 1e-3 && (y - y.round()).abs() < 1e-3, "{f}: {x}, {y}");
+                assert!(x.abs() <= 128.0 && y.abs() <= 128.0);
+                for g in 0..f {
+                    assert_ne!((x.round(), y.round()), (at(g).0.round(), at(g).1.round()), "{f} and {g} of {phases}");
+                }
+            }
+        }
     }
 }

@@ -71,6 +71,12 @@ public sealed unsafe partial class AlloyRenderer
     /// its instances.</summary>
     private const byte WorldPlainCommands = 1, WorldPlainDirect = 2, WorldPlainInstanced = 3, WorldPlainMesh = 5;
 
+    /// <summary>The camera the world's surfaces draw through: the unjittered one while the jitter moves their viewport
+    /// (<see cref="PostChain.JitterMovesViewport"/>), else the frame's own. Every pass <c>cx_alloy::world::kind::surfaces</c>
+    /// names binds this one, so the passes that test each other's depth lay the same corners.</summary>
+    private static ref readonly Matrix4x4 VkSurfaceCamera(VkBackend vk, in Matrix4x4 vp, in Matrix4x4 vpClean)
+        => ref PostChain.JitterMovesViewport(vk) ? ref vpClean : ref vp;
+
     /// <summary>Start gathering world pass <paramref name="kind"/>.</summary>
     private static void VkWorldBegin(byte kind)
     {
@@ -426,6 +432,8 @@ public sealed unsafe partial class AlloyRenderer
         f.Counts = indirect && commands.IsNull ? CullPassVk.Counts(phase) : default;
         (f.Indirect, f.Inside, f.Screen) = (indirect ? (byte)1 : (byte)0, inside ? (byte)1 : (byte)0, (byte)screen);
         (f.BiasFactor, f.BiasUnits) = (biasFactor, biasUnits);
+        // Rust moves the viewport of a pass over the world's surfaces, whose binds hold the unjittered camera (VkSurfaceCamera)
+        if (PostChain.JitterMovesViewport(s.Dev!)) f.Jitter = new Vector2(PostChain.JitterX, PostChain.JitterY);
         for (int i = 0; i < colors.Length; i++) f.Colors[i] = colors[i];
         if (!depth.Image.IsNull && depth.Image == s.Depth)
         {

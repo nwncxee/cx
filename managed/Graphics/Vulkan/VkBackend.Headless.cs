@@ -114,7 +114,7 @@ internal sealed unsafe partial class VkBackend
     {
         _log = log;
         _thread = Environment.CurrentManagedThreadId;
-        Caps = new DeviceCaps(16384, 2048, 8, 4, 48, 192, 32, 16, 1024, uniformAlign, 64, 16f);
+        Caps = new DeviceCaps(16384, 2048, 8, 4, 48, 192, 32, 16, 1024, uniformAlign, 64, 16f, 8);
         _feat = new VkNative.DeviceFeaturesFfi { DepthClamp = 1, MeshShaders = 1 };
         Fake = new HeadlessIds();
         LentAt = GCHandle.ToIntPtr(GCHandle.Alloc(this, GCHandleType.Weak));

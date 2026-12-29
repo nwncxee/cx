@@ -72,9 +72,9 @@
 #define m_proj (CxConProjMat())
 #define m_m (uDraw[vDraw].model)
 #define m_mv (m_view * uDraw[vDraw].model)
-#define m_mvp (CxConUnfoldMat(uVP) * uDraw[vDraw].model)
+#define m_mvp (m_vp * uDraw[vDraw].model)
 #define m_normal (mat3(m_mv))
-#define m_vp (CxConUnfoldMat(uVP))
+#define m_vp (CxConUnfoldMat(CxConScreenVp()))
 #define m_vp_inv (inverse(m_vp))
 #define m_proj_inv (inverse(m_proj))
 #define m_texture (CxConTexMat(uDraw[vDraw].rot.xy))
@@ -254,6 +254,15 @@ mat4 CxConViewInvMat()
 #endif
     return CxConView(uEyePos);
 }
+// The view-projection a fragment finds itself on the screen by. On the main view uVP may leave the frame's sub-pixel
+// jitter to the viewport, where a stage that projects a point to read the scene there would miss it.
+mat4 CxConScreenVp()
+{
+#if !defined(CX_GUI_TWIN) && !defined(CX_CAST)
+    if (uCapture == 0) return uEngProj * uEngView;
+#endif
+    return uVP;
+}
 mat4 CxConUnfoldMat(mat4 m)
 {
 #if defined(CX_GUI_TWIN) || defined(CX_CAST)
@@ -271,7 +280,7 @@ mat4 CxConProjMat()
 #if defined(CX_GUI_TWIN) || defined(CX_CAST)
     return uEngProj;
 #else
-    return CxConUnfoldMat(uVP) * CxConViewInvMat();
+    return m_vp * CxConViewInvMat();
 #endif
 }
 void CxConFillLights()
@@ -482,7 +491,7 @@ float GetViewZFromDepth(vec2 uv) { return -GetDepth(uv); }
 #ifndef CX_CON_HAS_GetViewPositionFromDepth
 vec3 GetViewPositionFromDepth(vec2 uv, float d)
 {
-    vec4 w = inverse(uVP) * vec4(uv * 2.0 - 1.0, 0.5, 1.0);
+    vec4 w = inverse(CxConScreenVp()) * vec4(uv * 2.0 - 1.0, 0.5, 1.0);
     return mat3(m_view) * ((w.xyz - uEyePos * w.w) * d);
 }
 #endif

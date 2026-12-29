@@ -26,7 +26,7 @@ use crate::types::{
     CopyImageCmd, CopyToBufferCmd, DepthAttachment, DepthBiasCmd, DepthRangeCmd, DepthState, DispatchCmd, DofCmd,
     DrawCmd, DrawIndexedCmd, FrameGenCmd, ImageBinding, ImageId, IndexBufferCmd, IndirectCmd, LabelCmd, MultiDrawCmd, Op,
     PipelineId, PushConstantsCmd, RasterState, ReadImagesCmd, Rect, RenderPassCmd, UpdateBufferCmd, UpscaleCmd,
-    VertexBufferCmd, ZeroBufferCmd, PUSH_CONSTANT_BYTES,
+    VertexBufferCmd, ViewportShiftCmd, ZeroBufferCmd, PUSH_CONSTANT_BYTES,
 };
 
 /// The four binding arrays of one `BindSet`, in stream order.
@@ -187,6 +187,12 @@ impl Encoder {
 
     pub fn set_depth_range(&mut self, min: f32, max: f32) {
         self.head(Op::SetDepthRange, &DepthRangeCmd { min, max });
+    }
+
+    /// Shift the viewport `x`, `y` pixels (right and up, GL's window axes) for the pass's draws after it; every
+    /// render pass starts unshifted.
+    pub fn set_viewport_shift(&mut self, x: f32, y: f32) {
+        self.head(Op::SetViewportShift, &ViewportShiftCmd { x, y });
     }
 
     pub fn bind_set(&mut self, set: i32, b: &Bindings<'_>) {
@@ -420,8 +426,9 @@ mod tests {
         e.depth_of_field(DofCmd { coc_scale: 2.0, ..Default::default() });
         e.clear_depth_layers(ClearDepthCmd { image: ImageId(3), first: 0, layers: 2, depth: 1.0 });
         e.frame_gen_prepare(FrameGenCmd { screen: ImageId(4), render_w: 9, ..Default::default() });
+        e.set_viewport_shift(0.25, -0.5);
         let got = read(&e);
-        assert_eq!(got.len(), 35, "every op but End");
+        assert_eq!(got.len(), 36, "every op but End");
         match got[0] {
             Cmd::BeginRenderPass { pass, colors } => {
                 assert_eq!(pass.has_depth, 1);
@@ -464,6 +471,7 @@ mod tests {
         assert!(matches!(got[31], Cmd::DrawMeshTasks(DispatchCmd { x: 5, y: 1, z: 1 })));
         assert!(matches!(got[33], Cmd::ClearDepthLayers(ClearDepthCmd { layers: 2, .. })));
         assert!(matches!(got[34], Cmd::FrameGenPrepare(FrameGenCmd { screen: ImageId(4), render_w: 9, .. })));
+        assert!(matches!(got[35], Cmd::SetViewportShift(ViewportShiftCmd { x: 0.25, y: -0.5 })));
     }
 
     #[test]

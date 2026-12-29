@@ -8,7 +8,7 @@ namespace CX.Rhi;
 public readonly record struct DeviceCaps(
     int MaxTextureSize, int MaxArrayLayers, int MaxColorAttachments, int MaxSamples,
     int MaxFragmentTextureUnits, int MaxCombinedTextureUnits, int MaxStorageBindings, int MaxVertexStorageBlocks,
-    int MaxComputeInvocations, int UniformAlign, int StorageAlign, float MaxAniso);
+    int MaxComputeInvocations, int UniformAlign, int StorageAlign, float MaxAniso, int SubPixelBits);
 
 /// <summary>A rendering backend: resources made cold, one <see cref="Submit"/> per recorded list (dispatch per
 /// pass, not per draw). Made inside the draw of the published frame and bound to that thread (the game thread),

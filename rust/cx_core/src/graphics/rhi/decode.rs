@@ -7,7 +7,7 @@
 //! - every read lies inside `bytes`, and a refusal never reads past `len`
 //! - each record and each trailing array starts on an 8-byte boundary
 //! - an array's byte length is `count * elem`, refused before it can wrap
-//! - all 35 opcodes are named, and any other opcode word is refused
+//! - all 37 opcodes are named, and any other opcode word is refused
 //! - enum bytes (load/store ops, index type, filter, compare, cull, access) are range-checked, so the
 //!   typed layer above never transmutes a byte no variant has
 //!
@@ -21,7 +21,7 @@ use super::cmd::{align8, MAX_ARENA_BYTES};
 
 /// Opcodes there are (`VkNative.OpCount` in `managed/Graphics/Vulkan/VkNative.cs` mirrors it).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const OP_COUNT: u8 = 36;
+pub const OP_COUNT: u8 = 37;
 
 /// The stream's end marker; reading stops at it.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -51,7 +51,7 @@ pub const OP_BEGIN_LABEL: u8 = 28;
 
 /// Each opcode's fixed record size in bytes, before its padding to 8 (indexed by opcode).
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-pub const HEAD_SIZES: [usize; 36] = [
+pub const HEAD_SIZES: [usize; 37] = [
     0,  // End
     28, // BeginRenderPass: RenderPassCmd, then ColorAttachment[colors]
     0,  // EndRenderPass
@@ -88,6 +88,7 @@ pub const HEAD_SIZES: [usize; 36] = [
     48, // DepthOfField: DofCmd
     16, // ClearDepthLayers: ClearDepthCmd
     40, // FrameGenPrepare: FrameGenCmd
+    8,  // SetViewportShift: ViewportShiftCmd
 ];
 
 /// A `ColorAttachment` element of `BeginRenderPass`.
@@ -536,7 +537,8 @@ fn head_size(op: u8) -> usize {
         32 => 12,
         33 => 48,
         34 => 16,
-        _ => 40,
+        35 => 40,
+        _ => 8,
     }
 }
 

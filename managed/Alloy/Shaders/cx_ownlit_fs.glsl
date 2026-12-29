@@ -15,6 +15,10 @@
 #endif
 #include "cx_keyfog.glsl"
 #include "cx_vanenv_f.glsl"
+#ifdef CX_GLASS
+// the engine block's camera: uVP may leave the frame's sub-pixel jitter to the viewport, and the scene was drawn with it
+vec4 CxScreenClip(vec3 p) { return uEngProj * (uEngView * vec4(p, 1.0)); }
+#endif
 #include "cx_target.glsl"
 #include "cx_hook_f.glsl"
 #include "cx_overlays.glsl"

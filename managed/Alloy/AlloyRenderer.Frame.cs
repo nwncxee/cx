@@ -144,8 +144,10 @@ public sealed unsafe partial class AlloyRenderer
         { NoFrameBehindUs("m_aurMtxStack is unresolved and view.cameraloop is off"); DbNoDraw("no matrix stack and cameraloop off"); return false; }
         // #389: the ONE site the projection is read, so the ONE site the TAA jitter goes in: an NDC offset is
         // a shear of the clip x/y by w, and in this row-vector convention w = z*M34, so the offset lands in
-        // M31/M32 scaled by M34 (sign-agnostic). Every owned stage, the hosted stock text (_projMtx) and the
-        // cull see the same jittered camera; the velocity pass takes it back out. Zero with TAA off.
+        // M31/M32 scaled by M34 (sign-agnostic). The cull, the effects and every stage that finds a pixel in the world see
+        // this jittered camera; the velocity pass takes it back out. Zero with TAA off. The world's own surfaces draw through
+        // the clean one, the same offset moving their viewport (VkSurfaceCamera): a product that holds it rounds each corner
+        // another way every frame, and two surfaces of one plane take turns in front.
         float jx = 0f, jy = 0f;
         Matrix4x4 vpClean = view * proj, vpCleanZ = view * WorldDepth.Fold(proj);
         // a Vulkan frame whose TAA resolve did not build draws unjittered, unless FSR reconstructs it

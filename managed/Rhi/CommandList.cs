@@ -14,7 +14,7 @@ public enum Op : byte
     BindIndexBuffer, Draw, DrawIndexed, DrawIndexedIndirect, Dispatch, CopyImage, BlitImage, UpdateBuffer, ZeroBuffer,
     PushConstants, BindVertexBuffer, DrawIndexedMulti, SetDepthState, SetRasterState, SetDepthRange, ReadImages,
     DrawIndirect, CopyImageToBuffer, ClearImage, GenerateMips, BeginLabel, EndLabel, Upscale, CopyBuffer,
-    DrawMeshTasks, DepthOfField, ClearDepthLayers, FrameGenPrepare,
+    DrawMeshTasks, DepthOfField, ClearDepthLayers, FrameGenPrepare, SetViewportShift,
 }
 
 /// <summary>An index element's width.</summary>
@@ -30,6 +30,8 @@ public readonly record struct ImageRegion(int Mip, int X, int Y, int Z);
 public readonly record struct RenderPassCmd(int Colors, bool HasDepth, DepthAttachment Depth);
 /// <summary><see cref="Op.SetDepthRange"/>: the window-depth range the viewport maps clip z into.</summary>
 public readonly record struct DepthRangeCmd(float Min, float Max);
+/// <summary><see cref="Op.SetViewportShift"/>: pixels right and up, GL's window axes.</summary>
+public readonly record struct ViewportShiftCmd(float X, float Y);
 /// <summary><see cref="Op.BindSet"/>'s header; the four binding arrays follow it in field order.</summary>
 public readonly record struct BindSetCmd(int Set, int Uniforms, int Storage, int Sampled, int StorageImages);
 /// <summary><see cref="Op.BindIndexBuffer"/>.</summary>
@@ -272,6 +274,10 @@ public sealed class CommandList : IDisposable
     /// (<c>1, 1</c>) is how a dome at the camera tests only where nothing has been drawn. Every render pass
     /// starts at <c>0, 1</c>, so one that narrows the range narrows it for itself alone.</summary>
     public void SetDepthRange(float min, float max) { Head(Op.SetDepthRange); Put(new DepthRangeCmd(min, max)); Sent(); }
+
+    /// <summary>Shift the viewport by a part of a pixel for the pass's draws after it. Every render pass starts
+    /// unshifted, so a jittered pass shifts itself alone.</summary>
+    public void SetViewportShift(float x, float y) { Head(Op.SetViewportShift); Put(new ViewportShiftCmd(x, y)); Sent(); }
 
     /// <summary>Bind <paramref name="b"/> as descriptor set <paramref name="set"/>; the spans are copied.</summary>
     public void BindSet(int set, in BindSet b)

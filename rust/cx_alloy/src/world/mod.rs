@@ -15,6 +15,7 @@
 use alloc::vec::Vec;
 
 use bytemuck::{Pod, Zeroable};
+use cx_core::alloy::pass::fsr::pixel_jitter;
 use cx_core::alloy::renderer_batches::types::CullSrcRecPod;
 use cx_host::platform::sync::SpinMutex;
 use cx_host::runtime::log::global_always;
@@ -145,6 +146,16 @@ pub mod kind {
     /// One layer of glass panes, against the pass's own depth.
     pub const GLASS: u8 = 34;
 
+    /// Does pass `k` draw the world's own surfaces, which the depth test sets against each other? These draw through the
+    /// unjittered camera, the frame's jitter moving their viewport ([`super::WorldFrame::jitter`]): a camera that holds the
+    /// jitter rounds every corner anew each frame, and two surfaces of one plane then take turns in front.
+    pub const fn surfaces(k: u8) -> bool {
+        matches!(
+            k,
+            GBUF | PREPASS | DECAL | COVER | OIT_FRONT | OIT | BLENDED | WATER | GLOW | MOVER | HIGHLIGHT_MASK | GLASS
+        )
+    }
+
     /// `k`'s name in a LIVE line.
     pub const fn name(k: u8) -> &'static str {
         match k {
@@ -191,7 +202,7 @@ const SSR_REC_FIRST: usize = 2;
 const COLOUR_TARGETS: i32 = 8;
 const PREPASS_TARGETS: i32 = 2;
 
-/// The pass's frame inputs (C# mirror `RustAlloyWorldFrame`, 360 bytes).
+/// The pass's frame inputs (C# mirror `RustAlloyWorldFrame`, 368 bytes).
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 #[repr(C)]
 pub struct WorldFrame {
@@ -239,6 +250,9 @@ pub struct WorldFrame {
     /// The depth bias a batch whose raster enables it draws under: its slope factor and its constant, set once as
     /// the pass opens; both 0 sets none.
     pub bias: [f32; 2],
+    /// The frame's jitter in NDC, which moves the viewport of a pass over the world's surfaces ([`kind::surfaces`]); 0
+    /// when the frame has none, or its camera holds it.
+    pub jitter: [f32; 2],
     pub _pad2: [u8; 4],
 }
 
@@ -456,6 +470,9 @@ impl WorldState {
             };
             if f.bias != [0.0; 2] {
                 r.depth_bias(f.bias[0], f.bias[1]);
+            }
+            if f.jitter != [0.0; 2] && kind::surfaces(f.kind) {
+                r.viewport_shift(pixel_jitter(f.jitter[0], f.viewport_w), pixel_jitter(f.jitter[1], f.viewport_h));
             }
             if !f.index.is_null() {
                 r.index_buffer(IndexBufferCmd { buffer: f.index, index_type: IndexType::U16 as u8, ..IndexBufferCmd::default() });

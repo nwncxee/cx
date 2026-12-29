@@ -80,7 +80,7 @@ const _: () = assert!(MAX_COLORS == 8);
 /// Bytes a pass may push (the shim's `PushConstants.Bytes`).
 pub const PUSH_CONSTANT_BYTES: usize = 128;
 /// Opcodes there are (the shim's `VkBackend.OpCount`).
-pub const OP_COUNT: usize = 36;
+pub const OP_COUNT: usize = 37;
 
 u8_enum! {
     /// A recorded command's opcode (the shim's `Op`). The stream holds it as an `i64` word.
@@ -91,12 +91,12 @@ u8_enum! {
         BindVertexBuffer = 18, DrawIndexedMulti = 19, SetDepthState = 20, SetRasterState = 21, SetDepthRange = 22,
         ReadImages = 23, DrawIndirect = 24, CopyImageToBuffer = 25, ClearImage = 26, GenerateMips = 27,
         BeginLabel = 28, EndLabel = 29, Upscale = 30, CopyBuffer = 31, DrawMeshTasks = 32, DepthOfField = 33,
-        ClearDepthLayers = 34, FrameGenPrepare = 35,
+        ClearDepthLayers = 34, FrameGenPrepare = 35, SetViewportShift = 36,
     }
 }
 
 impl Op {
-    /// The opcode an `i64` stream word names: C# writes `(long)op`, so only 0..=35 are valid.
+    /// The opcode an `i64` stream word names: C# writes `(long)op`, so only 0..=36 are valid.
     #[inline]
     pub const fn from_word(w: i64) -> Option<Self> {
         if w < 0 || w > 255 {
@@ -106,7 +106,7 @@ impl Op {
     }
 }
 
-const _: () = assert!(Op::FrameGenPrepare as usize + 1 == OP_COUNT);
+const _: () = assert!(Op::SetViewportShift as usize + 1 == OP_COUNT);
 
 u8_enum! {
     /// How a pass touches a resource (the shim's `Access`).
@@ -358,6 +358,14 @@ pub struct DepthBiasCmd {
 pub struct DepthRangeCmd {
     pub min: f32,
     pub max: f32,
+}
+
+/// `SetViewportShift` (the shim's `ViewportShiftCmd`): pixels right and up, GL's window axes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+#[repr(C)]
+pub struct ViewportShiftCmd {
+    pub x: f32,
+    pub y: f32,
 }
 
 /// `BindSet`'s header (the shim's `BindSetCmd`); then `uniforms` + `storage` [`BufferBinding`]s and `sampled` +
@@ -790,6 +798,8 @@ pub struct DeviceCaps {
     pub uniform_align: i32,
     pub storage_align: i32,
     pub max_aniso: f32,
+    /// Sub-pixel bits both the rasteriser and a viewport's origin keep.
+    pub sub_pixel_bits: i32,
 }
 
 /// What the opened device offers, read once at open (the shim's `HasDepthClamp`, `WaveOps`, `Fp16`, ...). Each
@@ -1049,6 +1059,7 @@ assert_layout!(ColorAttachment, 32, layer @ 8, load @ 12, store @ 13, clear @ 16
 assert_layout!(RenderPassCmd, 28, colors @ 0, has_depth @ 4, depth @ 8);
 assert_layout!(DepthBiasCmd, 8);
 assert_layout!(DepthRangeCmd, 8);
+assert_layout!(ViewportShiftCmd, 8);
 assert_layout!(BindSetCmd, 20, storage_images @ 16);
 assert_layout!(BufferBinding, 24, slot @ 0, buffer @ 4, offset @ 8, bytes @ 16);
 assert_layout!(ImageBinding, 16, sampler @ 8, mip @ 12);
@@ -1082,7 +1093,7 @@ assert_layout!(BufferDescFfi, 16, usage @ 8, memory @ 9);
 assert_layout!(ImageDescFfi, 28, usage @ 2, w @ 4, samples @ 24);
 assert_layout!(SamplerDescFfi, 16, compare @ 4, wrap_t @ 5, aniso @ 8, lod_bias @ 12);
 assert_layout!(VertexAttribFfi, 16, vtype @ 8, offset @ 12);
-assert_layout!(DeviceCaps, 48, uniform_align @ 36, max_aniso @ 44);
+assert_layout!(DeviceCaps, 52, uniform_align @ 36, max_aniso @ 44, sub_pixel_bits @ 48);
 assert_layout!(DeviceFeatures, 16);
 assert_layout!(OpenParams, 32, mesh_shaders @ 8, pipeline_dir @ 16, pipeline_dir_len @ 24);
 assert_layout!(WhenDoneDone, 8, ran @ 4);
