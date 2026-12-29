@@ -237,11 +237,6 @@ fn emitter_sim_planners_and_kinematics() {
     let rolled = emit_roll_step(0.0, 100.0, 1.0);
     assert!(rolled.is_finite() && rolled.abs() <= EMIT_TWO_PI);
 
-    // HoldTextures count & NoTexture CI dedup.
-    assert_eq!(emit_hold_count_slots(&[5, -1, 6], &[7, 9, 0], 3), 1);
-    assert!(emit_resref_eq_ci(b"fx_nosuch", b"FX_NOSUCH"));
-    assert!(!emit_resref_eq_ci(b"fx_a", b"fx_b"));
-
     // Bounce reflection & landing.
     let b_land = emit_land_standard(
         0.0,

@@ -206,36 +206,12 @@ pub const EMIT_MOVE_GRAV: i32 = 2;
 pub const EMIT_MAX_SLOTS: i32 = 1_073_741_824;
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const EMIT_MAX_CONE_FOLDS: usize = 8;
-
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const EMIT_AZIMUTH_TICKS: i32 = 628;
-
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const EMIT_FLAG_P2P: i32 = 1;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const EMIT_FLAG_P2P_SEL: i32 = 2;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const EMIT_FLAG_WIND: i32 = 4;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const EMIT_FLAG_BOUNCE: i32 = 16;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const EMIT_FLAG_RANDOM: i32 = 32;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const EMIT_FLAG_INHERIT: i32 = 64;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const EMIT_FLAG_INHERIT_VEL: i32 = 128;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const EMIT_FLAG_INHERIT_LOCAL: i32 = 256;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const EMIT_FLAG_INHERIT_PART: i32 = 1024;
 
 pub const EMIT_TWO_PI: f32 = 6.283_185_5;
-pub const EMIT_HALF_PI: f32 = 1.570_796_4;
 pub const EMIT_GRAVITY: f32 = -9.81;
-pub const EMIT_CENTI: f32 = 0.01;
-pub const EMIT_DECI4: f32 = 0.0001;
-pub const EMIT_EPSILON: f32 = 0.01;
 pub const EMIT_EFFECT_RADIUS: f32 = 1000.0;
 pub const EMIT_EXPLOSION_TEX_WAIT_MAX: f32 = 0.5;
 pub const EMIT_BOUNCE_LOSS: f32 = 0.75;
