@@ -8,6 +8,15 @@
 #include "cx_wx_snow.glsl"
 // ---- #617/#618/#619: weather on surfaces --------------------------------------------------------
 uniform vec4 uWeather;         // x wetness, y snow, z puddle fill (all 0..1), w = /weather viz
+// A frame with no rain, no snow or neither draws with a text cut for it (cx_core::alloy::shader::surfaces). The parts it is cut
+// of are zero in such a frame, so they read as the zero they are and the compiler drops all they gate.
+#if defined(CX_NO_RAIN) && defined(CX_NO_SNOW)
+#define uWeather vec4(0.0)
+#elif defined(CX_NO_SNOW)
+#define uWeather vec4(uWeather.x, 0.0, uWeather.z, 0.0)
+#elif defined(CX_NO_RAIN)
+#define uWeather vec4(0.0, uWeather.y, 0.0, 0.0)
+#endif
 uniform vec4 uWeatherLook;     // x wet darkening, y snow albedo, z puddle edge, w the film alpha at its glossiest
 // uCoverVp / uCoverLayer are declared by cx_wx_edge above: the shelter test owns them now, and the reads
 // below share them.

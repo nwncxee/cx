@@ -260,6 +260,7 @@
             // Water submersion wetness (fluid water): bits 4..9 = 6-bit wetness, bits 10..23 = 14-bit world waterline Z
             // in 5 cm steps biased by 8192 (exact 24-bit integer in f32 d.ext2.y; bits 0..3 stay CxOrm/CxFootprints).
             // Below zero it speaks of the blood on a weapon instead (cx_spill_blade).
+#ifndef CX_NO_STAINS
             int subWetQ = d.ext2.y < 0.0 ? 0 : (int(d.ext2.y) >> 4) & 63;
             if (subWetQ > 0 && (slots & CX_SLOT_NOWET) == 0)
             {
@@ -282,6 +283,7 @@
                     wxWet = max(wxWet, subWet);
                 }
             }
+#endif
 #ifndef CX_BLENDED_LIT
             // Fluid water wave-spillage & overflow ground wetness (60 s drying): darkens and glosses stone quays,
             // riverbanks, beaches, pillars, and decks soaked by live wave run-up, splash droplets, foam wash, or puddles.

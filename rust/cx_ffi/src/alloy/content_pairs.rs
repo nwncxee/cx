@@ -11,6 +11,7 @@ use cx_alloy::programs::content::{self, Polled};
 use cx_core::alloy::shader::content::Half;
 use cx_core::alloy::shader::pairs::{self, Names, NoProgram, Read, Variant};
 use cx_core::alloy::shader::program::DeviceOpts;
+use cx_core::alloy::shader::surfaces::Surfaces;
 use cx_core::graphics::vk::glsl::GlslProgramOut;
 use cx_vk::Device;
 
@@ -145,7 +146,7 @@ impl PollIn {
     }
 }
 
-/// Nobody has asked for the program, or there is no such pair.
+/// Nobody has asked for the program, or there is no such pair or cut.
 pub const POLL_UNASKED: u32 = 0;
 pub const POLL_WAITING: u32 = 1;
 /// It is there; the handle names it where a device was given.
@@ -166,6 +167,22 @@ pub struct PollOut {
     pub why: P16GlslBuf,
 }
 
+/// `p` as `POLL_*`, and what it holds into `out`.
+pub(super) fn answer(p: Polled, out: &mut PollOut) -> u32 {
+    match p {
+        Polled::Unasked => POLL_UNASKED,
+        Polled::Waiting => POLL_WAITING,
+        Polled::Ready(handle) => {
+            out.handle = handle;
+            POLL_READY
+        }
+        Polled::Refused(r) => {
+            out.why = vec_to_buf(r.why.into_bytes());
+            if r.units { POLL_REFUSED_UNITS } else { POLL_REFUSED }
+        }
+    }
+}
+
 /// Asks for one of a pair's programs, which a worker then compiles: `POLL_*`, and the program or why there is none into
 /// `*out`. Without a device it says how far the program is, and makes none. **Thread:** game.
 ///
@@ -183,18 +200,8 @@ pub unsafe extern "C" fn cxrs_prog_content_poll(dev: *const Device, args: *const
     let a = unsafe { *args };
     let Some(images) = (unsafe { text_in(a.images.ptr, a.images.len) }) else { return POLL_UNASKED };
     let Some(v) = Variant::of(a.variant) else { return POLL_UNASKED };
-    match content::poll(unsafe { dev_in(dev) }, a.pair, v, images, a.device(), a.flags & POLL_PEEK != 0) {
-        Polled::Unasked => POLL_UNASKED,
-        Polled::Waiting => POLL_WAITING,
-        Polled::Ready(handle) => {
-            unsafe { (*out).handle = handle };
-            POLL_READY
-        }
-        Polled::Refused(r) => {
-            unsafe { (*out).why = vec_to_buf(r.why.into_bytes()) };
-            if r.units { POLL_REFUSED_UNITS } else { POLL_REFUSED }
-        }
-    }
+    let p = content::poll(unsafe { dev_in(dev) }, a.pair, v, images, a.device(), a.flags & POLL_PEEK != 0);
+    answer(p, unsafe { &mut *out })
 }
 
 fn give_program(t: Result<GlslProgramOut, NoProgram>, out: *mut P16GlslBuf) {
@@ -217,7 +224,7 @@ pub unsafe extern "C" fn cxrs_prog_content_text(args: *const PollIn, out: *mut P
     let a = unsafe { *args };
     let Some(images) = (unsafe { text_in(a.images.ptr, a.images.len) }) else { return 0 };
     let (Some(v), Some(p)) = (Variant::of(a.variant), content::texts(a.pair)) else { return 0 };
-    give_program(pairs::translate(&p.vs, &p.fs, v, images, a.device()), out);
+    give_program(pairs::translate(&p.vs, &p.fs, v, Surfaces::Any, images, a.device()), out);
     1
 }
 

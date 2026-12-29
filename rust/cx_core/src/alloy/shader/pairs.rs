@@ -17,6 +17,7 @@ use super::program::{self, DeviceOpts, Id, Key, Opts, Variant as Form};
 use super::slots::{DRAW_STORAGE, StageImage, stage_units};
 use super::source::{END_MARK, LIB_MARK, get, units};
 use super::splice::{self, Ask, RESREF_CHARS, chain_text};
+use super::surfaces::Surfaces;
 use super::tokens::{self, Sizes};
 use super::units::Units;
 use crate::alloy::core::content_programs::ac_find_lib_region;
@@ -73,6 +74,11 @@ impl Variant {
     /// It fills the G-buffer.
     pub const fn deferred(self) -> bool {
         matches!(self, Self::Deferred | Self::DeferredNoSun)
+    }
+
+    /// Is there a text of it for frames of surfaces `on`?
+    pub fn takes(self, on: Surfaces) -> bool {
+        self.deferred() || on == Surfaces::Any
     }
 
     /// A part on screen waits for it, not only the prepass or a shadow map.
@@ -245,10 +251,21 @@ fn with_images(table: Units, vs: &str, fs: &str, list: &str) -> Result<BTreeMap<
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NoProgram(pub String);
 
-/// The `v` program of the pair of `vs` and `fs` ([`Pair`]) as Vulkan GLSL, `list` the images its native halves declare. A
-/// server's stage is compiled with exact arithmetic. `Err` when those images cannot be bound. Any thread.
-pub fn translate(vs: &str, fs: &str, v: Variant, list: &str, device: DeviceOpts) -> Result<GlslProgramOut, NoProgram> {
-    let (vs, fs) = v.texts(vs, fs);
+/// The `v` program of the pair of `vs` and `fs` ([`Pair`]) as Vulkan GLSL, `list` the images its native halves declare; one
+/// that fills the G-buffer cut for frames of surfaces `on`. A server's stage is compiled with exact arithmetic. `Err` when
+/// those images cannot be bound. Any thread.
+pub fn translate(
+    vs: &str,
+    fs: &str,
+    v: Variant,
+    on: Surfaces,
+    list: &str,
+    device: DeviceOpts,
+) -> Result<GlslProgramOut, NoProgram> {
+    let (vs, mut fs) = v.texts(vs, fs);
+    if v.takes(on) {
+        fs = on.cut(&fs);
+    }
     let units = with_images(Units::World, &vs, &fs, list).map_err(NoProgram)?;
     let mut out = glsl_translate_graphics(&vs, &fs, &units, v.casts(), &[], 0, !v.casts(), device.scalar_blocks);
     spirv_exact::mark(&mut out);
