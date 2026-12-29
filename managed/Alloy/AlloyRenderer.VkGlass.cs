@@ -57,18 +57,12 @@ public sealed unsafe partial class AlloyRenderer
         return s;
     }
 
-    /// <summary>Drop the glass program on <paramref name="vk"/>; on a content edge the standing one stays when its spliced
-    /// text has not changed.</summary>
+    /// <summary>Drop the glass program on <paramref name="vk"/>; on a content edge a standing one is
+    /// <see cref="VkFollowChain"/>'s to replace.</summary>
     private static void VkGlassDropPrograms(VkBackend vk, bool contentEdge = false)
     {
         VkGlassState s = _vkGlass;
-        if (s.Dev != vk) return;
-        if (contentEdge && s.Prog != null)
-        {
-            VkProg? next = VkGet(vk, ProgId.Glass, reuse: s.Prog);
-            if (ReferenceEquals(next, s.Prog)) return;
-            if (next != null) { VkProgFree(vk, s.Prog); s.Prog = next; s.PrewarmMask = 0; s.Failed = false; return; }
-        }
+        if (s.Dev != vk || contentEdge && s.Prog != null) return;
         VkProgFree(vk, s.Prog);
         s.Prog = null;
         s.PrewarmMask = 0;

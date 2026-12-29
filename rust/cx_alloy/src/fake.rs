@@ -114,7 +114,11 @@ impl PassDevice for FakeDevice {
         self.make("pipeline", label).map(PipelineId)
     }
     fn pipeline_ahead(&self, d: &PipelineDescFfi, label: &str) -> Outcome<PipelineId> {
-        if self.s.borrow().busy { Err(Refusal::NotYet) } else { self.pipeline(d, label) }
+        if self.s.borrow().busy {
+            self.s.borrow_mut().builds += 1;
+            return Err(Refusal::NotYet);
+        }
+        self.pipeline(d, label)
     }
     fn links(&self) -> bool {
         self.s.borrow().links

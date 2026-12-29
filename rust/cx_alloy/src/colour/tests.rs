@@ -228,6 +228,60 @@ fn a_draw_left_out_finds_its_pipeline_once_the_worker_is_done() {
     assert_eq!(c.pipeline(&b, h, &st, "sky"), None);
 }
 
+/// A server's content changes a program in play: were the old one gone before the new one could draw, its surfaces would be
+/// missing for as long as the driver takes, seconds.
+#[test]
+fn a_program_takes_over_once_it_has_its_old_ones_pipelines() {
+    let dev = FakeDevice::new(1);
+    let mut c = ColourState::fresh(0);
+    let add = |c: &mut ColourState| c.add(&dev, ShaderId(1), ShaderId(2), &[], "water");
+    let (old, new) = (add(&mut c), add(&mut c));
+    let st = |k| PipeState { layout: VertexLayoutId(k), ..PipeState::default() };
+    // is it still to wait, and how many pipelines were asked for
+    let follow = |c: &mut ColourState, new| {
+        let before = dev.s.borrow().builds;
+        (c.follow(&dev, old, new), dev.s.borrow().builds - before)
+    };
+    let busy = |on| dev.s.borrow_mut().busy = on;
+    dev.refuse("vk water reef", Refusal::Driver);
+    assert_eq!(c.pipeline(&dev, old, &st(9), "reef"), None);
+    assert_eq!(follow(&mut c, new), (false, 0), "the old one draws nothing");
+    for k in 1..=3 {
+        assert!(c.pipeline(&dev, old, &st(k), "sea").is_some());
+    }
+
+    busy(true);
+    assert_eq!(follow(&mut c, new), (true, 3), "but the one refused to the old");
+    busy(false);
+    assert_eq!(c.pipeline_ahead(&dev, new, &st(2), "sea"), Ahead::Made);
+    busy(true);
+    assert_eq!(follow(&mut c, new), (true, 2));
+    busy(false);
+    assert_eq!((follow(&mut c, new), follow(&mut c, new)), ((false, 2), (false, 0)));
+    busy(true);
+    for k in 1..=3 {
+        assert!(c.try_pipeline(&dev, new, &st(k), "sea").is_ok(), "drawn with at once");
+    }
+
+    busy(false);
+    dev.refuse("vk water after a content change", Refusal::Driver);
+    let refused = add(&mut c);
+    assert!(!follow(&mut c, refused).0, "what is refused never comes");
+    assert_eq!(follow(&mut c, 0), (false, 0));
+}
+
+#[test]
+fn a_program_tells_once_that_a_draw_asked_for_it() {
+    let dev = FakeDevice::new(1);
+    let mut c = ColourState::fresh(0);
+    let (h, st) = (c.add(&dev, ShaderId(1), ShaderId(2), &[], "water"), PipeState::default());
+    c.prewarm(&dev, h, &st, "sea");
+    assert!(!c.take_drawn(&dev, h), "nobody sees a prewarm");
+    c.try_pipeline(&dev, h, &st, "sea").unwrap();
+    assert!(!c.take_drawn(&FakeDevice::new(2), h));
+    assert_eq!((c.take_drawn(&dev, h), c.take_drawn(&dev, h), c.take_drawn(&dev, 0)), (true, false, false));
+}
+
 #[test]
 fn another_device_finds_none_of_the_old_programs() {
     let (a, b) = (FakeDevice::new(1), FakeDevice::new(2));

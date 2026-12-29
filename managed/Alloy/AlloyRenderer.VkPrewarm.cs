@@ -17,7 +17,8 @@ public sealed unsafe partial class AlloyRenderer
 {
     /// <summary>The target sets a program's batches draw into. A copy of the pairings the issue loop makes at its call
     /// sites, kept honest by the backend's after-the-loading-screen line, which names any material pipeline it missed.
-    /// Water and grass are not on it: their pipelines count among the line's others.</summary>
+    /// Grass is not here; its pipelines, and water's, which <see cref="VkFollowChain"/> asks for by this, count among the
+    /// line's others.</summary>
     private static ReadOnlySpan<VkTargets> VkPrewarmSets(VkProg p) => (p.Feat == 0, p.Id, p.Variant) switch
     {
         (true, ProgId.Lit or ProgId.Fullbright, _) => LitSets,
@@ -32,6 +33,7 @@ public sealed unsafe partial class AlloyRenderer
         (false, _, ContentVariant.Depth) => ContentDepthSets,
         (true, ProgId.DepthFeat, _) => FeatDepthSets,
         (true, ProgId.Decal, _) or (false, _, ContentVariant.Decal) => DecalSets,
+        (true, ProgId.Water, _) => ContentForwardSets,
         (true, ProgId.HighlightMask or ProgId.GlowOcclude, _) => MaskSets,
         (true, ProgId.Motion, _) => VelocitySets,
         _ => default,

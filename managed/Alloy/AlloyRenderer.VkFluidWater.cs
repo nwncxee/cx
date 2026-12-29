@@ -233,13 +233,11 @@ public sealed unsafe partial class AlloyRenderer
     private static VkFluidWaterState _vkFluid = new();
 
     /// <summary>Drop compiled fluid water compute and graphics stages on <paramref name="vk"/> while keeping sim textures.</summary>
-    private static void VkFluidWaterDropPrograms(VkBackend vk, bool contentEdge = false)
+    private static void VkFluidWaterDropPrograms(VkBackend vk)
     {
         VkFluidWaterState s = _vkFluid;
         if (s.Dev != vk) return;
-        if (contentEdge && s.WaterProg != null && (RustHost.ProgCurrent(vk.Handle, s.WaterProg.Handle, VulkanToolchain.ScalarBlocks) & RustHost.ProgCurrentVk) != 0) return;
         VkProgFree(vk, s.WaterProg); s.WaterProg = null;
-        if (contentEdge) return;
         VkDefStageFree(vk, ref s.FftInitCs);
         VkDefStageFree(vk, ref s.FftSpecCs);
         VkDefStageFree(vk, ref s.FftHCs);

@@ -82,10 +82,6 @@ public static unsafe partial class RustHost
 
     private const uint ProgGotMade = 1, ProgGotEmbedded = 2;
 
-    /// <summary><see cref="ProgCurrent"/>: the text as GL would compile it is the program's; it as Vulkan GLSL is; an override
-    /// broke the program's own contract.</summary>
-    internal const uint ProgCurrentGl = 1, ProgCurrentVk = 2, ProgCurrentFellBack = 4;
-
     /// <summary><see cref="ProgView.Writes"/>: the reflection record, the reactive mask, the deferred foliage's layers.</summary>
     internal const uint ProgWritesReflection = 1, ProgWritesReactive = 2, ProgWritesFoliage = 4;
 
@@ -100,9 +96,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_prog_free(nint dev, ulong handle);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern uint cxrs_prog_current(nint dev, ulong handle, uint flags);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_prog_declares(nint dev, ulong handle, RustProgDeclaresOut* outDeclares);
@@ -188,14 +181,6 @@ public static unsafe partial class RustHost
 
     /// <summary>Frees a program and its modules; the pipelines made of them are their makers'.</summary>
     internal static void ProgFree(nint dev, ulong handle) => cxrs_prog_free(dev, handle);
-
-    /// <summary>Whether a program's text is still what the resource chain gives (<c>ProgCurrent*</c>).</summary>
-    internal static uint ProgCurrent(nint dev, ulong handle, bool scalarBlocks)
-    {
-        uint says = cxrs_prog_current(dev, handle, scalarBlocks ? ProgScalarBlocks : 0);
-        ShdRethrow();
-        return says;
-    }
 
     /// <summary>What a program declares; null for one that is not held on <paramref name="dev"/>.</summary>
     internal static ProgView? ProgDeclares(nint dev, ulong handle)

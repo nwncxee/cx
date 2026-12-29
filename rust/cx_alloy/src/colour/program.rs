@@ -122,6 +122,8 @@ pub struct ColourProg {
     /// Made pipelines by state; a null id is one whose refusal stands, not asked again until the program is replaced.
     /// One that is tried again ([`Refusal::Later`]) is not here: the device keeps when.
     pipes: Vec<(PipeState, PipelineId)>,
+    /// A draw asked for one of them since [`ColourState::take_drawn`].
+    drawn: bool,
 }
 
 impl ColourProg {
@@ -188,6 +190,7 @@ impl ColourState {
             label: String::from(label),
             of: None,
             pipes: Vec::new(),
+            drawn: false,
         };
         let slot = match self.progs.iter().position(Option::is_none) {
             Some(i) => {
@@ -267,6 +270,9 @@ impl ColourState {
         what: &str,
         here: impl FnOnce(&ColourProg) -> bool,
     ) -> Result<PipelineId, Ahead> {
+        if let Some(p) = self.slot(h).and_then(|i| self.progs[i].as_mut()) {
+            p.drawn = true;
+        }
         let known = self.refused.len();
         let got = self.ask(dev, h, st, what, here);
         if got == Err(Ahead::Building) {
@@ -282,6 +288,24 @@ impl ColourState {
     /// them again.
     pub fn take_unheard(&mut self, dev: &impl PassDevice) -> u64 {
         if self.key == dev.key() { core::mem::take(&mut self.unheard) } else { 0 }
+    }
+
+    /// Has a frame drawn with the program since the last call?
+    pub fn take_drawn(&mut self, dev: &impl PassDevice, h: ProgHandle) -> bool {
+        let slot = if self.key == dev.key() { self.slot(h) } else { None };
+        slot.and_then(|i| self.progs[i].as_mut()).is_some_and(|p| core::mem::take(&mut p.drawn))
+    }
+
+    /// `new` is to take the place of `old`, which draws until this is false: the workers are asked for its pipeline under every
+    /// state `old` has one for, and true is one of them still to come. One the driver refuses is not waited for. Cold.
+    pub fn follow(&mut self, dev: &impl PassDevice, old: ProgHandle, new: ProgHandle) -> bool {
+        let Some(p) = self.prog(dev, old) else { return false };
+        let states: Vec<PipeState> = p.pipes.iter().filter(|(_, id)| !id.is_null()).map(|&(st, _)| st).collect();
+        let mut waits = false;
+        for st in &states {
+            waits |= self.pipeline_ahead(dev, new, st, "after a content change") == Ahead::Building;
+        }
+        waits
     }
 
     /// A module or content edge, or a shader reload: the driver is asked anew for what it refused.

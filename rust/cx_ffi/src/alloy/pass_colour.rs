@@ -46,6 +46,25 @@ pub unsafe extern "C" fn cxrs_alloy_colour_unheard(dev: *const Device) -> u64 {
     unsafe { dev_in(dev) }.map_or(0, |d| COLOUR.lock().take_unheard(d))
 }
 
+/// Has the workers build program `new` the pipelines of `old`, whose place it is to take
+/// (`cx_alloy::colour::program::ColourState::follow`). 1 while one is still to come.
+///
+/// # Safety
+/// `dev` as [`dev_in`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_alloy_colour_follow(dev: *const Device, old: u64, new: u64) -> u8 {
+    u8::from(unsafe { dev_in(dev) }.is_some_and(|d| COLOUR.lock().follow(d, old, new)))
+}
+
+/// 1 when a draw asked for program `h` since the last call (`cx_alloy::colour::program::ColourState::take_drawn`).
+///
+/// # Safety
+/// `dev` as [`dev_in`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_alloy_colour_drawn(dev: *const Device, h: u64) -> u8 {
+    u8::from(unsafe { dev_in(dev) }.is_some_and(|d| COLOUR.lock().take_drawn(d, h)))
+}
+
 /// The sampled bindings of a draw that are its own (`cx_alloy::colour::plan::own_sampled`, which every record resolves
 /// by), in the plan's order: `own` by slot, then the textures it names in `units`. How many were written to `out`, which
 /// holds `cap`. For the self-checks, whose device records nothing.
@@ -140,6 +159,8 @@ mod tests {
     fn bad_pointers_are_refused() {
         assert_eq!(unsafe { cxrs_alloy_colour_prog_add(core::ptr::null(), 1) }, 0);
         assert_eq!(unsafe { cxrs_alloy_colour_prog_remove(core::ptr::null(), 1) }, 0);
+        assert_eq!(unsafe { cxrs_alloy_colour_follow(core::ptr::null(), 1, 2) }, 0);
+        assert_eq!(unsafe { cxrs_alloy_colour_drawn(core::ptr::null(), 1) }, 0);
     }
 
     #[test]

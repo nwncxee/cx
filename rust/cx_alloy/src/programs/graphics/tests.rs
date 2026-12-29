@@ -256,7 +256,6 @@ fn a_program_is_held_until_it_is_freed() {
     let seen = super::with(&dev, a.handle, |v| (v.shaders, v.declares.loose.len(), v.writes)).unwrap();
     assert!(!seen.0[0].is_null() && seen.0[2].is_null() && seen.1 > 0);
     assert_eq!(ask(Id::Beams, a.handle).handle, a.handle, "its text stands");
-    assert_eq!(current(&dev, a.handle, opts), (CURRENT_GL | CURRENT_VK, None));
     let b = ask(Id::Particles, a.handle);
     assert_ne!(b.handle, a.handle, "another program's handle holds nothing for this one");
     assert!(free(&dev, a.handle) && !free(&dev, a.handle));
@@ -334,7 +333,6 @@ fn a_text_the_shim_gives_is_built_as_it_stands() {
     let of = |with: &Picky| of_text(&dev, "golden", (&t.vs, &t.fs), &BTreeMap::new(), Form::default(), opts, with);
     let a = of(&Picky::default());
     assert!(dev.has("vk golden vs") && a.made);
-    assert_eq!(current(&dev, a.handle, opts), (0, None), "no program of the table");
     assert_eq!(next(&dev, a.handle, opts, &Picky::default()), Got::default());
     assert_eq!(dev.live("shader"), 0);
     assert!(!of(&Picky { refuse: vec!["GIVEN"], ..Picky::default() }).made);
