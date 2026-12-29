@@ -154,6 +154,8 @@ pub const POLL_READY: u32 = 2;
 pub const POLL_REFUSED: u32 = 3;
 /// There is none, since the images of its native halves cannot be bound.
 pub const POLL_REFUSED_UNITS: u32 = 4;
+/// A set's alone ([`super::stage_set`]): as waiting, but the device refused what is missing, and tries it again later.
+pub const POLL_LATER: u32 = 5;
 
 /// What a poll found; the buffer is the caller's to free.
 #[repr(C)]

@@ -442,8 +442,11 @@ fn an_override_refused_as_it_is_drawn_gives_way_to_the_shipped_stages_once() {
     let dev = FakeDevice::new(910);
     let mut p = Pass::new(Id::Halos, three, &dev);
     dev.refuse("vk halos test", Refusal::NotYet);
-    assert!(!p.frame(&dev) && !p.frame(&dev));
-    assert!(p.held.as_ref().is_some_and(|(g, _)| !g.embedded), "one that is tried again is still on its way");
+    for why in [Refusal::NotYet, Refusal::Later] {
+        dev.s.borrow_mut().refuse[0].1 = why;
+        assert!(!p.frame(&dev) && !p.frame(&dev));
+        assert!(p.held.as_ref().is_some_and(|(g, _)| !g.embedded), "one that is tried again is still on its way");
+    }
     dev.s.borrow_mut().refuse[0].1 = Refusal::Driver;
     assert!(!p.frame(&dev), "the draw that finds it refused");
     dev.s.borrow_mut().refuse.clear();

@@ -45,12 +45,10 @@ internal static partial class GpuGolden
         d.Targets.ColorCount = 1; d.Targets.Colors[0] = target; d.Targets.Depth = Format.Unknown; d.Targets.Samples = 1;
         d.Blend[0] = new AttachmentBlend(true, src, dst, src, dst);
         if (!ahead) return vk.CreatePipeline(d);
-        for (int i = 0; i < 2000 && vk.CreatePipelineAsync(d, out PipelineId made); i++)
-        {
-            if (!made.IsNull) return made;
+        PipelineId made = default;
+        for (int i = 0; i < 2000 && vk.CreatePipelineAsync(d, out made).AskAgain(); i++)
             BlockingWait.Sleep(5, "a golden waits for the worker's pipeline");
-        }
-        return default;
+        return made;
     }
 
     /// <summary>The fixture drawn through <paramref name="pipe"/> into a fresh <paramref name="target"/> image (RGBA16F or

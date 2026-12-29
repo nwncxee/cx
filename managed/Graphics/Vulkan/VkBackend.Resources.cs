@@ -244,23 +244,22 @@ internal sealed unsafe partial class VkBackend
         return new PipelineId(id);
     }
 
-    /// <summary>Request a graphics pipeline on the link worker without stalling the frame thread. False when its refusal
-    /// stands; true with <paramref name="ready"/> set once built, or <c>default</c> while it is still linking or a
-    /// refused one waits to be tried again.</summary>
-    internal bool CreatePipelineAsync(in PipelineDesc d, out PipelineId ready)
+    /// <summary>Request a graphics pipeline on the link worker without stalling the frame thread: <see cref="VkStatus.Ok"/> with
+    /// <paramref name="ready"/> set once built. While the answer is <see cref="VkStatusAnswers.AskAgain"/> it is to be asked for
+    /// again; any other is a refusal that stands.</summary>
+    internal VkStatus CreatePipelineAsync(in PipelineDesc d, out PipelineId ready)
     {
         ready = default;
-        if (!OnThread("CreatePipelineAsync")) return false;
-        if (Fake != null) { ready = new PipelineId(Fake.Make(d.Label)); return true; }
+        if (!OnThread("CreatePipelineAsync")) return VkStatus.OffThread;
+        if (Fake != null) { ready = new PipelineId(Fake.Make(d.Label)); return VkStatus.Ok; }
         PipelineDescFfi f = Ffi(d);
         byte[] l = Bytes(d.Label ?? "pipeline");
         uint id = 0;
-        byte s;
-        fixed (byte* lp = l) s = cxrs_vk_pipe_create_async(_dev, &f, lp, (nuint)l.Length, &id);
-        if (s == (byte)VkStatus.NotYet) { WakeLinker(); return true; }
-        if (!Ok(s)) return false;
-        ready = new PipelineId(id);
-        return true;
+        VkStatus at;
+        fixed (byte* lp = l) at = (VkStatus)cxrs_vk_pipe_create_async(_dev, &f, lp, (nuint)l.Length, &id);
+        if (at == VkStatus.NotYet) WakeLinker();
+        else if (at != VkStatus.Later && Ok((byte)at)) ready = new PipelineId(id);
+        return at;
     }
 
     private static PipelineDescFfi Ffi(in PipelineDesc d)

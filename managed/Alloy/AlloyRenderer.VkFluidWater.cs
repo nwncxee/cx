@@ -1539,7 +1539,9 @@ public sealed unsafe partial class AlloyRenderer
         bool obsCapable = !s.ObsFailed && s.ObsCs != null && !s.SolidDep.IsNull && !s.WaterDep.IsNull && !s.WallSlice.IsNull && !s.Obstacle.IsNull
                        && !s.HullMap.IsNull && c.Progs[(int)ProgId.Depth] != null && !MeshArena.VkEbo.IsNull;
         if (!obsCapable) a.ObsCaptured = false;
-        if (obsCapable && !a.ObsCaptured)
+        // a capture kept without a run whose pipeline the device had refused for now is taken anew once that is made
+        bool obsLacked = RustHost.cxrs_alloy_world_made_since(vk.Handle, WorldKindFluidObstacles) != 0;
+        if (obsCapable && (obsLacked || !a.ObsCaptured))
             FluidWater.MarkObstacleDirty();
         FluidWater.UpdateObstacleBounds(PlayerPos, EyePos);
         float obsOx = 0f, obsOy = 0f, obsSpan = 0f, obsZBot = 0f, obsZTop = 0f;
@@ -2718,7 +2720,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>One capture from above into <paramref name="target"/>, cleared, by the Rust world pass: the slots of
     /// <see cref="VkFluidWaterState.ObsOrderSlot"/> each format's run takes, <paramref name="solidCount"/> of them uncut and then
     /// <paramref name="cutCount"/> alpha tested (an empty span is none). No depth clamp, so what stands above the view clips
-    /// away instead of landing on open water. False when the arena or the recording refused, or a run waits for its pipeline:
+    /// away instead of landing on open water. False when the arena or the recording refused, or a run's pipeline is being built:
     /// the capture is owed again.</summary>
     private static bool VkFluidObsDepth(CommandList cl, VkFluidWaterState s, VkColourState c, VkProg p, in Matrix4x4 vp, int* viewport,
                                         ReadOnlySpan<int> solidStart, ReadOnlySpan<int> solidCount, ReadOnlySpan<int> cutStart,

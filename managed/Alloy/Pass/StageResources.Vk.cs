@@ -521,7 +521,7 @@ internal static unsafe partial class StageResources
         ContentPoll at = r.Set != 0 || Covered || waited ? VkAskPasses(vk, id, s, r, log) : ContentPoll.Unasked;
         if (at == ContentPoll.Refused) return false;
         if (at == ContentPoll.Waiting && Covered) { LoadProgress.BuildWaits(s.Ref); return false; }
-        if (at == ContentPoll.Waiting && waited) return false;
+        if ((Covered || waited) && at is ContentPoll.Waiting or ContentPoll.Later) return false;
         bool made = at == ContentPoll.Ready;
         if (!made)
         {

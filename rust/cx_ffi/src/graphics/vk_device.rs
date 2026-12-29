@@ -952,7 +952,8 @@ pub unsafe extern "C" fn cxrs_vk_pipe_create(
 }
 
 /// Creates a pipeline when its libraries are ready (status 0, id to `out_id`), else queues its link (status
-/// 10, not yet: call again after `cxrs_vk_pipe_job_run` ran). **Thread:** game.
+/// 10, not yet: call again after `cxrs_vk_pipe_job_run` ran). Status 11 (later) is one refused that is queued again only
+/// in some frames' time, when called again. **Thread:** game.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_vk_pipe_create_async(
     dev: *const Device,

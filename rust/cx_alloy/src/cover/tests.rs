@@ -232,11 +232,11 @@ fn a_pipeline_that_is_tried_again_only_sits_its_frames_out() {
     for slot in [SLOT_SEED, SLOT_RESOLVE] {
         assert_eq!(load(&mut s, &dev, slot, false), 0);
     }
-    dev.refuse(LABELS[SLOT_SEED as usize], Refusal::NotYet);
-    for _ in 0..2 {
-        assert_eq!(arm(&mut s, &dev, &arm_frame()).status, status::FAILED);
+    for why in [Refusal::Later, Refusal::NotYet] {
+        dev.refuse(LABELS[SLOT_SEED as usize], why);
+        assert_eq!(arm(&mut s, &dev, &arm_frame()).status, status::FAILED, "{why:?}");
+        dev.s.borrow_mut().refuse.clear();
     }
-    dev.s.borrow_mut().refuse.clear();
     assert_eq!(arm(&mut s, &dev, &arm_frame()).status, status::READY);
 }
 

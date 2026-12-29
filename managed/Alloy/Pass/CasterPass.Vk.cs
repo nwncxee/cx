@@ -102,7 +102,7 @@ public sealed unsafe partial class CasterPass
         public readonly Dictionary<(int Feat, int Dither), PreparedContent> PreparedContent = new();
         public readonly Dictionary<(int Feat, int Fmt, bool Clamp), CasterLink> Links = new();
         public readonly HashSet<int> PendingContent = new();
-        /// <summary>Depth pipelines batches sat out for that the device tries again: <c>RustAlloyCasterOut.Waits</c>, the
+        /// <summary>Depth pipelines batches sat out for that are to be asked for again: <c>RustAlloyCasterOut.Waits</c>, the
         /// clamped ones <see cref="ClampedWaits"/> bits up.</summary>
         public int DepthWaits;
         /// <summary>The cut kinds' loose blocks, one after another at the device's alignment.</summary>
@@ -348,11 +348,12 @@ public sealed unsafe partial class CasterPass
         if (!CasterGatherVk.Ensure(vk, log)) { s.Failed = true; return false; }
         int moves = VkMoves(vk, s);
         if (moves != s.Moves) { s.Moves = moves; _invalidate = true; }
-        if (s.Links.Count != 0) VkPollCasterLinks(s);
-        if (s.DepthWaits != 0) VkPollDepthPipes(vk, s);
+        bool building = s.Links.Count != 0 && VkPollCasterLinks(s);
+        building |= s.DepthWaits != 0 && VkPollDepthPipes(vk, s);
         if (s.PendingContent.Count != 0) VkPollPendingContent(vk, s);
+        if (AlloyRenderer.VkCastStampMade(vk)) _invalidate = true;
         // the maps are kept without the casters these draw, or with plain ones
-        if (s.Links.Count != 0 || s.DepthWaits != 0 || s.PendingContent.Count != 0) LoadProgress.BuildWaits("the shadow maps");
+        if (building || s.PendingContent.Count != 0) LoadProgress.BuildWaits("the shadow maps");
         // the bounds FIRST: sizing them here keeps every dispatch below naming a live id
         AlloyRenderer.VkRecordCasterBounds(vk, s.Cmds);
         long n = CasterGatherVk.BoundsStanding ? 0L : CasterGatherVk.NoteNoBounds();
@@ -823,8 +824,8 @@ public sealed unsafe partial class CasterPass
         return true;
     }
 
-    /// <summary>A custom content caster's pipeline. False while a worker has yet to build it: its batches take the plain
-    /// stage, and the maps bake anew once one of <see cref="CasterVkState.Links"/> is done, which asks for the rest again.</summary>
+    /// <summary>A custom content caster's pipeline. False while it is still to be made: its batches take the plain stage, and the
+    /// maps bake anew once one of <see cref="CasterVkState.Links"/> is done, which asks for the rest again.</summary>
     private static bool VkTryDrawCaster(int feat, in PreparedContent pc, int fmt, bool clamp, out PipelineId id)
     {
         CasterVkState s = _vk;
@@ -835,15 +836,17 @@ public sealed unsafe partial class CasterPass
             if (old.Epoch == pc.Epoch) return false;
             s.Links.Remove(key);
         }
-        id = VkCastContentPipeline(feat, pc.Epoch, pc.Vs, pc.Fs, pc.Label, fmt, clamp, out bool pending);
-        if (pending && s.Links.Count < MaxPendingCasterLinks) s.Links.Add(key, new(pc.Epoch, pc.Vs, pc.Fs, pc.Label));
-        return !pending;
+        id = VkCastContentPipeline(feat, pc.Epoch, pc.Vs, pc.Fs, pc.Label, fmt, clamp, out VkStatus at);
+        if (!at.AskAgain()) return true;
+        if (s.Links.Count < MaxPendingCasterLinks) s.Links.Add(key, new(pc.Epoch, pc.Vs, pc.Fs, pc.Label));
+        return false;
     }
 
-    /// <summary>The depth pipelines still being built or tried again, asked for once a frame: the layers kept without their
-    /// casters bake anew when one is made.</summary>
-    private static void VkPollDepthPipes(VkBackend vk, CasterVkState s)
+    /// <summary>The depth pipelines still to be made, asked for once a frame: the layers kept without their casters bake anew when
+    /// one is there. True while a worker builds one.</summary>
+    private static bool VkPollDepthPipes(VkBackend vk, CasterVkState s)
     {
+        bool building = false;
         for (int bit = 0; bit < 2 * ClampedWaits; bit++)
         {
             if ((s.DepthWaits & 1 << bit) == 0) continue;
@@ -851,28 +854,34 @@ public sealed unsafe partial class CasterPass
             VkCastProg? p = bit / MeshArena.Formats % 2 == 0 ? s.Plain : s.Mask;
             byte got = p == null ? (byte)0
                 : RustHost.cxrs_alloy_caster_pipeline(vk.Handle, VkRustCast(vk, p), s.Layouts[fmt].Value, fmt, bit >= ClampedWaits ? (byte)1 : (byte)0);
-            if (got == RustHost.PipelineWaits) continue;
+            building |= got == RustHost.PipelineWaits;
+            if (got is RustHost.PipelineWaits or RustHost.PipelineLater) continue;
             s.DepthWaits &= ~(1 << bit);
             if (got != 0) _invalidate = true;
         }
+        return building;
     }
 
-    private static void VkPollCasterLinks(CasterVkState s)
+    /// <summary><see cref="VkPollDepthPipes"/> for the content twins' pipelines, whose casters the kept layers have plain.</summary>
+    private static bool VkPollCasterLinks(CasterVkState s)
     {
         Span<(int Feat, int Fmt, bool Clamp)> done = stackalloc (int, int, bool)[MaxPendingCasterLinks];
         int n = 0;
+        bool building = false;
         foreach (var (key, link) in s.Links)
         {
             int feat = key.Feat;
             if (ContentPrograms.Epoch(feat) == link.Epoch && ContentPrograms.ProgramOf(feat, ContentVariant.CasterLayer) != 0)
             {
-                VkCastContentPipeline(feat, link.Epoch, link.Vs, link.Fs, link.Label, key.Fmt, key.Clamp, out bool pending);
-                if (pending) continue;
+                VkCastContentPipeline(feat, link.Epoch, link.Vs, link.Fs, link.Label, key.Fmt, key.Clamp, out VkStatus at);
+                building |= at == VkStatus.NotYet;
+                if (at.AskAgain()) continue;
             }
             done[n++] = key;
         }
         for (int i = 0; i < n; i++) s.Links.Remove(done[i]);
         if (n != 0) _invalidate = true;
+        return building;
     }
 
     /// <summary>The layered twins on their way, looked at once a frame: the maps bake anew when one is there, was refused, or is gone with its
@@ -887,12 +896,12 @@ public sealed unsafe partial class CasterPass
         if (n != 0) _invalidate = true;
     }
 
-    /// <summary>Depth-only pipeline for content pair <paramref name="feat"/>'s layered caster twin; <paramref name="pending"/>
-    /// while a worker builds it, or a refused one waits to be tried again.</summary>
+    /// <summary>Depth-only pipeline for content pair <paramref name="feat"/>'s layered caster twin, null for a refused one; and there
+    /// is none yet while <paramref name="at"/> is <see cref="VkStatusAnswers.AskAgain"/>.</summary>
     private static PipelineId VkCastContentPipeline(int feat, int epoch, ShaderId vs, ShaderId fs, string label,
-                                                    int fmt, bool clamp, out bool pending)
+                                                    int fmt, bool clamp, out VkStatus at)
     {
-        pending = false;
+        at = VkStatus.Ok;
         CasterVkState s = _vk;
         if (!s.ContentPipes.TryGetValue(feat, out ContentPipeSet? set))
             s.ContentPipes[feat] = set = new ContentPipeSet { Epoch = epoch };
@@ -913,8 +922,8 @@ public sealed unsafe partial class CasterPass
         };
         d.Targets.Depth = Format.D32F;
         d.Targets.Samples = 1;
-        if (s.Dev!.CreatePipelineAsync(in d, out id) && id.IsNull) { pending = true; return default; }
-        set.Pipes[key] = id;
+        at = s.Dev!.CreatePipelineAsync(in d, out id);
+        if (!at.AskAgain()) set.Pipes[key] = id;
         return id;
     }
 

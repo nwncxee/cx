@@ -119,6 +119,10 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_world_pipeline(nint dev, ulong prog, RustAlloyWorldFrame* frame, RustAlloyWorldBatch* batch,
                                                           byte flags, byte wait);
+    /// <summary>Is a pipeline made that a kept picture of pass <paramref name="kind"/> was drawn without, the device having refused it
+    /// for now? 1: that picture is to be drawn anew. Once a frame, since the device tries it again only where one asks.</summary>
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern byte cxrs_alloy_world_made_since(nint dev, byte kind);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_world_set(RustAlloyPlanEntry* plan, nuint nPlan, RustAlloyWorldFrame* frame, RustAlloyWorldLists* lists,
                                                      RustAlloyFrameBinds* binds, uint arena, nuint at, RustAlloyFogBindSet* set);

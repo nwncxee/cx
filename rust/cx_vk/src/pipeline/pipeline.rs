@@ -583,13 +583,13 @@ fn build_whole(sh: &Shared, b: &Backend, base: &BuildInput) -> Result<vk::Pipeli
     build_graphics(&sh.gpu.device, &inp)
 }
 
-/// Files the refused build of `key`, whose text is `why`: [`Refusal::NotYet`] when a worker tries it again
+/// Files the refused build of `key`, whose text is `why`: [`Refusal::Later`] when a worker tries it again
 /// ([`refused`]), else what stands. Its first refusal and the one that makes it stand are logged, the ones between
 /// only counted.
 pub(crate) fn refuse(b: &mut Backend, key: PipeKey, kind: Refusal, why: fmt::Arguments<'_>) -> Refusal {
     let noted = b.pipe.refused.refuse(key, kind, b.dev.sync.timeline.frames);
     say_refused(b, noted, kind, why);
-    if noted.waits { Refusal::NotYet } else { kind }
+    if noted.waits { Refusal::Later } else { kind }
 }
 
 /// Logs what a refused build came to, or only counts it, as [`refuse`] says.
@@ -740,7 +740,7 @@ pub(crate) fn create(sh: &Shared, b: &mut Backend, desc: &PipelineDescFfi, label
 }
 
 /// Creates a pipeline when its whole build is ready (the id), else queues that build for a worker and refuses
-/// with `NotYet`, which is the answer too while a refusal that may pass waits to be tried again ([`refused`]). Any
+/// with `NotYet`. While a refusal that may pass waits to be tried again ([`refused`]) the answer is `Later`. Any
 /// other refusal stands until the shaders go. A compute desc is built now: ahead of its use a compute pipeline is asked
 /// for by its code (`compute_ahead`).
 pub(crate) fn create_async(sh: &Shared, b: &mut Backend, desc: &PipelineDescFfi, label: &str) -> Outcome<PipelineId> {
@@ -780,7 +780,7 @@ fn ahead(
     }
     match b.pipe.refused.ask(&key, b.dev.sync.timeline.frames) {
         Ask::Build => {}
-        Ask::Wait => return Err(Refusal::NotYet),
+        Ask::Wait => return Err(Refusal::Later),
         Ask::Stands(kind) => return Err(b.faults.count_only(kind)),
     }
     let base = base_input(sh, b, desc, dyn_blend, r);

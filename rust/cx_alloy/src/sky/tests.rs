@@ -224,9 +224,17 @@ fn a_covers_pipelines_are_made_before_it_draws() {
     let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "sky engine");
     let cover = SkyDome { prog: h, src: 2, dst: 0, cover: 1, block_len: 16, ..SkyDome::default() };
     let compare = frame().compare;
-    dev.refuse("vk sky engine sky", Refusal::NotYet);
-    assert_eq!(ahead(&mut c, &dev, &cover, compare), Ahead::Building);
-    dev.s.borrow_mut().refuse.clear();
+    let waits = |c: &mut ColourState| {
+        [Refusal::NotYet, Refusal::Later].map(|why| {
+            dev.refuse("vk sky engine sky", why);
+            let at = ahead(c, &dev, &cover, compare);
+            dev.s.borrow_mut().refuse.clear();
+            at
+        })
+    };
+    assert_eq!(waits(&mut c), [Ahead::Building, Ahead::Later]);
+    assert_eq!(run(&mut s, &mut c, &dev, &frame(), &[cover], &[]).out.drawn, 1);
+    assert_eq!((waits(&mut c), dev.live("pipeline")), ([Ahead::Building, Ahead::Later], 1), "a probe's face has none yet");
     assert_eq!((ahead(&mut c, &dev, &cover, compare), dev.live("pipeline")), (Ahead::Made, 2));
     // the view and a probe's face draw with those two
     for probe in [0, 1] {

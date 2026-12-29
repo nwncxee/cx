@@ -145,14 +145,19 @@ fn a_pipeline_the_device_tries_again_is_asked_for_until_it_is_made() {
     let mut c = ColourState::fresh(0);
     let h = c.add(&dev, ShaderId(1), ShaderId(2), &[], "dome");
     let (st, late) = (PipeState::default(), PipeState { alpha_to_coverage: 1, ..PipeState::default() });
-    dev.refuse("vk dome sky", Refusal::NotYet);
-    for _ in 0..3 {
-        assert_eq!(c.try_pipeline(&dev, h, &st, "sky"), Err(Ahead::Building));
-        assert_eq!(c.pipeline(&dev, h, &st, "sky"), None);
-        assert_eq!(c.pipeline_ahead(&dev, h, &late, "sky"), Ahead::Building);
+    // between two tries, and then as a worker is at the next
+    for (why, at, count) in [(Refusal::Later, Ahead::Later, 0), (Refusal::NotYet, Ahead::Building, 6)] {
+        dev.refuse("vk dome sky", why);
+        let before = load_builds::so_far();
+        for _ in 0..3 {
+            assert_eq!(c.try_pipeline(&dev, h, &st, "sky"), Err(at));
+            assert_eq!(c.pipeline(&dev, h, &st, "sky"), None);
+            assert_eq!(c.pipeline_ahead(&dev, h, &late, "sky"), at);
+        }
+        assert_eq!(load_builds::so_far() - before, count, "{why:?}: a draw waits for what is being built, not for a try to come");
+        dev.s.borrow_mut().refuse.clear();
     }
     // the device gives one up
-    dev.s.borrow_mut().refuse.clear();
     dev.refuse("vk dome sky", Refusal::Driver);
     assert_eq!(c.pipeline_ahead(&dev, h, &late, "sky"), Ahead::Refused);
     dev.s.borrow_mut().refuse.clear();

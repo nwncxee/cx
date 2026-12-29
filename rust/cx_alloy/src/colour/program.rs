@@ -67,14 +67,21 @@ pub struct Stages {
 pub enum Ahead {
     Refused = 0,
     Made = 1,
-    /// A worker is building it, or it was refused for what may pass and is tried again; ask again.
+    /// A worker is building it; ask again.
     Building = 2,
+    /// It was refused for what may pass and is between two tries ([`Refusal::Later`]); ask again.
+    Later = 3,
 }
 
 impl Ahead {
     /// The byte the C ABI hands out.
     pub const fn code(self) -> u8 {
         self as u8
+    }
+
+    /// [`Refusal::ask_again`].
+    pub const fn ask_again(self) -> bool {
+        matches!(self, Self::Building | Self::Later)
     }
 }
 
@@ -112,7 +119,7 @@ pub struct ColourProg {
     /// The program of the table it is and its text's print; `None` for one of a text the table has not.
     of: Option<(Id, [u8; 32])>,
     /// Made pipelines by state; a null id is one whose refusal stands, not asked again until the program is replaced.
-    /// One that is tried again ([`Refusal::NotYet`]) is not here: the device keeps when.
+    /// One that is tried again ([`Refusal::Later`]) is not here: the device keeps when.
     pipes: Vec<(PipeState, PipelineId)>,
 }
 
@@ -236,8 +243,7 @@ impl ColourState {
         self.draw(dev, h, st, what, here).ok()
     }
 
-    /// The same for a draw that can sit out, saying why there is none: [`Ahead::Building`] for one being built or tried
-    /// again, else [`Ahead::Refused`].
+    /// The same for a draw that can sit out, saying why there is none; never `Err(Ahead::Made)`.
     pub fn try_pipeline(&mut self, dev: &impl PassDevice, h: ProgHandle, st: &PipeState, what: &str) -> Result<PipelineId, Ahead> {
         self.draw(dev, h, st, what, self.waits == Waits::All)
     }
@@ -252,8 +258,8 @@ impl ColourState {
         self.ask(dev, h, st, what, false).map_or_else(|a| a, |_| Ahead::Made)
     }
 
-    /// [`Self::ask`] for a draw of this frame: one that sits it out is counted, and a refusal it is the first to find is kept
-    /// for its pass to hear.
+    /// [`Self::ask`] for a draw of this frame: one that waits for a build is counted, and a refusal it is the first to find is
+    /// kept for its pass to hear.
     fn draw(&mut self, dev: &impl PassDevice, h: ProgHandle, st: &PipeState, what: &str, here: bool) -> Result<PipelineId, Ahead> {
         let known = self.refused.len();
         let got = self.ask(dev, h, st, what, here);
@@ -292,6 +298,7 @@ impl ColourState {
                     let (d, label) = p.wanted(st, what);
                     match if here { dev.pipeline(&d, &label) } else { dev.pipeline_ahead(&d, &label) } {
                         Err(Refusal::NotYet) => return Err(Ahead::Building),
+                        Err(Refusal::Later) => return Err(Ahead::Later),
                         Ok(id) => id,
                         Err(_) => {
                             self.refused.extend(p.of.map(|(id, text)| (id, text, *st)));

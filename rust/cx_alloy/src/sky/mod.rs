@@ -314,7 +314,7 @@ pub fn ahead(colours: &mut ColourState, dev: &impl PassDevice, d: &SkyDome, comp
         let f = SkyFrame { compare, probe, ..SkyFrame::default() };
         colours.pipeline_ahead(dev, d.prog, &pipe_state(&f, d), LABEL)
     });
-    if frame == Ahead::Made && face == Ahead::Building { face } else { frame }
+    if frame == Ahead::Made && face.ask_again() { face } else { frame }
 }
 
 /// The pipeline state a dome draws with: blended over the scene by its material's modes, depth tested and not

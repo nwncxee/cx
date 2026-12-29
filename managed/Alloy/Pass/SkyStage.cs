@@ -192,9 +192,10 @@ internal static unsafe class SkyStage
     }
 
     /// <summary>Is a part of a sky made or refused, rather than under way? A loading picture waits for one that is: each counts, so
-    /// that the picture sees one of them come.</summary>
+    /// that the picture sees one of them come. It does not wait for one that was refused and is tried again later.</summary>
     private static bool Done(ContentPoll at, string what)
     {
+        if (at == ContentPoll.Later) return false;
         if (at is not (ContentPoll.Waiting or ContentPoll.Unasked)) return true;
         LoadProgress.BuildWaits(what);
         return false;

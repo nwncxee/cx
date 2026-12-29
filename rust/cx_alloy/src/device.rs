@@ -24,12 +24,13 @@ pub trait PassDevice {
     fn image(&self, desc: &ImageDescFfi, label: &str, alias: &str, last_try: bool) -> Outcome<ImageId>;
     fn sampler(&self, desc: &SamplerDescFfi) -> Outcome<SamplerId>;
     fn shader(&self, spirv: &[u8], kind: ShaderKind, label: &str) -> Outcome<ShaderId>;
-    /// [`Refusal::NotYet`] for one refused that the device tries again by itself: ask again. Any other refusal stands.
+    /// One refused that may be made later is a worker's: [`Refusal::NotYet`] while it tries that again and [`Refusal::Later`]
+    /// until then ([`Refusal::ask_again`]). Any other refusal stands.
     fn pipeline(&self, desc: &PipelineDescFfi, label: &str) -> Outcome<PipelineId>;
-    /// The same, built by a worker: [`Refusal::NotYet`] until it is.
+    /// The same, a worker's from the first: [`Refusal::NotYet`] until it is made.
     fn pipeline_ahead(&self, desc: &PipelineDescFfi, label: &str) -> Outcome<PipelineId>;
     fn compute(&self, spirv: &[u8], label: &str) -> Outcome<PipelineId>;
-    /// The same, built by a worker: [`Refusal::NotYet`] until it is. Any other refusal is told once.
+    /// The same, answered as [`Self::pipeline_ahead`] does, but a refusal that stands is told once.
     fn compute_ahead(&self, spirv: &[u8], label: &str) -> Outcome<PipelineId>;
     fn drop_buffer(&self, id: BufferId);
     fn drop_image(&self, id: ImageId);

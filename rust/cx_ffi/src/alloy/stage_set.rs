@@ -11,7 +11,7 @@ use cx_alloy::programs::stage_set::{self, By, Made, Polled};
 use cx_core::alloy::shader::program::DeviceOpts;
 use cx_vk::Device;
 
-use super::content_pairs::{POLL_READY, POLL_REFUSED, POLL_UNASKED, POLL_WAITING, PairNames, SkyOut, names};
+use super::content_pairs::{POLL_LATER, POLL_READY, POLL_REFUSED, POLL_UNASKED, POLL_WAITING, PairNames, SkyOut, names};
 use super::content_stage::push_params;
 use super::pass::{dev_in, out_ok};
 use super::program_slots::{SCALAR_BLOCKS, StagePassOut, made_out};
@@ -55,6 +55,7 @@ pub unsafe extern "C" fn cxrs_prog_set_poll(dev: *const Device, set: u64, all: u
     match stage_set::poll(dev, set, all != 0) {
         Polled::Unasked => POLL_UNASKED,
         Polled::Waiting => POLL_WAITING,
+        Polled::Later => POLL_LATER,
         Polled::Ready => POLL_READY,
         Polled::Refused => POLL_REFUSED,
     }

@@ -354,15 +354,15 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The pipeline a plain batch (<see cref="VkWorldPlain"/>, <see cref="VkWorldDirect"/>) of program
     /// <paramref name="p"/> draws with, asked for ahead of its first record (a prewarm step). False when Rust refused the
-    /// program, or the pipeline for good (logged); true for one being built or tried again, whose batches sit out until it
-    /// is made. Cold.</summary>
+    /// program, or the pipeline for good (logged); true for one still to be made, whose batches sit out until it is. Cold.</summary>
     private static bool VkWorldPlainPipeline(VkBackend vk, VkProg p, bool strip, VkTargets targets, int blend = 0,
                                              Format screen = default)
         => VkWorldPipeline(vk, p, strip, targets, blend, default, screen) != WorldPipe.Refused;
 
-    /// <summary>What <see cref="VkWorldPipeline"/> found (<c>cx_alloy::colour::Ahead</c>): building is also a refused one
-    /// the device tries again.</summary>
-    private enum WorldPipe : byte { Refused, Made, Building }
+    /// <summary>What <see cref="VkWorldPipeline"/> found (<c>cx_alloy::colour::Ahead</c>). A worker is <see cref="Building"/> it, or
+    /// it was refused for now and is between two tries, <see cref="Later"/>, which no loading picture waits for; both are to be asked
+    /// for again.</summary>
+    private enum WorldPipe : byte { Refused, Made, Building, Later }
 
     /// <summary>The pipeline an indexed batch (<see cref="VkWorldIndexed"/>) of arena format <paramref name="fmt"/>
     /// draws with, as <see cref="VkWorldPlainPipeline"/> makes a plain batch's.</summary>
@@ -391,6 +391,12 @@ public sealed unsafe partial class AlloyRenderer
         if (got == WorldPipe.Building) vk.WakeLinkerIfQueued();
         return got;
     }
+
+    /// <summary>Is a pipeline made that the grass or the water went into a kept shadow map without, the device having refused it for
+    /// now? The maps are then to bake anew. Once a frame.</summary>
+    internal static bool VkCastStampMade(VkBackend vk)
+        => (RustHost.cxrs_alloy_world_made_since(vk.Handle, WorldKindGrassCast)
+            | RustHost.cxrs_alloy_world_made_since(vk.Handle, WorldKindWaterCover)) != 0;
 
     /// <summary>The gathered pass into <paramref name="cl"/> (<see cref="VkWorldRecord"/>, spliced at once). False
     /// (logged by Rust) when the device refused the recording.</summary>

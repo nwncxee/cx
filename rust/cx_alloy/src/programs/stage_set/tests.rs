@@ -96,6 +96,29 @@ fn a_set_is_ready_when_all_of_it_is_made() {
 }
 
 #[test]
+fn a_set_says_whether_what_it_lacks_is_being_built() {
+    let _g = as_game();
+    let (dev, (with, by)) = (fresh(), by(None));
+    let set = passes(PASSES.into_iter(), "", by);
+    poll(&dev, set, true);
+    settle();
+    // the first was refused for now, the second is with a worker, the third is there
+    dev.refuse("pass a", Refusal::Later);
+    dev.refuse("pass b", Refusal::NotYet);
+    assert_eq!((poll(&dev, set, true), ahead(&dev).len()), (Polled::Waiting, 3));
+    assert_eq!((poll(&dev, set, true), ahead(&dev)), (Polled::Waiting, vec!["pass a".into(), "pass b".into()]));
+    dev.s.borrow_mut().refuse.pop();
+    // the first alone is left: it is asked for each time, which has the device try it again
+    for left in [&["pass a", "pass b"][..], &["pass a"]] {
+        assert_eq!(poll(&dev, set, true), Polled::Later);
+        assert_eq!(ahead(&dev), left);
+    }
+    dev.s.borrow_mut().refuse.clear();
+    assert_eq!((poll(&dev, set, true), dev.live("pipeline"), asked(with)), (Polled::Ready, 3, 3));
+    release(&dev, set);
+}
+
+#[test]
 fn a_frame_nobody_sees_reads_every_text() {
     let _g = as_game();
     let (dev, (_, by)) = (fresh(), by(None));

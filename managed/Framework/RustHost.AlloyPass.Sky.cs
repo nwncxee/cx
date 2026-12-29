@@ -67,7 +67,8 @@ public static unsafe partial class RustHost
     internal static extern byte cxrs_alloy_sky_record(nint dev, RustAlloySkyPassFrame* frame, RustAlloySkyPassLists* lists,
                                                       RustAlloyFrameBinds* binds, int arenaFrom, RustAlloySkyPassOut* output);
     /// <summary>Has the workers make the pipelines <paramref name="dome"/> is drawn with, the main view's and a probe face's: 1 once
-    /// they are there, 2 while they are not, 0 when the main view's is refused.</summary>
+    /// they are there, 2 while they are at one, 3 while one that was refused is to be tried again, 0 when the main view's is
+    /// refused for good.</summary>
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_sky_ahead(nint dev, RustAlloySkyDome* dome, byte compare);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]

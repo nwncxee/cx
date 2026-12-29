@@ -506,7 +506,7 @@ pub fn pipe_create(dev: &Device, desc: &PipelineDescFfi, label: &str) -> Outcome
     dev.game("pipe_create", |sh, b| pipeline::create(sh, b, desc, label))
 }
 
-/// Creates a pipeline or queues its link (`NotYet`) (game).
+/// Creates a pipeline or queues its link (`NotYet`), or says that one refused is tried again (`Later`) (game).
 pub fn pipe_create_async(dev: &Device, desc: &PipelineDescFfi, label: &str) -> Outcome<PipelineId> {
     dev.game("pipe_create_async", |sh, b| pipeline::create_async(sh, b, desc, label))
 }
@@ -521,8 +521,8 @@ pub fn pipe_create_compute_spirv(dev: &Device, spirv: &[u8], label: &str) -> Out
     dev.game("pipe_create_compute_spirv", |sh, b| pipeline::create_compute_spirv(sh, b, spirv, label))
 }
 
-/// Creates a compute pipeline from SPIR-V once a worker has built it, or queues that build (`NotYet`) (game). A refusal
-/// that stands is told once: the same code asked for again is built again.
+/// Creates a compute pipeline from SPIR-V once a worker has built it, or answers as [`pipe_create_async`] does (game). A
+/// refusal that stands is told once: the same code asked for again is built again.
 pub fn pipe_create_compute_ahead(dev: &Device, spirv: &[u8], label: &str) -> Outcome<PipelineId> {
     dev.game("pipe_create_compute_ahead", |sh, b| compute_ahead::create(sh, b, spirv, label))
 }

@@ -623,7 +623,7 @@ impl Reflected {
         }
         let id = match dev.pipeline(&d, &self.loose.label) {
             Ok(id) => id,
-            Err(Refusal::NotYet) => return Err(Skip::NotYet),
+            Err(e) if e.ask_again() => return Err(Skip::NotYet),
             Err(_) => {
                 global_always(&format!(
                     "reflected program {}: the device REFUSED its pipeline into format {fmt} under {blend:?} (logged \

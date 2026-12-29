@@ -130,14 +130,14 @@ impl Part {
         }
     }
 
-    /// Asks the device for what was compiled, which says itself why it refuses. True while its workers have it.
-    fn make(&mut self, dev: &impl PassDevice) -> bool {
+    /// Asks the device for what was compiled, which says itself why it refuses. Its answer while it is to be asked again.
+    fn make(&mut self, dev: &impl PassDevice) -> Option<Refusal> {
         self.made = match self.built.take() {
             Some(Built::Pass(over, spirv, made)) => match dev.compute_ahead(&spirv, &self.label) {
                 Ok(pipe) => Some(Made::Pass(stage_pass::Made { pipe, ..made })),
-                Err(Refusal::NotYet) => {
+                Err(why) if why.ask_again() => {
                     self.built = Some(Built::Pass(over, spirv, made));
-                    return true;
+                    return Some(why);
                 }
                 Err(_) => {
                     if over {
@@ -151,7 +151,7 @@ impl Part {
             }
             None => None,
         };
-        false
+        None
     }
 }
 
@@ -189,6 +189,8 @@ pub enum Polled {
     /// Nobody holds it: its device has gone.
     Unasked,
     Waiting,
+    /// The same with nothing on its way: what is missing was refused, and the device tries it again later.
+    Later,
     /// All of it is made, for [`take`].
     Ready,
     /// A part was refused, which has been said, and nothing of the set is left.
@@ -205,11 +207,11 @@ impl Held {
         loop {
             match self.needs() {
                 Needs::Nothing => return Polled::Ready,
-                Needs::Making => {
-                    if self.make(dev) {
-                        return Polled::Waiting;
-                    }
-                }
+                Needs::Making => match self.make(dev) {
+                    Some(Refusal::Later) => return Polled::Later,
+                    Some(_) => return Polled::Waiting,
+                    None => {}
+                },
                 Needs::Compiling => return Polled::Waiting,
                 Needs::Reading => {
                     if let Some(p) = self.parts.iter_mut().find(|p| p.needs() == Needs::Reading) {
@@ -228,14 +230,20 @@ impl Held {
     }
 
     /// Asks the device for what is compiled: all of it the first time, so that it is built side by side, and then up to the
-    /// first part still on its way, since an ask reads the whole module. True when there is one.
-    fn make(&mut self, dev: &impl PassDevice) -> bool {
+    /// first part still on its way, since an ask reads the whole module. The device's answer for that part, or, with none on its
+    /// way, for one it tries again later.
+    fn make(&mut self, dev: &impl PassDevice) -> Option<Refusal> {
         let first = !core::mem::replace(&mut self.asked, true);
-        let mut waits = false;
+        let mut waits = None;
         for p in self.parts.iter_mut().filter(|p| p.needs() == Needs::Making) {
-            waits |= p.make(dev);
-            if waits && !first {
-                break;
+            match p.make(dev) {
+                Some(Refusal::NotYet) => {
+                    waits = Some(Refusal::NotYet);
+                    if !first {
+                        break;
+                    }
+                }
+                why => waits = waits.or(why),
             }
         }
         waits
@@ -339,8 +347,8 @@ pub fn sky(n: Names, images: &str, by: By) -> Set {
     hold([Part::new(of, format!("sky {}/{}", n.vs, n.fs))].into(), images, by)
 }
 
-/// Where `set` stands on `dev`, having taken it as far on as it goes now: a caller asks again until it is neither
-/// [`Polled::Waiting`] nor gone. `all` reads every text at once, for a frame that nobody sees.
+/// Where `set` stands on `dev`, having taken it as far on as it goes now: a caller asks again until it is
+/// [`Polled::Ready`], [`Polled::Refused`] or gone. `all` reads every text at once, for a frame that nobody sees.
 pub fn poll(dev: &impl PassDevice, set: Set, all: bool) -> Polled {
     if !chain::on_game_thread() {
         return Polled::Unasked;

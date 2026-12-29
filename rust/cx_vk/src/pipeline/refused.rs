@@ -2,10 +2,10 @@
 //!
 //! A refusal that may pass (no memory, a driver failure that names no cause) is built again by a worker, never by the
 //! frame: after [`FIRST_WAIT`] frames, then twice as long after each further refusal, up to [`LONGEST_WAIT`]. Until
-//! then, and while the worker builds, the caller is told [`Refusal::NotYet`]. A refusal for want of memory is tried for
-//! as long as it is asked for, since memory may come back at any time; one that names no cause may be the shader's own,
-//! so after [`DRIVER_TRIES`] builds it stands. One that cannot pass stands at once. What stands goes with the shaders it
-//! was made of, so a shader reload asks anew.
+//! then the caller is told [`Refusal::Later`], and [`Refusal::NotYet`] while the worker builds, as at a first build. A
+//! refusal for want of memory is tried for as long as it is asked for, since memory may come back at any time; one that
+//! names no cause may be the shader's own, so after [`DRIVER_TRIES`] builds it stands. One that cannot pass stands at
+//! once. What stands goes with the shaders it was made of, so a shader reload asks anew.
 //!
 //! Empty while nothing is refused: a create then costs one length test here.
 

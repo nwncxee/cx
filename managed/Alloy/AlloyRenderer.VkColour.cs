@@ -1312,8 +1312,8 @@ public sealed unsafe partial class AlloyRenderer
             BlendFactor src = VkFactor((blend - 1) >> 3), dst = VkFactor((blend - 1) & 7);
             d.Blend[0] = new AttachmentBlend(true, src, dst, src, dst);
         }
-        // one still being built, or refused and tried again, is asked for at the next need
-        if (s.Dev!.CreatePipelineAsync(in d, out id) && id.IsNull) return WorldPipe.Building;
+        VkStatus at = s.Dev!.CreatePipelineAsync(in d, out id);
+        if (at.AskAgain()) return at == VkStatus.Later ? WorldPipe.Later : WorldPipe.Building;
         p.Pipes[key] = id;
         return id.IsNull ? WorldPipe.Refused : WorldPipe.Made;
     }

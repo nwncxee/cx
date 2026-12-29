@@ -314,14 +314,48 @@ fn a_batch_whose_pipeline_is_tried_again_draws_once_it_is_made() {
     let dev = FakeDevice::new(1);
     let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
     let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "lit");
-    dev.refuse("vk lit world", Refusal::NotYet);
-    assert_eq!(prewarm(&mut c, &dev, h, &frame(), &batch(0, 0, 1, targets::FORWARD), 0, true), Ahead::Building);
+    dev.refuse("vk lit world", Refusal::Later);
+    assert_eq!(prewarm(&mut c, &dev, h, &frame(), &batch(0, 0, 1, targets::FORWARD), 0, true), Ahead::Later);
     let mut batches = [batch(0, 0, 1, targets::FORWARD)];
     let r = run(&mut s, &mut c, &dev, &frame(), &mut batches, &[bind(h)]);
     assert_eq!((r.out.status, r.out.drawn, r.out.sat_out), (status::RECORDED, 0, 1));
     dev.s.borrow_mut().refuse.clear();
     let r = run(&mut s, &mut c, &dev, &frame(), &mut batches, &[bind(h)]);
     assert_eq!((r.out.drawn, r.out.sat_out, batches[0].drawn), (1, 0, 1));
+}
+
+#[test]
+fn a_kept_picture_is_to_be_drawn_anew_once_what_it_lacks_is_made() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    let [grass, water] = ["grass", "water"].map(|label| c.add(&dev, ShaderId(1), ShaderId(2), &plan(), label));
+    let draws = |s: &mut WorldState, c: &mut ColourState, kind| {
+        let mut batches = [0, 1, 0].map(|b| batch(b, 0, 1, targets::FORWARD));
+        run(s, c, &dev, &WorldFrame { kind, ..frame() }, &mut batches, &[bind(grass), bind(water)]).out.drawn
+    };
+    let label = "vk grass world";
+    dev.refuse(label, Refusal::Later);
+    assert_eq!([kind::GRASS_CAST, kind::GRASS].map(|k| draws(&mut s, &mut c, k)), [1, 1]);
+    let asks = |s: &mut WorldState, c: &mut ColourState| {
+        let builds = dev.s.borrow().builds;
+        let made = [kind::GRASS_CAST, kind::WATER_COVER, kind::GRASS].map(|k| s.made_since(c, &dev, k));
+        (made, dev.s.borrow().builds - builds)
+    };
+    assert_eq!(asks(&mut s, &mut c), ([false; 3], 1), "asked for once, by the pass that keeps its picture");
+    // a worker is at it, and then it is there
+    dev.s.borrow_mut().refuse[0].1 = Refusal::NotYet;
+    assert_eq!(asks(&mut s, &mut c), ([false; 3], 1));
+    dev.s.borrow_mut().refuse.clear();
+    assert_eq!(asks(&mut s, &mut c), ([true, false, false], 1));
+    assert_eq!(asks(&mut s, &mut c), ([false; 3], 0), "once");
+    assert_eq!(draws(&mut s, &mut c, kind::GRASS_CAST), 3);
+    // one given up is not asked for again
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "grass");
+    dev.refuse(label, Refusal::Later);
+    run(&mut s, &mut c, &dev, &WorldFrame { kind: kind::GRASS_CAST, ..frame() }, &mut [batch(0, 0, 1, targets::FORWARD)], &[bind(h)]);
+    dev.s.borrow_mut().refuse[0].1 = Refusal::Driver;
+    assert_eq!([asks(&mut s, &mut c), asks(&mut s, &mut c)], [([false; 3], 1), ([false; 3], 0)]);
 }
 
 #[test]

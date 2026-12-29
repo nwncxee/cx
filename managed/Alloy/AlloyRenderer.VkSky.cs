@@ -169,7 +169,11 @@ public sealed unsafe partial class AlloyRenderer
         if (!cover) d.Layout = _vkc.Layouts[fmt];
         var at = (WorldPipe)RustHost.cxrs_alloy_sky_ahead(vk.Handle, &d, (byte)WorldDepth.NearerOrEqual);
         vk.WakeLinkerIfQueued();
-        return at switch { WorldPipe.Made => ContentPoll.Ready, WorldPipe.Building => ContentPoll.Waiting, _ => ContentPoll.Refused };
+        return at switch
+        {
+            WorldPipe.Made => ContentPoll.Ready, WorldPipe.Building => ContentPoll.Waiting, WorldPipe.Later => ContentPoll.Later,
+            _ => ContentPoll.Refused,
+        };
     }
 
     /// <summary>Hosted sky program <paramref name="prog"/> (a GL name) translated for Vulkan, built the first time a

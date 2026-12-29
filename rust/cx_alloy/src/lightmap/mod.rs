@@ -656,7 +656,7 @@ impl LightmapState {
                 continue;
             }
             pipes[i] = match colours.try_pipeline(dev, f.prog, &pipe_state(f.layouts[i], light), what(i, light)) {
-                Err(Ahead::Building) => {
+                Err(a) if a.ask_again() => {
                     out.status = status::IDLE;
                     return;
                 }
@@ -668,9 +668,12 @@ impl LightmapState {
         } else {
             colours.try_pipeline(dev, f.prog, &pipe_state(f.layouts[0], light), what(0, light))
         };
-        let Ok(first) = first else {
-            out.status = if first == Err(Ahead::Building) { status::IDLE } else { status::FAILED };
-            return;
+        let first = match first {
+            Ok(p) => p,
+            Err(a) => {
+                out.status = if a.ask_again() { status::IDLE } else { status::FAILED };
+                return;
+            }
         };
         let Some(p) = colours.prog(dev, f.prog) else {
             out.status = status::FAILED;

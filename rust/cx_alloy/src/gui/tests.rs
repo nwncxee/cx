@@ -6,6 +6,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use cx_core::graphics::vk::glsl::types::BIND_SAMPLED;
+use cx_vk::error::Refusal;
 use cx_vk::execute::stream::{Cmd, Reader};
 
 use super::*;
@@ -508,7 +509,7 @@ fn a_model_view_that_waits_for_a_pipeline_says_it_is_late() {
         label
     };
     let mut s = begun(&dev, &views);
-    dev.refuse(&label, Refusal::NotYet);
+    dev.refuse(&label, Refusal::Later);
     let o = record(&mut s, &dev, &[l], &mut [draw(1)]);
     assert_eq!((o.drawn, o.late), (0, 1 << 2));
     let mut unplaced = draw(1);
@@ -531,7 +532,7 @@ fn a_draw_whose_pipeline_is_tried_again_sits_out_until_it_is_made() {
         s.release(&dev);
         label
     };
-    for (r, after) in [(Refusal::NotYet, 1), (Refusal::Driver, 0)] {
+    for (r, after) in [(Refusal::NotYet, 1), (Refusal::Later, 1), (Refusal::Driver, 0)] {
         let mut s = begun(&dev, &[]);
         dev.refuse(&label, r);
         for _ in 0..2 {

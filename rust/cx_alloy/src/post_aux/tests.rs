@@ -209,7 +209,7 @@ fn a_program_says_whether_it_can_draw_before_it_does() {
     let mut s = AuxState::fresh(0);
     assert_eq!(s.ready(&dev, SLOT_TAA, fmt), 0, "never loaded: its draw asks for it");
     assert_eq!(load(&mut s, &dev, SLOT_TAA), 0);
-    dev.refuse("post test", Refusal::NotYet);
+    dev.refuse("post test", Refusal::Later);
     assert_eq!(s.ready(&dev, SLOT_TAA, fmt), SKIP_WAITS);
     dev.s.borrow_mut().refuse.clear();
     assert_eq!(s.ready(&dev, SLOT_TAA, fmt), 0);

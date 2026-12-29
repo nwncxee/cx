@@ -166,7 +166,7 @@ fn a_fragment_draw_that_waits_resolves_the_frame_without_bloom() {
     for slot in [SLOT_DOWN, SLOT_UP] {
         assert_eq!(load_stage(&mut s, &dev, slot), 0);
     }
-    dev.refuse("post test", Refusal::NotYet);
+    dev.refuse("post test", Refusal::Later);
     let out = rec(&mut s, &dev, &f);
     assert_eq!((out.status, out.bytes), (status::FAILED, 0), "the resolve would add levels nothing wrote");
     dev.s.borrow_mut().refuse.clear();
