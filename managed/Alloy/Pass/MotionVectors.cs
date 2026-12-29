@@ -124,7 +124,7 @@ internal static unsafe partial class MotionVectors
                     {
                         ImageId vel = _view.Vel;
                         int w = f.W, h = f.H;
-                        AlloyRenderer.VkMoverMotion(vk, cl, vel, w, h, vp, o.Prev, log);
+                        AlloyRenderer.VkMoverMotion(vk, cl, vel, w, h, vp, vpClean, o.Prev, log);
                         AlloyRenderer.VkGrassMotion(vk, cl, vel, w, h, vp, o.Prev);
                         AlloyRenderer.VkWeatherMotion(vk, cl, vel, w, h, vp, o.Prev, log);
                         AlloyRenderer.VkParticleMotion(vk, cl, vel, w, h, o.Prev, log);

@@ -315,7 +315,7 @@ public sealed unsafe partial class AlloyRenderer
                                                   Vector3.UnitY) * proj;
         // the sweep takes only the database's slots: the movers read as one for its recording
         foreach (int m in WorldFixtureMovers) SeatTable.NameForCheck(WorldFixtureSlot + m, 0, io.Recipe);
-        VkMoverMotion(vk, cl, io.Vel, side, side, &vp, in prevVp, log);
+        VkMoverMotion(vk, cl, io.Vel, side, side, &vp, &vp, in prevVp, log);
         foreach (int m in WorldFixtureMovers) SeatTable.NameForCheck(WorldFixtureSlot + m, -1, -1);
         f.MoverDrawn = _mvDrawn - moved;
         long px = (long)side * side;

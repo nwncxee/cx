@@ -149,9 +149,10 @@ public sealed unsafe partial class AlloyRenderer
         _vkdef.SunGbufActive = sunDeferred || noSunGbuf;
         _vkdef.NoSoftGbufActive = noSoftGbuf;
 
+        ref readonly Matrix4x4 surf = ref VkSurfaceCamera(vk, in vp, in vpClean);
         VkIdBegin(vk, w, h, log);
         cl.BeginLabel("prepass"u8);
-        if (!VkPrepass(cl, s, vp, viewport, near, far, indirect, CullPassVk.PhasePrepass)) return false;
+        if (!VkPrepass(cl, s, surf, viewport, near, far, indirect, CullPassVk.PhasePrepass)) return false;
         cl.EndLabel();
         if (indirect && _depthPrepass)
         {
@@ -162,7 +163,7 @@ public sealed unsafe partial class AlloyRenderer
             {
                 cl.BeginLabel("retest"u8);
                 CullPassVk.RecordRetest(cl);
-                if (!VkPrepass(cl, s, vp, viewport, near, far, indirect, CullPassVk.PhaseRetest)) return false;
+                if (!VkPrepass(cl, s, surf, viewport, near, far, indirect, CullPassVk.PhaseRetest)) return false;
                 cl.EndLabel();
             }
         }
@@ -183,14 +184,14 @@ public sealed unsafe partial class AlloyRenderer
         // CX-273: the ground decals into their layer, off the list the cull just compacted and against the prepass
         // depth, before the first surface that folds them in is drawn
         bool folds = lightingOn && perspective && !_capturing && _depthPrepass && viewport[0] == 0 && viewport[1] == 0;
-        if (!VkDecalPass(vk, cl, _gOpaqueEnd, DecalEnd(), vp, viewport, near, far, folds, indirect, log)) return false;
+        if (!VkDecalPass(vk, cl, _gOpaqueEnd, DecalEnd(), surf, viewport, near, far, folds, indirect, log)) return false;
         cl.EndLabel();
         VkSpillPass(vk, cl, s, in vp, viewport, folds, log);
 
         cl.BeginLabel("G-buffer"u8);
         // The rig was staged before the prepass. UploadedLights covers live and baked tile-volume lights.
         bool keep = _capturing || viz != 0 || NeedsSurfaceRecords(AlloyLights.UploadedLights, s.MoverDebt, Weather.Film, AlloyLights.Volume.Baked > 0, sunDeferred);
-        if (!VkGbufPass(vk, cl, s, vp, viewport, near, far, indirect, colour, gbuf, wantG3, refl, keep, out bool cover)) return false;
+        if (!VkGbufPass(vk, cl, s, surf, viewport, near, far, indirect, colour, gbuf, wantG3, refl, keep, out bool cover)) return false;
         cl.EndLabel();
 
         // the sky after the G-buffer writers rather than between them as GL's graph has it: the dome draws only
@@ -227,7 +228,7 @@ public sealed unsafe partial class AlloyRenderer
         PostStack.SkyFogVk(vk, cl, s.Hdr, s.Depth, w, h, SkyDomeDrew || _capturing, log);
         // the coverage layer at the graph's own place: seeded from the frame the deferred walk just lit
         cl.BeginLabel("coverage"u8);
-        if (cover && !VkCoverPass(cl, s, vp, viewport, near, far, indirect)) return false;
+        if (cover && !VkCoverPass(cl, s, surf, viewport, near, far, indirect)) return false;
         cl.EndLabel();
         // the grass class where GL's graph has it: after the deferred lights it is lit beside, before the blended one
         long tGrass0 = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -251,12 +252,12 @@ public sealed unsafe partial class AlloyRenderer
         bool oit = VkOitArm(vk, w, h);
         VkHandOverReads(cl, s);
         cl.BeginLabel("glow occluder"u8);
-        if (!VkHighlightGather(vk, cl, s, vp, viewport, near, far, groups, log)) return false;
+        if (!VkHighlightGather(vk, cl, s, surf, viewport, near, far, groups, log)) return false;
         cl.EndLabel();
         if (oit)
         {
             cl.BeginLabel("oit front depth"u8);
-            VkOitFrontDepth(cl, s, w, h, vp, viewport, near, far, indirect);
+            VkOitFrontDepth(cl, s, w, h, surf, viewport, near, far, indirect);
             cl.EndLabel();
         }
         int arena0 = s.ArenaUsed;
@@ -279,7 +280,7 @@ public sealed unsafe partial class AlloyRenderer
             s.DisplayBlend = oitDisp;
             ok &= VkIssue(ref b, _gOpaqueEnd, _gBlendEnd,
                           fwd with { DepthMask = false, Targets = oitFoliage ? VkTargets.OitFoliage : VkTargets.Oit, Oit = VkOitPart.Accum },
-                          vp, viewport, near, far, indirect);
+                          surf, viewport, near, far, indirect);
             // the accumulation's own pass, recorded while its binds still read the front depth (s.Oit); one with no
             // batch is the pair's clear alone, which only the visualiser reads
             if (ok && (_vkWorld.NBatches > 0 || OitPass.Viz != 0))
@@ -315,17 +316,17 @@ public sealed unsafe partial class AlloyRenderer
             if (s.OitOut > 0)
             {
                 s.DisplayBlend = disp;
-                ok &= VkIssue(ref b, _gOpaqueEnd, _gBlendEnd, VkHostedRange(fwd), vp, viewport, near, far, indirect);
+                ok &= VkIssue(ref b, _gOpaqueEnd, _gBlendEnd, VkHostedRange(fwd), surf, viewport, near, far, indirect);
                 s.DisplayBlend = false;
                 b.Prog = null;
             }
-            bool blendDepthDrew = VkBlendDepth(ref b, vp, viewport, near, far, indirect);
+            bool blendDepthDrew = VkBlendDepth(ref b, surf, viewport, near, far, indirect);
             needForwardPass = s.OitOut > 0 || blendDepthDrew || _capturing;
         }
         else
         {
             s.DisplayBlend = wantDisp;
-            ok &= VkIssue(ref b, _gOpaqueEnd, _gBlendEnd, fwd, vp, viewport, near, far, indirect);
+            ok &= VkIssue(ref b, _gOpaqueEnd, _gBlendEnd, fwd, surf, viewport, near, far, indirect);
             s.DisplayBlend = false;
             b.Prog = null;
         }
@@ -335,7 +336,7 @@ public sealed unsafe partial class AlloyRenderer
         // PassId.FbCopy: the one snapshot of everything drawn so far, which only water reads; with water the pass
         // ends so the copy can be recorded. A capture has no glow layer, so its additive class closes this pass
         bool water = _gWaterEnd > _gBlendEnd && !_capturing;
-        if (_capturing) ok &= VkIssue(ref b, _gWaterEnd, _gAddEnd, add, vp, viewport, near, far, indirect);
+        if (_capturing) ok &= VkIssue(ref b, _gWaterEnd, _gAddEnd, add, surf, viewport, near, far, indirect);
         if (!ok) { VkWorldAbandon(arena0); return false; }
         colors[0] = new ColorAttachment(s.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default);
         var sceneDepth = new DepthAttachment(s.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear);
@@ -378,7 +379,7 @@ public sealed unsafe partial class AlloyRenderer
             arena0 = s.ArenaUsed;
             b = new VkBound { Tex = -1 };
             VkWorldBegin(WorldKindWater);
-            ok &= VkWaterIssue(ref b, _gBlendEnd, _gWaterEnd, vp, viewport, near, far, indirect, out bool drewStockWater);
+            ok &= VkWaterIssue(ref b, _gBlendEnd, _gWaterEnd, surf, viewport, near, far, indirect, out bool drewStockWater);
             if (!ok || !drewStockWater) VkWorldAbandon(arena0);
             if (!ok) return false;
             if (drewStockWater && !VkWorldFlush(cl, s, arena0, colors[..1], in sceneDepth, w, h, indirect, CullPassVk.PhaseColour)) return false;
@@ -409,7 +410,7 @@ public sealed unsafe partial class AlloyRenderer
             arena0 = s.ArenaUsed;
             b = new VkBound { Tex = -1 };
             VkWorldBegin(WorldKindGlow);
-            if (!VkIssue(ref b, _gWaterEnd, _gAddEnd, add with { Targets = VkTargets.Glow }, vp, viewport, near, far, indirect))
+            if (!VkIssue(ref b, _gWaterEnd, _gAddEnd, add with { Targets = VkTargets.Glow }, surf, viewport, near, far, indirect))
             {
                 VkWorldAbandon(arena0);
                 return false;
@@ -423,7 +424,7 @@ public sealed unsafe partial class AlloyRenderer
         if (!_capturing && _gAddEnd < groups)
         {
             cl.BeginLabel("glass"u8);
-            if (!VkGlassPass(vk, cl, s, _gAddEnd, groups, in vp, viewport, near, far, indirect, log)) return false;
+            if (!VkGlassPass(vk, cl, s, _gAddEnd, groups, in surf, viewport, near, far, indirect, log)) return false;
             cl.EndLabel();
         }
 
@@ -456,7 +457,7 @@ public sealed unsafe partial class AlloyRenderer
         long tMask0 = System.Diagnostics.Stopwatch.GetTimestamp();
         rec.Weather = tMask0 - tWeather0;
         cl.BeginLabel("highlight mask"u8);
-        if (!VkHighlightMask(vk, cl, s, vp, viewport, near, far)) return false;
+        if (!VkHighlightMask(vk, cl, s, surf, viewport, near, far)) return false;
         VkIdPaint(vk, cl, s, log);
         cl.EndLabel();
 

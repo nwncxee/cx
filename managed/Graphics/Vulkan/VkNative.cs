@@ -32,7 +32,7 @@ internal static unsafe class VkNative
     internal const byte SamplerUnset = 0xFF;
 
     /// <summary>Rust <c>OP_COUNT</c>: the recorded ops the translation counters index.</summary>
-    internal const int OpCount = 36;
+    internal const int OpCount = 37;
 
     [DllImport(Lib)] internal static extern byte cxrs_vk_tc_init(byte* folder, nuint folderLen);
     [DllImport(Lib), SuppressGCTransition] internal static extern byte cxrs_vk_tc_has_loader();
@@ -374,7 +374,7 @@ internal static unsafe class VkNative
         public int Offset;
     }
 
-    /// <summary>Rust <c>DeviceCaps</c> (cx_vk types.rs), field for field: 48 bytes.</summary>
+    /// <summary>Rust <c>DeviceCaps</c> (cx_vk types.rs), field for field: 52 bytes.</summary>
     [StructLayout(LayoutKind.Sequential)]
     internal struct DeviceCapsFfi
     {
@@ -390,6 +390,7 @@ internal static unsafe class VkNative
         public int UniformAlign;
         public int StorageAlign;
         public float MaxAniso;
+        public int SubPixelBits;
     }
 
     /// <summary>Rust <c>DeviceFeatures</c> (cx_vk types.rs), field for field: 16 bytes.</summary>
@@ -608,7 +609,7 @@ internal static unsafe class VkNative
         check.Expect(Unsafe.SizeOf<ImageDescFfi>() == 28, $"ImageDescFfi is {Unsafe.SizeOf<ImageDescFfi>()} bytes, Rust's ImageDescFfi is 28");
         check.Expect(Unsafe.SizeOf<SamplerDescFfi>() == 16, $"SamplerDescFfi is {Unsafe.SizeOf<SamplerDescFfi>()} bytes, Rust's SamplerDescFfi is 16");
         check.Expect(Unsafe.SizeOf<VertexAttribFfi>() == 16, $"VertexAttribFfi is {Unsafe.SizeOf<VertexAttribFfi>()} bytes, Rust's VertexAttribFfi is 16");
-        check.Expect(Unsafe.SizeOf<DeviceCapsFfi>() == 48, $"DeviceCapsFfi is {Unsafe.SizeOf<DeviceCapsFfi>()} bytes, Rust's DeviceCaps is 48");
+        check.Expect(Unsafe.SizeOf<DeviceCapsFfi>() == 52, $"DeviceCapsFfi is {Unsafe.SizeOf<DeviceCapsFfi>()} bytes, Rust's DeviceCaps is 52");
         check.Expect(Unsafe.SizeOf<DeviceFeaturesFfi>() == 16, $"DeviceFeaturesFfi is {Unsafe.SizeOf<DeviceFeaturesFfi>()} bytes, Rust's DeviceFeatures is 16");
         check.Expect(Unsafe.SizeOf<OpenParamsFfi>() == 32, $"OpenParamsFfi is {Unsafe.SizeOf<OpenParamsFfi>()} bytes, Rust's OpenParams is 32");
         check.Expect(Unsafe.SizeOf<SubmitListFfi>() == 56, $"SubmitListFfi is {Unsafe.SizeOf<SubmitListFfi>()} bytes, Rust's SubmitList is 56");

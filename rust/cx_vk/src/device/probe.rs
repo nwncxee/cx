@@ -469,6 +469,7 @@ pub(crate) fn caps_of(l: &vk::PhysicalDeviceLimits, aniso: bool) -> DeviceCaps {
         uniform_align: limit(l.min_uniform_buffer_offset_alignment),
         storage_align: limit(l.min_storage_buffer_offset_alignment),
         max_aniso: if aniso { l.max_sampler_anisotropy } else { 1.0 },
+        sub_pixel_bits: limit(l.sub_pixel_precision_bits.min(l.viewport_sub_pixel_bits).into()),
     }
 }
 
@@ -478,7 +479,8 @@ pub(crate) fn write_caps(c: &DeviceCaps, out: &mut dyn Write) {
         out,
         "DeviceCaps {{ MaxTextureSize = {}, MaxArrayLayers = {}, MaxColorAttachments = {}, MaxSamples = {}, \
          MaxFragmentTextureUnits = {}, MaxCombinedTextureUnits = {}, MaxStorageBindings = {}, \
-         MaxVertexStorageBlocks = {}, MaxComputeInvocations = {}, UniformAlign = {}, StorageAlign = {}, MaxAniso = {} }}",
+         MaxVertexStorageBlocks = {}, MaxComputeInvocations = {}, UniformAlign = {}, StorageAlign = {}, MaxAniso = {}, \
+         SubPixelBits = {} }}",
         c.max_texture_size,
         c.max_array_layers,
         c.max_color_attachments,
@@ -490,7 +492,8 @@ pub(crate) fn write_caps(c: &DeviceCaps, out: &mut dyn Write) {
         c.max_compute_invocations,
         c.uniform_align,
         c.storage_align,
-        c.max_aniso
+        c.max_aniso,
+        c.sub_pixel_bits
     );
 }
 
@@ -734,6 +737,8 @@ mod tests {
             min_uniform_buffer_offset_alignment: 64,
             min_storage_buffer_offset_alignment: 16,
             max_sampler_anisotropy: 16.0,
+            sub_pixel_precision_bits: 8,
+            viewport_sub_pixel_bits: 4,
             ..Default::default()
         };
         let c = caps_of(&l, true);
@@ -746,7 +751,7 @@ mod tests {
             "DeviceCaps { MaxTextureSize = 32768, MaxArrayLayers = 2048, MaxColorAttachments = 8, MaxSamples = 4, \
              MaxFragmentTextureUnits = 2147483647, MaxCombinedTextureUnits = 1048576, MaxStorageBindings = 4096, \
              MaxVertexStorageBlocks = 4096, MaxComputeInvocations = 1024, UniformAlign = 64, StorageAlign = 16, \
-             MaxAniso = 16 }"
+             MaxAniso = 16, SubPixelBits = 4 }"
         );
     }
 

@@ -19,7 +19,8 @@ use crate::types::{
     BindSetCmd, BlitImageCmd, BufferBinding, ClearDepthCmd, ColorAttachment, CopyBufferCmd, CopyImageCmd,
     CopyToBufferCmd, DepthBiasCmd, DepthRangeCmd, DepthState, DispatchCmd, DofCmd, DrawCmd, DrawIndexedCmd, FrameGenCmd,
     ImageBinding, ImageId, IndexBufferCmd, MultiDrawCmd, IndirectCmd, PipelineId, PushConstantsCmd, RasterState, ReadImagesCmd,
-    Rect, RenderPassCmd, UpdateBufferCmd, UpscaleCmd, VertexBufferCmd, ZeroBufferCmd,
+    Rect, RenderPassCmd, UpdateBufferCmd, UpscaleCmd, VertexBufferCmd, ViewportShiftCmd,
+    ZeroBufferCmd,
 };
 
 // Each head type is exactly the record the decoder frames for its opcode (a drift here would read the wrong
@@ -57,6 +58,7 @@ const _: () = {
     assert!(size_of::<DofCmd>() == HEAD_SIZES[33]);
     assert!(size_of::<ClearDepthCmd>() == HEAD_SIZES[34]);
     assert!(size_of::<FrameGenCmd>() == HEAD_SIZES[35]);
+    assert!(size_of::<ViewportShiftCmd>() == HEAD_SIZES[36]);
     assert!(size_of::<ColorAttachment>() == decode::COLOR_ATTACHMENT_BYTES);
     assert!(size_of::<BufferBinding>() == decode::BUFFER_BINDING_BYTES);
     assert!(size_of::<ImageBinding>() == decode::IMAGE_BINDING_BYTES);
@@ -108,6 +110,7 @@ pub enum Cmd<'a> {
     DepthOfField(DofCmd),
     ClearDepthLayers(ClearDepthCmd),
     FrameGenPrepare(FrameGenCmd),
+    SetViewportShift(ViewportShiftCmd),
 }
 
 /// A cursor over one list's bytes.
@@ -204,6 +207,7 @@ fn typed<'a>(bytes: &'a [u8], d: &Decoded) -> Outcome<Cmd<'a>> {
         33 => Cmd::DepthOfField(head(bytes, d)?),
         34 => Cmd::ClearDepthLayers(head(bytes, d)?),
         35 => Cmd::FrameGenPrepare(head(bytes, d)?),
+        36 => Cmd::SetViewportShift(head(bytes, d)?),
         _ => return Err(crate::Refusal::BadArg),
     })
 }

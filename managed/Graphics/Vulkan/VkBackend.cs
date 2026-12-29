@@ -170,7 +170,7 @@ internal sealed unsafe partial class VkBackend : IDevice
         cxrs_vk_dev_caps(dev, &c);
         Caps = new DeviceCaps(c.MaxTextureSize, c.MaxArrayLayers, c.MaxColorAttachments, c.MaxSamples,
                               c.MaxFragmentTextureUnits, c.MaxCombinedTextureUnits, c.MaxStorageBindings, c.MaxVertexStorageBlocks,
-                              c.MaxComputeInvocations, c.UniformAlign, c.StorageAlign, c.MaxAniso);
+                              c.MaxComputeInvocations, c.UniformAlign, c.StorageAlign, c.MaxAniso, c.SubPixelBits);
         DeviceFeaturesFfi f;
         cxrs_vk_dev_features(dev, &f);
         _feat = Adopt(in f);

@@ -109,8 +109,12 @@ public sealed unsafe partial class AlloyRenderer
     /// run per <c>(format, depthTest)</c> bucket under one bind; dangly movers follow as one-command runs, each part
     /// under a bind carrying its snapshot offsets.</summary>
     internal static void VkMoverMotion(VkBackend vk, CommandList cl, ImageId vel, int w, int h, Matrix4x4* vp,
-                                       in Matrix4x4 prevVp, ExtenderLog log)
+                                       Matrix4x4* vpClean, in Matrix4x4 prevVp, ExtenderLog log)
     {
+        // the camera the colour pass laid these parts' depth through, which the cutout ones match to the bit
+        Matrix4x4 surf = VkSurfaceCamera(vk, in *vp, in *vpClean);
+        // the stage takes the jitter back out of its clip position, which holds none while the viewport carries it
+        Vector2 jitter = PostChain.JitterMovesViewport(vk) ? default : new(PostChain.JitterX, PostChain.JitterY);
         VkMvState s = VkMvOwner(vk);
         int n = _mvN;
         if (n == 0 || _capturing || !VkMvEnsure(vk, s, log)) return;
@@ -178,7 +182,7 @@ public sealed unsafe partial class AlloyRenderer
         int mdiCalls = 0;
         if (batchedN > 0)
         {
-            int loose = VkMvStageLoose(p, vp, in prevVp, w, h, 0, 0);
+            int loose = VkMvStageLoose(p, in surf, in prevVp, jitter, w, h, 0, 0);
             if (loose < 0 || !VkWorldOwnBind(p, loose, own)) { VkWorldAbandon(arena0); return; }
             for (int f = 0; f < MeshArena.Formats; f++)
                 for (int di = 0; di < MoverDepthKinds; di++)
@@ -207,7 +211,7 @@ public sealed unsafe partial class AlloyRenderer
             if (i != boundDangly)
             {
                 boundDangly = i;
-                int loose = VkMvStageLoose(p, vp, in prevVp, w, h, _oDpBase[i], _oDpN[i]);
+                int loose = VkMvStageLoose(p, in surf, in prevVp, jitter, w, h, _oDpBase[i], _oDpN[i]);
                 if (loose < 0 || !VkWorldOwnBind(p, loose, own)) { VkWorldAbandon(arena0); return; }
             }
             s.OrderSlots[total] = i;
@@ -233,12 +237,14 @@ public sealed unsafe partial class AlloyRenderer
         }
     }
 
-    /// <summary>The sweep's block for the binds after it, <paramref name="danglyBase"/> and <paramref name="danglyCount"/> the
-    /// part's place in the pre-solve positions; negative when the arena is full.</summary>
-    private static int VkMvStageLoose(VkProg p, Matrix4x4* vp, in Matrix4x4 prevVp, int w, int h, int danglyBase, int danglyCount)
+    /// <summary>The sweep's block for the binds after it: <paramref name="jitter"/> is the frame's jitter where
+    /// <paramref name="vp"/> holds it, <paramref name="danglyBase"/> and <paramref name="danglyCount"/> the part's place in the
+    /// pre-solve positions. Negative when the arena is full.</summary>
+    private static int VkMvStageLoose(VkProg p, in Matrix4x4 vp, in Matrix4x4 prevVp, Vector2 jitter, int w, int h, int danglyBase,
+                                      int danglyCount)
         => VkEffect(p, new RustAlloyMoverTerms
         {
-            Vp = *vp, PrevVp = prevVp, Jitter = new(PostChain.JitterX, PostChain.JitterY), Size = new(w, h),
+            Vp = vp, PrevVp = prevVp, Jitter = jitter, Size = new(w, h),
             DanglyBase = danglyBase, DanglyCount = danglyCount,
         });
 

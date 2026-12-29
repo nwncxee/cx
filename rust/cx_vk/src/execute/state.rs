@@ -20,10 +20,12 @@ pub struct BoundSet {
     pub dyn_offsets: [u32; MAX_DYNAMIC_UBOS],
 }
 
-/// The viewport as recorded: the rectangle, the flip height it was recorded under, and the depth range.
+/// The viewport as recorded: the rectangle, its sub-pixel shift, the flip height it was recorded under, and the
+/// depth range.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ViewportKey {
     pub rect: Rect,
+    pub shift: (f32, f32),
     pub flip: i32,
     pub min: f32,
     pub max: f32,
@@ -48,6 +50,8 @@ pub struct StateCache {
     pub(crate) viewport: Option<ViewportKey>,
     /// The last viewport rectangle asked for (a depth range change re-issues it).
     pub(crate) last_viewport: Rect,
+    /// The viewport's shift in pixels (0, 0 at every pass begin).
+    pub(crate) shift: (f32, f32),
     pub(crate) scissor: Option<Rect>,
     /// A scissor was set inside the pass (else the pass begins with a full-area one).
     pub(crate) scissor_set: bool,
@@ -97,6 +101,7 @@ impl StateCache {
             compute_write_mask: u32::MAX,
             viewport: None,
             last_viewport: Rect { x: 0, y: 0, w: 1, h: 1 },
+            shift: (0.0, 0.0),
             scissor: None,
             scissor_set: false,
             depth: None,
@@ -165,7 +170,7 @@ mod tests {
     #[test]
     fn reset_forgets_everything() {
         let mut s = StateCache::new();
-        s.viewport = Some(ViewportKey { rect: Rect { x: 0, y: 0, w: 4, h: 4 }, flip: 0, min: 0.0, max: 1.0 });
+        s.viewport = Some(ViewportKey { rect: Rect { x: 0, y: 0, w: 4, h: 4 }, shift: (0.0, 0.0), flip: 0, min: 0.0, max: 1.0 });
         s.pipeline = PipelineId(7);
         s.gfx_set = Some(BoundSet { set: vk::DescriptorSet::null(), layout: vk::PipelineLayout::null(), dyn_count: 0, dyn_offsets: [0; MAX_DYNAMIC_UBOS] });
         s.reset();

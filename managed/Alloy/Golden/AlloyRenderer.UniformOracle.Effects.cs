@@ -296,7 +296,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             Matrix4x4 m = vp;
             ReadOnlySpan<BufferBinding> own = [new(BindBonesPrev, VkPrevBones), new(BindDanglyPrev, e.Mover.Dangly)];
-            VkWorldOwnBind(e.Mover.Prog!, VkMvStageLoose(e.Mover.Prog!, &m, in prev, OracleW, OracleH, 640, 32), own);
+            VkWorldOwnBind(e.Mover.Prog!, VkMvStageLoose(e.Mover.Prog!, in m, in prev, new(PostChain.JitterX, PostChain.JitterY), OracleW, OracleH, 640, 32), own);
         });
     }
 }

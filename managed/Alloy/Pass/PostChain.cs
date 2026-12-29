@@ -133,6 +133,13 @@ internal static unsafe partial class PostChain
     internal static float JitterX, JitterY;
     /// <summary>The jitter as a uv offset: a target drawn under it holds the clean image at uv plus this.</summary>
     internal static Vector2 JitterUv => new(JitterX * 0.5f, JitterY * 0.5f);
+    /// <summary>Sub-pixel bits of the grid the jitter keeps to (Rust's <c>JITTER_GRID</c>, 1/256 of a pixel).</summary>
+    private const int JitterGridBits = 8;
+    /// <summary>The world's surfaces draw through the unjittered camera on <paramref name="vk"/>, the jitter moving their viewport
+    /// (<c>cx_alloy::world::kind::surfaces</c>): every corner then moves by the same whole steps of the rasteriser's grid, so of
+    /// two surfaces in one plane the same one is in front every frame. A device whose viewport is coarser keeps the jitter in
+    /// the camera.</summary>
+    internal static bool JitterMovesViewport(VkBackend vk) => vk.Caps.SubPixelBits >= JitterGridBits;
     /// <summary>TAA's jitter sequence length -- Halton(2,3), eight points, then it repeats.</summary>
     internal const int JitterCount = 8;
     /// <summary>The jitter sequence length this frame takes at a <paramref name="displayW"/>-wide display.</summary>

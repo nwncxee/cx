@@ -2,7 +2,7 @@
 in vec4 vCur;
 in vec4 vPrev;
 out vec2 frag;
-uniform vec2 uJitter;    // this frame's sub-pixel jitter, NDC
+uniform vec2 uJitter;    // the sub-pixel jitter uVP holds, NDC (0 when the viewport carries it)
 uniform vec2 uSize;      // the render size, pixels
 void main()
 {

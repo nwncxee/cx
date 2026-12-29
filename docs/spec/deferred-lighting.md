@@ -241,8 +241,10 @@ The sum is taken in two dispatches of `cx_deferred_cs`: the walk adds every term
 stage compiled with `CX_FILM_PASS` adds `P * film` on the `CX_GB_FILM` pixels alone, only while
 `weather.filmlights` is on and the ground is wet. The split is exact (the term is linear) and is there for cost: with the
 film's light loop in the walk's program the pass ran 2.1 ms slower on the test area (`/alloy bench`, 2026-10-08).
-worldPos is reconstructed from the prepass depth with the inverse of the JITTERED view-projection the prepass
-rasterised with; viewDepth is the linear view depth (the forward stage's `vDepth = gl_Position.w`). At the
+worldPos is reconstructed from the prepass depth with the inverse of the JITTERED view-projection. The prepass and every
+other pass over the world's surfaces draw through the unjittered one and move their viewport by the same jitter
+(`cx_alloy::world::kind::surfaces`), which puts them at the same place and keeps two surfaces of one plane from taking turns in
+front; a device whose viewport keeps under 8 sub-pixel bits draws them through the jittered one; viewDepth is the linear view depth (the forward stage's `vDepth = gl_Position.w`). At the
 cluster-list phase (step 2a) this is bit-for-bit the forward loop's arithmetic on the same inputs.
 
 ## The light volume (`light.tilevolume`)

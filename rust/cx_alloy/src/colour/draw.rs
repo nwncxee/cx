@@ -106,6 +106,11 @@ impl<'e> Recorder<'e> {
         self.e.set_depth_bias(factor, units);
     }
 
+    /// Moves the viewport by a part of a pixel, right and up, for the rest of the render pass.
+    pub fn viewport_shift(&mut self, x: f32, y: f32) {
+        self.e.set_viewport_shift(x, y);
+    }
+
     /// Sets the cull, winding and bias for the following draws, when they differ from what the pipeline's draws have.
     pub fn raster_state(&mut self, r: RasterState) {
         if self.raster != Some(r) {

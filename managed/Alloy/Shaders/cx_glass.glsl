@@ -162,10 +162,13 @@ vec3 CxGlassScene(vec2 uv, float rough)
     return sum / float(CX_GLASS_TAPS);
 }
 
+/// World point <paramref name="p"/> in the clip space the scene copy was drawn in (cx_ownlit_fs, past the engine block).
+vec4 CxScreenClip(vec3 p);
+
 /// The screen place of world point <paramref name="p"/>, its view distance in z.
 vec3 CxGlassScreen(vec3 p)
 {
-    vec4 c = uVP * vec4(p, 1.0);
+    vec4 c = CxScreenClip(p);
     return vec3(c.xy / max(c.w, 1e-4) * 0.5 + 0.5, c.w);
 }
 
