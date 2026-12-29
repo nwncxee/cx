@@ -262,6 +262,32 @@ fn the_second_step_ends_the_first_and_takes_the_chains_texts_unsaid() {
     forget();
 }
 
+/// Oracle: an override that says who it is, held by the chain when the world is read and gone when it is compiled. Not under
+/// Miri: it translates every program.
+#[cfg(not(miri))]
+#[test]
+fn a_chain_change_has_the_worker_compile_the_worlds_programs_as_it_left_them() {
+    const MARK: &str = "const float SERVERS_OWN = 1.0;";
+    let water = [&get("cx_water_fs.glsl", &mut Mute), "\n", MARK, "\n"].concat();
+    let _g = chain::tests::alone();
+    chain::tests::hold(&[("cx_water_fs", water.into_bytes().leak())]);
+    worker::stop();
+    assert!(!world_runs());
+    let world = World::read(NONE.device, 2);
+    assert!(world_runs(), "their loads are to wait");
+    chain::tests::hold(&[]);
+    let with = Counted::new("", false);
+    world.over(&with, &|| {});
+    let made = |id: &str| with.state.lock().made.iter().filter(|s| s.text.contains(id)).count();
+    assert_eq!(made(MARK), 1);
+    drop(world);
+    assert!(!world_runs());
+    worker::push(Box::new(World::read(NONE.device, 2)), Rank::First);
+    assert!(world_runs());
+    worker::stop();
+    assert!(!world_runs(), "a job dropped with its device is not waited for");
+}
+
 /// The early step leaves nothing for the second to compile, so what it compiled has to reach the second by its marks or
 /// no pipeline is made of it. Not under Miri: it translates every program.
 #[cfg(not(miri))]

@@ -35,7 +35,9 @@ use cx_core::alloy::shader::program::{self, DeviceOpts, IDS, Id, Key, Opts, Reso
 use cx_core::alloy::shader::slots::{self as texts, Rung, Slot};
 use cx_core::alloy::shader::tokens::Sizes;
 use cx_core::graphics::infra::content_hash;
+use cx_host::platform::clock::monotonic_secs_f64;
 use cx_host::platform::sync::SpinMutex;
+use cx_host::services::alloy::load_builds;
 use cx_vk::Device;
 use cx_vk::api;
 use cx_vk::types::ShaderKind;
@@ -363,7 +365,9 @@ fn queue(on: usize, caps: Caps, cpus: usize) {
 /// Ends the early step and compiles every program as the resource chain has it, then makes the compute pipelines.
 pub fn now(dev: &Device, caps: Caps, cpus: usize) {
     if api::pipe_cache_seeded(dev).is_ok() && chain::on_game_thread() {
+        let from = monotonic_secs_f64();
         over_chain(crate::device::PassDevice::key(dev), &caps, cpus, &Resident, &tell, dev);
+        load_builds::built_here((monotonic_secs_f64() - from) * 1000.0, format_args!("the warm-up of the programs"));
     }
 }
 

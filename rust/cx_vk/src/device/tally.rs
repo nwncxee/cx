@@ -17,6 +17,7 @@ use cx_core::graphics::vk::backend::{
 };
 use cx_host::platform::clock::{monotonic_ticks, tick_frequency};
 use cx_host::runtime::log::{global_always, global_info};
+use cx_host::services::alloy::load_builds;
 
 use crate::backend::{Backend, Shared};
 use crate::device::timing;
@@ -126,6 +127,19 @@ pub(crate) fn set_under_hold(b: &mut Backend, value: bool) {
 /// area's prewarm owns, named `what`. Pipeline builds are cold: a label is copied only for the first few
 /// of a window.
 pub(crate) fn tallied(b: &mut Backend, since: i64, material: bool, what: &str) {
+    let ms = ms_since(since);
+    load_builds::built_here(ms, format_args!("pipeline {what}"));
+    record(b, ms, material, what);
+}
+
+/// One pipeline a worker built, taken in as `what`: the hold's work while it is up, and at no time a frame's.
+pub(crate) fn taken_in(b: &mut Backend, what: &str) {
+    if b.dev.tally.under_hold {
+        record(b, 0.0, false, what);
+    }
+}
+
+fn record(b: &mut Backend, ms: f64, material: bool, what: &str) {
     let window = in_window(&b.dev.tally);
     let t = &mut b.dev.tally;
     let feat = vk_tally_feature_of(what.as_bytes());
@@ -141,7 +155,6 @@ pub(crate) fn tallied(b: &mut Backend, since: i64, material: bool, what: &str) {
     if let (1, Some(f)) = (plan.inc_feat_frame, fi) {
         t.feat_frame[f] = t.feat_frame[f].saturating_add(1);
     }
-    let ms = ms_since(since);
     t.frame = t.frame.saturating_add(1);
     t.frame_ms += ms;
     if ms > t.worst_ms {
@@ -161,13 +174,6 @@ pub(crate) fn tallied(b: &mut Backend, since: i64, material: bool, what: &str) {
         if plan.push_others != 0 {
             let _ = t.others.try_push(String::from(what));
         }
-    }
-}
-
-/// One pipeline a worker built, taken in as `what`: the hold's work while it is up, and at no time a frame's.
-pub(crate) fn taken_in(b: &mut Backend, what: &str) {
-    if b.dev.tally.under_hold {
-        tallied(b, 0, false, what);
     }
 }
 
