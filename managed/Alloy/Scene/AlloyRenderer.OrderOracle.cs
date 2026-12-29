@@ -352,7 +352,7 @@ public sealed unsafe partial class AlloyRenderer
                     s.Append(' ').Append(Name(_batch[g].Tex)).Append(string.Concat(Maps(g).Select(t => t == 0 ? "" : $"+{Name(t)}")));
                 s.Append(' ').Append(_batch[g].Src).Append('/').Append(_batch[g].Dst);
                 if (_batch[g].Wash != 0) s.Append(" wash ").Append(_batch[g].Wash);
-                s.Append(_batch[g].Dis ? " dis" : "").Append(_batch[g].NoCull ? " two" : "").Append(_batch[g].A2c ? " a2c" : "").Append(_batch[g].Decal ? " decal" : "");
+                s.Append(_batch[g].Dis ? " dis" : "").Append(_batch[g].NoCull ? " two" : "").Append(_batch[g].A2c ? " a2c" : "").Append(_batch[g].Decal ? " decal" : "").Append(_batch[g].Stained ? " stained" : "");
                 if (_batch[g].Cls == (int)AlloyClass.Water && FluidWater.IsFluidOwnedSlot(first)) s.Append(" fluid");
                 s.Append(": ").Append(Ints(_dSlot.AsSpan(_batch[g].Start, _batch[g].Len)));
                 all.Add(s.ToString());

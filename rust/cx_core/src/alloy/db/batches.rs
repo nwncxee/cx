@@ -24,6 +24,7 @@ use super::seats::SeatView;
 use super::stage::{self, MAPS, NEVER_CULL, Row};
 use crate::alloy::renderer_batches::types::{CUT_TERM_COUNT, CullSrcRecPod as Source};
 use crate::alloy::renderer_batches::{compute_batch_boundaries, estimate_gpu_lod, sits_oit_out};
+use crate::alloy::shader::surfaces::stained;
 
 pub mod audit;
 pub mod keep;
@@ -59,6 +60,8 @@ pub struct Batch {
     /// A cut-out that is drawn to coverage.
     pub coverage: u8,
     pub decal: u8,
+    /// One of its draws is wet from a swim or bloody ([`stained`]), and a program without that code may not draw it.
+    pub stained: u8,
 }
 
 /// A draw that moved since the last frame, for the pass that writes how far.
@@ -550,6 +553,7 @@ impl Batches {
                 no_cull: r.no_cull,
                 coverage: coverage.into(),
                 decal: r.decal,
+                stained: 0,
             };
             cur.groups += 1;
         }
@@ -564,6 +568,11 @@ impl Batches {
         }
         let batch = &mut self.batch[g];
         batch.len += 1;
+        // the word is the material's own in every record while nobody is wet or bloody
+        // SAFETY: as above.
+        if at.stage.any_wet != 0 && r.lit != 0 && stained(unsafe { (&raw const (*at.stage.record.add(i)).ext[2][1]).read() }) {
+            batch.stained = 1;
+        }
         let [(count1, first1, gain1), (count2, first2, gain2)] = line.coarse;
         let gained = |count: i32, gain: u8| count as u32 & COUNT_MASK | u32::from(gain) << GAIN_SHIFT;
         self.source[n] = Source {

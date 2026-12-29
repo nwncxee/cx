@@ -8,7 +8,7 @@
 # path        whole: nothing is kept of the pass; kept anew; replayed: what stood was kept from before. How many batches of how many draws
 # batches     each batch, every field: its class, first draw + how many, unlit, vertex format (! when it is not the arena's), program,
 #             primitive, the texture (t1, t2, .. as the scene meets them) and, where they cut, all of them; the blend pair, the wash,
-#             dis(solving), two(-sided), a2c, decal, the object it is of alone
+#             dis(solving), two(-sided), a2c, decal, stained when somebody in it is wet or bloody, the object it is of alone
 # draws       each draw as the cull reads it: seat:indices@first+base vertex/batch/first draw of the batch, then the two coarser runs when
 #             there is one, their counts in hex for the gain in the top byte. What a pass that culls nothing reads says the same, or it fails
 # movers      the sweep for what moves: how many, whether one is posed or cloth, then each draw=its depth test/its bucket:its command
@@ -28,6 +28,9 @@
 #
 # A rule changed on purpose re-records the rows it moves in its own commit, with the reason here. A change to where the batches live never
 # does.
+#
+# Changed since: a batch says that one of its draws is wet or bloody, since a program cut for a dry, a rainy or a snowy frame may not draw it.
+# Only the word `stained` moved, with the digests it is in and the rows that no longer say what the frame before said.
 path	levels of a mesh: four of many triangles, their levels not cut yet, frame 1	whole, charts: 2 batches of 16, over 16.5 1.5 2.99, the largest 2.8284447
 batches	levels of a mesh: four of many triangles, their levels not cut yet, frame 1	c 0+8 v0 f0 mode 4 t1 0/1 wash 0 | c 8+8 v0 f0 mode 4 t1 0/1 wash 1
 draws	levels of a mesh: four of many triangles, their levels not cut yet, frame 1	16: 10:384@984+202/0/0 14:384@984+202/0/0 9:384@600+121/0/0 13:384@600+121/0/0 8:600@0+0/0/0 11:6@1368+283/0/0 12:600@0+0/0/0 15:6@1368+283/0/0 2:384@984+202/1/8 6:384@984+202/1/8 1:384@600+121/1/8 5:384@600+121/1/8 0:600@0+0/1/8 3:6@1368+283/1/8 4:600@0+0/1/8 7:6@1368+283/1/8
@@ -1140,12 +1143,13 @@ tallies	what a kept pass is of: lights, frame 1	level 0 176, level 2 276
 path	what a kept pass is of: lights, frame 2	replayed, charts: 5 batches of 24, over 41.5 7.5 0.99, the largest 2.8284447
 sources	what a kept pass is of: lights, frame 2	stand
 path	what a kept pass is of: who one rides is wet, frame 1	kept anew, charts: 7 batches of 24, over 41.5 7.5 0.99, the largest 2.8284447
-batches	what a kept pass is of: who one rides is wet, frame 1	o 12+8 v0 f0 mode 4 t5 0/1 wash 0 | c 0+6 v0 f0 mode 4 t3 0/1 wash 1 | c 20+1 v0 f0 mode 4 t3 0/1 wash 0 | c 21+1 v0 f0 mode 4 t3 0/1 wash 1 | b 6+6 v0 f0 mode 4 t4 0/1 wash 2 | b 22+1 v0 f0 mode 4 t4 0/1 wash 2 | b 23+1 v0 f0 mode 4 t4 0/1 wash 4
+batches	what a kept pass is of: who one rides is wet, frame 1	o 12+8 v0 f0 mode 4 t5 0/1 wash 0 stained | c 0+6 v0 f0 mode 4 t3 0/1 wash 1 | c 20+1 v0 f0 mode 4 t3 0/1 wash 0 stained | c 21+1 v0 f0 mode 4 t3 0/1 wash 1 stained | b 6+6 v0 f0 mode 4 t4 0/1 wash 2 | b 22+1 v0 f0 mode 4 t4 0/1 wash 2 stained | b 23+1 v0 f0 mode 4 t4 0/1 wash 4 stained
 draws	what a kept pass is of: who one rides is wet, frame 1	24: 1:6@216+49/1/0 4:6@216+49/1/0 7:6@216+49/1/0 10:6@216+49/1/0 13:6@216+49/1/0 16:6@216+49/1/0 2:6@222+53/4/6 5:6@222+53/4/6 8:6@222+53/4/6 11:6@222+53/4/6 14:6@222+53/4/6 17:6@222+53/4/6 0:216@0+0/0/12/ae@228/8a@402 3:216@0+0/0/12/ae@228/8a@402 6:216@0+0/0/12/ae@228/8a@402 9:216@0+0/0/12/ae@228/8a@402 12:216@0+0/0/12/ae@228/8a@402 15:216@0+0/0/12/ae@228/8a@402 18:216@0+0/0/12/ae@228/8a@402 21:216@0+0/0/12/ae@228/8a@402 19:6@216+49/2/20 22:6@216+49/3/21 23:6@222+53/5/22 20:6@222+53/6/23
 sources	what a kept pass is of: who one rides is wet, frame 1	from 0
 kept	what a kept pass is of: who one rides is wet, frame 1	area named blended named, 12 else; seats 1 2 4 5 7 8 10 11 13 14 16 17; dissolve -; owners 1 2 3 4 5 6; solid 1 4 7 10 13 16; wait 0 3 6 9 12 15 21 22 / 23; parts 3:1c 4:2c 7:4c 8:5c 11:7c 12:8c 15:10c 16:11c 19:13c 20:14c 23:16c 24:17c; objects 1/1/0/0 2/2/0/0 3/3/0/0 4/4/0/0 5/5/0/0 6/6/0/0 | 2: 1 from 1, 6 from 0, tris 12 0 0 charts 0, box 10.5 10.5 1 50.5 10.5 1 r 0.70710677, culled 0 two 0 gobs 3 fades 0 cuts 0 0 0 0 0 0 0 0 0 0 0, at 1:6@432+49/0/0/0 4:6@432+49/0/0/0 7:6@432+49/0/0/0 10:6@432+49/0/0/0 13:6@432+49/0/0/0 16:6@432+49/0/0/0 | 5: 1 from 4, 6 from 6, tris 12 0 0 charts 0, culled 0 two 0 gobs 3 fades 0 cuts 0 0 0 0 0 0 0 0 0 0 0, at 2:6@444+53/0/0/0 5:6@444+53/0/0/0 8:6@444+53/0/0/0 11:6@444+53/0/0/0 14:6@444+53/0/0/0 17:6@444+53/0/0/0 || nothing
 path	what a kept pass is of: who one rides is wet, frame 2	replayed, charts: 7 batches of 24, over 41.5 7.5 0.99, the largest 2.8284447
 sources	what a kept pass is of: who one rides is wet, frame 2	stand
+batches	what a kept pass is of: and dry, frame 1	o 12+8 v0 f0 mode 4 t5 0/1 wash 0 | c 0+6 v0 f0 mode 4 t3 0/1 wash 1 | c 20+1 v0 f0 mode 4 t3 0/1 wash 0 | c 21+1 v0 f0 mode 4 t3 0/1 wash 1 | b 6+6 v0 f0 mode 4 t4 0/1 wash 2 | b 22+1 v0 f0 mode 4 t4 0/1 wash 2 | b 23+1 v0 f0 mode 4 t4 0/1 wash 4
 path	what a kept pass is of: and bobs, frame 1	replayed, charts: 7 batches of 24, over 41.5 7.5 1.49, the largest 2.8284447
 movers	what a kept pass is of: and bobs, frame 1	6: 18=GreaterEqual/0:216,1,0,0,0 19=GreaterEqual/0:216,1,0,0,0 20=Equal/1:6,1,216,49,0 21=Equal/1:6,1,216,49,0 22=Equal/1:6,1,222,53,0 23=Equal/1:6,1,222,53,0
 movers	what a kept pass is of: and bobs, frame 2	none
@@ -1408,12 +1412,13 @@ sources	what a kept pass is of: nobody is, in view, frame 1	from 0
 path	what a kept pass is of: nobody is, in view, frame 2	replayed, charts: 6 batches of 24, over 41.5 7.5 0.99, the largest 2.8284447
 sources	what a kept pass is of: nobody is, in view, frame 2	stand
 path	what a kept pass is of: who one rides is wet, in view, frame 1	kept anew, charts: 8 batches of 24, over 41.5 7.5 0.99, the largest 2.8284447
-batches	what a kept pass is of: who one rides is wet, in view, frame 1	o 0+6 v0 f0 mode 4 t6 0/1 wash 0 | o 18+2 v0 f0 mode 4 t6 0/1 wash 0 | c 6+6 v0 f0 mode 4 t3 0/1 wash 1 | c 20+1 v0 f0 mode 4 t3 0/1 wash 0 | c 21+1 v0 f0 mode 4 t3 0/1 wash 1 | b 12+6 v0 f0 mode 4 t4 0/1 wash 2 | b 22+1 v0 f0 mode 4 t4 0/1 wash 2 | b 23+1 v0 f0 mode 4 t4 0/1 wash 4
+batches	what a kept pass is of: who one rides is wet, in view, frame 1	o 0+6 v0 f0 mode 4 t6 0/1 wash 0 | o 18+2 v0 f0 mode 4 t6 0/1 wash 0 stained | c 6+6 v0 f0 mode 4 t3 0/1 wash 1 | c 20+1 v0 f0 mode 4 t3 0/1 wash 0 stained | c 21+1 v0 f0 mode 4 t3 0/1 wash 1 stained | b 12+6 v0 f0 mode 4 t4 0/1 wash 2 | b 22+1 v0 f0 mode 4 t4 0/1 wash 2 stained | b 23+1 v0 f0 mode 4 t4 0/1 wash 4 stained
 draws	what a kept pass is of: who one rides is wet, in view, frame 1	24: 0:138@402+0/0/0 3:138@402+0/0/0 6:138@402+0/0/0 9:138@402+0/0/0 12:138@402+0/0/0 15:138@402+0/0/0 1:6@216+49/2/6 4:6@216+49/2/6 7:6@216+49/2/6 10:6@216+49/2/6 13:6@216+49/2/6 16:6@216+49/2/6 2:6@222+53/5/12 5:6@222+53/5/12 8:6@222+53/5/12 11:6@222+53/5/12 14:6@222+53/5/12 17:6@222+53/5/12 18:216@0+0/1/18 21:216@0+0/1/18 19:6@216+49/3/20 22:6@216+49/4/21 23:6@222+53/6/22 20:6@222+53/7/23
 sources	what a kept pass is of: who one rides is wet, in view, frame 1	from 0
 kept	what a kept pass is of: who one rides is wet, in view, frame 1	view blended, 6 else; seats 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17; dissolve -; owners 1 2 3 4 5 6; solid 0 3 6 9 12 15 1 4 7 10 13 16; wait - / -; parts 2:0c 3:1c 4:2c 6:3c 7:4c 8:5c 10:6c 11:7c 12:8c 14:9c 15:10c 16:11c 18:12c 19:13c 20:14c 22:15c 23:16c 24:17c; objects 1/1/0/0 2/2/0/0 3/3/0/0 4/4/0/0 5/5/0/0 6/6/0/0 | 0: 1 from 0, 6 from 0, tris 0 0 276 charts 0, box 12 12 0.01 52 12 0.01 r 2.8284447, culled 0 two 0 gobs 3 fades 0 cuts 0 0 0 0 0 0 0 0 0 0 0, at 0:138@804+0/0/0/2 3:138@804+0/0/0/2 6:138@804+0/0/0/2 9:138@804+0/0/0/2 12:138@804+0/0/0/2 15:138@804+0/0/0/2 | 2: 1 from 2, 6 from 6, tris 12 0 0 charts 0, box 10.5 10.5 1 50.5 10.5 1 r 0.70710677, culled 0 two 0 gobs 3 fades 0 cuts 0 0 0 0 0 0 0 0 0 0 0, at 1:6@432+49/0/0/0 4:6@432+49/0/0/0 7:6@432+49/0/0/0 10:6@432+49/0/0/0 13:6@432+49/0/0/0 16:6@432+49/0/0/0 | 5: 1 from 5, 6 from 12, tris 12 0 0 charts 0, culled 0 two 0 gobs 3 fades 0 cuts 0 0 0 0 0 0 0 0 0 0 0, at 2:6@444+53/0/0/0 5:6@444+53/0/0/0 8:6@444+53/0/0/0 11:6@444+53/0/0/0 14:6@444+53/0/0/0 17:6@444+53/0/0/0 || nothing
 path	what a kept pass is of: who one rides is wet, in view, frame 2	replayed, charts: 8 batches of 24, over 41.5 7.5 0.99, the largest 2.8284447
 sources	what a kept pass is of: who one rides is wet, in view, frame 2	stand
+batches	what a kept pass is of: and dry, in view, frame 1	o 0+6 v0 f0 mode 4 t6 0/1 wash 0 | o 18+2 v0 f0 mode 4 t6 0/1 wash 0 | c 6+6 v0 f0 mode 4 t3 0/1 wash 1 | c 20+1 v0 f0 mode 4 t3 0/1 wash 0 | c 21+1 v0 f0 mode 4 t3 0/1 wash 1 | b 12+6 v0 f0 mode 4 t4 0/1 wash 2 | b 22+1 v0 f0 mode 4 t4 0/1 wash 2 | b 23+1 v0 f0 mode 4 t4 0/1 wash 4
 path	what a kept pass is of: and bobs, in view, frame 1	replayed, charts: 8 batches of 24, over 41.5 7.5 1.49, the largest 2.8284447
 movers	what a kept pass is of: and bobs, in view, frame 1	6: 18=GreaterEqual/0:216,1,0,0,0 19=GreaterEqual/0:216,1,0,0,0 20=Equal/1:6,1,216,49,0 21=Equal/1:6,1,216,49,0 22=Equal/1:6,1,222,53,0 23=Equal/1:6,1,222,53,0
 movers	what a kept pass is of: and bobs, in view, frame 2	none
@@ -1861,6 +1866,8 @@ path	each way a part changes: tinted, frame 2	replayed, charts: 3 batches of 6, 
 sources	each way a part changes: tinted, frame 2	stand
 batches	each way a part changes: see-through, frame 1	b 0+3 v0 f0 mode 4 t2 0/1 wash 0 | b 3+2 v0 f0 mode 4 t3 0/1 wash 2 | b 5+1 v0 f0 mode 4 t3 0/1 wash 3
 batches	each way a part changes: see-through no more, frame 1	o 0+3 v0 f0 mode 4 t2 0/1 wash 0 | b 3+2 v0 f0 mode 4 t3 0/1 wash 2 | b 5+1 v0 f0 mode 4 t3 0/1 wash 3
+batches	each way a part changes: wet, frame 1	o 0+3 v0 f0 mode 4 t2 0/1 wash 0 stained | b 3+2 v0 f0 mode 4 t3 0/1 wash 2 stained | b 5+1 v0 f0 mode 4 t3 0/1 wash 3 stained
+batches	each way a part changes: wet no more, frame 1	o 0+3 v0 f0 mode 4 t2 0/1 wash 0 | b 3+2 v0 f0 mode 4 t3 0/1 wash 2 | b 5+1 v0 f0 mode 4 t3 0/1 wash 3
 movers	each way a part changes: bobs, frame 1	6: 0=GreaterEqual/0:6,1,0,0,0 1=GreaterEqual/0:6,1,0,0,0 2=GreaterEqual/0:6,1,0,0,0 3=Equal/1:6,1,6,4,0 4=Equal/1:6,1,6,4,0 5=Equal/1:6,1,6,4,0
 movers	each way a part changes: bobs, frame 2	none
 movers	each way a part changes: bobs no more, frame 1	6: 0=GreaterEqual/0:6,1,0,0,0 1=GreaterEqual/0:6,1,0,0,0 2=GreaterEqual/0:6,1,0,0,0 3=Equal/1:6,1,6,4,0 4=Equal/1:6,1,6,4,0 5=Equal/1:6,1,6,4,0
@@ -1921,8 +1928,8 @@ draws	many ways at once: a dozen, frame 3	28: (28 ff6c1546 2:6@0+0/0/0 4:6@0+0/0
 sources	many ways at once: a dozen, frame 3	from 28
 kept	many ways at once: a dozen, frame 3	area named blended named, 12 else; seats 2 3 4 5 6 7 8 9 14 15 16 17 22 23 24 25; dissolve -; owners 2 3 4 5 8 9 12 13; solid 2 4 6 8 14 16 22 24; wait - / -; parts 6:2c 7:3c 10:4c 11:5c 14:6c 15:7c 18:8c 19:9c 30:14c 31:15c 34:16c 35:17c 46:22c 47:23c 50:24c 51:25c; objects 2/2/0/0 3/3/0/0 4/4/0/0 5/5/0/0 8/8/0/0 9/9/0/0 12/12/0/0 13/13/0/0 | 0: 1 from 0, 8 from 0, tris 16 0 0 charts 0, box 0.5 10.5 0 54.5 14.5 1 r 0.70710677, culled 0 two 0 gobs 4 fades 0 cuts 0 0 0 0 0 0 0 0 0 0 0, at 2:6@0+0/0/0/0 4:6@0+0/0/0/0 6:6@0+0/0/0/0 8:6@0+0/0/0/0 14:6@0+0/0/0/0 16:6@0+0/0/0/0 22:6@0+0/0/0/0 24:6@0+0/0/0/0 | 5: 1 from 2, 8 from 8, tris 16 0 0 charts 0, culled 0 two 0 gobs 4 fades 0 cuts 0 0 0 0 0 0 0 0 0 0 0, at 3:6@12+4/0/0/0 5:6@12+4/0/0/0 7:6@12+4/0/0/0 9:6@12+4/0/0/0 15:6@12+4/0/0/0 17:6@12+4/0/0/0 23:6@12+4/0/0/0 25:6@12+4/0/0/0 || nothing
 tallies	many ways at once: a dozen, frame 3	level 0 56
-digest	many ways at once: cached	809c4fcf
-digest	many ways at once: by distance	37d473ce
+digest	many ways at once: cached	08a6666f
+digest	many ways at once: by distance	9c2f9d8e
 digest	many ways at once: in view alone	770dbe42
 digest	many ways at once: in view, by distance	de8d8724
 digest	many ways at once: every seat	2f8485d4
@@ -3700,63 +3707,63 @@ digest	a long session: frame 3	62e440de
 digest	a long session: frame 4	e0d769c5
 digest	a long session: frame 5	cbff3115
 digest	a long session: frame 6	a46ae6e2
-digest	a long session: frame 7	17e6d4b1
+digest	a long session: frame 7	bb21346a
 digest	a long session: frame 8	9440259c
-digest	a long session: frame 9	b872572b
-digest	a long session: frame 10	d9588e13
-digest	a long session: frame 11	62badd25
-digest	a long session: frame 12	5476a0b3
-digest	a long session: frame 13	30d0d5be
-digest	a long session: frame 14	9dffbcc6
+digest	a long session: frame 9	09810d30
+digest	a long session: frame 10	67bb77c5
+digest	a long session: frame 11	815d8383
+digest	a long session: frame 12	4a43aa2a
+digest	a long session: frame 13	9aa10231
+digest	a long session: frame 14	414c04f9
 digest	a long session: frame 15	7450cd02
 digest	a long session: frame 16	e3b0c442
-digest	a long session: frame 17	6d67fbda
-digest	a long session: frame 18	d31b2f6a
-digest	a long session: frame 19	2fcce536
-digest	a long session: frame 20	9dffbcc6
+digest	a long session: frame 17	8894d31a
+digest	a long session: frame 18	09b7c2cb
+digest	a long session: frame 19	14cb7155
+digest	a long session: frame 20	414c04f9
 digest	a long session: frame 21	e3b0c442
 digest	a long session: frame 22	7450cd02
-digest	a long session: frame 23	ea1a3e5b
+digest	a long session: frame 23	01fdaca2
 digest	a long session: frame 24	ded0056d
 path	a long session: frame 25	replayed, charts: 11 batches of 39, over 25 21.95 3.5, the largest 1.6970563
-batches	a long session: frame 25	o 0+1 v0 f0 mode 4 t2 0/1 wash 0 | o 1+8 v0 f0 mode 4 t4 0/1 wash 0 | o 9+1 v1 f0 mode 4 t2 0/1 wash 0 | c 10+3 v0 f0 mode 4 t1 0/1 wash 1 | b 13+1 v0 f0 mode 4 t9 0/1 wash 1 decal | b 14+9 v0 f0 mode 4 t4 0/1 wash 0 | b 23+6 v0 f0 mode 4 t5 0/1 wash 2 | b 29+1 v0 f0 mode 4 t9 0/1 wash 3 | b 30+6 v0 f0 mode 4 t5 0/1 wash 4 | b 36+1 v1 f0 mode 4 t9 0/1 wash 4 | a 37+2 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0
+batches	a long session: frame 25	o 0+1 v0 f0 mode 4 t2 0/1 wash 0 | o 1+8 v0 f0 mode 4 t4 0/1 wash 0 stained | o 9+1 v1 f0 mode 4 t2 0/1 wash 0 stained | c 10+3 v0 f0 mode 4 t1 0/1 wash 1 stained | b 13+1 v0 f0 mode 4 t9 0/1 wash 1 decal stained | b 14+9 v0 f0 mode 4 t4 0/1 wash 0 | b 23+6 v0 f0 mode 4 t5 0/1 wash 2 stained | b 29+1 v0 f0 mode 4 t9 0/1 wash 3 | b 30+6 v0 f0 mode 4 t5 0/1 wash 4 | b 36+1 v1 f0 mode 4 t9 0/1 wash 4 stained | a 37+2 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0
 draws	a long session: frame 25	39: (39 e2992789 34:6@0+0/0/0 4:6@30+20/1/1 .. 44:6@54+36/10/37)
 movers	a long session: frame 25	none
 sources	a long session: frame 25	from 15
 kept	a long session: frame 25	area named blended named, 38 else; seats 34; dissolve -; owners 3; solid 34; wait 4 1 7 9 10 11 16 12 13 0 / 5 3 2 6 14 15 35; parts 2:34c; objects 3/3/0/0 | 0: 1 from 0, 1 from 0, tris 2 0 0 charts 0, box 54.5 40.5 0 54.5 40.5 0 r 0.70710677, culled 0 two 0 gobs 0 fades 0 cuts 0 0 0 0 0 0 0 0 0 0 0, at 34:6@0+0/0/0/0 || nothing
 tallies	a long session: frame 25	level 0 78
-digest	a long session: frame 26	2db9197b
+digest	a long session: frame 26	d87e91a5
 digest	a long session: frame 27	5751b05d
-digest	a long session: frame 28	5609062d
-digest	a long session: frame 29	b1bb572b
-digest	a long session: frame 30	1dd2e827
+digest	a long session: frame 28	c56e4a80
+digest	a long session: frame 29	4c0adf4b
+digest	a long session: frame 30	d16a2dd8
 digest	a long session: frame 31	ac7c1101
 digest	a long session: frame 32	a9fe23ad
-digest	a long session: frame 33	539252a4
-digest	a long session: frame 34	2c9e4e9a
+digest	a long session: frame 33	cd8f5f0e
+digest	a long session: frame 34	cac6639c
 digest	a long session: frame 35	21a71c71
-digest	a long session: frame 36	c3f5f026
-digest	a long session: frame 37	56713a1d
+digest	a long session: frame 36	a9a52a09
+digest	a long session: frame 37	8b47000a
 digest	a long session: frame 38	02112603
 digest	a long session: frame 39	a4234058
 digest	a long session: frame 40	e43ed78d
 digest	a long session: frame 41	e3b0c442
-digest	a long session: frame 42	bc6e4f30
-digest	a long session: frame 43	62ae1b91
-digest	a long session: frame 44	809c0971
+digest	a long session: frame 42	cdbf5410
+digest	a long session: frame 43	6a611f6e
+digest	a long session: frame 44	5776fcff
 digest	a long session: frame 45	02112603
-digest	a long session: frame 46	815013e5
-digest	a long session: frame 47	621222c4
+digest	a long session: frame 46	33cb93b3
+digest	a long session: frame 47	1d642ddf
 digest	a long session: frame 48	ea4ebdbb
-digest	a long session: frame 49	76a727b0
+digest	a long session: frame 49	4d9467ee
 path	a long session: frame 50	kept anew, charts: 16 batches of 77, over 34 39 3.5, the largest 1.6970563
-batches	a long session: frame 50	o 0+1 v0 f0 mode 4 t2 0/1 wash 0 | o 2+15 v0 f0 mode 4 t4 0/1 wash 0 | o 17+1 v1 f0 mode 4 t2 0/1 wash 0 | c 18+3 v0 f0 mode 4 t1 0/1 wash 0 | c 21+4 v0 f0 mode 4 t1 0/1 wash 1 | b 25+3 v0 f0 mode 4 t11 0/1 wash 1 decal | b 1+1 v0 f0 mode 4 t10 0/1 wash 2 | b 28+11 v0 f0 mode 4 t4 0/1 wash 0 | b 39+12 v0 f0 mode 4 t10 0/1 wash 2 | b 51+2 v0 f0 mode 4 t11 0/1 wash 3 | b 53+13 v0 f0 mode 4 t10 0/1 wash 4 | b 66+1 v1 f0 mode 4 t11 0/1 wash 4 | b 67+2 v0 f0 mode 4 t11 0/1 wash 4 dis | w 69+1 v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/1 wash 0 dis | w 70+1 v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/1 wash 0 | a 71+6 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0
+batches	a long session: frame 50	o 0+1 v0 f0 mode 4 t2 0/1 wash 0 | o 2+15 v0 f0 mode 4 t4 0/1 wash 0 stained | o 17+1 v1 f0 mode 4 t2 0/1 wash 0 stained | c 18+3 v0 f0 mode 4 t1 0/1 wash 0 stained | c 21+4 v0 f0 mode 4 t1 0/1 wash 1 stained | b 25+3 v0 f0 mode 4 t11 0/1 wash 1 decal stained | b 1+1 v0 f0 mode 4 t10 0/1 wash 2 | b 28+11 v0 f0 mode 4 t4 0/1 wash 0 stained | b 39+12 v0 f0 mode 4 t10 0/1 wash 2 stained | b 51+2 v0 f0 mode 4 t11 0/1 wash 3 stained | b 53+13 v0 f0 mode 4 t10 0/1 wash 4 stained | b 66+1 v1 f0 mode 4 t11 0/1 wash 4 stained | b 67+2 v0 f0 mode 4 t11 0/1 wash 4 dis | w 69+1 v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/1 wash 0 dis stained | w 70+1 v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/1 wash 0 stained | a 71+6 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0
 draws	a long session: frame 50	77: (77 7c7d57b5 79:6@0+0/0/0 76:6@132+80/6/1 .. 75:6@6+4/15/71)
 kept	a long session: frame 50	area named blended named, 75 else; seats 76 79; dissolve -; owners 11 13; solid 79; wait 4 1 7 9 10 11 16 77 12 13 0 70 / 5 30 73 27 3 2 6 14 15 29 31 72 74 78 80; parts 138:76c 146:79c; objects 13/13/0/0 11/11/0/0 | 0: 1 from 0, 1 from 0, tris 2 0 0 charts 0, box 10.5 20.5 0 10.5 20.5 0 r 0.70710677, culled 0 two 0 gobs 0 fades 0 cuts 0 0 0 0 0 0 0 0 0 0 0, at 79:6@0+0/0/0/0 | 5: 1 from 6, 1 from 1, tris 2 0 0 charts 0, culled 0 two 0 gobs 1 fades 0 cuts 0 0 0 0 0 0 0 0 0 0 0, at 76:6@264+80/0/0/0 || nothing
 tallies	a long session: frame 50	level 0 154
 digest	a long session: frame 51	411756ec
-digest	a long session: frame 52	563ad961
-digest	a long session: frame 53	fc881c63
+digest	a long session: frame 52	a234ab32
+digest	a long session: frame 53	829d51fc
 digest	a long session: frame 54	02112603
 digest	a long session: frame 55	e3b0c442
 digest	a long session: frame 56	e3b0c442
@@ -3767,196 +3774,196 @@ digest	a long session: frame 60	e3b0c442
 digest	a long session: frame 61	e3b0c442
 digest	a long session: frame 62	e3b0c442
 digest	a long session: frame 63	e3b0c442
-digest	a long session: frame 64	59fe4fcb
-digest	a long session: frame 65	0e8cd608
+digest	a long session: frame 64	0c82b0f8
+digest	a long session: frame 65	9e3134b9
 digest	a long session: frame 66	02112603
-digest	a long session: frame 67	17d28bdc
+digest	a long session: frame 67	18ade03c
 digest	a long session: frame 68	02112603
-digest	a long session: frame 69	5081faf6
+digest	a long session: frame 69	af642949
 digest	a long session: frame 70	02112603
 digest	a long session: frame 71	e3b0c442
-digest	a long session: frame 72	50de80c6
+digest	a long session: frame 72	d13f40f0
 digest	a long session: frame 73	9440259c
 digest	a long session: frame 74	e3b0c442
 digest	a long session: frame 76	e3b0c442
 digest	a long session: frame 77	e3b0c442
 digest	a long session: frame 78	e3b0c442
 digest	a long session: frame 79	e3b0c442
-digest	a long session: frame 80	ab67f4b9
+digest	a long session: frame 80	022c6232
 digest	a long session: frame 81	02112603
-digest	a long session: frame 82	0884419d
+digest	a long session: frame 82	6dbad7f6
 digest	a long session: frame 83	02112603
-digest	a long session: frame 84	3b409b3a
+digest	a long session: frame 84	e6c092e4
 digest	a long session: frame 85	02112603
 digest	a long session: frame 86	e3b0c442
 digest	a long session: frame 87	e3b0c442
 digest	a long session: frame 88	e3b0c442
 digest	a long session: frame 89	e3b0c442
 digest	a long session: frame 90	e3b0c442
-digest	a long session: frame 91	091890ea
+digest	a long session: frame 91	a0149dfc
 digest	a long session: frame 92	af39173a
 digest	a long session: frame 93	e3b0c442
 digest	a long session: frame 94	e3b0c442
 digest	a long session: frame 95	e3b0c442
 digest	a long session: frame 96	e3b0c442
-digest	a long session: frame 97	a608cf1d
+digest	a long session: frame 97	43795456
 digest	a long session: frame 98	02112603
 digest	a long session: frame 99	e3b0c442
-digest	a long session: frame 101	d4497ced
-digest	a long session: frame 102	60aad7a6
-digest	a long session: frame 103	def6c7c9
+digest	a long session: frame 101	61578b7f
+digest	a long session: frame 102	ca6ae617
+digest	a long session: frame 103	406fe66b
 digest	a long session: frame 104	a0be7155
-digest	a long session: frame 105	51dbefe9
-digest	a long session: frame 106	df11c3b4
-digest	a long session: frame 107	7ba5c811
-digest	a long session: frame 108	269f3604
-digest	a long session: frame 109	a70a91bd
-digest	a long session: frame 110	72a5f567
-digest	a long session: frame 111	52eb9e64
-digest	a long session: frame 112	6e74d693
-digest	a long session: frame 113	0a7da329
-digest	a long session: frame 114	ebd161dc
-digest	a long session: frame 115	460c4954
-digest	a long session: frame 116	47a2ae85
-digest	a long session: frame 117	8943c744
-digest	a long session: frame 118	742e649d
-digest	a long session: frame 119	37c9645c
-digest	a long session: frame 120	044c6635
-digest	a long session: frame 121	10ec6816
-digest	a long session: frame 122	1cab2732
-digest	a long session: frame 123	632bd8c2
+digest	a long session: frame 105	8c7ca9cd
+digest	a long session: frame 106	865fa0f7
+digest	a long session: frame 107	6352a550
+digest	a long session: frame 108	ba654ab3
+digest	a long session: frame 109	6abbf4a8
+digest	a long session: frame 110	a047cd7e
+digest	a long session: frame 111	6136e9ec
+digest	a long session: frame 112	b0fc305a
+digest	a long session: frame 113	a091b821
+digest	a long session: frame 114	5e42ac3a
+digest	a long session: frame 115	c3bde249
+digest	a long session: frame 116	c3a0c499
+digest	a long session: frame 117	6631a0f5
+digest	a long session: frame 118	0dd40bfb
+digest	a long session: frame 119	0ea2ab86
+digest	a long session: frame 120	4ea44d1b
+digest	a long session: frame 121	e5f3709c
+digest	a long session: frame 122	4a549ea5
+digest	a long session: frame 123	71f74cbb
 digest	a long session: frame 124	e43ed78d
 path	a long session: frame 125	replayed, charts: 27 batches of 139, over 44 49 4, the largest 2.828427
 sources	a long session: frame 125	stand
-digest	a long session: frame 126	0cfa2c7f
-digest	a long session: frame 127	7d940a32
-digest	a long session: frame 128	dcca7b46
-digest	a long session: frame 129	08af3163
+digest	a long session: frame 126	aba52622
+digest	a long session: frame 127	cd1d0312
+digest	a long session: frame 128	54463b52
+digest	a long session: frame 129	b4f50a7d
 digest	a long session: frame 130	9b629687
-digest	a long session: frame 131	78136754
-digest	a long session: frame 132	866a1a23
-digest	a long session: frame 133	cab473a0
-digest	a long session: frame 134	a5d396ce
-digest	a long session: frame 135	28ae09fc
-digest	a long session: frame 136	a991ffde
+digest	a long session: frame 131	32a34047
+digest	a long session: frame 132	38f4ed19
+digest	a long session: frame 133	e3a8a05b
+digest	a long session: frame 134	ce7a8b0a
+digest	a long session: frame 135	b4b5c3bd
+digest	a long session: frame 136	6fdb243b
 digest	a long session: frame 137	dd031209
-digest	a long session: frame 138	842aec28
+digest	a long session: frame 138	c115b8eb
 digest	a long session: frame 139	78a2c9d3
-digest	a long session: frame 140	606afa89
-digest	a long session: frame 141	1f71d061
-digest	a long session: frame 142	990780f1
-digest	a long session: frame 143	fb70fc55
-digest	a long session: frame 144	054e2583
+digest	a long session: frame 140	1c5cb165
+digest	a long session: frame 141	8937e638
+digest	a long session: frame 142	9c2e3eec
+digest	a long session: frame 143	24a816ee
+digest	a long session: frame 144	e748c4ce
 digest	a long session: frame 145	16990725
 digest	a long session: frame 146	e43ed78d
-digest	a long session: frame 147	b68a56a3
-digest	a long session: frame 148	9c440bd7
-digest	a long session: frame 149	aaeb233e
+digest	a long session: frame 147	fa7dc821
+digest	a long session: frame 148	4cb79f2f
+digest	a long session: frame 149	f4b180ce
 digest	a long session: frame 151	e7916e97
 digest	a long session: frame 152	e3b0c442
-digest	a long session: frame 153	49e53692
+digest	a long session: frame 153	6029d30e
 digest	a long session: frame 154	e3b0c442
-digest	a long session: frame 155	51a303bd
+digest	a long session: frame 155	3e1a26c1
 digest	a long session: frame 156	e7916e97
-digest	a long session: frame 157	49e53692
-digest	a long session: frame 158	f1fdfdaa
-digest	a long session: frame 159	850568dc
-digest	a long session: frame 160	77822266
-digest	a long session: frame 161	28e84c93
-digest	a long session: frame 162	7dbfe10a
-digest	a long session: frame 163	8601f41b
+digest	a long session: frame 157	6029d30e
+digest	a long session: frame 158	ee6800a7
+digest	a long session: frame 159	75e24cc7
+digest	a long session: frame 160	62060909
+digest	a long session: frame 161	9b6f0f89
+digest	a long session: frame 162	6151c041
+digest	a long session: frame 163	074de7ad
 digest	a long session: frame 164	5622afbe
-digest	a long session: frame 165	3833c535
-digest	a long session: frame 166	70d6e0f5
-digest	a long session: frame 167	77c8fd11
-digest	a long session: frame 168	70d6e0f5
-digest	a long session: frame 169	77c8fd11
-digest	a long session: frame 170	70d6e0f5
+digest	a long session: frame 165	55e2cf62
+digest	a long session: frame 166	c49a0ce5
+digest	a long session: frame 167	d905910e
+digest	a long session: frame 168	c49a0ce5
+digest	a long session: frame 169	d905910e
+digest	a long session: frame 170	c49a0ce5
 digest	a long session: frame 171	0774e60e
 digest	a long session: frame 172	e43ed78d
-digest	a long session: frame 173	9e02c72d
-digest	a long session: frame 174	02769999
+digest	a long session: frame 173	416d4c8b
+digest	a long session: frame 174	d717575f
 path	a long session: frame 175	whole, charts: 12 batches of 160, over 40.5 45.95 4, the largest 2.828427
-batches	a long session: frame 175	o 0+39 v0 f0 mode 4 t4 0/1 wash 0 | c 39+29 v0 f0 mode 4 t1 0/1 wash 0 | c 68+24 v0 f0 mode 4 t1 0/1 wash 1 | c 92+2 v0 f0 mode 4 t1 0/1 wash 0 dis | b 94+8 v0 f0 mode 4 t1 0/1 wash 1 decal | b 102+20 v0 f0 mode 4 t4 0/1 wash 0 | b 122+2 v0 f0 mode 4 t1 0/1 wash 1 | b 124+15 v0 f0 mode 4 t10 0/1 wash 2 | b 139+6 v0 f0 mode 4 t10 0/1 wash 4 | w 145+1 v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/1 wash 0 dis | w 146+1 v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/1 wash 0 | a 147+13 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0
+batches	a long session: frame 175	o 0+39 v0 f0 mode 4 t4 0/1 wash 0 stained | c 39+29 v0 f0 mode 4 t1 0/1 wash 0 stained | c 68+24 v0 f0 mode 4 t1 0/1 wash 1 stained | c 92+2 v0 f0 mode 4 t1 0/1 wash 0 dis | b 94+8 v0 f0 mode 4 t1 0/1 wash 1 decal stained | b 102+20 v0 f0 mode 4 t4 0/1 wash 0 stained | b 122+2 v0 f0 mode 4 t1 0/1 wash 1 stained | b 124+15 v0 f0 mode 4 t10 0/1 wash 2 stained | b 139+6 v0 f0 mode 4 t10 0/1 wash 4 stained | w 145+1 v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/1 wash 0 dis stained | w 146+1 v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/1 wash 0 | a 147+13 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0
 draws	a long session: frame 175	160: (160 7e76a040 4:6@30+20/0/0 40:6@30+20/0/0 .. 162:6@6+4/11/147)
 tallies	a long session: frame 175	level 0 320
-digest	a long session: frame 176	83e8aeba
-digest	a long session: frame 177	fcab2a98
+digest	a long session: frame 176	fa0ecee7
+digest	a long session: frame 177	4eeac5e2
 digest	a long session: frame 178	e3b0c442
-digest	a long session: frame 179	bdcc078e
+digest	a long session: frame 179	8099e120
 digest	a long session: frame 180	d4a78ddc
 digest	a long session: frame 181	e3b0c442
 digest	a long session: frame 182	e3b0c442
-digest	a long session: frame 183	b234fbb5
-digest	a long session: frame 184	bdcc078e
-digest	a long session: frame 185	2a55f6ef
-digest	a long session: frame 186	bdcc078e
-digest	a long session: frame 187	2a55f6ef
-digest	a long session: frame 188	bdcc078e
+digest	a long session: frame 183	eeede1d8
+digest	a long session: frame 184	8099e120
+digest	a long session: frame 185	8eac5470
+digest	a long session: frame 186	8099e120
+digest	a long session: frame 187	8eac5470
+digest	a long session: frame 188	8099e120
 digest	a long session: frame 189	d4a78ddc
-digest	a long session: frame 190	e5167e22
+digest	a long session: frame 190	cb33e290
 digest	a long session: frame 191	e3b0c442
 digest	a long session: frame 192	e3b0c442
-digest	a long session: frame 193	ecdfa336
+digest	a long session: frame 193	b68a19d8
 digest	a long session: frame 194	d4a78ddc
 digest	a long session: frame 195	e3b0c442
-digest	a long session: frame 196	a09e516a
-digest	a long session: frame 197	2eeb8380
-digest	a long session: frame 198	c5b896c5
-digest	a long session: frame 199	2eeb8380
+digest	a long session: frame 196	52895193
+digest	a long session: frame 197	ae7bd4d9
+digest	a long session: frame 198	c2148251
+digest	a long session: frame 199	ae7bd4d9
 path	a long session: frame 200	replayed, charts: 14 batches of 157, over 40.5 45.95 4, the largest 2.828427
 sources	a long session: frame 200	stand
-digest	a long session: frame 201	49611d83
-digest	a long session: frame 202	b170c5b4
-digest	a long session: frame 203	fdff0653
-digest	a long session: frame 204	3ae0b2eb
-digest	a long session: frame 205	e42ef90b
-digest	a long session: frame 206	0cb94ff4
-digest	a long session: frame 207	bc893565
+digest	a long session: frame 201	494d974c
+digest	a long session: frame 202	49d3eec5
+digest	a long session: frame 203	d3c616bb
+digest	a long session: frame 204	798beef2
+digest	a long session: frame 205	969d9c43
+digest	a long session: frame 206	3dc871b6
+digest	a long session: frame 207	c5985945
 digest	a long session: frame 208	758b4a0f
-digest	a long session: frame 209	9971a3a9
-digest	a long session: frame 210	5737c42b
+digest	a long session: frame 209	117fb46f
+digest	a long session: frame 210	40705123
 digest	a long session: frame 211	e3b0c442
-digest	a long session: frame 212	4bbdb40d
-digest	a long session: frame 213	8f6b94e2
-digest	a long session: frame 214	a459cd5e
+digest	a long session: frame 212	9edc4b53
+digest	a long session: frame 213	fc16fcc8
+digest	a long session: frame 214	85a47049
 digest	a long session: frame 215	2e6bc24c
-digest	a long session: frame 216	24f76b2d
+digest	a long session: frame 216	78dd92b1
 digest	a long session: frame 217	e3b0c442
-digest	a long session: frame 218	1ee06e63
-digest	a long session: frame 219	157f3a89
-digest	a long session: frame 220	4e3a52c4
-digest	a long session: frame 221	a69a66a0
-digest	a long session: frame 222	e15d3459
+digest	a long session: frame 218	7854ef7e
+digest	a long session: frame 219	50b66745
+digest	a long session: frame 220	3fe31d0f
+digest	a long session: frame 221	65fe4ba9
+digest	a long session: frame 222	17bd1188
 digest	a long session: frame 223	f3b71416
-digest	a long session: frame 224	245bd014
+digest	a long session: frame 224	52ca23d8
 path	a long session: frame 225	kept anew, charts: 19 batches of 145, over 39.7 53.65 3.5, the largest 1.6970563
-batches	a long session: frame 225	o 0+8 v0 f0 mode 4 t4 0/1 wash 0 | o 36+25 v0 f0 mode 4 t4 0/1 wash 0 | o 8+4 v0 f0 mode 4 t4 0/1 wash 0 dis | c 12+6 v0 f0 mode 4 t1 0/1 wash 1 | c 61+6 v0 f0 mode 4 t1 0/1 wash 0 | c 67+6 v0 f0 mode 4 t1 0/1 wash 1 | c 18+1 v0 f0 mode 4 t1 0/1 wash 1 dis | b 73+8 v0 f0 mode 4 t19 0/1 wash 1 decal | b 19+16 v0 f0 mode 4 t10 0/1 wash 2 | b 35+1 v0 f0 mode 4 t5 0/1 wash 2 dis | b 81+4 v0 f0 mode 4 t2 0/1 wash 0 | b 85+17 v0 f0 mode 4 t5 0/1 wash 2 | b 102+3 v0 f0 mode 4 t19 0/1 wash 3 | b 105+22 v0 f0 mode 4 t10 0/1 wash 4 | b 127+1 v0 f0 mode 4 t2 0/1 wash 0 dis | b 128+1 v0 f0 mode 4 t19 0/1 wash 2 dis | b 129+2 v0 f0 mode 4 t19 0/1 wash 4 dis | w 131+1 v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/1 wash 0 dis | a 132+13 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0
+batches	a long session: frame 225	o 0+8 v0 f0 mode 4 t4 0/1 wash 0 | o 36+25 v0 f0 mode 4 t4 0/1 wash 0 stained | o 8+4 v0 f0 mode 4 t4 0/1 wash 0 dis | c 12+6 v0 f0 mode 4 t1 0/1 wash 1 | c 61+6 v0 f0 mode 4 t1 0/1 wash 0 stained | c 67+6 v0 f0 mode 4 t1 0/1 wash 1 stained | c 18+1 v0 f0 mode 4 t1 0/1 wash 1 dis | b 73+8 v0 f0 mode 4 t19 0/1 wash 1 decal stained | b 19+16 v0 f0 mode 4 t10 0/1 wash 2 | b 35+1 v0 f0 mode 4 t5 0/1 wash 2 dis | b 81+4 v0 f0 mode 4 t2 0/1 wash 0 stained | b 85+17 v0 f0 mode 4 t5 0/1 wash 2 stained | b 102+3 v0 f0 mode 4 t19 0/1 wash 3 stained | b 105+22 v0 f0 mode 4 t10 0/1 wash 4 stained | b 127+1 v0 f0 mode 4 t2 0/1 wash 0 dis | b 128+1 v0 f0 mode 4 t19 0/1 wash 2 dis | b 129+2 v0 f0 mode 4 t19 0/1 wash 4 dis | w 131+1 v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/1 wash 0 dis | a 132+13 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0
 draws	a long session: frame 225	145: (145 24ab1292 4:6@30+20/0/0 7:6@48+32/0/0 .. 176:6@54+36/18/132)
 kept	a long session: frame 225	view blended, 109 else; seats (36 8a99d096 0 3 .. 164); dissolve 72 73 84 86 87 91; owners 2 5 9 11 14 15 19 22; solid 4 7 9 10 11 16 82 85 72 84 86 91 12 13 88 0 54 164 87; wait - / -; parts (36 1796fc26 7:0c 9:3c .. 322:35c); objects 2/2/0/2 5/5/1/0 15/15/1/0 14/14/1/0 9/9/1/0 19/19/1/0 11/11/2/0 22/22/0/0 | 0: 1 from 0, 8 from 0, tris 16 0 0 charts 0, box 25.85 33.85 1 32.05 38.05 2.75 r 1.4849241, culled 0 two 0 gobs 2 fades 0 cuts 0 0 0 0 0 0 0 0 0 0 0, at 4:6@60+20/0/0/0 7:6@96+32/0/0/0 9:6@120+40/0/0/0 10:6@132+44/0/0/0 11:6@144+48/0/0/0 16:6@216+72/0/0/0 82:6@96+32/0/0/0 85:6@132+44/0/0/0 | 1: 1 from 2, 4 from 8, tris 8 0 0 charts 0, box 25.7 33.7 1 26.05 34.05 2.75 r 1.4849241, culled 0 two 0 gobs 4 fades 0 cuts 0 0 0 0 0 0 0 0 0 0 0, at 72:6@60+20/0/0/0 84:6@120+40/0/0/0 86:6@144+48/0/0/0 91:6@216+72/0/0/0 | 2: 1 from 3, 6 from 12, tris 12 0 0 charts 0, box 0.5 33.55 0.25 32.2 38.5 3.5 r 1.6970563, culled 0 two 0 gobs 2 fades 0 cuts 0 0 0 0 0 0 0 0 0 0 0, at 12:6@168+56/0/0/0 13:6@180+60/0/0/0 88:6@180+60/0/0/0 0:6@24+8/0/0/0 54:6@24+8/0/0/0 164:6@12+4/0/0/0 | 3: 1 from 6, 1 from 18, tris 2 0 0 charts 0, box 26.15 34.15 3.25 26.15 34.15 3.25 r 1.6263458, culled 0 two 0 gobs 1 fades 0 cuts 0 0 0 0 0 0 0 0 0 0 0, at 87:6@168+56/0/0/0 | 5: 2 from 8, 17 from 19, tris 34 0 0 charts 0, culled 0 two 0 gobs 11 fades 0 cuts 0 0 1 0 0 0 0 0 0 0 0, at 35:6@264+80/0/0/0 60:6@264+80/0/0/0 139:6@264+80/0/0/0 142:6@264+80/0/0/0 3:6@48+16/0/0/0 148:6@48+16/0/0/0 6:6@84+28/0/0/0 62:6@288+88/0/0/0 69:6@0+0/0/0/0 71:6@288+88/0/0/0 76:6@288+88/0/0/0 77:6@84+28/0/0/0 109:6@288+88/0/0/0 111:6@0+0/0/0/0 144:6@0+0/0/0/0 151:6@84+28/0/0/0 73:6@48+16/1/16/0 || nothing
 digest	a long session: frame 226	5b86a014
-digest	a long session: frame 227	1d366a13
+digest	a long session: frame 227	e3a0d5ca
 digest	a long session: frame 228	02112603
 digest	a long session: frame 229	e3b0c442
-digest	a long session: frame 230	980ca6d4
-digest	a long session: frame 231	d262ba77
-digest	a long session: frame 232	dcb2eec3
-digest	a long session: frame 233	02a82bf6
-digest	a long session: frame 234	e3739ee6
-digest	a long session: frame 235	903767bb
-digest	a long session: frame 236	02e7e7ed
-digest	a long session: frame 237	f866eb99
-digest	a long session: frame 238	f8e052cf
-digest	a long session: frame 239	03758d18
-digest	a long session: frame 240	9288e7a7
-digest	a long session: frame 241	4bed3004
-digest	a long session: frame 242	8903932b
-digest	a long session: frame 243	806a2d9d
+digest	a long session: frame 230	dbed3c34
+digest	a long session: frame 231	cf53c6b5
+digest	a long session: frame 232	6fec3ba7
+digest	a long session: frame 233	a708174f
+digest	a long session: frame 234	3b860b7f
+digest	a long session: frame 235	2f497eae
+digest	a long session: frame 236	a5e2edd0
+digest	a long session: frame 237	f877837b
+digest	a long session: frame 238	2f68ada0
+digest	a long session: frame 239	989d7ada
+digest	a long session: frame 240	901c77f8
+digest	a long session: frame 241	3610ec88
+digest	a long session: frame 242	87989e06
+digest	a long session: frame 243	b5ab0fbe
 digest	a long session: frame 244	a2a2f9c4
-digest	a long session: frame 245	f34844d2
-digest	a long session: frame 246	7f9b4548
+digest	a long session: frame 245	6012bef2
+digest	a long session: frame 246	1965673b
 digest	a long session: frame 247	cbecff14
-digest	a long session: frame 248	203699f4
+digest	a long session: frame 248	8ced5563
 digest	a long session: frame 249	e43ed78d
 path	a long session: frame 250	replayed, charts: 21 batches of 151, over 22.7 31.7 3.5, the largest 1.6970563
 sources	a long session: frame 250	stand
@@ -3964,20 +3971,20 @@ digest	a long session: frame 251	e3b0c442
 digest	a long session: frame 252	e3b0c442
 digest	a long session: frame 253	e3b0c442
 digest	a long session: frame 254	e3b0c442
-digest	a long session: frame 255	97d7d22f
+digest	a long session: frame 255	1ca730ec
 digest	a long session: frame 256	e3b0c442
-digest	a long session: frame 257	6ec6d97b
+digest	a long session: frame 257	9c0041ef
 digest	a long session: frame 258	84d08027
 digest	a long session: frame 259	e3b0c442
 digest	a long session: frame 260	e3b0c442
-digest	a long session: frame 261	989aa5d7
+digest	a long session: frame 261	6c356a18
 digest	a long session: frame 262	d3a65a33
 digest	a long session: frame 263	e3b0c442
 digest	a long session: frame 264	e3b0c442
 digest	a long session: frame 265	e3b0c442
-digest	a long session: frame 266	84a3bfb0
-digest	a long session: frame 267	88607ea1
-digest	a long session: frame 268	c9d76d9c
+digest	a long session: frame 266	e731afb6
+digest	a long session: frame 267	c0e25773
+digest	a long session: frame 268	76e3414b
 digest	a long session: frame 269	b9c8d071
 digest	a long session: frame 270	e3b0c442
 digest	a long session: frame 271	e3b0c442
@@ -3985,200 +3992,200 @@ digest	a long session: frame 272	e3b0c442
 digest	a long session: frame 273	e3b0c442
 digest	a long session: frame 274	e3b0c442
 digest	a long session: frame 276	e3b0c442
-digest	a long session: frame 277	df5e0dc9
-digest	a long session: frame 278	c9d76d9c
-digest	a long session: frame 279	bd78615d
+digest	a long session: frame 277	04dbefff
+digest	a long session: frame 278	76e3414b
+digest	a long session: frame 279	fc64ef94
 digest	a long session: frame 280	adb7e218
-digest	a long session: frame 281	0a80752c
+digest	a long session: frame 281	968a99db
 digest	a long session: frame 282	b9c8d071
-digest	a long session: frame 283	494b2585
-digest	a long session: frame 284	4fc4757f
-digest	a long session: frame 285	bd78615d
+digest	a long session: frame 283	7bfcafd7
+digest	a long session: frame 284	4cc650fd
+digest	a long session: frame 285	fc64ef94
 digest	a long session: frame 286	adb7e218
-digest	a long session: frame 287	86d0042e
+digest	a long session: frame 287	53d45f59
 digest	a long session: frame 288	b2a52a50
 digest	a long session: frame 289	e3b0c442
-digest	a long session: frame 290	18be8fc1
+digest	a long session: frame 290	dbde2d47
 digest	a long session: frame 291	e3b0c442
-digest	a long session: frame 292	30addb22
+digest	a long session: frame 292	895735b3
 digest	a long session: frame 293	5139bcc6
 digest	a long session: frame 294	e3b0c442
 digest	a long session: frame 295	e3b0c442
 digest	a long session: frame 296	e3b0c442
-digest	a long session: frame 297	18be8fc1
-digest	a long session: frame 298	30addb22
+digest	a long session: frame 297	dbde2d47
+digest	a long session: frame 298	895735b3
 digest	a long session: frame 299	5139bcc6
-digest	a long session: frame 301	2e40a172
-digest	a long session: frame 302	31bd19ca
-digest	a long session: frame 303	0d63a294
-digest	a long session: frame 304	f9e2e45c
-digest	a long session: frame 305	d7ef18f1
-digest	a long session: frame 306	5e131b54
-digest	a long session: frame 307	7e71258a
-digest	a long session: frame 308	03b0d42b
-digest	a long session: frame 309	853d0bcd
-digest	a long session: frame 310	7b03549b
-digest	a long session: frame 311	e4493a29
-digest	a long session: frame 312	824cf1d0
-digest	a long session: frame 313	2fe74499
+digest	a long session: frame 301	357b79a7
+digest	a long session: frame 302	7555730f
+digest	a long session: frame 303	d1b45ded
+digest	a long session: frame 304	00017e3a
+digest	a long session: frame 305	c65bd174
+digest	a long session: frame 306	38230f80
+digest	a long session: frame 307	260b72ea
+digest	a long session: frame 308	3870915a
+digest	a long session: frame 309	12ac4eb1
+digest	a long session: frame 310	dc602733
+digest	a long session: frame 311	a2f8b3b5
+digest	a long session: frame 312	853e2adf
+digest	a long session: frame 313	1c6f358f
 digest	a long session: frame 314	cb520667
-digest	a long session: frame 315	4176f0b2
-digest	a long session: frame 316	be7db987
-digest	a long session: frame 317	3b4168b3
-digest	a long session: frame 318	9137ff2c
-digest	a long session: frame 319	1011377e
-digest	a long session: frame 320	93586607
-digest	a long session: frame 321	b8529426
-digest	a long session: frame 322	3b60929e
-digest	a long session: frame 323	09f20cd3
-digest	a long session: frame 324	0b735c82
+digest	a long session: frame 315	6abf9b2a
+digest	a long session: frame 316	99776ff3
+digest	a long session: frame 317	11669373
+digest	a long session: frame 318	f1b0eb51
+digest	a long session: frame 319	c89ee75b
+digest	a long session: frame 320	092e7cf3
+digest	a long session: frame 321	3f30c522
+digest	a long session: frame 322	77366889
+digest	a long session: frame 323	f98ef824
+digest	a long session: frame 324	4fa3bf21
 path	a long session: frame 325	whole, charts: 18 batches of 172, over 59 47.5 4, the largest 2.828427
-batches	a long session: frame 325	o 0+25 v0 f0 mode 4 t4 0/1 wash 0 | o 25+2 v1 f0 mode 4 t2 0/1 wash 0 | o 27+9 v0 f0 mode 4 t4 0/1 wash 0 dis | c 36+22 v0 f0 mode 4 t1 0/1 wash 0 | c 58+3 v1 f0 mode 4 t1 0/1 wash 0 | c 61+14 v0 f0 mode 4 t1 0/1 wash 1 | c 75+5 v0 f0 mode 4 t1 0/1 wash 0 dis | c 80+2 v0 f0 mode 4 t1 0/1 wash 1 dis | b 82+7 v0 f0 mode 4 t1 0/1 wash 1 decal | b 89+30 v0 f0 mode 4 t4 0/1 wash 0 | b 119+14 v0 f0 mode 4 t1 0/1 wash 1 | b 133+13 v0 f0 mode 4 t10 0/1 wash 2 | b 146+6 v0 f0 mode 4 t10 0/1 wash 4 | b 152+1 v1 f0 mode 4 t2 0/1 wash 0 | b 153+1 v0 f0 mode 4 t5 0/1 wash 2 dis | b 154+1 v0 f0 mode 4 t5 0/1 wash 4 dis | w 155+3 v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/1 wash 0 | a 158+14 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0
+batches	a long session: frame 325	o 0+25 v0 f0 mode 4 t4 0/1 wash 0 | o 25+2 v1 f0 mode 4 t2 0/1 wash 0 | o 27+9 v0 f0 mode 4 t4 0/1 wash 0 dis | c 36+22 v0 f0 mode 4 t1 0/1 wash 0 | c 58+3 v1 f0 mode 4 t1 0/1 wash 0 | c 61+14 v0 f0 mode 4 t1 0/1 wash 1 | c 75+5 v0 f0 mode 4 t1 0/1 wash 0 dis | c 80+2 v0 f0 mode 4 t1 0/1 wash 1 dis | b 82+7 v0 f0 mode 4 t1 0/1 wash 1 decal stained | b 89+30 v0 f0 mode 4 t4 0/1 wash 0 stained | b 119+14 v0 f0 mode 4 t1 0/1 wash 1 stained | b 133+13 v0 f0 mode 4 t10 0/1 wash 2 stained | b 146+6 v0 f0 mode 4 t10 0/1 wash 4 stained | b 152+1 v1 f0 mode 4 t2 0/1 wash 0 | b 153+1 v0 f0 mode 4 t5 0/1 wash 2 dis | b 154+1 v0 f0 mode 4 t5 0/1 wash 4 dis | w 155+3 v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/1 wash 0 | a 158+14 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0
 draws	a long session: frame 325	172: (172 af753f1d 69:6@30+20/0/0 149:6@30+20/0/0 .. 216:6@54+36/17/158)
 movers	a long session: frame 325	none
-digest	a long session: frame 326	4c472688
-digest	a long session: frame 327	26256688
-digest	a long session: frame 328	acbc083e
-digest	a long session: frame 329	0397d10a
-digest	a long session: frame 330	da9a02f6
-digest	a long session: frame 331	924c780d
-digest	a long session: frame 332	2af74ba4
-digest	a long session: frame 333	cd756938
-digest	a long session: frame 334	d9dcc1e4
-digest	a long session: frame 335	4e896b7f
-digest	a long session: frame 336	6a524c86
-digest	a long session: frame 337	fbd0c06f
-digest	a long session: frame 338	5b7a753b
-digest	a long session: frame 339	4372d710
-digest	a long session: frame 340	b03cd68e
-digest	a long session: frame 341	4960bde2
-digest	a long session: frame 342	76ee7258
-digest	a long session: frame 343	980269cb
-digest	a long session: frame 344	9175875f
-digest	a long session: frame 345	3e67896c
+digest	a long session: frame 326	8a52bb18
+digest	a long session: frame 327	02e4affd
+digest	a long session: frame 328	3020d248
+digest	a long session: frame 329	81646ff3
+digest	a long session: frame 330	cb90eb35
+digest	a long session: frame 331	3b969967
+digest	a long session: frame 332	2b68ac15
+digest	a long session: frame 333	89a67ef3
+digest	a long session: frame 334	5dcd7c7b
+digest	a long session: frame 335	1735318c
+digest	a long session: frame 336	08f3b371
+digest	a long session: frame 337	91e0d00e
+digest	a long session: frame 338	cce91a48
+digest	a long session: frame 339	c1c5a523
+digest	a long session: frame 340	f4ed4110
+digest	a long session: frame 341	b5e29eb0
+digest	a long session: frame 342	56f92668
+digest	a long session: frame 343	d69b7e68
+digest	a long session: frame 344	cba6376e
+digest	a long session: frame 345	10672a47
 digest	a long session: frame 346	8b9b7464
 digest	a long session: frame 347	e3b0c442
-digest	a long session: frame 348	cac46362
-digest	a long session: frame 349	bd612849
+digest	a long session: frame 348	b9e137f7
+digest	a long session: frame 349	9730b29a
 path	a long session: frame 350	kept anew, charts: 25 batches of 167, over 52 44 4, the largest 2.828427
-batches	a long session: frame 350	(25 227c8e58 o 0+13 v0 f0 mode 4 t4 0/1 wash 0 | o 13+1 v1 f0 mode 4 t2 0/1 wash 0 .. a 154+13 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0)
+batches	a long session: frame 350	(25 00ce6d21 o 0+13 v0 f0 mode 4 t4 0/1 wash 0 | o 13+1 v1 f0 mode 4 t2 0/1 wash 0 .. a 154+13 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0)
 draws	a long session: frame 350	167: (167 2ba09a84 140:6@30+20/0/0 1:6@108+72/0/0 .. 232:6@6+4/24/154)
 kept	a long session: frame 350	view blended, 121 else; seats (46 1559fd47 1 27 .. 233); dissolve 72 73 84 86 87 90 91; owners 1 2 3 5 6 14 19 22 24 27; solid (36 682c56f8 140 1 .. 90); wait - / -; parts (46 9bb3209a 23:1c 102:189c .. 404:231c); objects 6/6/2/0 2/2/1/0 5/5/1/2 19/19/3/0 22/22/0/0 27/27/1/0 14/14/2/0 24/24/3/0 1/1/5/0 3/3/4/0 | 0: 2 from 0, 14 from 0, tris 28 0 0 charts 0, box 8.5 6.5 0 42 39.5 2.75 r 1.4849241, culled 0 two 0 gobs 11 fades 0 cuts 1 0 0 0 0 0 0 0 0 0 0, at 140:6@60+20/0/0/0 1:6@216+72/0/0/0 27:6@0+0/0/0/0 30:6@132+44/0/0/0 31:6@144+48/0/0/0 82:6@96+32/0/0/0 85:6@132+44/0/0/0 109:6@264+80/0/0/0 136:6@216+72/0/0/0 145:6@0+0/0/0/0 184:6@96+32/0/0/0 204:6@120+40/0/0/0 231:6@264+80/0/0/0 229:6@240+0/1/13/0 | 1: 1 from 3, 4 from 14, tris 8 0 0 charts 0, box 41.7 32.7 1 42.05 33.05 2.75 r 1.4849241, culled 0 two 0 gobs 4 fades 0 cuts 0 0 0 0 0 0 0 0 0 0 0, at 72:6@60+20/0/0/0 84:6@120+40/0/0/0 86:6@144+48/0/0/0 91:6@216+72/0/0/0 | 2: 2 from 5, 16 from 18, tris 32 0 0 charts 0, box 8.55 10.5 0 52.5 50.5 4 r 2.828427, culled 0 two 0 gobs 14 fades 0 cuts 1 0 0 1 0 0 0 0 0 0 0, at 143:6@252+4/0/0/0 230:6@252+4/0/0/0 186:6@168+56/1/2/0 88:6@180+60/1/2/0 187:6@180+60/1/2/0 54:6@24+8/1/2/0 110:6@12+4/1/2/0 144:6@24+8/1/2/0 189:6@12+4/1/2/0 53:6@36+12/1/2/0 70:6@36+12/1/2/0 89:6@192+64/1/2/0 137:6@204+68/1/2/0 138:6@192+64/1/2/0 185:6@0+0/1/2/0 190:6@0+0/1/2/0 | 3: 1 from 10, 2 from 34, tris 4 0 0 charts 0, box 42.15 33.15 3.25 43 34 4 r 2.828427, culled 0 two 0 gobs 2 fades 0 cuts 0 0 0 0 0 0 0 0 0 0 0, at 87:6@168+56/0/0/0 90:6@204+68/0/0/0 | 5: 2 from 13, 10 from 36, tris 20 0 0 charts 0, culled 0 two 0 gobs 8 fades 0 cuts 0 0 1 0 0 0 0 0 0 0 0, at 58:6@264+80/0/0/0 233:6@264+80/0/0/0 71:6@48+16/0/0/0 148:6@48+16/0/0/0 32:6@288+88/0/0/0 34:6@288+88/0/0/0 77:6@84+28/0/0/0 151:6@84+28/0/0/0 183:6@84+28/0/0/0 73:6@48+16/1/9/0 || nothing
 tallies	a long session: frame 350	level 0 334
 digest	a long session: frame 351	531e5ff8
 digest	a long session: frame 352	e3b0c442
 digest	a long session: frame 353	e3b0c442
-digest	a long session: frame 354	63696465
-digest	a long session: frame 355	d7e487b9
+digest	a long session: frame 354	5253e211
+digest	a long session: frame 355	0d387ff9
 digest	a long session: frame 356	531e5ff8
 digest	a long session: frame 357	e3b0c442
-digest	a long session: frame 358	24c6ff39
+digest	a long session: frame 358	1a8cd72e
 digest	a long session: frame 359	95cbbdcc
-digest	a long session: frame 360	6199a21c
+digest	a long session: frame 360	a49c0c6c
 digest	a long session: frame 361	e3b0c442
-digest	a long session: frame 362	36d6dbab
-digest	a long session: frame 363	b054e968
+digest	a long session: frame 362	ec7d2504
+digest	a long session: frame 363	8bb4f9e4
 digest	a long session: frame 364	8a52ac72
 digest	a long session: frame 365	e3b0c442
 digest	a long session: frame 366	e3b0c442
 digest	a long session: frame 367	e3b0c442
-digest	a long session: frame 368	ffd008a2
-digest	a long session: frame 369	81723ff9
-digest	a long session: frame 370	3262e365
-digest	a long session: frame 371	eddd9aba
+digest	a long session: frame 368	f6ec0db6
+digest	a long session: frame 369	a4a64447
+digest	a long session: frame 370	d6b46e3c
+digest	a long session: frame 371	6a3d0b97
 digest	a long session: frame 372	4ee7a3fe
 digest	a long session: frame 373	e3b0c442
 digest	a long session: frame 374	e3b0c442
 path	a long session: frame 375	whole, charts: 45 batches of 173, over 60.5 40.5 4, the largest 2.828427
-batches	a long session: frame 375	(45 317f38bc o 0+39 v0 f0 mode 4 t4 0/1 wash 0 | o 39+1 v1 f0 mode 4 t2 0/1 wash 0 .. a 160+13 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0)
+batches	a long session: frame 375	(45 8983961e o 0+39 v0 f0 mode 4 t4 0/1 wash 0 stained | o 39+1 v1 f0 mode 4 t2 0/1 wash 0 .. a 160+13 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0)
 draws	a long session: frame 375	173: (173 2441b40e 24:6@30+20/0/0 123:6@30+20/0/0 .. 232:6@6+4/44/160)
 sources	a long session: frame 375	from 0
 kept	a long session: frame 375	nothing, its seats (35 2f7f66be 1 27 .. 231) || nothing
 tallies	a long session: frame 375	level 0 346
-digest	a long session: frame 376	cc7660e2
-digest	a long session: frame 377	66789713
+digest	a long session: frame 376	2ce0b694
+digest	a long session: frame 377	e1d38f60
 digest	a long session: frame 378	a1d517ed
 digest	a long session: frame 379	e3b0c442
 digest	a long session: frame 380	e3b0c442
-digest	a long session: frame 381	59c8e69d
-digest	a long session: frame 382	50e8977e
-digest	a long session: frame 383	892d6b27
-digest	a long session: frame 384	65bc4a6a
+digest	a long session: frame 381	04fa1c3e
+digest	a long session: frame 382	b09b59b5
+digest	a long session: frame 383	79d7afe3
+digest	a long session: frame 384	2f442b6f
 digest	a long session: frame 385	aae5067a
 digest	a long session: frame 386	e3b0c442
 digest	a long session: frame 387	e3b0c442
 digest	a long session: frame 388	e3b0c442
-digest	a long session: frame 389	718c3b6a
-digest	a long session: frame 390	65bc4a6a
-digest	a long session: frame 391	e9934965
-digest	a long session: frame 392	65bc4a6a
-digest	a long session: frame 393	e9934965
-digest	a long session: frame 394	65bc4a6a
+digest	a long session: frame 389	ca725a10
+digest	a long session: frame 390	2f442b6f
+digest	a long session: frame 391	9e2e8e18
+digest	a long session: frame 392	2f442b6f
+digest	a long session: frame 393	9e2e8e18
+digest	a long session: frame 394	2f442b6f
 digest	a long session: frame 395	aae5067a
 digest	a long session: frame 396	e3b0c442
-digest	a long session: frame 397	ce5f9558
-digest	a long session: frame 398	31436e5e
-digest	a long session: frame 399	b3b9335c
+digest	a long session: frame 397	262534c6
+digest	a long session: frame 398	70155e03
+digest	a long session: frame 399	bcc9a835
 path	a long session: frame 400	kept anew, charts: 48 batches of 166, over 44.5 40.5 4, the largest 2.828427
-batches	a long session: frame 400	(48 d068d307 o 0+13 v0 f0 mode 4 t4 0/1 wash 0 | o 13+1 v1 f0 mode 4 t2 0/1 wash 0 .. a 153+13 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0)
+batches	a long session: frame 400	(48 64b92782 o 0+13 v0 f0 mode 4 t4 0/1 wash 0 | o 13+1 v1 f0 mode 4 t2 0/1 wash 0 .. a 153+13 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0)
 draws	a long session: frame 400	166: (166 8dd7947c 140:6@30+20/0/0 1:6@108+72/0/0 .. 232:6@6+4/47/153)
 kept	a long session: frame 400	view, 130 else; seats (36 ffbd49e2 1 27 .. 231); dissolve 72 84 86 87 90 91; owners 1 2 3 5 6 14 19 22 24 27; solid (36 682c56f8 140 1 .. 90); wait - / -; parts (36 88b0fa5b 23:1c 102:189c .. 404:231c); objects 6/6/2/0 2/2/1/0 5/5/1/2 19/19/3/0 22/22/0/0 27/27/1/0 14/14/2/0 24/24/3/0 1/1/5/0 3/3/4/0 | 0: 2 from 0, 14 from 0, tris 28 0 0 charts 0, box 8.5 6.5 0 42 39.5 2.75 r 1.4849241, culled 0 two 0 gobs 11 fades 0 cuts 1 0 0 0 0 0 0 0 0 0 0, at 140:6@60+20/0/0/0 1:6@216+72/0/0/0 27:6@0+0/0/0/0 30:6@132+44/0/0/0 31:6@144+48/0/0/0 82:6@96+32/0/0/0 85:6@132+44/0/0/0 109:6@264+80/0/0/0 136:6@216+72/0/0/0 145:6@0+0/0/0/0 184:6@96+32/0/0/0 204:6@120+40/0/0/0 231:6@264+80/0/0/0 229:6@240+0/1/13/0 | 1: 1 from 3, 4 from 14, tris 8 0 0 charts 0, box 41.7 32.7 1 42.05 33.05 2.75 r 1.4849241, culled 0 two 0 gobs 4 fades 0 cuts 0 0 0 0 0 0 0 0 0 0 0, at 72:6@60+20/0/0/0 84:6@120+40/0/0/0 86:6@144+48/0/0/0 91:6@216+72/0/0/0 | 2: 2 from 5, 16 from 18, tris 32 0 0 charts 0, box 8.55 10.5 0 42.25 39.5 4 r 2.828427, culled 0 two 0 gobs 14 fades 0 cuts 1 0 0 1 0 0 0 0 0 0 0, at 143:6@252+4/0/0/0 230:6@252+4/0/0/0 186:6@168+56/1/2/0 88:6@180+60/1/2/0 187:6@180+60/1/2/0 54:6@24+8/1/2/0 110:6@12+4/1/2/0 144:6@24+8/1/2/0 189:6@12+4/1/2/0 53:6@36+12/1/2/0 70:6@36+12/1/2/0 89:6@192+64/1/2/0 137:6@204+68/1/2/0 138:6@192+64/1/2/0 185:6@0+0/1/2/0 190:6@0+0/1/2/0 | 3: 1 from 10, 2 from 34, tris 4 0 0 charts 0, box 42.15 33.15 3.25 43 34 4 r 2.828427, culled 0 two 0 gobs 2 fades 0 cuts 0 0 0 0 0 0 0 0 0 0 0, at 87:6@168+56/0/0/0 90:6@204+68/0/0/0 || nothing
 digest	a long session: frame 401	ca52dee8
 digest	a long session: frame 402	e3b0c442
-digest	a long session: frame 403	5fabd555
-digest	a long session: frame 404	faff953b
-digest	a long session: frame 405	464d3f42
-digest	a long session: frame 406	99f8563a
-digest	a long session: frame 407	5f032d95
-digest	a long session: frame 408	dfced31c
-digest	a long session: frame 409	9c8b18d6
-digest	a long session: frame 410	ec1d1689
-digest	a long session: frame 411	4fe1deb3
-digest	a long session: frame 412	186a8920
-digest	a long session: frame 413	47d47423
-digest	a long session: frame 414	b73f2a25
-digest	a long session: frame 415	d493b677
-digest	a long session: frame 416	8a3cfe7c
-digest	a long session: frame 417	0758a76c
-digest	a long session: frame 418	06803217
-digest	a long session: frame 419	0eb4677a
+digest	a long session: frame 403	e0d99f61
+digest	a long session: frame 404	6de21335
+digest	a long session: frame 405	83ea49bd
+digest	a long session: frame 406	0f401f77
+digest	a long session: frame 407	c43a1bf0
+digest	a long session: frame 408	21e5510a
+digest	a long session: frame 409	a48af574
+digest	a long session: frame 410	d7917e75
+digest	a long session: frame 411	bccd00ee
+digest	a long session: frame 412	96974686
+digest	a long session: frame 413	6a034c6d
+digest	a long session: frame 414	3214e3d2
+digest	a long session: frame 415	6d73b13e
+digest	a long session: frame 416	ca0a1417
+digest	a long session: frame 417	567ba911
+digest	a long session: frame 418	f00f6973
+digest	a long session: frame 419	a19986b6
 digest	a long session: frame 420	26e9a8e1
-digest	a long session: frame 421	77e59bf4
-digest	a long session: frame 422	9857b27c
-digest	a long session: frame 423	157192c0
+digest	a long session: frame 421	f7cc6304
+digest	a long session: frame 422	0ff06651
+digest	a long session: frame 423	91355629
 digest	a long session: frame 424	02112603
 path	a long session: frame 425	kept anew, charts: 44 batches of 165, over 60.5 47 4.5, the largest 2.828427
-batches	a long session: frame 425	(44 5a5e870d o 0+15 v0 f0 mode 4 t4 0/1 wash 0 | o 25+27 v0 f0 mode 4 t4 0/1 wash 0 .. a 159+6 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0)
+batches	a long session: frame 425	(44 3ef4a65a o 0+15 v0 f0 mode 4 t4 0/1 wash 0 | o 25+27 v0 f0 mode 4 t4 0/1 wash 0 stained .. a 159+6 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0)
 draws	a long session: frame 425	165: (165 bf44c9e7 12:6@30+20/0/0 140:6@30+20/0/0 .. 168:6@54+36/43/159)
 sources	a long session: frame 425	from 0
 kept	a long session: frame 425	area named, 140 else; seats (25 fccfbed1 1 3 .. 204); dissolve -; owners 2 6 9 14 19 22 24 31; solid (25 a3e41eb1 12 140 .. 203); wait (72 b026d30f 72 149 .. 223) / -; parts (25 a8ea0b64 2:203c 7:15c .. 482:197c); objects 2/2/1/0 6/6/2/0 19/19/3/0 22/22/0/0 14/14/2/0 24/24/3/0 31/31/0/0 9/9/3/0 | 0: 1 from 0, 15 from 0, tris 30 0 0 charts 0, box 8.5 6.5 0 60.05 30.05 2.75 r 1.4849241, culled 0 two 0 gobs 14 fades 0 cuts 0 0 0 0 0 0 0 0 0 0 0, at 12:6@60+20/0/0/0 140:6@60+20/0/0/0 1:6@216+72/0/0/0 5:6@144+48/0/0/0 6:6@132+44/0/0/0 7:6@120+40/0/0/0 9:6@96+32/0/0/0 27:6@0+0/0/0/0 30:6@132+44/0/0/0 31:6@144+48/0/0/0 109:6@264+80/0/0/0 136:6@216+72/0/0/0 145:6@0+0/0/0/0 184:6@96+32/0/0/0 204:6@120+40/0/0/0 | 2: 1 from 4, 10 from 15, tris 20 0 0 charts 0, box 0.5 4.5 0.25 60.2 36.5 3.5 r 1.6970563, culled 0 two 0 gobs 7 fades 0 cuts 0 0 0 0 0 0 0 0 0 0 0, at 4:6@168+56/0/0/0 186:6@168+56/0/0/0 3:6@180+60/0/0/0 187:6@180+60/0/0/0 15:6@24+8/0/0/0 110:6@12+4/0/0/0 144:6@24+8/0/0/0 189:6@12+4/0/0/0 197:6@12+4/0/0/0 203:6@12+4/0/0/0 || nothing
 tallies	a long session: frame 425	level 0 330
-digest	a long session: frame 426	7813c5fc
-digest	a long session: frame 427	cb619512
-digest	a long session: frame 428	ba7bdf82
-digest	a long session: frame 429	bdbde336
-digest	a long session: frame 430	f009d5ec
-digest	a long session: frame 431	297b0b85
-digest	a long session: frame 432	2030c77d
-digest	a long session: frame 433	4942ac5a
-digest	a long session: frame 434	752fe606
-digest	a long session: frame 435	dc240be3
+digest	a long session: frame 426	aee3087e
+digest	a long session: frame 427	a04b86c0
+digest	a long session: frame 428	a8541e09
+digest	a long session: frame 429	32b037e3
+digest	a long session: frame 430	d5432bf8
+digest	a long session: frame 431	b0e62314
+digest	a long session: frame 432	7b914714
+digest	a long session: frame 433	11803fa4
+digest	a long session: frame 434	3c9edb41
+digest	a long session: frame 435	5772c3f3
 digest	a long session: frame 436	31b8e870
-digest	a long session: frame 437	fd320417
-digest	a long session: frame 438	86270b7e
+digest	a long session: frame 437	3acd1cb9
+digest	a long session: frame 438	8a954bcc
 digest	a long session: frame 439	9440259c
-digest	a long session: frame 440	a7b153ed
-digest	a long session: frame 441	0233f57c
-digest	a long session: frame 442	c85f86e3
-digest	a long session: frame 443	c1f691cf
-digest	a long session: frame 444	eb1c9ce8
+digest	a long session: frame 440	9fe6b32a
+digest	a long session: frame 441	6990adc8
+digest	a long session: frame 442	68c929cc
+digest	a long session: frame 443	b0ef1d80
+digest	a long session: frame 444	6fc8a72d
 digest	a long session: frame 445	5df4b3c9
-digest	a long session: frame 446	acb3fa28
+digest	a long session: frame 446	bb07c797
 digest	a long session: frame 447	dca74475
-digest	a long session: frame 448	1a9ee490
-digest	a long session: frame 449	60a330c9
+digest	a long session: frame 448	470d37c6
+digest	a long session: frame 449	eb34ebf1
 path	a long session: frame 450	replayed, charts: 28 batches of 272, over 59 59 4, the largest 1.6970563
-batches	a long session: frame 450	(28 fdb3fd24 o 0+30 v0 f0 mode 4 t4 0/1 wash 0 | o 30+2 v1 f0 mode 4 t2 0/1 wash 0 .. a 255+17 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0)
+batches	a long session: frame 450	(28 66706819 o 0+30 v0 f0 mode 4 t4 0/1 wash 0 | o 30+2 v1 f0 mode 4 t2 0/1 wash 0 .. a 255+17 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0)
 draws	a long session: frame 450	272: (272 a3739691 12:6@30+20/0/0 140:6@30+20/0/0 .. 297:6@54+36/27/255)
 sources	a long session: frame 450	from 124
 kept	a long session: frame 450	area named blended named, 210 else; seats (62 d5bd23b3 1 3 .. 270); dissolve -; owners 1 2 3 6 7 9 13 19 22 24 28 31 34 37 38; solid (47 ad173638 12 140 .. 255); wait (48 972bdf9e 72 149 .. 209) / (49 06b149ab 11 33 .. 252); parts (62 8e267b11 2:203c 7:15c .. 523:270c); objects 2/2/1/0 6/6/2/0 34/34/0/0 38/38/0/0 7/7/2/0 3/3/5/0 19/19/3/0 22/22/0/0 37/37/0/0 28/28/1/0 31/31/0/0 9/9/3/0 24/24/3/0 1/1/5/0 13/13/1/0 | 0: 2 from 0, 32 from 0, tris 64 0 0 charts 0, box 3.5 0.5 0 59.5 59.5 2.75 r 1.4849241, culled 0 two 0 gobs 18 fades 0 cuts 1 0 0 0 0 0 0 0 0 0 0, at (32 041c0161 12:6@60+20/0/0/0 140:6@60+20/0/0/0 .. 251:6@240+0/1/30/0) | 2: 1 from 5, 15 from 32, tris 30 0 0 charts 0, box 0.5 2.5 0.25 55.5 59.2 3.5 r 1.6970563, culled 0 two 0 gobs 6 fades 0 cuts 0 0 0 0 0 0 0 0 0 0 0, at 4:6@168+56/0/0/0 186:6@168+56/0/0/0 244:6@168+56/0/0/0 266:6@168+56/0/0/0 3:6@180+60/0/0/0 187:6@180+60/0/0/0 245:6@180+60/0/0/0 267:6@180+60/0/0/0 15:6@24+8/0/0/0 75:6@12+4/0/0/0 144:6@24+8/0/0/0 190:6@24+8/0/0/0 197:6@12+4/0/0/0 203:6@12+4/0/0/0 255:6@24+8/0/0/0 | 5: 2 from 11, 15 from 47, tris 30 0 0 charts 0, culled 0 two 0 gobs 9 fades 1 cuts 0 0 0 1 0 0 0 0 0 0 0, at 189:6@12+4/0/0/0 58:6@264+80/1/1/0 68:6@264+80/1/1/0 13:6@48+16/1/1/0 71:6@48+16/1/1/0 148:6@48+16/1/1/0 235:6@48+16/1/1/0 257:6@48+16/1/1/0 10:6@84+28/1/1/0 32:6@288+88/1/1/0 74:6@288+88/1/1/0 151:6@84+28/1/1/0 183:6@84+28/1/1/0 238:6@84+28/1/1/0 260:6@84+28/1/1/0 || nothing
@@ -4186,7 +4193,7 @@ tallies	a long session: frame 450	level 0 544
 digest	a long session: frame 451	02112603
 digest	a long session: frame 452	e3b0c442
 digest	a long session: frame 453	79755f7a
-digest	a long session: frame 454	eb636ab1
+digest	a long session: frame 454	c5d37a0e
 digest	a long session: frame 455	02112603
 digest	a long session: frame 456	e3b0c442
 digest	a long session: frame 457	e3b0c442
@@ -4194,8 +4201,8 @@ digest	a long session: frame 458	e3b0c442
 digest	a long session: frame 459	e3b0c442
 digest	a long session: frame 460	e3b0c442
 digest	a long session: frame 461	e3b0c442
-digest	a long session: frame 462	e080768b
-digest	a long session: frame 463	c0acf608
+digest	a long session: frame 462	537997bb
+digest	a long session: frame 463	30fc9245
 digest	a long session: frame 464	02112603
 digest	a long session: frame 465	52cae406
 digest	a long session: frame 466	02112603
@@ -4232,60 +4239,60 @@ digest	a long session: frame 497	e3b0c442
 digest	a long session: frame 498	e3b0c442
 digest	a long session: frame 499	e3b0c442
 digest	a long session: frame 501	e3b0c442
-digest	a long session: frame 502	0b968c51
-digest	a long session: frame 503	c395cc65
-digest	a long session: frame 504	2621198f
-digest	a long session: frame 505	b0e15775
-digest	a long session: frame 506	da03768c
+digest	a long session: frame 502	b56df8fb
+digest	a long session: frame 503	599018b5
+digest	a long session: frame 504	beae7e72
+digest	a long session: frame 505	3e5bb589
+digest	a long session: frame 506	833e2b27
 digest	a long session: frame 507	b06ace04
-digest	a long session: frame 508	35f72b18
-digest	a long session: frame 509	a6322e01
-digest	a long session: frame 510	be7f6ed6
+digest	a long session: frame 508	d8210e22
+digest	a long session: frame 509	370c3968
+digest	a long session: frame 510	93fbb3cd
 digest	a long session: frame 511	02112603
-digest	a long session: frame 512	bf8c0d92
-digest	a long session: frame 513	b044dff3
-digest	a long session: frame 514	250a5b6e
-digest	a long session: frame 515	46341920
-digest	a long session: frame 516	fef71ae9
-digest	a long session: frame 517	433009b9
-digest	a long session: frame 518	c6443374
-digest	a long session: frame 519	30f83328
-digest	a long session: frame 520	8778e0bc
+digest	a long session: frame 512	d4513fd6
+digest	a long session: frame 513	db191b72
+digest	a long session: frame 514	91c437f1
+digest	a long session: frame 515	3594923a
+digest	a long session: frame 516	fa1acb34
+digest	a long session: frame 517	813958ca
+digest	a long session: frame 518	b17ebea0
+digest	a long session: frame 519	fbe67e5c
+digest	a long session: frame 520	889e3bcf
 digest	a long session: frame 521	423e8a5c
-digest	a long session: frame 522	515bf09d
+digest	a long session: frame 522	2bb651ca
 digest	a long session: frame 523	d4d9db6a
-digest	a long session: frame 524	c1387924
+digest	a long session: frame 524	3ccc354f
 path	a long session: frame 525	replayed, charts: 29 batches of 221, over 59 59.5 4.5, the largest 2.828427
-batches	a long session: frame 525	(29 84694869 o 0+25 v0 f0 mode 4 t4 0/1 wash 0 | o 25+3 v1 f0 mode 4 t2 0/1 wash 0 .. a 209+12 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0)
+batches	a long session: frame 525	(29 38e4d6cc o 0+25 v0 f0 mode 4 t4 0/1 wash 0 | o 25+3 v1 f0 mode 4 t2 0/1 wash 0 .. a 209+12 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0)
 draws	a long session: frame 525	221: (221 10d76ab3 12:6@30+20/0/0 140:6@30+20/0/0 .. 297:6@54+36/28/209)
 movers	a long session: frame 525	none
 sources	a long session: frame 525	from 116
-digest	a long session: frame 526	85a4e932
-digest	a long session: frame 527	e96e0cff
-digest	a long session: frame 528	da74d210
-digest	a long session: frame 529	9be00b53
-digest	a long session: frame 530	2ad683e1
-digest	a long session: frame 531	855f02ab
+digest	a long session: frame 526	c5df75c1
+digest	a long session: frame 527	a5a88ae3
+digest	a long session: frame 528	e1dbc57f
+digest	a long session: frame 529	131933b2
+digest	a long session: frame 530	b27e7cea
+digest	a long session: frame 531	96a42e8e
 digest	a long session: frame 532	6529aa22
-digest	a long session: frame 533	ef869faf
+digest	a long session: frame 533	e1af8a3b
 digest	a long session: frame 534	061748d9
-digest	a long session: frame 535	547971ef
-digest	a long session: frame 536	af41bb17
-digest	a long session: frame 537	6f6a912b
-digest	a long session: frame 538	f8e57ca3
-digest	a long session: frame 539	a01b9260
-digest	a long session: frame 540	5f26911f
+digest	a long session: frame 535	5c36584a
+digest	a long session: frame 536	e4632576
+digest	a long session: frame 537	d2e295fe
+digest	a long session: frame 538	23422984
+digest	a long session: frame 539	5a17f167
+digest	a long session: frame 540	231b762f
 digest	a long session: frame 541	e3b0c442
 digest	a long session: frame 542	35454974
 digest	a long session: frame 543	e3b0c442
-digest	a long session: frame 544	1d2c2b0d
-digest	a long session: frame 545	4088943b
-digest	a long session: frame 546	b23fdcf2
-digest	a long session: frame 547	94788375
-digest	a long session: frame 548	83d12cdf
-digest	a long session: frame 549	158de738
+digest	a long session: frame 544	0ad55a1c
+digest	a long session: frame 545	6954df8d
+digest	a long session: frame 546	92f5e518
+digest	a long session: frame 547	90b436f8
+digest	a long session: frame 548	04052ab7
+digest	a long session: frame 549	1095a316
 path	a long session: frame 550	replayed, charts: 27 batches of 239, over 59 59.5 4.5, the largest 2.828427
-batches	a long session: frame 550	(27 cddb420d o 0+22 v0 f0 mode 4 t4 0/1 wash 0 | o 40+26 v0 f0 mode 4 t4 0/1 wash 0 .. a 224+15 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0)
+batches	a long session: frame 550	(27 0148e5c7 o 0+22 v0 f0 mode 4 t4 0/1 wash 0 | o 40+26 v0 f0 mode 4 t4 0/1 wash 0 stained .. a 224+15 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0)
 draws	a long session: frame 550	239: (239 3d06d146 12:6@30+20/0/0 140:6@30+20/0/0 .. 297:6@54+36/26/224)
 movers	a long session: frame 550	none
 sources	a long session: frame 550	from 190
@@ -4293,30 +4300,30 @@ kept	a long session: frame 550	area named blended named, 199 else; seats (40 c38
 tallies	a long session: frame 550	level 0 478
 digest	a long session: frame 551	02112603
 digest	a long session: frame 552	e3b0c442
-digest	a long session: frame 553	cab5060d
+digest	a long session: frame 553	bd582b48
 digest	a long session: frame 554	180a9fec
 digest	a long session: frame 555	02112603
 digest	a long session: frame 556	e3b0c442
 digest	a long session: frame 557	e3b0c442
 digest	a long session: frame 558	e3b0c442
 digest	a long session: frame 559	e3b0c442
-digest	a long session: frame 560	b9746d70
-digest	a long session: frame 561	955c79fb
-digest	a long session: frame 562	ef0d8b9d
+digest	a long session: frame 560	f60f6cac
+digest	a long session: frame 561	ce417eb7
+digest	a long session: frame 562	0c4cc3d7
 digest	a long session: frame 563	8140d355
 digest	a long session: frame 564	02112603
-digest	a long session: frame 565	5c17d8ec
+digest	a long session: frame 565	f3aa6783
 digest	a long session: frame 566	02112603
 digest	a long session: frame 567	e3b0c442
 digest	a long session: frame 568	e3b0c442
-digest	a long session: frame 569	cd7cab2e
-digest	a long session: frame 570	f321e63e
+digest	a long session: frame 569	ad8fe54f
+digest	a long session: frame 570	0928c0ea
 digest	a long session: frame 571	9440259c
 digest	a long session: frame 572	e3b0c442
 digest	a long session: frame 573	e3b0c442
-digest	a long session: frame 574	ba664109
+digest	a long session: frame 574	62b554d3
 path	a long session: frame 575	replayed, charts: 29 batches of 214, over 59 59.5 4.5, the largest 2.828427
-batches	a long session: frame 575	(29 7da43130 o 0+23 v0 f0 mode 4 t4 0/1 wash 0 | o 49+20 v0 f0 mode 4 t4 0/1 wash 0 .. a 200+14 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0)
+batches	a long session: frame 575	(29 9e4cab07 o 0+23 v0 f0 mode 4 t4 0/1 wash 0 | o 49+20 v0 f0 mode 4 t4 0/1 wash 0 stained .. a 200+14 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0)
 draws	a long session: frame 575	214: (214 eac98068 12:6@30+20/0/0 140:6@30+20/0/0 .. 302:6@6+4/28/200)
 sources	a long session: frame 575	from 122
 kept	a long session: frame 575	area named blended named, 165 else; seats (49 f47462c3 1 3 .. 305); dissolve -; owners 2 6 7 8 10 22 24 31 34 37 38 40; solid (40 42ad3d80 12 140 .. 305); wait (78 6d366ca2 72 149 .. 223) / 11 33 69 78 150 171 182 189 213 259 304 58 73 173 211 10 32 74 77 151 170 183 214 260; parts (49 cb9b721b 7:15c 9:13c .. 640:288c); objects 2/2/1/0 6/6/2/0 38/38/0/0 7/7/2/0 22/22/0/0 8/8/2/0 34/34/1/2 37/37/0/1 31/31/0/0 24/24/4/0 40/40/1/0 10/10/6/0 | 0: 1 from 0, 23 from 0, tris 46 0 0 charts 0, box 0.5 0.5 0 53.5 59.05 2.75 r 1.4849241, culled 0 two 0 gobs 14 fades 0 cuts 0 0 0 0 0 0 0 0 0 0 0, at 12:6@60+20/0/0/0 140:6@60+20/0/0/0 258:6@60+20/0/0/0 1:6@216+72/0/0/0 5:6@144+48/0/0/0 6:6@132+44/0/0/0 7:6@120+40/0/0/0 9:6@96+32/0/0/0 19:6@0+0/0/0/0 27:6@0+0/0/0/0 30:6@132+44/0/0/0 31:6@144+48/0/0/0 136:6@216+72/0/0/0 145:6@0+0/0/0/0 184:6@96+32/0/0/0 204:6@120+40/0/0/0 261:6@96+32/0/0/0 263:6@120+40/0/0/0 264:6@132+44/0/0/0 265:6@144+48/0/0/0 270:6@216+72/0/0/0 287:6@0+0/0/0/0 288:6@264+80/0/0/0 | 2: 2 from 4, 17 from 23, tris 34 0 0 charts 0, box 0.55 3.5 0 59.5 59.2 4 r 2.828427, culled 0 two 0 gobs 9 fades 0 cuts 1 0 0 1 0 0 0 0 0 0 0, at 252:6@252+4/0/0/0 4:6@168+56/1/1/0 186:6@168+56/1/1/0 266:6@168+56/1/1/0 3:6@180+60/1/1/0 187:6@180+60/1/1/0 267:6@180+60/1/1/0 15:6@24+8/1/1/0 144:6@24+8/1/1/0 197:6@12+4/1/1/0 255:6@24+8/1/1/0 188:6@0+0/1/1/0 256:6@36+12/1/1/0 268:6@192+64/1/1/0 269:6@204+68/1/1/0 286:6@12+4/1/1/0 305:6@0+0/1/1/0 | 5: 1 from 14, 9 from 40, tris 18 0 0 charts 0, culled 0 two 0 gobs 7 fades 0 cuts 0 0 0 0 0 0 0 0 0 0 0, at 67:6@264+80/0/0/0 80:6@264+80/0/0/0 301:6@264+80/0/0/0 13:6@48+16/0/0/0 71:6@48+16/0/0/0 148:6@48+16/0/0/0 257:6@48+16/0/0/0 65:6@288+88/0/0/0 303:6@288+88/0/0/0 || nothing
@@ -4324,89 +4331,89 @@ tallies	a long session: frame 575	level 0 428
 digest	a long session: frame 576	02112603
 digest	a long session: frame 577	e3b0c442
 digest	a long session: frame 578	e3b0c442
-digest	a long session: frame 579	32e7c576
+digest	a long session: frame 579	85bd05b2
 digest	a long session: frame 580	81d4ca87
 digest	a long session: frame 581	e3b0c442
-digest	a long session: frame 582	e7d6bbdc
+digest	a long session: frame 582	c1aa0471
 digest	a long session: frame 583	032270fe
 digest	a long session: frame 584	e3b0c442
 digest	a long session: frame 585	e3b0c442
-digest	a long session: frame 586	969a28fa
-digest	a long session: frame 587	49d52142
-digest	a long session: frame 588	3b35ff4e
-digest	a long session: frame 589	703be230
-digest	a long session: frame 590	561e38a5
+digest	a long session: frame 586	5739635f
+digest	a long session: frame 587	1f4015f4
+digest	a long session: frame 588	106d1e80
+digest	a long session: frame 589	05cbb050
+digest	a long session: frame 590	cc826e48
 digest	a long session: frame 591	032270fe
-digest	a long session: frame 592	963a2266
-digest	a long session: frame 593	e1d04081
-digest	a long session: frame 594	7e624686
-digest	a long session: frame 595	190dace6
-digest	a long session: frame 596	ca874c43
+digest	a long session: frame 592	4b49ed08
+digest	a long session: frame 593	59333dff
+digest	a long session: frame 594	f69183ee
+digest	a long session: frame 595	5b2b2473
+digest	a long session: frame 596	cdc769de
 digest	a long session: frame 597	02112603
 digest	a long session: frame 598	e3b0c442
 digest	a long session: frame 599	e3b0c442
 path	a long session: frame 600	whole, charts: 26 batches of 201, over 59 59.5 4.5, the largest 2.828427
-batches	a long session: frame 600	(26 923beeda o 0+23 v0 f0 mode 4 t4 0/1 wash 0 | o 49+20 v0 f0 mode 4 t4 0/1 wash 0 .. a 190+11 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0)
+batches	a long session: frame 600	(26 52c98ba2 o 0+23 v0 f0 mode 4 t4 0/1 wash 0 | o 49+20 v0 f0 mode 4 t4 0/1 wash 0 stained .. a 190+11 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0)
 draws	a long session: frame 600	201: (201 27543bd4 12:6@30+20/0/0 140:6@30+20/0/0 .. 302:6@6+4/25/190)
 sources	a long session: frame 600	from 0
 kept	a long session: frame 600	nothing, its seats 1 5 6 7 9 12 19 27 30 31 136 140 145 184 204 258 261 263 264 265 270 287 288 || nothing
 tallies	a long session: frame 600	level 0 402
-digest	a long session: frame 601	ef71067b
-digest	a long session: frame 602	5de2d0d5
-digest	a long session: frame 603	7f28750e
-digest	a long session: frame 604	bb686bd0
-digest	a long session: frame 605	1ccf89a0
-digest	a long session: frame 606	052aa4f4
+digest	a long session: frame 601	17fd8c90
+digest	a long session: frame 602	bc72c0d8
+digest	a long session: frame 603	b2049c0e
+digest	a long session: frame 604	9c09f137
+digest	a long session: frame 605	92dc8eb5
+digest	a long session: frame 606	4b3798eb
 digest	a long session: frame 607	c578f1fe
 digest	a long session: frame 608	e43ed78d
-digest	a long session: frame 609	ede390bb
-digest	a long session: frame 610	1770f5a6
-digest	a long session: frame 611	05ab8d9c
-digest	a long session: frame 612	250489a8
-digest	a long session: frame 613	fe33928e
-digest	a long session: frame 614	fb865191
-digest	a long session: frame 615	04025331
-digest	a long session: frame 616	4ca56b2c
-digest	a long session: frame 617	be9d8318
+digest	a long session: frame 609	b4a34714
+digest	a long session: frame 610	7d8423eb
+digest	a long session: frame 611	a752d095
+digest	a long session: frame 612	cef2715e
+digest	a long session: frame 613	3e134928
+digest	a long session: frame 614	ba04ff79
+digest	a long session: frame 615	5003bc4c
+digest	a long session: frame 616	ee6d0fb7
+digest	a long session: frame 617	0632d6b6
 digest	a long session: frame 618	45adccf8
-digest	a long session: frame 619	f71bb779
-digest	a long session: frame 620	59ad0b4a
-digest	a long session: frame 621	b86ca771
-digest	a long session: frame 622	dffd5187
-digest	a long session: frame 623	929e2698
+digest	a long session: frame 619	7dee08b2
+digest	a long session: frame 620	1e8fa623
+digest	a long session: frame 621	8bf40835
+digest	a long session: frame 622	931451cb
+digest	a long session: frame 623	5498ffbc
 digest	a long session: frame 624	02112603
 path	a long session: frame 625	kept anew, charts: 27 batches of 205, over 60.5 59 4.5, the largest 2.828427
-batches	a long session: frame 625	(27 0ad0f413 o 0+30 v0 f0 mode 4 t4 0/1 wash 0 | o 30+1 v1 f0 mode 4 t2 0/1 wash 0 .. a 193+12 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0)
+batches	a long session: frame 625	(27 b0a1ea79 o 0+30 v0 f0 mode 4 t4 0/1 wash 0 | o 30+1 v1 f0 mode 4 t2 0/1 wash 0 .. a 193+12 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0)
 draws	a long session: frame 625	205: (205 02747f87 12:6@30+20/0/0 129:6@30+20/0/0 .. 286:6@6+4/26/193)
 sources	a long session: frame 625	from 0
 kept	a long session: frame 625	area named blended named, 148 else; seats (57 be58924a 1 3 .. 305); dissolve -; owners 2 6 7 8 9 10 17 24 31 34 38 40; solid (46 3aa2e096 12 129 .. 303); wait (87 62764ce3 72 149 .. 299) / (25 b4fc3b43 11 33 .. 214); parts (57 6d39d260 2:202c 4:126c .. 640:288c); objects 2/2/1/0 17/17/2/0 6/6/2/0 38/38/0/0 7/7/2/0 9/9/4/0 34/34/1/2 40/40/2/0 31/31/0/0 8/8/3/0 24/24/4/0 10/10/6/0 | 0: 2 from 0, 31 from 0, tris 62 0 0 charts 0, box 0.5 0.5 0 60.05 59.5 2.75 r 1.4849241, culled 0 two 0 gobs 21 fades 0 cuts 1 0 0 0 0 0 0 0 0 0 0, at (31 497b234e 12:6@60+20/0/0/0 129:6@60+20/0/0/0 .. 202:6@240+0/1/30/0) | 2: 1 from 5, 15 from 31, tris 30 0 0 charts 0, box 0.55 3.5 0 60.2 57.5 3.5 r 1.6970563, culled 0 two 0 gobs 10 fades 0 cuts 0 0 0 0 0 0 0 0 0 0 0, at 4:6@168+56/0/0/0 62:6@168+56/0/0/0 186:6@168+56/0/0/0 266:6@168+56/0/0/0 3:6@180+60/0/0/0 187:6@180+60/0/0/0 267:6@180+60/0/0/0 300:6@180+60/0/0/0 15:6@24+8/0/0/0 144:6@24+8/0/0/0 181:6@24+8/0/0/0 197:6@12+4/0/0/0 255:6@24+8/0/0/0 302:6@12+4/0/0/0 303:6@0+0/0/0/0 | 5: 1 from 14, 11 from 46, tris 22 0 0 charts 0, culled 0 two 0 gobs 9 fades 0 cuts 0 0 0 0 0 0 0 0 0 0 0, at 67:6@264+80/0/0/0 80:6@264+80/0/0/0 287:6@264+80/0/0/0 13:6@48+16/0/0/0 71:6@48+16/0/0/0 128:6@48+16/0/0/0 257:6@48+16/0/0/0 10:6@84+28/0/0/0 183:6@84+28/0/0/0 260:6@84+28/0/0/0 305:6@288+88/0/0/0 || nothing
 tallies	a long session: frame 625	level 0 410
-digest	a long session: frame 626	44d46cdf
-digest	a long session: frame 627	dd82e006
+digest	a long session: frame 626	42530ded
+digest	a long session: frame 627	ce6beece
 digest	a long session: frame 628	02112603
-digest	a long session: frame 629	31f77120
-digest	a long session: frame 630	4e2f25c7
-digest	a long session: frame 631	a6bc111e
-digest	a long session: frame 632	7820ae66
-digest	a long session: frame 633	f5192b27
-digest	a long session: frame 634	a0d3efa3
-digest	a long session: frame 635	19a031fb
-digest	a long session: frame 636	ed1b2606
-digest	a long session: frame 637	cd0b2af2
-digest	a long session: frame 638	043c1622
-digest	a long session: frame 639	3b515ed6
-digest	a long session: frame 640	c66db332
-digest	a long session: frame 641	d40ad415
-digest	a long session: frame 642	8bac78f2
-digest	a long session: frame 643	a6d778c5
-digest	a long session: frame 644	a6b3761c
-digest	a long session: frame 645	65edbde0
-digest	a long session: frame 646	11ed2c6c
+digest	a long session: frame 629	4589dd0c
+digest	a long session: frame 630	3a961aeb
+digest	a long session: frame 631	269cd909
+digest	a long session: frame 632	fc10e568
+digest	a long session: frame 633	88924c65
+digest	a long session: frame 634	25cdc2de
+digest	a long session: frame 635	ee522e60
+digest	a long session: frame 636	14c450c6
+digest	a long session: frame 637	42668564
+digest	a long session: frame 638	aed319f0
+digest	a long session: frame 639	bf173112
+digest	a long session: frame 640	a393ec11
+digest	a long session: frame 641	4962f580
+digest	a long session: frame 642	e086095a
+digest	a long session: frame 643	51ea6c4a
+digest	a long session: frame 644	d7f42276
+digest	a long session: frame 645	6831700f
+digest	a long session: frame 646	9add87ce
 digest	a long session: frame 647	02112603
-digest	a long session: frame 648	fd430de9
-digest	a long session: frame 649	e1de7b4f
+digest	a long session: frame 648	3170ca3a
+digest	a long session: frame 649	7bf0631f
 path	a long session: frame 650	replayed, charts: 30 batches of 223, over 60.5 59 4, the largest 2.828427
-batches	a long session: frame 650	(30 6cd0a8e3 o 0+31 v0 f0 mode 4 t4 0/1 wash 0 | o 58+19 v0 f0 mode 4 t4 0/1 wash 0 .. a 211+12 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0)
+batches	a long session: frame 650	(30 e764155f o 0+31 v0 f0 mode 4 t4 0/1 wash 0 | o 58+19 v0 f0 mode 4 t4 0/1 wash 0 .. a 211+12 unlit v0 f0 mode 4 t2 [t0 t0 t0 t0 t0 t0 t0] 0/2 wash 0)
 draws	a long session: frame 650	223: (223 a9f88622 12:6@30+20/0/0 129:6@30+20/0/0 .. 286:6@6+4/29/211)
 sources	a long session: frame 650	from 155
 kept	a long session: frame 650	area named blended named, 165 else; seats (58 506fce50 1 3 .. 305); dissolve -; owners 2 6 7 8 9 10 11 17 34 38 40; solid (47 0ef9d9ad 12 129 .. 303); wait (99 118e787c 44 72 .. 299) / (25 32421a72 11 43 .. 214); parts (58 bba12418 4:126c 7:15c .. 640:288c); objects 2/2/1/0 17/17/2/0 6/6/2/0 38/38/0/0 7/7/2/0 9/9/4/0 11/11/4/0 40/40/3/0 34/34/1/2 8/8/3/0 10/10/6/0 | 0: 1 from 0, 31 from 0, tris 62 0 0 charts 0, box 0.5 0.5 0 60.05 59.5 2.75 r 1.4849241, culled 0 two 0 gobs 22 fades 0 cuts 0 0 0 0 0 0 0 0 0 0 0, at (31 c6afc124 12:6@60+20/0/0/0 129:6@60+20/0/0/0 .. 297:6@216+72/0/0/0) | 2: 2 from 4, 16 from 31, tris 32 0 0 charts 0, box 0.55 11.5 0 60.2 57.5 3.5 r 1.6970563, culled 0 two 0 gobs 12 fades 0 cuts 1 0 0 1 0 0 0 0 0 0 0, at 63:6@252+4/0/0/0 4:6@168+56/1/1/0 62:6@168+56/1/1/0 186:6@168+56/1/1/0 266:6@168+56/1/1/0 3:6@180+60/1/1/0 187:6@180+60/1/1/0 267:6@180+60/1/1/0 300:6@180+60/1/1/0 15:6@24+8/1/1/0 144:6@24+8/1/1/0 181:6@24+8/1/1/0 255:6@24+8/1/1/0 142:6@12+4/1/1/0 197:6@12+4/1/1/0 303:6@0+0/1/1/0 | 5: 1 from 15, 11 from 47, tris 22 0 0 charts 0, culled 0 two 0 gobs 9 fades 0 cuts 0 0 0 0 0 0 0 0 0 0 0, at 80:6@264+80/0/0/0 287:6@264+80/0/0/0 13:6@48+16/0/0/0 71:6@48+16/0/0/0 128:6@48+16/0/0/0 257:6@48+16/0/0/0 10:6@84+28/0/0/0 74:6@288+88/0/0/0 183:6@84+28/0/0/0 260:6@84+28/0/0/0 305:6@288+88/0/0/0 || nothing
@@ -4414,18 +4421,18 @@ tallies	a long session: frame 650	level 0 446
 digest	a long session: frame 651	eea9cd8b
 digest	a long session: frame 652	02112603
 digest	a long session: frame 653	e3b0c442
-digest	a long session: frame 654	9298719e
+digest	a long session: frame 654	0d5cb7ff
 digest	a long session: frame 655	02112603
 digest	a long session: frame 656	e3b0c442
 digest	a long session: frame 657	e3b0c442
 digest	a long session: frame 658	e3b0c442
-digest	a long session: frame 659	02330c27
-digest	a long session: frame 660	16302bad
+digest	a long session: frame 659	fe0c6361
+digest	a long session: frame 660	2cf26230
 digest	a long session: frame 661	02112603
 digest	a long session: frame 662	e3b0c442
 digest	a long session: frame 663	e3b0c442
 digest	a long session: frame 664	e3b0c442
-digest	a long session: frame 665	3be585e6
+digest	a long session: frame 665	62f1d5dc
 digest	a long session: frame 666	02112603
 digest	a long session: frame 667	c65bf577
 digest	a long session: frame 668	02112603
@@ -4437,8 +4444,8 @@ digest	a long session: frame 673	0eb8db59
 digest	a long session: frame 674	02112603
 draws	a long session: frame 675	223: (223 98927938 12:6@30+20/0/0 44:6@30+20/0/0 .. 286:6@6+4/29/211)
 sources	a long session: frame 675	from 119
-digest	a long session: frame 676	cc5e7d92
-digest	a long session: frame 677	20724ddd
+digest	a long session: frame 676	9903a0ba
+digest	a long session: frame 677	1a99277e
 digest	a long session: frame 678	02112603
 digest	a long session: frame 679	e3b0c442
 digest	a long session: frame 680	e3b0c442
@@ -4453,13 +4460,13 @@ digest	a long session: frame 688	e3b0c442
 digest	a long session: frame 689	e3b0c442
 digest	a long session: frame 690	e3b0c442
 digest	a long session: frame 691	e3b0c442
-digest	a long session: frame 692	338e9963
+digest	a long session: frame 692	57dcc339
 digest	a long session: frame 693	02112603
 digest	a long session: frame 694	e3b0c442
-digest	a long session: frame 695	d1e1c7e7
+digest	a long session: frame 695	079eaabf
 digest	a long session: frame 696	02112603
-digest	a long session: frame 697	95cf9a88
-digest	a long session: frame 698	29ab3386
+digest	a long session: frame 697	e9a9b9a3
+digest	a long session: frame 698	04706d23
 digest	a long session: frame 699	02112603
 path	one thing apart: holes, and holes to coverage, frame 1	whole, charts: 2 batches of 2, over 0 0 1, the largest 0.70710677
 batches	one thing apart: holes, and holes to coverage, frame 1	c 0+1 v0 f0 mode 4 t1 0/1 wash 0 | c 1+1 v0 f0 mode 4 t1 0/1 wash 0 a2c

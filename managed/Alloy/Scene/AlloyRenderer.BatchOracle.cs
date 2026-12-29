@@ -57,7 +57,7 @@ public sealed unsafe partial class AlloyRenderer
                 var s = new StringBuilder();
                 s.Append(CultureInfo.InvariantCulture, $"{Letter(_batch[g].Cls)} {_batch[g].Start}+{_batch[g].Len}{(_batch[g].Lit ? "" : " unlit")} v{_batch[g].Vao & ~DbArenaVaoBit}{((_batch[g].Vao & DbArenaVaoBit) != 0 ? "" : "!")} f{_batch[g].Feat} mode {_batch[g].Mode} {Name(_batch[g].Tex)}");
                 if (!MergesTextures(_batch[g].Lit, _batch[g].Cls, UnlitSamplesByHandle)) s.Append(" [").AppendJoin(' ', Maps(g).Select(Name)).Append(']');
-                s.Append(CultureInfo.InvariantCulture, $" {_batch[g].Src}/{_batch[g].Dst} wash {_batch[g].Wash}{(_batch[g].Dis ? " dis" : "")}{(_batch[g].NoCull ? " two" : "")}{(_batch[g].A2c ? " a2c" : "")}{(_batch[g].Decal ? " decal" : "")}");
+                s.Append(CultureInfo.InvariantCulture, $" {_batch[g].Src}/{_batch[g].Dst} wash {_batch[g].Wash}{(_batch[g].Dis ? " dis" : "")}{(_batch[g].NoCull ? " two" : "")}{(_batch[g].A2c ? " a2c" : "")}{(_batch[g].Decal ? " decal" : "")}{(_batch[g].Stained ? " stained" : "")}");
                 all.Add(s.ToString());
             }
             return List(all, " | ");
