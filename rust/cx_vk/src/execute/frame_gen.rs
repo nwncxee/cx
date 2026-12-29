@@ -10,7 +10,8 @@
 //! reads FSR's ([`upscale::dilated`]); on any other the leaf dilates them in the prepare.
 //!
 //! Depth and velocity hold their rows bottom-up and the screen top-down, so the colour images here are bottom-up and
-//! every blit between them and a screen flips. They are RGBA8 whatever order the window's format has.
+//! every blit between them and a screen flips. They are RGBA8 whatever order the window's format has. The frame with
+//! its UI the leaf reads off the screen itself, which it knows to be top-down.
 
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -76,8 +77,9 @@ pub(crate) struct FgPrepare {
 #[derive(Clone, Copy)]
 pub(crate) struct FgGenerate {
     cmd: vk::CommandBuffer,
-    current: FfxImage,
+    shown: FfxImage,
     hudless: FfxImage,
+    previous: FfxImage,
     output: FfxImage,
     render_w: u32,
     render_h: u32,
@@ -117,6 +119,8 @@ struct Run {
     now: bool,
     /// The last present's was.
     before: bool,
+    /// Which of [`FrameGen::hudless`] this present's frame goes into. The other keeps the last one generated from.
+    turn: usize,
 }
 
 impl Run {
@@ -127,6 +131,7 @@ impl Run {
 
     /// The present ended.
     fn end(&mut self) {
+        self.turn ^= usize::from(self.now);
         self.before = core::mem::replace(&mut self.now, false);
     }
 }
@@ -140,9 +145,8 @@ pub struct FrameGen {
     settle: SizeSettleState,
     ring: FfxRing,
     retired: Vec<Retired>,
-    /// The frame before its UI, the frame as shown, and the frame made between two of them.
-    hudless: ImageId,
-    current: ImageId,
+    /// The frame before its UI, two in turn, and the frame made between two of them.
+    hudless: [ImageId; 2],
     output: ImageId,
     prepared: Option<Prepared>,
     run: Run,
@@ -163,11 +167,10 @@ impl FrameGen {
             settle: SizeSettleState { want_a: 0, want_b: 0, want_c: 0, want_d: 0, held: 0, _pad: 0 },
             ring: FfxRing::new(),
             retired: Vec::new(),
-            hudless: ImageId::NULL,
-            current: ImageId::NULL,
+            hudless: [ImageId::NULL; 2],
             output: ImageId::NULL,
             prepared: None,
-            run: Run { now: false, before: false },
+            run: Run { now: false, before: false, turn: 0 },
             shown: 0,
         }
     }
@@ -221,12 +224,9 @@ pub(crate) fn refuse_for_good(b: &mut Backend, why: String) -> Readiness {
 /// Drops the three images; the frames in flight that name them keep them alive until they pass.
 fn drop_images(sh: &Shared, b: &mut Backend) {
     let g = &mut b.exec.frame_gen;
-    let ids = [
-        core::mem::replace(&mut g.hudless, ImageId::NULL),
-        core::mem::replace(&mut g.current, ImageId::NULL),
-        core::mem::replace(&mut g.output, ImageId::NULL),
-    ];
-    for id in ids {
+    let [a, c] = core::mem::replace(&mut g.hudless, [ImageId::NULL; 2]);
+    let out = core::mem::replace(&mut g.output, ImageId::NULL);
+    for id in [a, c, out] {
         let _ = images::destroy(sh, b, id);
     }
 }
@@ -244,10 +244,9 @@ fn make_images(sh: &Shared, b: &mut Backend, w: i32, h: i32) -> Outcome<()> {
         layers: 1,
         samples: 1,
     };
-    // AMD's passes copy these too
-    let copied = desc(ImageUse::SAMPLED | ImageUse::COPY_DST | ImageUse::COPY_SRC);
-    b.exec.frame_gen.hudless = images::create(sh, b, &copied, "frame gen without ui", "", false)?;
-    b.exec.frame_gen.current = images::create(sh, b, &copied, "frame gen as shown", "", false)?;
+    let copied = desc(ImageUse::SAMPLED | ImageUse::COPY_DST);
+    b.exec.frame_gen.hudless[0] = images::create(sh, b, &copied, "frame gen without ui 0", "", false)?;
+    b.exec.frame_gen.hudless[1] = images::create(sh, b, &copied, "frame gen without ui 1", "", false)?;
     let made = desc(ImageUse::SAMPLED | ImageUse::STORAGE | ImageUse::COPY_SRC);
     b.exec.frame_gen.output = images::create(sh, b, &made, "frame gen made", "", false)?;
     Ok(())
@@ -361,7 +360,7 @@ pub(crate) fn prepare(sh: &Shared, b: &mut Backend, cmd: vk::CommandBuffer, on_a
         refuse!(b, "FrameGenPrepare on the async compute queue");
     }
     let g = &b.exec.frame_gen;
-    let (ctx, m, hud) = (g.context, g.made_for, g.hudless);
+    let (ctx, m, hud) = (g.context, g.made_for, g.hudless[g.run.turn]);
     if ctx.is_null() {
         refuse!(b, "FrameGenPrepare with no context -- FrameGenReady was not asked, or refused");
     }
@@ -487,16 +486,18 @@ fn moved(b: &mut Backend, undo: &mut PresentUndo, ms: u64, id: ImageId, to: vk::
     Some(layout_barrier(ms, image, old, to, false))
 }
 
-/// The present's half, recorded into the made frame's own submit: the finished frame copied beside the one without UI,
-/// and the frame between the last shown one and it written to [`made`]'s image, left in GENERAL. False (logged) when it
-/// could not be, and the submit then shows the real frame early instead.
+/// The present's half, recorded into the made frame's own submit: the frame between the last shown one and the finished
+/// one on the spare screen, written to [`made`]'s image, left in GENERAL. False (logged) when it could not be, and the
+/// submit then shows the real frame early instead.
 pub(crate) fn generate(sh: &Shared, b: &mut Backend, cmd: vk::CommandBuffer, undo: &mut PresentUndo) -> bool {
     let Some(p) = b.exec.frame_gen.prepared else { return false };
     let g = &b.exec.frame_gen;
-    let (ctx, m, hud, cur, out) = (g.context, g.made_for, g.hudless, g.current, g.output);
+    let (ctx, m, hud, out) = (g.context, g.made_for, g.hudless[g.run.turn], g.output);
+    // a history that starts over has no last frame, and its image may never have been drawn into
+    let last = if p.reset { hud } else { g.hudless[g.run.turn ^ 1] };
     let spare = b.dev.swap.spare;
-    let (Some(shown), Some(hudless), Some(current), Some(output)) =
-        (ffx_image(b, spare, false), ffx_image(b, hud, false), ffx_image(b, cur, false), ffx_image(b, out, true))
+    let (Some(shown), Some(hudless), Some(previous), Some(output)) =
+        (ffx_image(b, spare, false), ffx_image(b, hud, false), ffx_image(b, last, false), ffx_image(b, out, true))
     else {
         b.faults.note(Refusal::Stale, format_args!("frame generation: an image died before the present"));
         return false;
@@ -514,31 +515,18 @@ pub(crate) fn generate(sh: &Shared, b: &mut Backend, cmd: vk::CommandBuffer, und
     };
     let ms = sh.gpu.mesh_stages;
     let read = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
-    let into = [
-        moved(b, undo, ms, spare, vk::ImageLayout::TRANSFER_SRC_OPTIMAL),
-        moved(b, undo, ms, cur, vk::ImageLayout::TRANSFER_DST_OPTIMAL),
+    let ready = [
+        moved(b, undo, ms, spare, read),
+        moved(b, undo, ms, hud, read),
+        if p.reset { None } else { moved(b, undo, ms, last, read) },
+        moved(b, undo, ms, out, vk::ImageLayout::GENERAL),
     ];
-    let region = [flipped(m[2], m[3], m[2], m[3])];
-    pipeline_barriers(sh, cmd, &into);
-    // SAFETY: `cmd` is recording outside rendering on the graphics queue; both images are live, of one size, and in the
-    // transfer layouts the barriers above name.
-    unsafe {
-        sh.gpu.device.cmd_blit_image(
-            cmd,
-            shown.image,
-            vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-            current.image,
-            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-            &region,
-            vk::Filter::NEAREST,
-        );
-    }
-    let ready = [moved(b, undo, ms, cur, read), moved(b, undo, ms, hud, read), moved(b, undo, ms, out, vk::ImageLayout::GENERAL)];
     pipeline_barriers(sh, cmd, &ready);
     let d = FgGenerate {
         cmd,
-        current,
+        shown,
         hudless,
+        previous,
         output,
         render_w: p.render[0],
         render_h: p.render[1],
@@ -617,11 +605,11 @@ mod tests {
         assert_eq!(offset_of!(FgPrepare, reset), 112);
         assert_eq!(offset_of!(FgPrepare, fsr), 120);
         assert_eq!(size_of::<FgPrepare>(), 128);
-        assert_eq!(offset_of!(FgGenerate, output), 56);
-        assert_eq!(offset_of!(FgGenerate, render_w), 80);
-        assert_eq!(offset_of!(FgGenerate, debug_view), 108);
-        assert_eq!(offset_of!(FgGenerate, fsr), 112);
-        assert_eq!(size_of::<FgGenerate>(), 120);
+        assert_eq!(offset_of!(FgGenerate, output), 80);
+        assert_eq!(offset_of!(FgGenerate, render_w), 104);
+        assert_eq!(offset_of!(FgGenerate, debug_view), 132);
+        assert_eq!(offset_of!(FgGenerate, fsr), 136);
+        assert_eq!(size_of::<FgGenerate>(), 144);
     }
 
     #[test]
@@ -633,6 +621,20 @@ mod tests {
         assert!(!r.broken());
         r.end();
         assert!(r.broken(), "a present with nothing made");
+    }
+
+    #[test]
+    fn the_last_frame_generated_from_is_not_drawn_over() {
+        let mut r = Run::default();
+        let first = r.turn;
+        r.end();
+        assert_eq!(r.turn, first, "nothing was generated from it, so nothing reads it");
+        r.now = true;
+        r.end();
+        assert_ne!(r.turn, first, "the next frame's generate reads it");
+        r.now = true;
+        r.end();
+        assert_eq!(r.turn, first, "that one has, and the frame after may have its place");
     }
 
     #[test]

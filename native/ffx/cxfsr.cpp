@@ -136,8 +136,8 @@ struct CxFsrDispatch
 };
 
 // A frame with no UI on it yet, and the render-size depth and motion it was drawn from. Every image of the prepare and the
-// generate holds its rows in one order. fsr: the upscaler whose last dispatch read the same depth and motion at the same
-// size, for what it dilated of them; null when none did.
+// generate holds its rows in one order, but for the frame as shown. fsr: the upscaler whose last dispatch read the same
+// depth and motion at the same size, for what it dilated of them; null when none did.
 struct CxFgPrepare
 {
     VkCommandBuffer cmd;
@@ -149,12 +149,13 @@ struct CxFgPrepare
     CxFsr* fsr;
 };
 
-// The frame as shown (UI on it), the same frame without the UI, and the frame made between the last one and it. fsr: as
-// in its prepare, and not dispatched since.
+// The frame as shown (UI on it), its rows the other way up; the same frame without the UI; what that was at the last
+// generate (with reset any image, unread); and the frame made between the last one and it. fsr: as in its prepare, and
+// not dispatched since.
 struct CxFgGenerate
 {
     VkCommandBuffer cmd;
-    CxFsrImage current, hudless, output;
+    CxFsrImage shown, hudless, previous, output;
     uint32_t renderW, renderH;
     float frameMs, cameraNear, cameraFar, fovY;
     uint32_t reset, debugView;
@@ -459,8 +460,9 @@ int cxfg_generate(CxFg* g, const CxFgGenerate* p)
     x.commandList = ffxGetCommandListVK(p->cmd);
     x.displaySize = { w, h };
     x.renderSize = { p->renderW, p->renderH };
-    x.currentBackBuffer = Wrap(p->current, L"cx fg frame");
+    x.currentBackBuffer = Wrap(p->shown, L"cx fg frame");
     x.currentBackBuffer_HUDLess = Wrap(p->hudless, L"cx fg frame without UI");
+    x.previousInterpolationSource = Wrap(p->previous, L"cx fg last frame without UI");
     x.output = Wrap(p->output, L"cx fg generated");
     x.interpolationRect = { 0, 0, (int32_t)w, (int32_t)h };
     x.opticalFlowVector = FgShared(g, 0);

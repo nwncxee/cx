@@ -44,6 +44,9 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1, its frame generation and Fidelity
     instead of up to four times.
 23. ffx_frameinterpolation_setup.h, ffx_frameinterpolation_callbacks_glsl.h: the setup clears no pixel that is written again
     before it is read, or never read, and the distortion field is zero without a read of AMD's empty one.
+24. ffx_frameinterpolation.h, ffx_frameinterpolation.cpp, ffx_frameinterpolation_callbacks_glsl.h: the last frame without UI is
+    an image of the caller's, who draws into two in turn. A copy of the whole frame was made after every dispatch. And the
+    presented frame is read as the screen holds it, the top row first, so it needs no flipped copy.
 1 to 4 follow the fixes JonathanOrr/xplane-fsr3 found (MIT; its notice is in LICENSES.txt).
 
 
@@ -1233,7 +1236,24 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1, its frame generation and Fidelity
  typedef struct OpticalflowConstants
 --- a/sdk/src/components/frameinterpolation/ffx_frameinterpolation.cpp
 +++ b/sdk/src/components/frameinterpolation/ffx_frameinterpolation.cpp
-@@ -605,7 +605,7 @@
+@@ -472,8 +472,6 @@
+             FFX_SURFACE_FORMAT_R32_UINT, contextDescription->maxRenderSize.width, contextDescription->maxRenderSize.height, 1,      FFX_RESOURCE_FLAGS_ALIASABLE, {FFX_RESOURCE_INIT_DATA_TYPE_UNINITIALIZED}},
+         {FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_OPTICAL_FLOW_MOTION_VECTOR_FIELD_Y,     L"FI_OpticalFlowMotionVectorFieldY",        FFX_RESOURCE_TYPE_TEXTURE2D, FFX_RESOURCE_USAGE_UAV,
+             FFX_SURFACE_FORMAT_R32_UINT, contextDescription->maxRenderSize.width, contextDescription->maxRenderSize.height, 1,      FFX_RESOURCE_FLAGS_ALIASABLE, {FFX_RESOURCE_INIT_DATA_TYPE_UNINITIALIZED}},
+-        {FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_PREVIOUS_INTERPOLATION_SOURCE,          L"FI_PreviousInterpolationSouce",           FFX_RESOURCE_TYPE_TEXTURE2D, FFX_RESOURCE_USAGE_UAV,
+-            contextDescription->previousInterpolationSourceFormat, contextDescription->displaySize.width, contextDescription->displaySize.height, 1, FFX_RESOURCE_FLAGS_NONE, {FFX_RESOURCE_INIT_DATA_TYPE_UNINITIALIZED}},
+         {FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_INPAINTING_MASK,                        L"FI_InpaintingMask",                       FFX_RESOURCE_TYPE_TEXTURE2D, FFX_RESOURCE_USAGE_UAV,
+             FFX_SURFACE_FORMAT_R8_UNORM, contextDescription->displaySize.width, contextDescription->displaySize.height, 1,          FFX_RESOURCE_FLAGS_ALIASABLE, {FFX_RESOURCE_INIT_DATA_TYPE_UNINITIALIZED}},
+         {FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_DISOCCLUSION_MASK,                      L"FI_DisocclusionMask",                     FFX_RESOURCE_TYPE_TEXTURE2D, FFX_RESOURCE_USAGE_UAV, 
+@@ -537,6 +535,7 @@
+ 
+     // unregister resources not created internally
+     context->srvResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_CURRENT_INTERPOLATION_SOURCE]          = {FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_NULL};
++    context->srvResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_PREVIOUS_INTERPOLATION_SOURCE]         = {FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_NULL};
+     context->srvResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_OPTICAL_FLOW_VECTOR]                   = {FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_NULL};
+     context->srvResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_OPTICAL_FLOW_CONFIDENCE]               = {FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_NULL};
+     context->srvResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_OPTICAL_FLOW_GLOBAL_MOTION]            = {FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_NULL};
+@@ -605,7 +604,7 @@
      jobDescriptor.dimensions[0] = dispatchX;
      jobDescriptor.dimensions[1] = dispatchY;
      jobDescriptor.dimensions[2] = 1;
@@ -1242,9 +1262,64 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1, its frame generation and Fidelity
  
      for (uint32_t currentRootConstantIndex = 0; currentRootConstantIndex < pipeline->constCount; ++currentRootConstantIndex) {
  #ifdef FFX_DEBUG
+@@ -1019,6 +1018,8 @@
+         contextPrivate->contextDescription.backendInterface.fpRegisterResource(&contextPrivate->contextDescription.backendInterface, &params->currentBackBuffer, contextPrivate->effectContextId, &contextPrivate->srvResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_CURRENT_INTERPOLATION_SOURCE]);
+         contextPrivate->srvResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_PRESENT_BACKBUFFER] = contextPrivate->srvResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_CURRENT_INTERPOLATION_SOURCE];
+     }
++    // CX: the last frame is an image the host still has, not a copy made here after every dispatch
++    contextPrivate->contextDescription.backendInterface.fpRegisterResource(&contextPrivate->contextDescription.backendInterface, &params->previousInterpolationSource, contextPrivate->effectContextId, &contextPrivate->srvResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_PREVIOUS_INTERPOLATION_SOURCE]);
+ 
+     if (!ffxFrameInterpolationResourceIsNull(params->dilatedDepth))
+     {
+@@ -1195,20 +1196,6 @@
+             scheduleDispatch(contextPrivate, &contextPrivate->pipelineDebugView, displayDispatchSizeX, displayDispatchSizeY);
+         }
+ 
+-        // store current buffer
+-        {
+-            FfxGpuJobDescription copyJobs[] = { {FFX_GPU_JOB_COPY} };
+-            FfxResourceInternal  copySources[_countof(copyJobs)] = { contextPrivate->srvResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_CURRENT_INTERPOLATION_SOURCE] };
+-            FfxResourceInternal destSources[_countof(copyJobs)] = { contextPrivate->uavResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_PREVIOUS_INTERPOLATION_SOURCE] };
+-
+-            for (int i = 0; i < _countof(copyJobs); ++i)
+-            {
+-                copyJobs[i].copyJobDescriptor.src = copySources[i];
+-                copyJobs[i].copyJobDescriptor.dst = destSources[i];
+-                contextPrivate->contextDescription.backendInterface.fpScheduleGpuJob(&contextPrivate->contextDescription.backendInterface, &copyJobs[i]);
+-            }
+-        }
+-
+         // declare internal resources needed
+         struct FfxInternalResourceStates
+         {
+@@ -1224,7 +1211,6 @@
+             {FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_COUNTERS,                               FFX_RESOURCE_USAGE_UAV},
+             {FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_OPTICAL_FLOW_MOTION_VECTOR_FIELD_X,     FFX_RESOURCE_USAGE_UAV},
+             {FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_OPTICAL_FLOW_MOTION_VECTOR_FIELD_Y,     FFX_RESOURCE_USAGE_UAV},
+-            {FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_PREVIOUS_INTERPOLATION_SOURCE,          FFX_RESOURCE_USAGE_UAV},
+             {FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_DISOCCLUSION_MASK,                      FFX_RESOURCE_USAGE_UAV},
+         };
+ 
 --- a/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_callbacks_glsl.h
 +++ b/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_callbacks_glsl.h
-@@ -471,10 +471,11 @@
+@@ -416,13 +416,14 @@
+ #ifdef FFX_FRAMEINTERPOLATION_BIND_SRV_PRESENT_BACKBUFFER
+     layout (set = 0, binding = FFX_FRAMEINTERPOLATION_BIND_SRV_PRESENT_BACKBUFFER)  uniform texture2D  r_present_backbuffer;
+ 
++    // CX: this is the screen itself, whose rows run from the top. Those of every other image here run from the bottom.
+     FfxFloat32x4 LoadPresentBackbuffer(FFX_PARAMETER_IN FfxInt32x2 iPxInput)
+     {
+-        return texelFetch(r_present_backbuffer, iPxInput, 0);
++        return texelFetch(r_present_backbuffer, FfxInt32x2(iPxInput.x, DisplaySize().y - 1 - iPxInput.y), 0);
+     }
+     FfxFloat32x4 SamplePresentBackbuffer(FFX_PARAMETER_IN FfxFloat32x2 fUv)
+     {
+-        return textureLod(sampler2D(r_present_backbuffer, s_LinearClamp), fUv, 0.0);
++        return textureLod(sampler2D(r_present_backbuffer, s_LinearClamp), FfxFloat32x2(fUv.x, 1.0 - fUv.y), 0.0);
+     }
+ #endif
+ 
+@@ -471,10 +472,11 @@
  #endif
  
  #if defined(FFX_FRAMEINTERPOLATION_BIND_SRV_DISTORTION_FIELD)
@@ -1258,7 +1333,7 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1, its frame generation and Fidelity
      }
  #endif
  
-@@ -482,7 +483,7 @@
+@@ -482,7 +484,7 @@
  // declare UAVs and UAV accessors
  ///////////////////////////////////////////////
  #ifdef FFX_FRAMEINTERPOLATION_BIND_UAV_OUTPUT
@@ -1455,3 +1530,13 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1, its frame generation and Fidelity
  }
  
  #endif // FFX_FRAMEINTERPOLATION_SETUP_H
+--- a/sdk/include/FidelityFX/host/ffx_frameinterpolation.h
++++ b/sdk/include/FidelityFX/host/ffx_frameinterpolation.h
+@@ -279,6 +279,7 @@
+     FfxResource                         reconstructedPrevDepth;             ///< The reconstructed depth buffer data
+ 
+     FfxResource                         distortionField;                    ///< A resource containing distortion offset data used when distortion post effects are enabled.
++    FfxResource                         previousInterpolationSource;        ///< CX: what currentBackBuffer_HUDLess held at the last dispatch. With reset set it is not read, and any image will do.
+ } FfxFrameInterpolationDispatchDescription;
+ 
+ FFX_API FfxErrorCode ffxFrameInterpolationDispatch(FfxFrameInterpolationContext* context, const FfxFrameInterpolationDispatchDescription* params);
