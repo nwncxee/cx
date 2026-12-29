@@ -256,6 +256,7 @@ internal static unsafe partial class EmitterSim
           "...and a closed slot's map entry goes with it, or the next tenant of that part index would be "
           + "handed the dead emitter's slot without its generation ever being asked");
         MapSelfCheck(check);
+        WalkAudits(check);
 
         SceneDb.Parts.Free(ph);
         SceneDb.Objects.Free(obj);
@@ -772,6 +773,24 @@ internal static unsafe partial class EmitterSim
         Audit();
         check.Expect(_slotOfPart[12] == 0 && _tab[sc].Part < 0 && _sim.V.Tell->Astray == astray + 1, "the slot of a part that is gone is let go, and counted");
         (_frame, _sim.V.Tell->Astray) = (frameWas, astray);
+    }
+
+    /// <summary>The walk looks its slots over as it goes: one of a part that ended unheard is gone after the frame whose turn it is, and one
+    /// that is only seen again in a second view of the same frame waits.</summary>
+    private static void WalkAudits(Checker check)
+    {
+        DbId scene = SceneDb.Scenes.Alloc();
+        SceneDb.SceneAnimOn[scene.Index] = true;
+        using (var stage = new ForCheck(static _ => { }))
+        {
+            stage.Step(scene, 1f / 60f);
+            int s = Seat(12, 1u);   // no part 12 was ever filed
+            stage.Step(scene, 1f / 60f, again: true);
+            bool waits = _slotOfPart[12] == s + 1;
+            stage.Step(scene, 1f / 60f);
+            check.Expect(waits && _slotOfPart[12] == 0 && _tab[s].Part < 0 && _sim.V.Tell->Astray == 1, $"a frame of the walk lets go of the slot of a part that is gone, and a second view of it does not (waited {waits}, {_sim.V.Tell->Astray} counted)");
+        }
+        SceneDb.Scenes.Free(scene);
     }
 
     private static ModelDef DbModel(int flags)

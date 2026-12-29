@@ -66,6 +66,7 @@ internal static partial class RecipeOracle
             Emit("a long session", EmLong);
             Emit("blasts of stones", EmStoneBlasts);
             Emit("a picture late and unseen", EmLateUnseen);
+            Emit("a blast and its own object", EmOwnObject);
         }
 
         private void Emit(string name, Action play) => Seats(name, () =>
@@ -883,6 +884,21 @@ internal static partial class RecipeOracle
                 hides(PartOf(a), false); Folds($"{name}: seen", 6);
                 Ends(a); Folds($"{name}: gone", 2);
             }
+        }
+
+        /// <summary>A blast spares the smoke of its own object by the object where a piece of it is of another model, as what a creature wears
+        /// is: one that is somebody else's flies.</summary>
+        private void EmOwnObject()
+        {
+            _puffs!.Held(WorldImpulses.Strength, 1f); _puffs.Held(WorldImpulses.Particles, 1f);
+            static NodeDef Bang() => Puff("Explosion", 0, static d => (d.BlastRadius, d.BlastLength) = (6f, 0.5f), Says(Ctl.EmBirthRate, 6f));
+            static NodeDef Smoke() => Puff("Fountain", 0, null, Says(Ctl.EmMass, 0f), Says(Ctl.EmLifeExp, 2f));
+            ModelDef whole = Fx("orp_whole", Bang(), Smoke()), piece = Fx("orp_piece", Bang(), Smoke());
+            DbId a = Puffs(whole, new Vector3(0, 6, 1)), b = Puffs(whole, new Vector3(1, 6, 1));
+            SceneDb.PartModel[PartOf(a, 2)] = SceneDb.PartModel[PartOf(b, 2)] = piece;
+            Runs("two that smoke", 20);
+            Asks(a); Folds("one goes off", 6);
+            Asks(b); Folds("and the other", 6);
         }
     }
 }
