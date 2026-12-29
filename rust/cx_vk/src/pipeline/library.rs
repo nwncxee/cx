@@ -471,7 +471,7 @@ pub(crate) fn retire_module(sh: &Shared, b: &mut Backend, shader: u32, module: v
 /// job remains. The count swapped in.
 pub(crate) fn swap_optimised(sh: &Shared, b: &mut Backend) -> Outcome<u32> {
     pipe::sync_viz(sh, b);
-    if b.pipe.library.done_scratch.is_empty() && !jobs::take_done(sh, &mut b.pipe.library.done_scratch) {
+    if b.pipe.library.done_scratch.is_empty() && !jobs::take_done(&sh.jobs, &mut b.pipe.library.done_scratch) {
         return Ok(finish_swap(sh, b, 0));
     }
     let mut done = core::mem::take(&mut b.pipe.library.done_scratch);

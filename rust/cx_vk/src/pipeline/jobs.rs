@@ -27,6 +27,7 @@ use arrayvec::ArrayVec;
 use ash::vk;
 use core::fmt;
 use cx_host::platform::clock::monotonic_secs_f64;
+use cx_host::platform::sync::SpinMutex;
 use cx_host::services::alloy::load_builds;
 
 use crate::backend::{Backend, FxMap, Shared, fx_map};
@@ -293,11 +294,12 @@ pub(crate) fn queue_link(sh: &Shared, job: Job) {
 
 /// Takes every finished build into `out`, which is empty (game thread); false when there is none. `out` is
 /// swapped for the book's list, so it is first given as much room as that list has, outside the lock: the list
-/// the workers file into never gets smaller.
-pub(crate) fn take_done(sh: &Shared, out: &mut Vec<LinkDone>) -> bool {
+/// the workers file into never gets smaller. No more than that, or the two outgrow each other at every other take, for
+/// ever.
+pub(crate) fn take_done(jobs: &SpinMutex<JobBook>, out: &mut Vec<LinkDone>) -> bool {
     loop {
         let want = {
-            let mut book = sh.jobs.lock();
+            let mut book = jobs.lock();
             if book.done.is_empty() {
                 return false;
             }
@@ -307,7 +309,7 @@ pub(crate) fn take_done(sh: &Shared, out: &mut Vec<LinkDone>) -> bool {
             }
             book.done.capacity()
         };
-        out.reserve(want.saturating_sub(out.len()));
+        out.reserve_exact(want.saturating_sub(out.len()));
     }
 }
 
@@ -491,7 +493,7 @@ mod tests {
 
     #[test]
     fn a_new_book_is_empty_and_const() {
-        static BOOK: cx_host::platform::sync::SpinMutex<JobBook> = cx_host::platform::sync::SpinMutex::new(JobBook::new());
+        static BOOK: SpinMutex<JobBook> = SpinMutex::new(JobBook::new());
         let book = BOOK.lock();
         assert!(book.link.is_empty() && book.done.is_empty() && book.warm.is_none() && book.save.is_none());
         assert_eq!(book.running, 0);
@@ -611,6 +613,51 @@ mod tests {
             blend: [crate::types::AttachmentBlend::default(); crate::types::MAX_COLORS],
         };
         Job::Link(LinkJob { compiles: Some(Compiles { fs, into: Some(into) }), ..link(obj) })
+    }
+
+    /// A session takes results in on hundreds of frames, with other builds running. The two lists that change hands doubled at
+    /// every other one, and the client died of an allocation of tens of gigabytes.
+    #[test]
+    fn the_lists_the_results_change_hands_in_stop_growing() {
+        let mut x = 0x9E37_79B9_u32;
+        let mut below = |n: u32| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x % n
+        };
+        let jobs = SpinMutex::new(JobBook::new());
+        let (mut out, mut workers) = (Vec::new(), Vec::new());
+        assert!(!take_done(&jobs, &mut out));
+        let (mut asked, mut came, mut owed) = (0, 0, 0);
+        for _ in 0..4000 {
+            if below(8) == 0 {
+                for _ in 0..=below(4) {
+                    queue(&mut jobs.lock(), job(asked));
+                    asked += 1;
+                }
+            }
+            while workers.len() < 4 {
+                let Some(j) = jobs.lock().take() else { break };
+                workers.push(j);
+            }
+            {
+                let book = jobs.lock();
+                owed = owed.max(book.done.len() + book.link.len() + book.running as usize);
+            }
+            if !workers.is_empty() && below(3) == 0 {
+                file(&mut jobs.lock(), workers.remove(0));
+            }
+            if take_done(&jobs, &mut out) {
+                for d in out.drain(..) {
+                    assert_eq!(obj(&d.job), came);
+                    came += 1;
+                }
+            }
+            let seats = out.capacity().max(jobs.lock().done.capacity());
+            assert!(seats <= 2 * (owed + 1), "{seats} seats after {came} builds, at most {owed} of them at once");
+        }
+        assert!(came > 500);
     }
 
     #[test]
