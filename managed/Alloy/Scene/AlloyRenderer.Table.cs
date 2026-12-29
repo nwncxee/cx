@@ -521,7 +521,7 @@ public sealed unsafe partial class AlloyRenderer
     /// the pass binds that format's own buffer and layout.</summary>
     private static readonly int[] _skFmt = new int[MaxSkyDraws];
     /// <summary><see cref="_skFmt"/> of the sky engine's draw, which has no mesh: it covers the view.</summary>
-    private const int SkyCoverFmt = -1;
+    internal const int SkyCoverFmt = -1;
     private static readonly uint[] _skMode = new uint[MaxSkyDraws];
     private static readonly int[] _skSrc = new int[MaxSkyDraws], _skDst = new int[MaxSkyDraws];
     /// <summary>The constant colour <c>PartTriMesh::Mat</c> would have set for this sky part -- white,

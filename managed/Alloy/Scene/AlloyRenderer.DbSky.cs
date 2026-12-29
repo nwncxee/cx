@@ -41,7 +41,7 @@ public sealed unsafe partial class AlloyRenderer
         SkyEngine.SyncLooks();
         bool engine = SkyEngine.On;
         if (SkyEngine.Edge(engine, out bool wentOff) && wentOff) SkyStage.RetireEngine();
-        bool engineStaged = false;
+        bool engineStaged = false, stoodIn = false;
         for (int r = 0; r < nr; r++)
         {
             DbId obj = roles[r].Obj;
@@ -64,6 +64,10 @@ public sealed unsafe partial class AlloyRenderer
             }
             Vector3 park = RustHost.P19SceneSkyParkOffset(focus, SceneDb.ObjPos[o]);
             int first = SceneDb.ObjPartFirst[o], count = SceneDb.ObjPartCount[o];
+            // while a server's own stages are not all made every part of the area's dome draws plainly, and feeds the fog; then they
+            // take it over whole
+            bool waits = SkyWaits(first, count, in roles[r]);
+            stoodIn |= waits;
             int staged = 0;
             for (int p = first; p < first + count; p++)
             {
@@ -79,11 +83,18 @@ public sealed unsafe partial class AlloyRenderer
                 // A material naming its own shader stage(s) (a content sky) is hosted; a stage that will not build
                 // refuses the sky rather than drawing a bare dome.
                 MtrDef? mtr = SceneDb.PartMtr[p];
-                uint prog = SkyProgram(mtr);
+                uint prog = SkyProgram(mtr, draws: !waits);
                 if (prog == uint.MaxValue) { staged = -1; break; }
                 TexId id0 = DbTexOf(p, recipe, 0);
                 uint texName = 0;
                 if (id0.Value != 0) TexRegistry.TryResident(id0, out texName, out _);
+                bool fogged = tinted;
+                if (waits && prog != 0)
+                {
+                    prog = 0;
+                    // with no picture of its own the dome is the colour the fogged ground meets it in
+                    if (texName == 0 || !SkyPictured(mtr!)) { texName = (uint)OwnedTextures.StandInTid(StandIn.White); fogged = true; }
+                }
                 if (texName == 0 && (prog == 0 || (id0.Value != 0 && TexRegistry.StateOf(id0) == TexState.Loading)))
                 { staged = -1; break; }
 
@@ -99,7 +110,7 @@ public sealed unsafe partial class AlloyRenderer
                 rec.Model = m;
                 // identity texture rotation, no dissolve, the role's alpha; neutral white material terms.
                 ref Vector3 tint = ref _skTint[_skyN];
-                if (tinted) { fixed (float* t = &tint.X) SceneFog.SkyfadeTint(t); }
+                if (fogged) { fixed (float* t = &tint.X) SceneFog.SkyfadeTint(t); }
                 else
                 {
                     tint = Vector3.One;
@@ -159,10 +170,50 @@ public sealed unsafe partial class AlloyRenderer
             { _dbSkyRefused++; _drawN = _skyFirst; _skyN = 0; SceneFog.EndSky(); return; }
         }
         _dbSkyStaged = _skyN;
-        // another sky draws than did: the environment probe takes it in, the cube it has standing until then
-        if (SkyStage.EngineDraws != engineDrew) _probeDome = false;
+        // another sky draws than did: the environment probe takes it in, from its first face on, the cube it has standing until then
+        if (SkyStage.EngineDraws != engineDrew || _vkSky.StoodIn && !stoodIn)
+        {
+            _probeDome = false;
+            _vkProbe.SliceFace = -1;
+        }
+        _vkSky.StoodIn = stoodIn;
         SceneFog.EndSky();
     }
+
+    /// <summary>Does a server's stage on one of a sky object's parts wait for something: a pass, its program, a pipeline, a texture? All
+    /// of them are asked for side by side.</summary>
+    private static bool SkyWaits(int first, int count, in DbSky.Role role)
+    {
+        bool waits = false;
+        for (int p = first; p < first + count; p++)
+        {
+            if ((uint)p >= SceneDb.MaxParts || !SceneDb.Parts.LiveAt(p) || !SceneDb.PartEnabled[p]) continue;
+            int recipe = SceneDb.PartRecipe[p];
+            if (recipe < 0) continue;
+            uint prog = SkyProgram(SceneDb.PartMtr[p], draws: false);
+            if (prog is 0 or uint.MaxValue) continue;
+            waits |= !SkyTexturesIn(p, recipe);
+            if (!SkyStage.Made(prog)) waits |= !SkyStage.Make(prog, (int)MeshArena.FormatOf(DrawRecipe.Range(recipe)), role.Src, role.Dst);
+        }
+        return waits;
+    }
+
+    /// <summary>Has every texture that a hosted stage could read on sky part <paramref name="p"/> landed, or failed?</summary>
+    private static bool SkyTexturesIn(int p, int recipe)
+    {
+        for (int k = 0; k < MaxEngTex; k++)
+        {
+            TexId id = DbTexOf(p, recipe, DrawRecipe.SlotOfUnit(k));
+            if (!TexRegistry.Resident(id) && TexRegistry.StateOf(id) == TexState.Loading) return false;
+        }
+        return true;
+    }
+
+    /// <summary>Is a hosted part's first texture a picture that the plain dome can wear? The mesh's own is, which the .mtr names by its
+    /// own name or not at all; any other is the stage's to read, and may be a table or a mask.</summary>
+    private static bool SkyPictured(MtrDef mtr)
+        => mtr.Textures[0].Length == 0 || mtr.Textures[0].Equals("null", StringComparison.OrdinalIgnoreCase)
+        || mtr.Textures[0].Equals(mtr.Name, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The sky engine's one draw, <paramref name="prog"/> over the whole view for sky object <paramref name="obj"/>: no
     /// mesh, texture or material of the dome's, so nothing of the area's model has to have arrived. It takes a slot of the
@@ -191,11 +242,12 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>The hosted program for a sky part's material: 0 for the plain unlit stage (no custom stage),
-    /// <see cref="uint.MaxValue"/> for a custom stage pair that did not build.</summary>
-    private static uint SkyProgram(MtrDef? mtr)
+    /// <see cref="uint.MaxValue"/> for a custom stage pair that did not build. <paramref name="draws"/> as
+    /// <see cref="SkyStage.Program"/>'s.</summary>
+    private static uint SkyProgram(MtrDef? mtr, bool draws)
     {
         if (mtr == null || (mtr.ShaderVs.Length == 0 && mtr.ShaderFs.Length == 0)) return 0;
-        uint prog = SkyStage.Program(mtr.ShaderVs, mtr.ShaderFs);
+        uint prog = SkyStage.Program(mtr.ShaderVs, mtr.ShaderFs, draws);
         return prog != 0 ? prog : uint.MaxValue;
     }
 

@@ -9,7 +9,7 @@ use cx_vk::types::{BlendFactor, CompareOp, SamplerId, ShaderId};
 
 use super::*;
 use crate::colour::plan::{class, sampled, ubo};
-use crate::colour::{FrameBinds, PlanEntry};
+use crate::colour::{FrameBinds, PlanEntry, Waits};
 use crate::fake::FakeDevice;
 use crate::{TEST_SERIAL, status};
 
@@ -236,6 +236,32 @@ fn a_covers_pipelines_are_made_before_it_draws() {
     dev.refuse("vk sky engine sky", Refusal::BadArg);
     for none in [SkyDome { src: 3, ..cover }, SkyDome { prog: 0, ..cover }] {
         assert_eq!(ahead(&mut c, &dev, &none, compare), Ahead::Refused);
+    }
+}
+
+/// A server's dome is missing from a frame that is seen for as long as a worker is at its pipeline, so the shim draws the area's
+/// plain one instead until `ahead` says it is made.
+#[test]
+fn a_servers_dome_takes_over_from_the_plain_one_once_its_pipelines_are_made() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (SkyState::fresh(0), ColourState::fresh(0));
+    c.set_waits(Waits::Bare);
+    let [plain, server] = ["sky dome", "sky sc_area"].map(|label| dome(c.add(&dev, ShaderId(1), ShaderId(2), &plan(), label), 0));
+    let compare = frame().compare;
+    assert_eq!(ahead(&mut c, &dev, &plain, compare), Ahead::Made, "with the world's, under the loading picture");
+    let mut draws = |c: &mut ColourState, d: SkyDome, probe: u8| {
+        let r = run(&mut s, c, &dev, &SkyFrame { probe, ..frame() }, &[d], &[]);
+        (r.out.drawn, r.out.sat_out)
+    };
+    dev.refuse("vk sky sc_area sky", Refusal::NotYet);
+    assert_eq!(draws(&mut c, server, 0), (0, 1));
+    assert_eq!((ahead(&mut c, &dev, &server, compare), draws(&mut c, plain, 0)), (Ahead::Building, (1, 0)));
+    dev.s.borrow_mut().refuse.clear();
+    assert_eq!((ahead(&mut c, &dev, &server, compare), dev.live("pipeline")), (Ahead::Made, 4));
+    // the view and a probe's face, with nothing left to build
+    for probe in [0, 1] {
+        assert_eq!((draws(&mut c, server, probe), dev.live("pipeline")), ((1, 0), 4));
     }
 }
 

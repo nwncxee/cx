@@ -456,8 +456,8 @@ internal static unsafe partial class StageResources
     }
 
     /// <summary>A loading picture hides this frame, as one that fades out or lets the new area in does not. What a native stage
-    /// needs is then made off it, all at once, and the stage sits out until it is there; on a frame that is seen it is built where
-    /// it is asked for, since nothing stands in for it.</summary>
+    /// needs is then made off it, all at once, and the stage sits out until it is there. On a frame that is seen only a sky's is,
+    /// since something else draws until then (<see cref="MakePasses"/>); any other is built where it is asked for.</summary>
     internal static bool Covered => LightmapBake.Covering || CX.Ui.LoadScreen.Waiting || CX.Ui.AreaSwap.Covering && CX.Ui.AreaSwap.Now.Arrive == 0f;
 
     /// <summary>Has the workers make stage <paramref name="nativeRef"/>, one of CX's own, for it to take over from what draws now:
@@ -466,10 +466,18 @@ internal static unsafe partial class StageResources
     internal static ContentPoll Prepare(string nativeRef, ExtenderLog? log, out int id)
     {
         id = Declare(nativeRef, log, embedded: true, ahead: true);
+        return MakePasses(id, log);
+    }
+
+    /// <summary>Has the workers make stage <paramref name="id"/>'s passes, on a frame that is seen too, for a host that draws with it
+    /// once they are there, and says how far they are. Game thread, once a frame until then.</summary>
+    internal static ContentPoll MakePasses(int id, ExtenderLog? log)
+    {
         if (At(id) is not { Failed: false } s) return ContentPoll.Refused;
+        s.Waited = true;
         // the device is the frame's head's to say (VkRun)
         if (_vk.Dev is not { } vk || _vk.Owner != _gl || Res(id) is not { } r) return ContentPoll.Waiting;
-        return VkAskPasses(vk, id, s, r, log);
+        return r.Passes != null ? ContentPoll.Ready : VkAskPasses(vk, id, s, r, log);
     }
 
     /// <summary>How far the workers are with stage <paramref name="id"/>'s passes, which the first call asks them for. A refusal is
@@ -504,12 +512,14 @@ internal static unsafe partial class StageResources
     /// <summary>Every declared pass as a Vulkan compute pipeline -- the <see cref="ShdPassCs"/> wrapper with the pass spliced
     /// in, the override first -- then the swap and overlay rules checked against what the
     /// passes write. A pass that will not build refuses the whole stage, as on GL. The workers' where they were asked, as they are
-    /// on a frame nobody sees; else built here. False, too, while they are at it.</summary>
+    /// on a frame nobody sees and for a host that waits for them; else built here. False, too, while they are at it.</summary>
     private static bool VkBuildPasses(VkBackend vk, int id, Stage s, VkStageRes r, ExtenderLog? log)
     {
-        ContentPoll at = r.Set != 0 || Covered ? VkAskPasses(vk, id, s, r, log) : ContentPoll.Unasked;
+        bool waited = s.Waited && s.LastUse < AlloyRenderer.FrameSeq - 1;
+        ContentPoll at = r.Set != 0 || Covered || waited ? VkAskPasses(vk, id, s, r, log) : ContentPoll.Unasked;
         if (at == ContentPoll.Refused) return false;
         if (at == ContentPoll.Waiting && Covered) { LoadProgress.BuildWaits(); return false; }
+        if (at == ContentPoll.Waiting && waited) return false;
         bool made = at == ContentPoll.Ready;
         if (!made)
         {

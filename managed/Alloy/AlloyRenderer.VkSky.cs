@@ -28,6 +28,8 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>Those the workers are making, by the same names: sets of Rust's (<see cref="SlotPrograms.AskSky"/>).</summary>
         public readonly Dictionary<string, ulong> Asked = new(StringComparer.Ordinal);
         public readonly RustAlloySkyDome[] Domes = new RustAlloySkyDome[MaxSkyDraws];
+        /// <summary>The last sky staged had the area's plain dome in place of a server's that was still being made.</summary>
+        public bool StoodIn;
         /// <summary>The domes' loose blocks back to back, and their own sampled and storage images.</summary>
         public byte[] Blocks = new byte[1 << 14];
         public ImageBinding[] Own = new ImageBinding[64], Images = new ImageBinding[8];
@@ -152,16 +154,19 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>Is the sky engine's program <paramref name="prog"/> made, with the pipelines that <c>StageSkyCover</c>'s draw of it
-    /// takes? The workers make them, asked for here and polled once a frame from then on.</summary>
-    internal static ContentPoll VkSkyAhead(uint prog)
+    /// <summary>Is sky program <paramref name="prog"/> made, with the pipelines that a draw of a mesh of format
+    /// <paramref name="fmt"/>, or the sky engine's (<see cref="SkyCoverFmt"/>), takes for this blend? The workers make them, asked for
+    /// here and polled once a frame from then on.</summary>
+    internal static ContentPoll VkSkyAhead(uint prog, int fmt, int src, int dst)
     {
         VkSkyState k = _vkSky;
-        if (k.Dev is not { } vk || _log is not { } log) return ContentPoll.Waiting;
+        bool cover = fmt == SkyCoverFmt;
+        if (k.Dev is not { } vk || _log is not { } log || !cover && _vkc.Dev != vk) return ContentPoll.Waiting;
         VkProg? p = VkSkyHosted(k, prog, ahead: true, log, out bool waits);
         if (waits) return ContentPoll.Waiting;
         if (p == null) return ContentPoll.Refused;
-        var d = new RustAlloySkyDome { Prog = VkRustProg(vk, p), Src = DbSky.BlendSrcAlpha, Dst = DbSky.BlendZero, Cover = 1 };
+        var d = new RustAlloySkyDome { Prog = VkRustProg(vk, p), Src = (byte)src, Dst = (byte)dst, Cover = cover ? (byte)1 : (byte)0 };
+        if (!cover) d.Layout = _vkc.Layouts[fmt];
         var at = (WorldPipe)RustHost.cxrs_alloy_sky_ahead(vk.Handle, &d, (byte)WorldDepth.NearerOrEqual);
         vk.WakeLinkerIfQueued();
         return at switch { WorldPipe.Made => ContentPoll.Ready, WorldPipe.Building => ContentPoll.Waiting, _ => ContentPoll.Refused };

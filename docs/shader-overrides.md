@@ -672,8 +672,12 @@ from the whole-stage environment `cx_stageenv`, one upload for both.
   one, and its `once` passes run over them. They re-run after a device loss, after a module change, and
   whenever a resize remade any image.
 - Before that, once for the module, its passes are compiled. While a loading picture covers the screen that happens off the
-  frame: the stage and the sky it draws sit out until all of it is made, and the picture waits for them. On a frame that is
-  seen nothing could stand in for them, so they are compiled there and then, and that frame is late.
+  frame, and the picture waits for them. A sky's are compiled off the frame on one that is seen, too: the area's dome draws
+  plainly until the stage, its passes, its pipelines and its textures are all there, and the stage then takes the sky over
+  on one frame. The plain dome wears its `texture0` when that is the mesh's own picture (the `.mtr` names none, or one of its
+  own name), and the fog's colour when it is anything else, since a hosted stage's first texture is often a table or a mask.
+  A material's have nothing to stand in for them: drawn on a seen frame before they are made, they are compiled there and
+  then, and that frame is late.
 - Then each stage drawn in the previous frame, or staged in this one, swaps its history images and runs its
   `frame` passes. The sky and the material pairs are staged ahead of the head, so their passes run before the
   frame draws them. A stage nothing draws — a sky indoors, a material none of the frame's batches use — stops costing

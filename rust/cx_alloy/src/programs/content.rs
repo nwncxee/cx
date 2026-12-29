@@ -2,7 +2,7 @@
 //! and keeps its texts behind a [`Pairs`] handle; [`poll`] queues one of its programs ([`super::worker`]) and, once the
 //! compiler has answered, makes its modules into a program of [`super::graphics`].
 //!
-//! A hosted [`sky`] is built where it is asked for: nothing else draws that sky.
+//! A hosted [`sky`] is built where it is asked for; one that takes over from a sky that draws is a [`super::stage_set`]'s.
 //!
 //! What was compiled outlives the ask: the program is made again from it after a device is gone. [`clear`] and [`release`]
 //! drop it, and a job they overtook finds that nobody waits for it.

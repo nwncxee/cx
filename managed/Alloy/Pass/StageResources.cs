@@ -104,6 +104,8 @@ internal static unsafe partial class StageResources
         public bool Retired;
         /// <summary>Put away, and its passes are being made for it to take over with (<see cref="Prepare"/>).</summary>
         public bool Ahead;
+        /// <summary>Its host draws something else until its passes are there (<see cref="MakePasses"/>).</summary>
+        public bool Waited;
         public string Reason = "";
         public bool Said;
         public bool Made;
