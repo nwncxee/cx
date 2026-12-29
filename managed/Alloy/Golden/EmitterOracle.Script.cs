@@ -65,6 +65,7 @@ internal static partial class RecipeOracle
             Emit("two changes at once", EmPairs);
             Emit("a long session", EmLong);
             Emit("blasts of stones", EmStoneBlasts);
+            Emit("a picture late and unseen", EmLateUnseen);
         }
 
         private void Emit(string name, Action play) => Seats(name, () =>
@@ -866,6 +867,22 @@ internal static partial class RecipeOracle
             WorldImpulses.Reset();
             DbId man = Puffs(Fx("orp_man"), new Vector3(0, 6, 0), ObjFlag.Creature), hat = Puffs(Fx("vpr_hat", Bang(5f, orange)), new Vector3(0, 6, 2));
             SceneDb.SetAttachTo(hat.Index, man); Fold("a hat"); Asks(hat); Folds("a hat goes off", 2);
+        }
+
+        /// <summary>A burst that is asked for where none is drawn: the picture is not asked for before it can go off.</summary>
+        private void EmLateUnseen()
+        {
+            _puffs!.Held(Particles.FootDust, Particles.FootDustOff);
+            foreach ((string name, string model, Action<int, bool> hides) in ((string, string, Action<int, bool>)[])[("under a roof", "orp_roofed", static (p, on) => SceneDb.PartFade[p] = on ? 0.5f : 1f), ("the dust of a step", "fx_step_dust", (_, on) => _puffs.Held(Particles.FootDust, on ? Particles.FootDustOff : Particles.FootDustClassic))])
+            {
+                string picture = $"{(model == "orp_roofed" ? "orp_r" : "orp_d")}late";
+                Picture(picture); _puffs.Late = true;
+                DbId a = Puffs(Fx(model, Puff("Explosion", def: d => d.Texture = picture, more: Says(Ctl.EmBirthRate, 5f))), new Vector3(0, 5, 1));
+                hides(PartOf(a), true); Asks(a); Folds($"{name}: asked", 2);
+                _puffs.Late = false; Folds($"{name}: its material comes", 4);
+                hides(PartOf(a), false); Folds($"{name}: seen", 6);
+                Ends(a); Folds($"{name}: gone", 2);
+            }
         }
     }
 }

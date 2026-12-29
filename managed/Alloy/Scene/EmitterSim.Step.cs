@@ -80,11 +80,10 @@ internal static unsafe partial class EmitterSim
     {
         bool opens = had < 0 || !_tab[had].Opened;
         uint tex = had < 0 ? 0 : _tab[had].Tex;
-        bool bursts = steps && e.Mode == ModeExplosion && e.Detonate && (int)e.BirthRate > 0 && (opens || _tab[had].Mut.ModeClock < 1f);
+        if (steps) a.Taken = (AirScene.On() && Mist(pre.Part, in e)) || (Weather.SuppressesVanillaFootDust && Weather.IsVanillaFootDustModel(pre.Model.Name));
+        bool bursts = steps && !a.Taken && e.Mode == ModeExplosion && e.Detonate && (int)e.BirthRate > 0 && (opens || _tab[had].Mut.ModeClock < 1f);
         // The decode of the picture starts as soon as the slot opens rather than after the first spawn.
         if (tex == 0 && (opens || bursts)) tex = a.Tex = AcquireOf(pre.Part);
-        if (!steps) return;
-        a.Taken = (AirScene.On() && Mist(pre.Part, in e)) || (Weather.SuppressesVanillaFootDust && Weather.IsVanillaFootDustModel(pre.Model.Name));
         if (!bursts) return;
         var id = new TexId(tex);
         a.TexPending = !id.IsNull && TexRegistry.StateOf(id) == TexState.Loading && !TexRegistry.TryDrawable(id, out _, out _);

@@ -18192,3 +18192,103 @@ chunks	blasts of stones: everybody leaves, frame 1	-
 air	blasts of stones: everybody leaves, frame 1	2 gusts: -1/6/1 r5 0.1875/0.5 x1, 0/6/2 r5 0.4375/0.5 x1, 1 waves a4db709b 0/6/2/2.4081926, 0 wakes
 slots	blasts of stones: everybody leaves, frame 2	0 of 5, arena 4096, top 0, free spans 0: -
 air	blasts of stones: everybody leaves, frame 2	2 gusts: -1/6/1 r5 0.15625/0.5 x1, 0/6/2 r5 0.40625/0.5 x1, 1 waves 74f527f2 0/6/2/2.7891455, 0 wakes
+walk	a picture late and unseen: under a roof: asked, frame 1	in 1 faded 1, radius 3.2718725..3.2718725
+births	a picture late and unseen: under a roof: asked, frame 1	-
+slots	a picture late and unseen: under a roof: asked, frame 1	0 of 0, arena 0, top 0, free spans 0: -
+state	a picture late and unseen: under a roof: asked, frame 1	-
+sleep	a picture late and unseen: under a roof: asked, frame 1	-
+particles	a picture late and unseen: under a roof: asked, frame 1	-
+order	a picture late and unseen: under a roof: asked, frame 1	-
+chunks	a picture late and unseen: under a roof: asked, frame 1	-
+asked	a picture late and unseen: under a roof: asked, frame 1	p2=1
+air	a picture late and unseen: under a roof: asked, frame 1	0 gusts, 0 waves, 0 wakes
+handed	a picture late and unseen: under a roof: asked, frame 1	-
+drawn	a picture late and unseen: under a roof: asked, frame 1	0 in 0 groups, eye 0/0/0, e3b0c442: -
+held	a picture late and unseen: under a roof: asked, frame 1	orp_smoke 0 orp_spark 0 orp_rlate 0
+said	a picture late and unseen: under a roof: asked, frame 1	EmitterSim: [db census] orp_roofed/n1 part=2 obj=1 -> faded | EmitterSim: [db census] ...rate=5.00 life=0.75 mode=2 type=0 size=0.50 alpha=1.00->0.00 vel=2.00 faded=True loop=False chunk=False trail=False keyed=0 at=(0.0,5.0,1.0)
+said	a picture late and unseen: under a roof: asked, frame 2	-
+walk	a picture late and unseen: under a roof: seen, frame 1	in 1, radius 3.2718725..3.2718725
+births	a picture late and unseen: under a roof: seen, frame 1	emitters 1 particles 5 born 5 peak 9
+slots	a picture late and unseen: under a roof: seen, frame 1	1 of 1, arena 4096, top 16, free spans 0: 0 p2.0 m2/0 5/16@0 o1/0, d37f14fa +40
+state	a picture late and unseen: under a roof: seen, frame 1	p2 ed3ae665 0/5/1 clock 1
+particles	a picture late and unseen: under a roof: seen, frame 1	p2 5 e18c34da #4 0.12789999/5.0397/1 v-0.28327572/0.08527063/2.099258 age 0
+order	a picture late and unseen: under a roof: seen, frame 1	p2@650/0
+asked	a picture late and unseen: under a roof: seen, frame 1	-
+handed	a picture late and unseen: under a roof: seen, frame 1	p2 5 of 16 rows 0@0, look 1?
+drawn	a picture late and unseen: under a roof: seen, frame 1	0 in 0 groups, eye 0/-19.999998/5.999999, e3b0c442: -
+said	a picture late and unseen: under a roof: seen, frame 1	4 f56104e4: EmitterSim: the particle arena grew to 4096 particles (0 MiB)
+births	a picture late and unseen: under a roof: seen, frame 2	emitters 1 particles 5 peak 9
+slots	a picture late and unseen: under a roof: seen, frame 2	1 of 1, arena 4096, top 16, free spans 0: 0 p2.0 m2/0 5/16@0 o1/0, d37f14fa +0 tex
+state	a picture late and unseen: under a roof: seen, frame 2	p2 b69a3a9d 0/5/1
+particles	a picture late and unseen: under a roof: seen, frame 2	p2 5 bc59fbb3 #4 0.11904763/5.0423646/1.0656018 v-0.28327572/0.08527063/2.0226173 age 0.03125
+handed	a picture late and unseen: under a roof: seen, frame 2	p2 5 of 16 rows 0@0, look 1
+held	a picture late and unseen: under a roof: seen, frame 2	orp_smoke 0 orp_spark 0 orp_rlate 1
+said	a picture late and unseen: under a roof: seen, frame 2	-
+particles	a picture late and unseen: under a roof: seen, frame 3	p2 5 ff733df6 #4 0.110195264/5.045029/1.1288086 v-0.28327572/0.08527063/1.9459767 age 0.0625
+handed	a picture late and unseen: under a roof: seen, frame 3	p2 5 of 16 tex rows 0@0, look 1
+drawn	a picture late and unseen: under a roof: seen, frame 3	5 in 1 groups, eye 0/-19.999998/5.999999, 781629fd: p2 class 2 5 from 0
+said	a picture late and unseen: under a roof: seen, frame 3	EmitterSim: [db census] orp_roofed/n1 part=2 obj=1 -> live | EmitterSim: [db census] ...rate=5.00 life=0.75 mode=2 type=0 size=0.50 alpha=1.00->0.00 vel=2.00 faded=False loop=False chunk=False trail=False keyed=0 at=(0.0,5.0,1.0)
+particles	a picture late and unseen: under a roof: seen, frame 4	p2 5 9afb7f85 #4 0.1013429/5.0476937/1.1896204 v-0.28327572/0.08527063/1.8693361 age 0.09375
+handed	a picture late and unseen: under a roof: seen, frame 4	p2 5 of 16 tex rows 16@0, look 1
+drawn	a picture late and unseen: under a roof: seen, frame 4	5 in 1 groups, eye 0/-19.999998/5.999999, 51d3bb89: p2 class 2 5 from 0
+said	a picture late and unseen: under a roof: seen, frame 4	-
+particles	a picture late and unseen: under a roof: seen, frame 5	p2 5 4d127943 #4 0.09249054/5.0503583/1.2480371 v-0.28327572/0.08527063/1.7926955 age 0.125
+drawn	a picture late and unseen: under a roof: seen, frame 5	5 in 1 groups, eye 0/-19.999998/5.999999, abefa462: p2 class 2 5 from 0
+particles	a picture late and unseen: under a roof: seen, frame 6	p2 5 772ad80e #4 0.08363818/5.053023/1.3040588 v-0.28327572/0.08527063/1.7160549 age 0.15625
+drawn	a picture late and unseen: under a roof: seen, frame 6	5 in 1 groups, eye 0/-19.999998/5.999999, c319bbe8: p2 class 2 5 from 0
+walk	a picture late and unseen: under a roof: gone, frame 1	-, radius -..0
+births	a picture late and unseen: under a roof: gone, frame 1	-
+slots	a picture late and unseen: under a roof: gone, frame 1	0 of 1, arena 4096, top 0, free spans 0: 0 is free
+state	a picture late and unseen: under a roof: gone, frame 1	-
+particles	a picture late and unseen: under a roof: gone, frame 1	-
+order	a picture late and unseen: under a roof: gone, frame 1	-
+handed	a picture late and unseen: under a roof: gone, frame 1	-
+drawn	a picture late and unseen: under a roof: gone, frame 1	0 in 0 groups, eye 0/-19.999998/5.999999, e3b0c442: -
+held	a picture late and unseen: under a roof: gone, frame 1	orp_smoke 0 orp_spark 0 orp_rlate 0
+slots	a picture late and unseen: under a roof: gone, frame 2	0 of 1, arena 4096, top 0, free spans 0: -
+walk	a picture late and unseen: the dust of a step: asked, frame 1	in 1 idle 1, radius 3.2718725..3.2718725
+births	a picture late and unseen: the dust of a step: asked, frame 1	peak 9
+slots	a picture late and unseen: the dust of a step: asked, frame 1	1 of 1, arena 4096, top 16, free spans 0: 0 p2.1 m2/0 0/16@0 o1048577/0, a2004cf4 +0
+state	a picture late and unseen: the dust of a step: asked, frame 1	p2 975b37c0 0/0/0
+asked	a picture late and unseen: the dust of a step: asked, frame 1	p2=1
+held	a picture late and unseen: the dust of a step: asked, frame 1	orp_smoke 0 orp_spark 0 orp_rlate 0 orp_dlate 0
+said	a picture late and unseen: the dust of a step: asked, frame 1	EmitterSim: [db census] fx_step_dust/n1 part=2 obj=1048577 -> empty | EmitterSim: [db census] ...rate=5.00 life=0.75 mode=2 type=0 size=0.50 alpha=1.00->0.00 vel=2.00 faded=False loop=False chunk=False trail=False keyed=0 at=(0.0,5.0,1.0)
+births	a picture late and unseen: the dust of a step: asked, frame 2	-
+said	a picture late and unseen: the dust of a step: asked, frame 2	-
+births	a picture late and unseen: the dust of a step: seen, frame 1	peak 9
+slots	a picture late and unseen: the dust of a step: seen, frame 1	1 of 1, arena 4096, top 16, free spans 0: 0 p2.1 m2/0 0/16@0 o1048577/0, a2004cf4 +0 waits 0.03125 tex
+state	a picture late and unseen: the dust of a step: seen, frame 1	p2 b69a3a9d 0/5/1
+held	a picture late and unseen: the dust of a step: seen, frame 1	orp_smoke 0 orp_spark 0 orp_rlate 0 orp_dlate 1
+walk	a picture late and unseen: the dust of a step: seen, frame 2	in 1, radius 3.2718725..3.2718725
+births	a picture late and unseen: the dust of a step: seen, frame 2	emitters 1 particles 5 born 5 peak 9
+slots	a picture late and unseen: the dust of a step: seen, frame 2	1 of 1, arena 4096, top 16, free spans 0: 0 p2.1 m2/0 5/16@0 o1048577/0, 5f4b999c +40 tex
+state	a picture late and unseen: the dust of a step: seen, frame 2	p2 ed3ae665 0/5/1 clock 1
+particles	a picture late and unseen: the dust of a step: seen, frame 2	p2 5 85ac6719 #4 0.0221/4.9428/1 v0.0603496/-0.5004971/1.821527 age 0
+order	a picture late and unseen: the dust of a step: seen, frame 2	p2@650/0
+asked	a picture late and unseen: the dust of a step: seen, frame 2	-
+handed	a picture late and unseen: the dust of a step: seen, frame 2	p2 5 of 16 tex rows 0@0, look 1
+drawn	a picture late and unseen: the dust of a step: seen, frame 2	5 in 1 groups, eye 0/-19.999998/5.999999, ed1b86e0: p2 class 2 5 from 0
+said	a picture late and unseen: the dust of a step: seen, frame 2	EmitterSim: [db census] fx_step_dust/n1 part=2 obj=1048577 -> live | EmitterSim: [db census] ...rate=5.00 life=0.75 mode=2 type=0 size=0.50 alpha=1.00->0.00 vel=2.00 faded=False loop=False chunk=False trail=False keyed=0 at=(0.0,5.0,1.0)
+births	a picture late and unseen: the dust of a step: seen, frame 3	emitters 1 particles 5 peak 9
+slots	a picture late and unseen: the dust of a step: seen, frame 3	1 of 1, arena 4096, top 16, free spans 0: 0 p2.1 m2/0 5/16@0 o1048577/0, 5f4b999c +0 tex
+state	a picture late and unseen: the dust of a step: seen, frame 3	p2 b69a3a9d 0/5/1
+particles	a picture late and unseen: the dust of a step: seen, frame 3	p2 5 c85ed36e #4 0.023985924/4.9271593/1.0569227 v0.0603496/-0.5004971/1.7448864 age 0.03125
+handed	a picture late and unseen: the dust of a step: seen, frame 3	p2 5 of 16 tex rows 16@0, look 1
+drawn	a picture late and unseen: the dust of a step: seen, frame 3	5 in 1 groups, eye 0/-19.999998/5.999999, f8656006: p2 class 2 5 from 0
+said	a picture late and unseen: the dust of a step: seen, frame 3	-
+particles	a picture late and unseen: the dust of a step: seen, frame 4	p2 5 b52c6b97 #4 0.025871849/4.9115186/1.1114504 v0.0603496/-0.5004971/1.6682458 age 0.0625
+drawn	a picture late and unseen: the dust of a step: seen, frame 4	5 in 1 groups, eye 0/-19.999998/5.999999, 24ebe925: p2 class 2 5 from 0
+particles	a picture late and unseen: the dust of a step: seen, frame 5	p2 5 6adee45f #4 0.027757773/4.895878/1.1635832 v0.0603496/-0.5004971/1.5916052 age 0.09375
+drawn	a picture late and unseen: the dust of a step: seen, frame 5	5 in 1 groups, eye 0/-19.999998/5.999999, a03f78d1: p2 class 2 5 from 0
+particles	a picture late and unseen: the dust of a step: seen, frame 6	p2 5 2471173e #4 0.029643698/4.880237/1.2133209 v0.0603496/-0.5004971/1.5149646 age 0.125
+drawn	a picture late and unseen: the dust of a step: seen, frame 6	5 in 1 groups, eye 0/-19.999998/5.999999, a7d7fc6b: p2 class 2 5 from 0
+walk	a picture late and unseen: the dust of a step: gone, frame 1	-, radius -..0
+births	a picture late and unseen: the dust of a step: gone, frame 1	-
+slots	a picture late and unseen: the dust of a step: gone, frame 1	0 of 1, arena 4096, top 0, free spans 0: 0 is free
+state	a picture late and unseen: the dust of a step: gone, frame 1	-
+particles	a picture late and unseen: the dust of a step: gone, frame 1	-
+order	a picture late and unseen: the dust of a step: gone, frame 1	-
+handed	a picture late and unseen: the dust of a step: gone, frame 1	-
+drawn	a picture late and unseen: the dust of a step: gone, frame 1	0 in 0 groups, eye 0/-19.999998/5.999999, e3b0c442: -
+held	a picture late and unseen: the dust of a step: gone, frame 1	orp_smoke 0 orp_spark 0 orp_rlate 0 orp_dlate 0
+slots	a picture late and unseen: the dust of a step: gone, frame 2	0 of 1, arena 4096, top 0, free spans 0: -
