@@ -51,6 +51,7 @@ pub(crate) struct FfxDevice {
     pub(crate) device: vk::Device,
     pub(crate) gdpa: vk::PFN_vkGetDeviceProcAddr,
     pub(crate) fp16: u32,
+    pub(crate) packed_dot: u32,
 }
 
 /// One image of a dispatch (`CxFsrImage`): the output (`uav` 1) in GENERAL, every input in
@@ -233,6 +234,7 @@ pub(crate) fn ffx_device(sh: &Shared) -> FfxDevice {
         device: g.device.handle(),
         gdpa: g.instance.fp_v1_0().get_device_proc_addr,
         fp16: u32::from(g.features.fp16 != 0),
+        packed_dot: u32::from(g.props.packed_dot),
     }
 }
 
@@ -819,6 +821,7 @@ mod tests {
     fn records_match_the_leafs_layout() {
         assert_eq!(size_of::<FfxDevice>(), 48);
         assert_eq!(offset_of!(FfxDevice, fp16), 40);
+        assert_eq!(offset_of!(FfxDevice, packed_dot), 44);
         assert_eq!(size_of::<FfxImage>(), 24);
         assert_eq!(offset_of!(FfxImage, uav), 20);
         assert_eq!(offset_of!(FsrDispatch, color), 8);

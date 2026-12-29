@@ -106,6 +106,8 @@ pub struct DeviceProps {
     pub(crate) viewport_index: bool,
     /// Vulkan 1.2 `scalarBlockLayout`, enabled when offered.
     pub(crate) scalar_block_layout: bool,
+    /// Vulkan 1.3 `shaderIntegerDotProduct`, enabled where it is worth using ([`packed_dot`]).
+    pub(crate) packed_dot: bool,
     /// The largest growing buffer ([`growing_most`]).
     pub(crate) growing_most: u64,
     /// A memory type is lazily allocated; set by `open`.
@@ -211,6 +213,7 @@ struct Suited {
     has: vk::PhysicalDeviceFeatures,
     viewport_index: bool,
     scalar_block_layout: bool,
+    packed_dot: bool,
     growing_most: u64,
     extensions: Vec<vk::ExtensionProperties>,
     queue_families: Vec<vk::QueueFamilyProperties>,
@@ -267,6 +270,7 @@ pub(crate) fn pick(instance: &ash::Instance, why: &mut LineBuf) -> Outcome<(vk::
         has: s.has,
         viewport_index: s.viewport_index,
         scalar_block_layout: s.scalar_block_layout,
+        packed_dot: s.packed_dot,
         growing_most: s.growing_most,
         lazy_memory: false,
         mesh_refusal: None,
@@ -322,6 +326,7 @@ fn suits(instance: &ash::Instance, phys: vk::PhysicalDevice) -> Result<Suited, (
         has,
         viewport_index: on(f12.shader_output_viewport_index),
         scalar_block_layout: on(f12.scalar_block_layout),
+        packed_dot: packed_dot(&f13, &p13),
         growing_most,
         extensions,
         queue_families,
@@ -495,6 +500,11 @@ pub(crate) fn write_caps(c: &DeviceCaps, out: &mut dyn Write) {
         c.max_aniso,
         c.sub_pixel_bits
     );
+}
+
+/// The dot product of four unsigned bytes packed in a word is there and is one instruction, not a loop of the driver's.
+pub(crate) fn packed_dot(f13: &vk::PhysicalDeviceVulkan13Features<'_>, p13: &vk::PhysicalDeviceVulkan13Properties<'_>) -> bool {
+    on(f13.shader_integer_dot_product) && on(p13.integer_dot_product4x8_bit_packed_unsigned_accelerated)
 }
 
 /// Subgroup ballot and arithmetic in compute.
@@ -761,6 +771,24 @@ mod tests {
         assert!(wave_ops(both, vk::ShaderStageFlags::COMPUTE | vk::ShaderStageFlags::FRAGMENT));
         assert!(!wave_ops(vk::SubgroupFeatureFlags::BALLOT, vk::ShaderStageFlags::COMPUTE));
         assert!(!wave_ops(both, vk::ShaderStageFlags::FRAGMENT));
+    }
+
+    #[test]
+    fn a_packed_dot_product_counts_only_where_it_is_fast() {
+        let has = vk::PhysicalDeviceVulkan13Features { shader_integer_dot_product: vk::TRUE, ..Default::default() };
+        let fast = vk::PhysicalDeviceVulkan13Properties {
+            integer_dot_product4x8_bit_packed_unsigned_accelerated: vk::TRUE,
+            ..Default::default()
+        };
+        // fast at another kind of dot product, which the shaders do not ask for
+        let other = vk::PhysicalDeviceVulkan13Properties {
+            integer_dot_product4x8_bit_packed_signed_accelerated: vk::TRUE,
+            integer_dot_product8_bit_unsigned_accelerated: vk::TRUE,
+            ..Default::default()
+        };
+        assert!(packed_dot(&has, &fast));
+        assert!(!packed_dot(&has, &other));
+        assert!(!packed_dot(&vk::PhysicalDeviceVulkan13Features::default(), &fast));
     }
 
     #[test]

@@ -97,7 +97,8 @@ struct CxFg
     uint64_t frameId;
 };
 
-// The host's device, as cxfsr_create takes it.
+// The host's device, as cxfsr_create takes it. packedDot: it was opened with integer dot products, and is fast at the
+// packed unsigned one.
 struct CxFsrDevice
 {
     VkInstance instance;
@@ -105,7 +106,7 @@ struct CxFsrDevice
     VkPhysicalDevice physical;
     VkDevice device;
     PFN_vkGetDeviceProcAddr gdpa;
-    uint32_t fp16;
+    uint32_t fp16, packedDot;
 };
 
 // One image of a dispatch. The inputs are in SHADER_READ_ONLY_OPTIMAL and the output (uav) in GENERAL, and the
@@ -365,6 +366,7 @@ int cxfg_create(const CxFsrDevice* dev, uint32_t maxRenderW, uint32_t maxRenderH
     FfxOpticalflowContextDescription o = {};
     o.backendInterface = g->backend.iface;
     o.resolution = { displayW, displayH };
+    o.flags = dev->packedDot ? FFX_OPTICALFLOW_ENABLE_PACKED_DOT_PRODUCT : 0;
     e = ffxOpticalflowContextCreate(&g->of, &o);
     if (e != FFX_OK)
     {

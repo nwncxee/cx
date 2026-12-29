@@ -26,8 +26,8 @@ class Effect:
 # Lanczos and sharpening vary per pass, so 4 of the 64 keys are reachable. The rest index an empty entry: a flag change
 # there fails the context's creation, which CX refuses loudly, instead of running a wrong shader.
 # DoF: reverse depth, rings merged and a separate output, as CXDOF_FLAGS fixes them: one key of the 8.
-# Frame generation: optical flow has one option, which its host never sets; frame interpolation takes render-size and
-# unjittered motion and inverted depth, as CXFG_FLAGS fixes them. One key each.
+# Frame generation: optical flow takes 8-bit colour, and its search with packed dot products goes by the device, so two keys;
+# frame interpolation takes render-size and unjittered motion and inverted depth, as CXFG_FLAGS fixes them: one key.
 EFFECTS = [
     Effect('fsr3upscaler',
            ['FFX_FSR3UPSCALER_OPTION_REPROJECT_USE_LANCZOS_TYPE', 'FFX_FSR3UPSCALER_OPTION_HDR_COLOR_INPUT',
@@ -43,7 +43,8 @@ EFFECTS = [
     Effect('dof',
            ['FFX_DOF_OPTION_MAX_RING_MERGE_LOG', 'FFX_DOF_OPTION_COMBINE_IN_PLACE', 'FFX_DOF_OPTION_REVERSE_DEPTH'],
            {'FFX_DOF_OPTION_MAX_RING_MERGE_LOG': 1, 'FFX_DOF_OPTION_COMBINE_IN_PLACE': 0, 'FFX_DOF_OPTION_REVERSE_DEPTH': 1}),
-    Effect('opticalflow', ['FFX_OPTICALFLOW_OPTION_HDR_COLOR_INPUT'], {'FFX_OPTICALFLOW_OPTION_HDR_COLOR_INPUT': 0}),
+    Effect('opticalflow', ['FFX_OPTICALFLOW_OPTION_HDR_COLOR_INPUT', 'FFX_OPTICALFLOW_OPTION_PACKED_DOT_PRODUCT'],
+           {'FFX_OPTICALFLOW_OPTION_HDR_COLOR_INPUT': 0}),
     Effect('frameinterpolation',
            ['FFX_FRAMEINTERPOLATION_OPTION_LOW_RES_MOTION_VECTORS', 'FFX_FRAMEINTERPOLATION_OPTION_JITTER_MOTION_VECTORS',
             'FFX_FRAMEINTERPOLATION_OPTION_INVERTED_DEPTH'],

@@ -297,10 +297,11 @@ fn readiness(sh: &Shared, b: &mut Backend, s: [i32; 4]) -> Readiness {
     g.ring.reset(unsafe { (a.ring)() });
     // SAFETY: `ctx` is a live context of this leaf.
     let vram = unsafe { (a.fg_vram)(ctx) };
+    let packed = if sh.gpu.props.packed_dot { " (packed dot products)" } else { "" };
     let mut line = LineBuf::new();
     let _ = write!(
         line,
-        "VkBackend: frame generation ready, up to {mw}x{mh} at {dw}x{dh}, {:.0} MiB of its own",
+        "VkBackend: frame generation ready{packed}, up to {mw}x{mh} at {dw}x{dh}, {:.0} MiB of its own",
         vram as f64 / (1024.0 * 1024.0)
     );
     global_always(line.as_str());

@@ -523,6 +523,8 @@ fn build(
         dynamic_rendering: vk::TRUE,
         synchronization2: vk::TRUE,
         maintenance4: vk::TRUE,
+        // the motion search of frame generation (`execute::frame_gen`)
+        shader_integer_dot_product: b32(props.packed_dot),
         ..Default::default()
     };
     let mut eds3_on = vk::PhysicalDeviceExtendedDynamicState3FeaturesEXT {

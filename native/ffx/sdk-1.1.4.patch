@@ -34,6 +34,10 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1, its frame generation and Fidelity
 20. ffx_types.h, ffx_vk.cpp, ffx_fsr3upscaler.cpp, ffx_opticalflow.cpp, ffx_frameinterpolation.cpp, ffx_dof.cpp: a job points at
     its pipeline. It held a copy, 69 KB that every pass zeroed and copied several times over. The pipelines are members of
     the effect's context, and each dispatch executes its jobs before it returns.
+21. ffx_opticalflow.h, ffx_opticalflow_private.h, ffx_opticalflow.cpp, ffx_opticalflow_shaderblobs.cpp,
+    ffx_opticalflow_compute_optical_flow_advanced_pass_v5.glsl, ffx_opticalflow_compute_optical_flow_v5_dot.h (new): a second
+    motion search, with packed dot products, for a device that accelerates them. GLSL has no msad4, and AMD's search without
+    it is a third of what a generated frame costs.
 1 to 4 follow the fixes JonathanOrr/xplane-fsr3 found (MIT; its notice is in LICENSES.txt).
 
 
@@ -48,6 +52,195 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1, its frame generation and Fidelity
  
  void StoreLumaHistory(FfxInt32x2 iPxPos, FfxFloat32x4 fLumaHistory)
  {
+--- /dev/null
++++ b/sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_compute_optical_flow_v5_dot.h
+@@ -0,0 +1,186 @@
++// CX: the search of ffx_opticalflow_compute_optical_flow_v5.h for a device that accelerates the dot product of packed bytes.
++//
++// The blocks, the window around them, the levels and the fallback to a still block are AMD's. Four things differ:
++// - Blocks are compared by the sum of squared differences, a * a + b * b - 2 * a * b, where one dot product does four pixels.
++//   AMD's sum of absolute differences takes some twenty instructions for them, as GLSL has no msad4.
++// - A lane keeps its four costs. AMD's writes them to a group-shared table and reads the same four back.
++// - The window is loaded with gathers, two for eight pixels.
++// - The group's results are put together over however many subgroups it has. AMD's knows waves of 32 and of 64 lanes.
++
++#ifndef FFX_OPTICALFLOW_COMPUTE_OPTICAL_FLOW_V5_DOT_H
++#define FFX_OPTICALFLOW_COMPUTE_OPTICAL_FLOW_V5_DOT_H
++
++#define CompareSize 8
++#define BlockCount 2
++#define ThreadCount 64
++#define SearchRadius 8
++#define SearchBufferSizeX ((CompareSize + SearchRadius * 2) / 4)
++#define SearchBufferSizeY (CompareSize + SearchRadius * 2)
++
++FFX_GROUPSHARED FfxUInt32 pixels[CompareSize][CompareSize / 4];
++FFX_GROUPSHARED FfxUInt32 searchBuffer[SearchBufferSizeY][SearchBufferSizeX];
++FFX_GROUPSHARED FfxUInt32x2 waveResults[ThreadCount];
++
++// binding 1000 is the point sampler every optical flow pipeline has
++layout (set = 0, binding = 1000) uniform sampler s_PointClamp;
++
++// Four pixels of the previous frame from iPxPos on and the four below them, each four packed as LoadSecondImagePackedLuma packs
++// them. The sampler repeats the edge as that does.
++FfxUInt32x2 GatherSecondImagePackedLuma(FfxInt32x2 iPxPos, FfxFloat32x2 texelSize)
++{
++    const FfxFloat32x2 uv = FfxFloat32x2(iPxPos + 1) * texelSize;
++    const FfxUInt32x4 left = textureGather(usampler2D(r_optical_flow_previous_input, s_PointClamp), uv);
++    const FfxUInt32x4 right = textureGather(usampler2D(r_optical_flow_previous_input, s_PointClamp), uv + FfxFloat32x2(2.0f * texelSize.x, 0.0f));
++    return FfxUInt32x2(left.w | (left.z << 8) | (right.w << 16) | (right.z << 24),
++                       left.x | (left.y << 8) | (right.x << 16) | (right.y << 24));
++}
++
++void LoadSearchBuffer(FfxInt32 iLocalIndex, FfxInt32x2 iPxPosShifted)
++{
++    const FfxInt32x2 base = iPxPosShifted - SearchRadius;
++    const FfxFloat32x2 texelSize = 1.0f / FfxFloat32x2(DisplaySize() >> OpticalFlowPyramidLevel());
++
++    for (FfxInt32 id = iLocalIndex; id < SearchBufferSizeX * SearchBufferSizeY / 2; id += ThreadCount)
++    {
++        const FfxInt32 idx = id % SearchBufferSizeX;
++        const FfxInt32 idy = (id / SearchBufferSizeX) * 2;
++        const FfxUInt32x2 rows = GatherSecondImagePackedLuma(base + FfxInt32x2(idx * 4, idy), texelSize);
++        searchBuffer[idy][idx] = rows.x;
++        searchBuffer[idy + 1][idx] = rows.y;
++    }
++    FFX_GROUP_MEMORY_BARRIER;
++}
++
++// The four words that begin 0, 1, 2 and 3 pixels into lo and hi.
++FfxUInt32x4 PackedAtOffsets(FfxUInt32 lo, FfxUInt32 hi)
++{
++    return FfxUInt32x4(lo, (lo >> 8) | (hi << 24), (lo >> 16) | (hi << 16), (lo >> 24) | (hi << 8));
++}
++
++// The dot product of two words of four unsigned bytes, as the SPIR-V instruction it is. GL_EXT_integer_dot_product calls it
++// dotPacked4x8EXT, but glslang knows that extension from 15.2 on, and the Linux release is built with Ubuntu 24.04's 15.1.
++// 6018 and 6019 are DotProductInput4x8BitPacked and DotProduct, the literal 0 is PackedVectorFormat4x8Bit.
++spirv_instruction(extensions = ["SPV_KHR_integer_dot_product"], capabilities = [6018, 6019], id = 4451)
++FfxUInt32 OpUDot(FfxUInt32 a, FfxUInt32 b, spirv_literal FfxInt32 packedVectorFormat);
++#define DotPacked4x8(a, b) OpUDot(a, b, 0)
++
++FfxUInt32x4 PackedDot(FfxUInt32x4 a, FfxUInt32x4 b)
++{
++    return FfxUInt32x4(DotPacked4x8(a.x, b.x), DotPacked4x8(a.y, b.y), DotPacked4x8(a.z, b.z), DotPacked4x8(a.w, b.w));
++}
++
++// The block's own a * a is the same at every offset and left out of every cost. CostBias, the most it can be, keeps them above
++// zero.
++#define CostBias FfxUInt32(CompareSize * CompareSize * 255 * 255)
++
++// The block's costs at the four offsets a lane has: they begin in word iSearchId.x of the window's row iSearchId.y.
++FfxUInt32x4 BlockCosts(FfxInt32x2 iSearchId)
++{
++    FfxUInt32x4 squares = ffxBroadcast4(0u);
++    FfxUInt32x4 products = ffxBroadcast4(0u);
++    for (FfxInt32 dy = 0; dy < CompareSize; dy++)
++    {
++        const FfxUInt32 w0 = searchBuffer[iSearchId.y + dy][iSearchId.x];
++        const FfxUInt32 w1 = searchBuffer[iSearchId.y + dy][iSearchId.x + 1];
++        const FfxUInt32 w2 = searchBuffer[iSearchId.y + dy][iSearchId.x + 2];
++        const FfxUInt32x4 b0 = PackedAtOffsets(w0, w1);
++        const FfxUInt32x4 b1 = PackedAtOffsets(w1, w2);
++        squares += PackedDot(b0, b0) + PackedDot(b1, b1);
++        products += PackedDot(ffxBroadcast4(pixels[dy][0]), b0) + PackedDot(ffxBroadcast4(pixels[dy][1]), b1);
++    }
++    return CostBias + squares - 2 * products;
++}
++
++// A cost, 23 bits at most, over its offset. An axis counts 0, -1, 1, -2, 2 ... -8 in four bits, so that of equal costs the one
++// nearer to the prediction is less.
++FfxUInt32 EncodeSearchKey(FfxUInt32 cost, FfxInt32x2 offset)
++{
++    const FfxUInt32x2 zigzag = FfxUInt32x2((offset << 1) ^ (offset >> 31));
++    return (cost << 8) | (zigzag.y << 4) | zigzag.x;
++}
++
++FfxInt32x2 DecodeSearchOffset(FfxUInt32 key)
++{
++    const FfxInt32x2 zigzag = FfxInt32x2(key & 0xfu, (key >> 4) & 0xfu);
++    return (zigzag >> 1) ^ -(zigzag & 1);
++}
++
++// The group's least key and the sum of its costs.
++void ReduceGroup(inout FfxUInt32 minKey, inout FfxUInt32 costSum)
++{
++    const FfxUInt32x2 wave = FfxUInt32x2(ffxWaveMin(minKey), ffxWaveSum(costSum));
++    if (ffxWaveIsFirstLane())
++    {
++        waveResults[gl_SubgroupID] = wave;
++    }
++    FFX_GROUP_MEMORY_BARRIER;
++
++    minKey = waveResults[0].x;
++    costSum = waveResults[0].y;
++    for (FfxUInt32 waveId = 1; waveId < gl_NumSubgroups; waveId++)
++    {
++        minKey = ffxMin(minKey, waveResults[waveId].x);
++        costSum += waveResults[waveId].y;
++    }
++}
++
++void ComputeOpticalFlowAdvanced(FfxInt32x2 iGlobalId, FfxInt32x2 iLocalId, FfxInt32x2 iGroupId, FfxInt32 iLocalIndex)
++{
++    // a lane has four pixels in a row of the group's 16x16, and as many offsets of the search's 16x16
++    const FfxInt32x2 iSearchId = FfxInt32x2(iLocalIndex & 0x3, iLocalIndex >> 2);
++    const FfxInt32x2 iPxPos = (iGroupId << 4) + iSearchId * FfxInt32x2(4, 1);
++    const FfxInt32x2 iLaneToBlockId = iSearchId >> FfxInt32x2(1, 3);
++
++    if (IsSceneChanged())
++    {
++        if ((iSearchId.y & 0x7) == 0 && (iSearchId.x & 0x1) == 0)
++        {
++            StoreOpticalFlow(iPxPos >> 3, FfxInt32x2(0, 0));
++        }
++
++        return;
++    }
++
++    const FfxBoolean bUsePredictionFromPreviousLevel = (OpticalFlowPyramidLevel() != OpticalFlowPyramidLevelCount() - 1);
++    const FfxUInt32 packedLuma_4blocks = LoadFirstImagePackedLuma(iPxPos);
++    const FfxUInt32 prevPackedLuma_4blocks = LoadSecondImagePackedLuma(iPxPos);
++    const FfxUInt32 stillCost_4blocks = DotPacked4x8(prevPackedLuma_4blocks, prevPackedLuma_4blocks) - 2 * DotPacked4x8(packedLuma_4blocks, prevPackedLuma_4blocks);
++
++    FfxInt32x2 blockId;
++    for (blockId.y = 0; blockId.y < BlockCount; blockId.y++)
++    {
++        for (blockId.x = 0; blockId.x < BlockCount; blockId.x++)
++        {
++            const FfxInt32x2 ofPos = (iGroupId << 1) + blockId;
++            FfxInt32x2 currentVector = LoadRwOpticalFlow(ofPos);
++            if (!bUsePredictionFromPreviousLevel)
++            {
++                currentVector = FfxInt32x2(0, 0);
++            }
++
++            const FfxBoolean bLaneInBlock = all(equal(iLaneToBlockId, blockId));
++            if (bLaneInBlock)
++            {
++                pixels[iSearchId.y & 0x7][iSearchId.x & 0x1] = packedLuma_4blocks;
++            }
++
++            LoadSearchBuffer(iLocalIndex, (iGroupId << 4) + blockId * 8 + currentVector);
++
++            const FfxUInt32x4 costs = BlockCosts(iSearchId);
++            const FfxInt32x2 offset = iSearchId * FfxInt32x2(4, 1) - SearchRadius;
++            FfxUInt32 minKey = ffxMin(ffxMin(EncodeSearchKey(costs.x, offset), EncodeSearchKey(costs.y, offset + FfxInt32x2(1, 0))),
++                                      ffxMin(EncodeSearchKey(costs.z, offset + FfxInt32x2(2, 0)), EncodeSearchKey(costs.w, offset + FfxInt32x2(3, 0))));
++            FfxUInt32 stillCost = bLaneInBlock ? stillCost_4blocks : 0u;
++            ReduceGroup(minKey, stillCost);
++
++            FfxInt32x2 newVector = currentVector + DecodeSearchOffset(minKey);
++            if (OpticalFlowPyramidLevel() == 0 && CostBias + stillCost <= (minKey >> 8))
++            {
++                newVector = FfxInt32x2(0, 0);
++            }
++            StoreOpticalFlow(ofPos, newVector);
++        }
++    }
++}
++
++#endif // FFX_OPTICALFLOW_COMPUTE_OPTICAL_FLOW_V5_DOT_H
 --- a/sdk/include/FidelityFX/host/ffx_types.h
 +++ b/sdk/include/FidelityFX/host/ffx_types.h
 @@ -77,7 +77,9 @@
@@ -78,6 +271,56 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1, its frame generation and Fidelity
      uint32_t                        numVertices;
      FfxResourceInternal             renderTarget;
      FfxTextureSRV                   srvTextures[FFX_MAX_NUM_SRVS];  ///< SRV texture resources to be bound in the compute job.
+--- a/sdk/include/FidelityFX/host/ffx_opticalflow.h
++++ b/sdk/include/FidelityFX/host/ffx_opticalflow.h
+@@ -81,6 +81,7 @@
+ typedef enum FfxOpticalflowInitializationFlagBits
+ {
+     FFX_OPTICALFLOW_ENABLE_TEXTURE1D_USAGE = (1 << 0),
++    FFX_OPTICALFLOW_ENABLE_PACKED_DOT_PRODUCT = (1 << 1),   ///< CX: The device accelerates the dot product of four packed bytes; the search uses it.
+ 
+ } FfxOpticalflowInitializationFlagBits;
+ 
+--- a/sdk/src/backends/shared/blob_accessors/ffx_opticalflow_shaderblobs.cpp
++++ b/sdk/src/backends/shared/blob_accessors/ffx_opticalflow_shaderblobs.cpp
+@@ -65,9 +65,11 @@
+ #if defined(POPULATE_PERMUTATION_KEY)
+ #undef POPULATE_PERMUTATION_KEY
+ #endif // #if defined(POPULATE_PERMUTATION_KEY)
++// CX: the packed dot product is an option too.
+ #define POPULATE_PERMUTATION_KEY(options, key)   \
+     key.index                                   = 0; \
+-    key.FFX_OPTICALFLOW_OPTION_HDR_COLOR_INPUT = FFX_CONTAINS_FLAG(options, OPTICALFLOW_HDR_COLOR_INPUT);
++    key.FFX_OPTICALFLOW_OPTION_HDR_COLOR_INPUT = FFX_CONTAINS_FLAG(options, OPTICALFLOW_HDR_COLOR_INPUT); \
++    key.FFX_OPTICALFLOW_OPTION_PACKED_DOT_PRODUCT = FFX_CONTAINS_FLAG(options, OPTICALFLOW_PACKED_DOT_PRODUCT);
+ 
+ static FfxShaderBlob opticalflowGetComputeLuminancePyramidPassPermutationBlobByIndex(uint32_t permutationOptions, bool isWave64, bool)
+ {
+--- a/sdk/src/backends/vk/shaders/opticalflow/ffx_opticalflow_compute_optical_flow_advanced_pass_v5.glsl
++++ b/sdk/src/backends/vk/shaders/opticalflow/ffx_opticalflow_compute_optical_flow_advanced_pass_v5.glsl
+@@ -27,6 +27,9 @@
+ 
+ #define FFX_WAVE 1
+ #extension GL_KHR_shader_subgroup_basic : require
++#if FFX_OPTICALFLOW_OPTION_PACKED_DOT_PRODUCT
++#extension GL_EXT_spirv_intrinsics : require
++#endif // #if FFX_OPTICALFLOW_OPTION_PACKED_DOT_PRODUCT
+ 
+ #define FFX_OPTICALFLOW_BIND_SRV_OPTICAL_FLOW_INPUT                0
+ #define FFX_OPTICALFLOW_BIND_SRV_OPTICAL_FLOW_PREVIOUS_INPUT       1
+@@ -53,7 +56,12 @@
+ #define FFX_OPTICALFLOW_THREAD_GROUP_DEPTH 1
+ #endif // #ifndef FFX_OPTICALFLOW_THREAD_GROUP_DEPTH
+ 
++// CX: the option picks the search a device with fast packed dot products runs.
++#if FFX_OPTICALFLOW_OPTION_PACKED_DOT_PRODUCT
++#include "opticalflow/ffx_opticalflow_compute_optical_flow_v5_dot.h"
++#else
+ #include "opticalflow/ffx_opticalflow_compute_optical_flow_v5.h"
++#endif // #if FFX_OPTICALFLOW_OPTION_PACKED_DOT_PRODUCT
+ 
+ #ifndef FFX_OPTICALFLOW_NUM_THREADS
+ #define FFX_OPTICALFLOW_NUM_THREADS layout (local_size_x = FFX_OPTICALFLOW_THREAD_GROUP_WIDTH, local_size_y = FFX_OPTICALFLOW_THREAD_GROUP_HEIGHT, local_size_z = FFX_OPTICALFLOW_THREAD_GROUP_DEPTH) in;
 --- a/sdk/src/backends/vk/ffx_vk.cpp
 +++ b/sdk/src/backends/vk/ffx_vk.cpp
 @@ -35,6 +35,19 @@
@@ -811,7 +1054,22 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1, its frame generation and Fidelity
  FfxHalfOpt4 FfxDofFilterNF(FfxUInt32 baseIdx)
 --- a/sdk/src/components/opticalflow/ffx_opticalflow.cpp
 +++ b/sdk/src/components/opticalflow/ffx_opticalflow.cpp
-@@ -496,7 +496,7 @@
+@@ -152,11 +152,13 @@
+     return FFX_OK;
+ }
+ 
+-static uint32_t getPipelinePermutationFlags(uint32_t, FfxPass, bool fp16, bool force64, bool)
++static uint32_t getPipelinePermutationFlags(uint32_t contextFlags, FfxPass, bool fp16, bool force64, bool)
+ {
+     uint32_t flags = 0;
+     flags |= (force64) ? OPTICALFLOW_SHADER_PERMUTATION_FORCE_WAVE64 : 0;
+     flags |= (fp16) ? OPTICALFLOW_SHADER_PERMUTATION_ALLOW_FP16 : 0;
++    // CX: the search the device is fast at
++    flags |= (contextFlags & FFX_OPTICALFLOW_ENABLE_PACKED_DOT_PRODUCT) ? OPTICALFLOW_PACKED_DOT_PRODUCT : 0;
+     return flags;
+ }
+ 
+@@ -496,7 +498,7 @@
      jobDescriptor.dimensions[0] = dispatchX;
      jobDescriptor.dimensions[1] = dispatchY;
      jobDescriptor.dimensions[2] = dispatchZ;
@@ -820,7 +1078,7 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1, its frame generation and Fidelity
  
      for (uint32_t currentRootConstantIndex = 0; currentRootConstantIndex < pipeline->constCount; ++currentRootConstantIndex) {
  #ifdef FFX_DEBUG
-@@ -745,7 +745,8 @@
+@@ -745,7 +747,8 @@
                  {
                      const FfxUInt32 inputLumaWidth = ffxMax(context->contextDescription.resolution.width >> level, 1);
                      const FfxUInt32 inputLumaHeight = ffxMax(context->contextDescription.resolution.height >> level, 1);
@@ -830,7 +1088,7 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1, its frame generation and Fidelity
  
                      {
                          uint32_t threadPixels = 4;
-@@ -754,7 +755,7 @@
+@@ -754,7 +757,7 @@
                          uint32_t threadGroupSize = 64;
                          uint32_t dispatchX = ((inputLumaWidth + threadPixels - 1) / threadPixels * threadGroupSizeY + (threadGroupSize - 1)) / threadGroupSize;
                          uint32_t dispatchY = (inputLumaHeight + (threadGroupSizeY - 1)) / threadGroupSizeY;
@@ -839,7 +1097,7 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1, its frame generation and Fidelity
                      }
                  }
  
-@@ -776,10 +777,11 @@
+@@ -776,10 +779,11 @@
                      const uint32_t threadGroupSizeY = 4;
                      const uint32_t dispatchX = (levelWidth + threadGroupSizeX - 1) / threadGroupSizeX;
                      const uint32_t dispatchY = (levelHeight + threadGroupSizeY - 1) / threadGroupSizeY;
@@ -853,7 +1111,7 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1, its frame generation and Fidelity
                      }
                  }
  
-@@ -805,12 +807,13 @@
+@@ -805,12 +809,13 @@
                      const uint32_t dispatchX = (nextLevelWidth + threadGroupSizeX - 1) / threadGroupSizeX;
                      const uint32_t dispatchY = (nextLevelHeight + threadGroupSizeY - 1) / threadGroupSizeY;
                      const uint32_t dispatchZ = 1;
@@ -869,6 +1127,16 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1, its frame generation and Fidelity
                      }
  
                      {
+--- a/sdk/src/components/opticalflow/ffx_opticalflow_private.h
++++ b/sdk/src/components/opticalflow/ffx_opticalflow_private.h
+@@ -67,6 +67,7 @@
+     OPTICALFLOW_SHADER_PERMUTATION_FORCE_WAVE64 = (1 <<  0),  ///< doesn't map to a define, selects different table
+     OPTICALFLOW_SHADER_PERMUTATION_ALLOW_FP16   = (1 <<  1),  ///< Enables fast math computations where possible
+     OPTICALFLOW_HDR_COLOR_INPUT                 = (1 << 2),
++    OPTICALFLOW_PACKED_DOT_PRODUCT              = (1 << 3),  ///< CX: Searches with packed dot products
+ } OpticalflowShaderPermutationOptions;
+ 
+ typedef struct OpticalflowConstants
 --- a/sdk/src/components/frameinterpolation/ffx_frameinterpolation.cpp
 +++ b/sdk/src/components/frameinterpolation/ffx_frameinterpolation.cpp
 @@ -605,7 +605,7 @@
