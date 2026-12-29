@@ -61,8 +61,8 @@ internal sealed record ContentPair(ulong Handle, ContentStage.Result? Vertex, Co
 internal enum ContentPoll : uint { Unasked, Waiting, Ready, Refused, RefusedUnits }
 
 /// <summary>A server's hosted stages in Rust (<c>cx_alloy::programs::content</c>): a content pair is read into a handle, its
-/// programs compiled off the game's thread and polled for; a sky pair is built where it is asked for. The game's thread, every
-/// call.</summary>
+/// programs compiled off the game's thread and polled for; a sky pair is built where it is asked for, or as a set
+/// (<see cref="ProgSetSky"/>). The game's thread, every call.</summary>
 public static unsafe partial class RustHost
 {
     private const uint PairNativeVs = 1, PairNativeFs = 2, PairNoHost = 4, PairCover = 8;   // not-an-offset: flags

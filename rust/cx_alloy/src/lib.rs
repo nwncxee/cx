@@ -275,6 +275,7 @@ pub fn leave_device() {
     programs::worker::stop();
     programs::warm::forget();
     programs::content::clear();
+    programs::stage_set::clear();
 }
 
 /// The device with this key was destroyed: every pass forgets what it held on it.

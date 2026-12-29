@@ -29,6 +29,8 @@ pub trait PassDevice {
     /// The same, built by a worker: [`Refusal::NotYet`] until it is.
     fn pipeline_ahead(&self, desc: &PipelineDescFfi, label: &str) -> Outcome<PipelineId>;
     fn compute(&self, spirv: &[u8], label: &str) -> Outcome<PipelineId>;
+    /// The same, built by a worker: [`Refusal::NotYet`] until it is. Any other refusal is told once.
+    fn compute_ahead(&self, spirv: &[u8], label: &str) -> Outcome<PipelineId>;
     fn drop_buffer(&self, id: BufferId);
     fn drop_image(&self, id: ImageId);
     fn drop_sampler(&self, id: SamplerId);
@@ -73,6 +75,9 @@ impl PassDevice for Device {
     }
     fn compute(&self, spirv: &[u8], label: &str) -> Outcome<PipelineId> {
         api::pipe_create_compute_spirv(self, spirv, label)
+    }
+    fn compute_ahead(&self, spirv: &[u8], label: &str) -> Outcome<PipelineId> {
+        api::pipe_create_compute_ahead(self, spirv, label)
     }
     fn drop_buffer(&self, id: BufferId) {
         if !id.is_null() {

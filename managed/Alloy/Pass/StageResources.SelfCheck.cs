@@ -201,9 +201,10 @@ internal static unsafe partial class StageResources
         check.Expect(!MarkSwaps(idle, out _), "a history image no frame pass writes as an image is refused");
     }
 
-    /// <summary>The CX sky engine over a module whose own sky stage names a fog colour: the engine takes it, the module's
-    /// stage stops, and both go back when the engine does. Two module stages naming one is still refused. Oracle:
-    /// hand-built stages and the holders written out by hand.</summary>
+    /// <summary>The CX sky engine over a module whose own sky stage names a fog colour: while the engine is being made the
+    /// module's stage goes on as it was; then the engine takes the colour, the module's stage stops, and both go back when the
+    /// engine does. Two module stages naming one is still refused. Oracle: hand-built stages and the holders written out by
+    /// hand.</summary>
     private static void Handover(Checker check)
     {
         static Stage Sky(string name) => new() { Ref = name, FogImage = 0, FogRef = "cxFog", Images = [new Img { Name = "cxFog" }] };
@@ -216,8 +217,11 @@ internal static unsafe partial class StageResources
             check.Expect(Claim(0, module, out _) && g.FogStage == 0, "a module's sky stage holds the fog colour it names");
             check.Expect(!Claim(2, second, out string why) && why.Contains("cx_fst_sky", System.StringComparison.Ordinal),
                 "a second module stage naming a fog colour is refused, and told who holds it");
-            TakeOver(1, engine, null);
-            check.Expect(Claim(1, engine, out _) && g.FogStage == 1 && !Live(0) && Live(1),
+            Retire(1);
+            check.Expect(Declare(SkyStage.ShdEngine, null, embedded: true, ahead: true) == 1 && Live(0) && !Live(1) && g.FogStage == 0,
+                "the CX sky engine being made leaves the module's stage running, with its fog colour");
+            check.Expect(VkImageList(1, -1) == "0cxFog\n", "...and its programs are made with the image it declares");
+            check.Expect(Declare(SkyStage.ShdEngine, null, embedded: true) == 1 && g.FogStage == 1 && !Live(0) && Live(1),
                 "the CX sky engine takes the fog colour over, and the module's stage it stands in for stops");
             check.Expect(!Revive(0) && !Live(0) && g.FogStage == 1, "the module's stage stays put away while the engine draws");
             Retire(1);

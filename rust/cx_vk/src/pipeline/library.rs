@@ -22,7 +22,8 @@ use crate::backend::{Backend, FxMap, Shared, fx_map};
 use crate::device::sync::{Lane, free_stamp};
 use crate::device::{labels, tally};
 use crate::error::{LineBuf, Outcome};
-use crate::pipeline::jobs::{self, LinkDone, LinkJob, SeedJob};
+use crate::pipeline::compute_ahead;
+use crate::pipeline::jobs::{self, ComputeJob, Job, LinkDone, LinkJob, SeedJob};
 use crate::pipeline::pipeline::{
     self as pipe, BuildInput, PART_FO, PART_FS, PART_NONE, PART_PR, PART_VI, PART_WHOLE, PartsName, build_graphics,
 };
@@ -137,7 +138,7 @@ pub struct Libraries {
     pub(crate) next_obj: u64,
     /// The graphics object each key names.
     pub(crate) shared: FxMap<PipeKey, u64>,
-    /// Compute pipelines a warm batch built, by warm key, for the create that asks for them.
+    /// Compute pipelines a warm batch or a worker built, by warm key, for the create that asks for them.
     pub(crate) warm_compute: FxMap<u64, vk::Pipeline>,
     /// The finished-jobs list swapped with the job book's, so the swap at every submit allocates nothing.
     pub(crate) done_scratch: Vec<LinkDone>,
@@ -308,7 +309,7 @@ pub(crate) fn queue_optimised(sh: &Shared, b: &mut Backend, oid: u64, base: &Bui
     input.libs = Some(libs);
     input.cache = b.pipe.library.worker_cache;
     let job = LinkJob { obj: oid, generation: b.pipe.options.spec_gen, input, what: String::from(what) };
-    jobs::queue_link(sh, job);
+    jobs::queue_link(sh, Job::Link(job));
     b.pipe.library.in_flight += 1;
 }
 
@@ -320,8 +321,24 @@ pub(crate) fn queue_whole(sh: &Shared, b: &mut Backend, oid: u64, base: BuildInp
     input.libs = None;
     input.cache = b.pipe.library.worker_cache;
     let job = LinkJob { obj: oid, generation: b.pipe.options.spec_gen, input, what: String::from(what) };
-    jobs::queue_link(sh, job);
+    jobs::queue_link(sh, Job::Link(job));
     b.pipe.library.in_flight += 1;
+}
+
+/// Queues the compute pipeline of code `words` for a worker, to be filed under `key`.
+pub(crate) fn queue_compute(sh: &Shared, b: &mut Backend, key: u64, words: Vec<u32>, what: &str) {
+    ensure_worker_cache(sh, b);
+    let (spec, layout, cache) = (pipe::spec(b), b.pipe.layouts.compute, b.pipe.library.worker_cache);
+    jobs::queue_link(sh, Job::Compute(ComputeJob { key, words, spec, layout, cache, what: String::from(what) }));
+    b.pipe.library.in_flight += 1;
+}
+
+/// A worker made a pipeline: the caches hold what no save has written.
+pub(crate) fn note_worker_build(b: &mut Backend) {
+    if b.pipe.library.worker_cache != vk::PipelineCache::null() {
+        b.pipe.library.worker_dirty = true;
+    }
+    b.pipe.cache.dirty = true;
 }
 
 /// Retires pipeline `p` behind the GPU, releasing its parts when it was a link.
@@ -424,7 +441,8 @@ pub(crate) fn retire_module(sh: &Shared, b: &mut Backend, shader: u32, module: v
 }
 
 /// Swaps every finished worker build in, at the head of every graphics submit: a whole build becomes its object's
-/// handle, an optimised link replaces its fast link (whose parts' holds pass to it). A result for a dead or
+/// handle, an optimised link replaces its fast link (whose parts' holds pass to it), and a compute pipeline is filed for
+/// the create that asked for it ahead. A result for a dead or
 /// replaced object, or one built at an older specialization, is destroyed. Then the module grave is emptied when no
 /// job remains. The count swapped in.
 pub(crate) fn swap_optimised(sh: &Shared, b: &mut Backend) -> Outcome<u32> {
@@ -445,6 +463,13 @@ pub(crate) fn swap_optimised(sh: &Shared, b: &mut Backend) -> Outcome<u32> {
 /// One finished job applied; true when its result was swapped in.
 fn take_one(sh: &Shared, b: &mut Backend, d: LinkDone) -> bool {
     let LinkDone { job, result, error, kind } = d;
+    let job = match job {
+        Job::Link(job) => job,
+        Job::Compute(job) => {
+            compute_ahead::take(sh, b, &job, result, format_args!("{error}"), kind);
+            return false;
+        }
+    };
     let libs = job.input.libs;
     let oid = job.obj;
     if result == vk::Pipeline::null() {
@@ -504,10 +529,7 @@ fn take_one(sh: &Shared, b: &mut Backend, d: LinkDone) -> bool {
     let old = o.handle;
     o.handle = result;
     o.optimised = true;
-    if b.pipe.library.worker_cache != vk::PipelineCache::null() {
-        b.pipe.library.worker_dirty = true;
-    }
-    b.pipe.cache.dirty = true;
+    note_worker_build(b);
     if old == vk::Pipeline::null() {
         labels::name_object(sh, result, &job.what);
         tally::taken_in(b, &job.what);

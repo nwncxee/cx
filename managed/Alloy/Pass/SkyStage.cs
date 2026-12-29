@@ -54,6 +54,8 @@ internal static unsafe class SkyStage
         /// <summary>The CX sky engine's entry (<see cref="EngineProgram"/>), which no material names: a content stage
         /// that happens to be called <c>skyengine</c> is its own entry.</summary>
         public bool Engine;
+        /// <summary>When the engine was asked for and had to be made; 0 while it is not.</summary>
+        public long Asked;
     }
 
     /// <summary>Every sky stage this session built, in one object: a device change replaces it, so neither a
@@ -149,10 +151,10 @@ internal static unsafe class SkyStage
 
     /// <summary>The CX sky engine: <see cref="ShdEngine"/> hosted as a native fragment stage over the whole view
     /// (<c>cx_skycover_v</c>: no dome's mesh, so a dome open at the top leaves no hole in it), its text embedded
-    /// (<see cref="VanillaShader.Owned"/>), built on first sight and cached for the module. A stage put away by
-    /// <see cref="RetireEngine"/> is declared again here. 0 when it cannot run -- the table is full, the stage or its
-    /// program would not build -- and then the latch is taken (said once): the area's own sky draws for the rest of the
-    /// session. Staging path: once per staged sky per frame.</summary>
+    /// (<see cref="VanillaShader.Owned"/>). Asked for on first sight, and again after <see cref="RetireEngine"/>, it is made off
+    /// the frame and takes the sky over whole (<see cref="EngineMade"/>). 0 until then, when the area's own sky draws, and when
+    /// it cannot run -- the table is full, the stage or its program would not build: then the latch is taken (said once), and
+    /// the area's own sky draws for the rest of the session. Staging path: once per staged sky per frame.</summary>
     internal static uint EngineProgram()
     {
         var g = _gl;
@@ -161,9 +163,7 @@ internal static unsafe class SkyStage
             if (!g.Progs[i].Engine) continue;
             ref Entry hit = ref g.Progs[i];
             if (hit.Failed) { SkyEngine.Latch(); return 0; }
-            if (!StageResources.Live(hit.NatFs) && StageResources.Declare(ShdEngine, _log, embedded: true) != hit.NatFs)
-                return EngineFailed(ref hit, "its native stage was declared afresh under another id");
-            if (!StageResources.Live(hit.NatFs)) return EngineFailed(ref hit, "its native stage stood down (see the line above)");
+            if (!StageResources.Live(hit.NatFs) && !EngineMade(ref hit)) return 0;
             StageResources.Use(hit.NatFs);
             return hit.Prog;
         }
@@ -181,22 +181,55 @@ internal static unsafe class SkyStage
         e.Vs = "";
         e.Fs = ShdEngine[StageResources.Prefix.Length..];
         e.NatVs = -1;
-        e.NatFs = StageResources.Declare(ShdEngine, _log, embedded: true);
+        e.NatFs = -1;
         e.NatFsLive = true;
-        if (!StageResources.Live(e.NatFs)) return EngineFailed(ref e, "its native stage would not declare (see the line above)");
-        e.Prog = Build("", e.Fs, false, true, vkName, cover: true);
-        if (e.Prog == 0)
-        {
-            StageResources.Fail(e.NatFs, "the sky engine's program did not build (see the compile log above)", _log);
-            return EngineFailed(ref e, "its program did not build");
-        }
+        e.Prog = vkName;
+        if (!EngineMade(ref e)) return 0;
         StageResources.Use(e.NatFs);
-        _log?.Info($"SkyStage: the CX sky engine ({ShdEngine}) hosted for the sky -- native stage in linear HDR");
         return e.Prog;
     }
 
+    /// <summary>Takes the engine on, its passes, its program and the pipelines that draw it side by side with the workers, and
+    /// puts it in the area's sky's place on the frame that finds all of them made. False until then, and when a part of it is
+    /// refused.</summary>
+    private static bool EngineMade(ref Entry e)
+    {
+        if (e.Asked == 0) e.Asked = Environment.TickCount64;
+        ContentPoll passes = StageResources.Prepare(ShdEngine, _log, out int id);
+        if (e.NatFs >= 0 && id != e.NatFs) return EngineFailed(ref e, "its native stage was declared afresh under another id");
+        e.NatFs = id;
+        if (passes == ContentPoll.Refused) return EngineFailed(ref e, "its native stage stood down (see the line above)");
+        ContentPoll drawn = AlloyRenderer.VkSkyAhead(e.Prog);
+        if (drawn == ContentPoll.Refused)
+        {
+            StageResources.Fail(id, "the sky engine's program did not build (see the compile log above)", _log);
+            return EngineFailed(ref e, "its program did not build");
+        }
+        // each counts, so a loading picture sees that one of them has come
+        if (passes != ContentPoll.Ready) LoadProgress.BuildWaits();
+        if (drawn != ContentPoll.Ready) LoadProgress.BuildWaits();
+        if (passes != ContentPoll.Ready || drawn != ContentPoll.Ready) return false;
+        StageResources.Declare(ShdEngine, _log, embedded: true);
+        if (!StageResources.Live(id)) return EngineFailed(ref e, "its native stage stood down (see the line above)");
+        _log?.Info($"SkyStage: the CX sky engine ({ShdEngine}) hosted for the sky -- native stage in linear HDR, made off the frame in "
+                 + $"{Environment.TickCount64 - e.Asked} ms");
+        e.Asked = 0;
+        return true;
+    }
+
+    /// <summary>Does the engine draw the sky, rather than being switched on and still in the making? Hot.</summary>
+    internal static bool EngineDraws
+    {
+        get
+        {
+            var g = _gl;
+            for (int i = 0; i < g.Count; i++) if (g.Progs[i].Engine) return StageResources.Live(g.Progs[i].NatFs);
+            return false;
+        }
+    }
+
     /// <summary>The engine cannot run this session: the latch taken, said once, the area's own sky drawn instead.</summary>
-    private static uint EngineFailed(ref Entry e, string why)
+    private static bool EngineFailed(ref Entry e, string why)
     {
         bool said = e.Failed;
         e.Failed = true;
@@ -205,16 +238,17 @@ internal static unsafe class SkyStage
         if (!said)
             _log?.Always($"SkyStage: the CX sky engine is not drawn -- {why}. The area's own sky draws for the rest of the "
                        + "session (a new device or the next module tries again).");
-        return 0;
+        return false;
     }
 
     /// <summary>The engine stopped drawing (switched off, or the server let it go): its images and passes go back
-    /// (<see cref="StageResources.Retire"/>). The program stays cached, so switching back on costs no compile.</summary>
+    /// (<see cref="StageResources.Retire"/>), those still being made too. The program stays cached, so switching back on
+    /// makes the passes alone.</summary>
     internal static void RetireEngine()
     {
         var g = _gl;
         for (int i = 0; i < g.Count; i++)
-            if (g.Progs[i].Engine && g.Progs[i].NatFs >= 0) StageResources.Retire(g.Progs[i].NatFs);
+            if (g.Progs[i].Engine && g.Progs[i].NatFs >= 0) { StageResources.Retire(g.Progs[i].NatFs); g.Progs[i].Asked = 0; }
     }
 
     /// <summary>Move one entry off dead native half/halves and onto the plain stage the engine runs.</summary>
@@ -269,8 +303,8 @@ internal static unsafe class SkyStage
 
     /// <summary><paramref name="vkName"/> once the pair is known to be in the resource chain, for the Vulkan sky to build
     /// (<c>cx_alloy::programs::content</c>); 0 when it is not (said there).</summary>
-    private static uint Build(string vs, string fs, bool nativeVs, bool nativeFs, uint vkName, bool cover = false)
-        => RustHost.SkyThere(Names(vs, fs, nativeVs, nativeFs, cover)) ? vkName : 0;
+    private static uint Build(string vs, string fs, bool nativeVs, bool nativeFs, uint vkName)
+        => RustHost.SkyThere(Names(vs, fs, nativeVs, nativeFs)) ? vkName : 0;
 
     /// <summary>Diagnostic: the stages built this session and the ones that refused, by name -- "no stage named",
     /// "a stage that would not build" and "a native stage running" are different facts and read differently; why a

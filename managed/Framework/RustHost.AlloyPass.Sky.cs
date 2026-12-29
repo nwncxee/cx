@@ -7,7 +7,8 @@ namespace CX.Framework;
 /// <summary>The sky pass's frame, matching <c>cx_alloy::sky::SkyFrame</c> (32 bytes; checked against
 /// <c>cxrs_alloy_sky_abi_size</c> by <c>SkyStage.SelfCheck</c>): the colour target and layer, the depth it tests
 /// against, the viewport, the mesh arena's index buffer, the window depth the range collapses onto, the test
-/// (<c>CompareOp</c>), the depth's store (<c>StoreOp</c>) and whether it is a probe face.</summary>
+/// (<c>CompareOp</c>), the depth's store (<c>StoreOp</c>), whether it is a probe face, and whether nobody sees the frame, so
+/// that a dome whose pipeline is still being built sits out.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustAlloySkyPassFrame
 {
@@ -17,8 +18,7 @@ internal struct RustAlloySkyPassFrame
     public int ViewportW, ViewportH;
     public BufferId Index;
     public float DepthClear;
-    public byte Compare, DepthStore, Probe;
-    private byte _pad;
+    public byte Compare, DepthStore, Probe, Ahead;
 }
 
 /// <summary>One staged dome, matching <c>cx_alloy::sky::SkyDome</c> (104 bytes): its program (<c>VkProg.Rust</c>, 0 for
@@ -66,6 +66,10 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_sky_record(nint dev, RustAlloySkyPassFrame* frame, RustAlloySkyPassLists* lists,
                                                       RustAlloyFrameBinds* binds, int arenaFrom, RustAlloySkyPassOut* output);
+    /// <summary>Has the workers make the pipelines <paramref name="dome"/> is drawn with, the main view's and a probe face's: 1 once
+    /// they are there, 2 while they are not, 0 when the main view's is refused.</summary>
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern byte cxrs_alloy_sky_ahead(nint dev, RustAlloySkyDome* dome, byte compare);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     internal static extern nuint cxrs_alloy_sky_abi_size(byte which);
 }

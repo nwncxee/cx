@@ -217,6 +217,48 @@ fn a_cover_draws_one_triangle_over_the_view_with_no_mesh() {
 }
 
 #[test]
+fn a_covers_pipelines_are_made_before_it_draws() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (SkyState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "sky engine");
+    let cover = SkyDome { prog: h, src: 2, dst: 0, cover: 1, block_len: 16, ..SkyDome::default() };
+    let compare = frame().compare;
+    dev.refuse("vk sky engine sky", Refusal::NotYet);
+    assert_eq!(ahead(&mut c, &dev, &cover, compare), Ahead::Building);
+    dev.s.borrow_mut().refuse.clear();
+    assert_eq!((ahead(&mut c, &dev, &cover, compare), dev.live("pipeline")), (Ahead::Made, 2));
+    // the view and a probe's face draw with those two
+    for probe in [0, 1] {
+        let r = run(&mut s, &mut c, &dev, &SkyFrame { probe, ..frame() }, &[cover], &[]);
+        assert_eq!((r.out.drawn, dev.live("pipeline")), (1, 2));
+    }
+    dev.refuse("vk sky engine sky", Refusal::BadArg);
+    for none in [SkyDome { src: 3, ..cover }, SkyDome { prog: 0, ..cover }] {
+        assert_eq!(ahead(&mut c, &dev, &none, compare), Ahead::Refused);
+    }
+}
+
+#[test]
+fn a_dome_nobody_sees_waits_for_its_pipeline() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (SkyState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "sky dome");
+    let f = SkyFrame { ahead: 1, ..frame() };
+    let mut draws = |c: &mut ColourState| {
+        load_builds::frame_ends();
+        let r = run(&mut s, c, &dev, &f, &[dome(h, 0)], &[]);
+        load_builds::frame_ends();
+        (r.out.drawn, r.out.sat_out, load_builds::count() > 0)
+    };
+    dev.refuse("vk sky dome sky", Refusal::NotYet);
+    assert_eq!(draws(&mut c), (0, 1, true), "the picture stays up for it");
+    dev.s.borrow_mut().refuse.clear();
+    assert_eq!(draws(&mut c), (1, 0, false));
+}
+
+#[test]
 fn a_frame_without_the_pass_block_sits_its_readers_out() {
     let _serial = TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);

@@ -25,6 +25,8 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>One translated program per hosted content stage, by resref (the native one's under its own); null for
         /// one that did not build (logged once, then the dome sits out).</summary>
         public readonly Dictionary<string, VkProg?> Hosted = new(StringComparer.Ordinal);
+        /// <summary>Those the workers are making, by the same names: sets of Rust's (<see cref="SlotPrograms.AskSky"/>).</summary>
+        public readonly Dictionary<string, ulong> Asked = new(StringComparer.Ordinal);
         public readonly RustAlloySkyDome[] Domes = new RustAlloySkyDome[MaxSkyDraws];
         /// <summary>The domes' loose blocks back to back, and their own sampled and storage images.</summary>
         public byte[] Blocks = new byte[1 << 14];
@@ -40,6 +42,8 @@ public sealed unsafe partial class AlloyRenderer
         if (k.Dev != vk) return;
         foreach (VkProg? cp in k.Hosted.Values) VkProgFree(vk, cp);
         k.Hosted.Clear();
+        foreach (ulong set in k.Asked.Values) RustHost.ProgSetDrop(vk.Handle, set);
+        k.Asked.Clear();
         // the pipelines went with the programs; the next record says LIVE again
         RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassSky);
     }
@@ -61,12 +65,16 @@ public sealed unsafe partial class AlloyRenderer
         int arena0 = s.ArenaUsed, nb = 0, no = 0, ni = 0;
         var reads = default(RustAlloyReads);
         RustAlloySkyDome[] domes = k.Domes;
+        // a dome sits out for its program or pipeline only where nobody sees that; a probe face is seen for long after
+        bool ahead = StageResources.Covered && !_capturing;
         for (int i = 0; i < _skyN; i++)
         {
             ref RustAlloySkyDome d = ref domes[i];
             d = default;
-            VkProg? p = _skProg[i] != 0 ? VkSkyHosted(k, _skProg[i], log)
+            bool waits = false;
+            VkProg? p = _skProg[i] != 0 ? VkSkyHosted(k, _skProg[i], ahead, log, out waits)
                                         : s.Progs[(int)ProgId.SkyDome];
+            if (waits) LoadProgress.BuildWaits();
             int fmt = _skFmt[i];
             bool cover = fmt == SkyCoverFmt;
             // a dome with no program or a format not on Vulkan goes over with none: Rust counts it out
@@ -112,7 +120,7 @@ public sealed unsafe partial class AlloyRenderer
             // the dome sits AT the camera: a range collapsed onto the far plane under the nearer-or-equal test is what
             // makes "after the opaque pass" mean "only where nothing was drawn"
             DepthClear = WorldDepth.Clear, Compare = (byte)WorldDepth.NearerOrEqual,
-            DepthStore = (byte)depthStore, Probe = _capturing ? (byte)1 : (byte)0,
+            DepthStore = (byte)depthStore, Probe = _capturing ? (byte)1 : (byte)0, Ahead = ahead ? (byte)1 : (byte)0,
         };
         RustAlloySkyPassOut o;
         byte rec;
@@ -126,6 +134,7 @@ public sealed unsafe partial class AlloyRenderer
             };
             rec = RustHost.cxrs_alloy_sky_record(vk.Handle, &f, &lists, &binds, arena0, &o);
         }
+        if (ahead) vk.WakeLinkerIfQueued();
         if (rec != RustHost.PassRecorded)
         {
             // a block staged for this call that no upload carried is staged again by its next reader
@@ -143,11 +152,28 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
+    /// <summary>Is the sky engine's program <paramref name="prog"/> made, with the pipelines that <c>StageSkyCover</c>'s draw of it
+    /// takes? The workers make them, asked for here and polled once a frame from then on.</summary>
+    internal static ContentPoll VkSkyAhead(uint prog)
+    {
+        VkSkyState k = _vkSky;
+        if (k.Dev is not { } vk || _log is not { } log) return ContentPoll.Waiting;
+        VkProg? p = VkSkyHosted(k, prog, ahead: true, log, out bool waits);
+        if (waits) return ContentPoll.Waiting;
+        if (p == null) return ContentPoll.Refused;
+        var d = new RustAlloySkyDome { Prog = VkRustProg(vk, p), Src = DbSky.BlendSrcAlpha, Dst = DbSky.BlendZero, Cover = 1 };
+        var at = (WorldPipe)RustHost.cxrs_alloy_sky_ahead(vk.Handle, &d, (byte)WorldDepth.NearerOrEqual);
+        vk.WakeLinkerIfQueued();
+        return at switch { WorldPipe.Made => ContentPoll.Ready, WorldPipe.Building => ContentPoll.Waiting, _ => ContentPoll.Refused };
+    }
+
     /// <summary>Hosted sky program <paramref name="prog"/> (a GL name) translated for Vulkan, built the first time a
     /// dome asks; null when <see cref="SkyStage"/> does not hold it or Vulkan refused it -- said once per stage, and that
-    /// dome then sits the frame out exactly as GL's refusal does. A refused native program stands its stage down.</summary>
-    private static VkProg? VkSkyHosted(VkSkyState k, uint prog, ExtenderLog log)
+    /// dome then sits the frame out exactly as GL's refusal does. A refused native program stands its stage down.
+    /// <paramref name="ahead"/>: the workers build it, and it is null, <paramref name="waits"/>, until they have.</summary>
+    private static VkProg? VkSkyHosted(VkSkyState k, uint prog, bool ahead, ExtenderLog log, out bool waits)
     {
+        waits = false;
         if (!SkyStage.Hosted(prog, out string vs, out string fs, out bool natVs, out bool natFs, out int stageVs, out int stageFs, out bool cover))
             return null;
         string key = $"{(cover ? "cover " : "")}{(natVs ? StageResources.Prefix : "")}{vs}/{(natFs ? StageResources.Prefix : "")}{fs}";
@@ -156,7 +182,7 @@ public sealed unsafe partial class AlloyRenderer
         int sa = natVs && stageVs >= 0 ? stageVs : (natFs ? stageFs : -1);
         int sb = natVs && stageVs >= 0 && natFs && stageFs >= 0 ? stageFs : -1;
         PairNames names = SkyStage.Names(vs, fs, natVs, natFs, cover);
-        if (_vkSky.Dev is { } dev && SlotPrograms.Sky(dev, in names, StageResources.VkImageList(sa, sb)) is { } sky)
+        if (_vkSky.Dev is { } dev && VkSkyMake(k, dev, key, in names, StageResources.VkImageList(sa, sb), ahead, out waits) is { } sky)
         {
             p = VkProgOf(dev, sky.Got, lit: false);
             if (p != null)
@@ -172,8 +198,34 @@ public sealed unsafe partial class AlloyRenderer
             log.Always(p != null ? $"AlloyRenderer: the Vulkan sky hosts {key} -- {(natVs || natFs ? "the native stage, its images and passes on Vulkan" : "the dome draws the content's own stage")}"
                                  : $"AlloyRenderer: the Vulkan sky program for {key} did not build (logged above) -- the dome is NOT DRAWN");
         }
-        k.Hosted[key] = p;
+        if (!waits) k.Hosted[key] = p;
         return p;
+    }
+
+    /// <summary>The program of sky pair <paramref name="names"/>, held as <paramref name="key"/>: built here or,
+    /// <paramref name="ahead"/>, by the workers. One they have not finished when it is needed is built here all the same.</summary>
+    private static (ProgGot Got, ContentStage.Param[] Params)? VkSkyMake(VkSkyState k, VkBackend dev, string key, in PairNames names, string images,
+                                                                         bool ahead, out bool waits)
+    {
+        waits = false;
+        if (!k.Asked.TryGetValue(key, out ulong set))
+        {
+            if (!ahead) return SlotPrograms.Sky(dev, in names, images);
+            k.Asked[key] = set = SlotPrograms.AskSky(in names, images);
+        }
+        ContentPoll at = SlotPrograms.Poll(dev, set, all: StageResources.Covered);
+        // an unasked one went with its device, and is asked for again
+        waits = ahead && at is ContentPoll.Waiting or ContentPoll.Unasked;
+        if (waits && at == ContentPoll.Waiting) return null;
+        (ProgGot Got, ContentStage.Param[] Params)? made = at switch
+        {
+            ContentPoll.Ready => RustHost.ProgSetTakeSky(dev.Handle, set),
+            ContentPoll.Refused => (new ProgGot(0, Made: false, Embedded: false, Lost: []), []),
+            _ => null,
+        };
+        RustHost.ProgSetDrop(dev.Handle, set);
+        k.Asked.Remove(key);
+        return waits ? null : made ?? SlotPrograms.Sky(dev, in names, images);
     }
 
     /// <summary>Dome <paramref name="i"/>'s terms into <paramref name="into"/>, its program's block: the camera, the dome's own

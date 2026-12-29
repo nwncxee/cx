@@ -4,8 +4,9 @@
 //! worker entry point is called inside `Shared::enter_worker` (api.rs `worker`) and reads only the job it took and
 //! `Shared`.
 //!
-//! Link jobs: the game thread queues an optimised link or a whole build (`library::queue_*`), a worker builds it
-//! ([`run_one`]) and files the result, the game thread swaps it in (`library::swap_optimised`).
+//! Link jobs: the game thread queues an optimised link or a whole build (`library::queue_*`), or a compute pipeline asked
+//! for ahead (`compute_ahead`); a worker builds it ([`run_one`], which any number of them may run) and files the result, the
+//! game thread takes it in (`library::swap_optimised`).
 //!
 //! Warm compute: [`warm_compute_begin`] on the game thread snapshots everything a worker reads (the code, the
 //! specialization, the layout), so no worker reads live game-thread state, and makes the batch's cache, checking the
@@ -42,10 +43,29 @@ pub struct LinkJob {
     pub(crate) what: String,
 }
 
+/// A compute pipeline to build. Its code is here, so no shader of the game thread's has to outlive the build.
+#[derive(Clone, Debug)]
+pub struct ComputeJob {
+    /// The warm key of the code, which the pipeline is filed under.
+    pub(crate) key: u64,
+    pub(crate) words: Vec<u32>,
+    pub(crate) spec: [u32; 2],
+    pub(crate) layout: vk::PipelineLayout,
+    pub(crate) cache: vk::PipelineCache,
+    pub(crate) what: String,
+}
+
+/// What a worker takes from the queue.
+#[derive(Clone, Debug)]
+pub enum Job {
+    Link(LinkJob),
+    Compute(ComputeJob),
+}
+
 /// A finished worker build: the pipeline, or null, the refusal text and what it means.
 #[derive(Debug)]
 pub struct LinkDone {
-    pub(crate) job: LinkJob,
+    pub(crate) job: Job,
     pub(crate) result: vk::Pipeline,
     pub(crate) error: String,
     pub(crate) kind: Refusal,
@@ -91,8 +111,8 @@ pub struct SeedJob {
 /// The book.
 #[derive(Debug)]
 pub struct JobBook {
-    pub(crate) link: VecDeque<LinkJob>,
-    /// Link jobs a worker took and has not filed yet.
+    pub(crate) link: VecDeque<Job>,
+    /// Jobs of `link` a worker took and has not filed yet.
     pub(crate) running: u32,
     pub(crate) done: Vec<LinkDone>,
     pub(crate) warm: Option<WarmBatch>,
@@ -119,7 +139,7 @@ impl JobBook {
 
     /// Moves the queue and the results into `link` and `done` when those are the larger, leaving the smaller
     /// ones in their place for the caller to drop. Nothing is allocated: the caller made the room.
-    fn grow_into(&mut self, link: &mut VecDeque<LinkJob>, done: &mut Vec<LinkDone>) {
+    fn grow_into(&mut self, link: &mut VecDeque<Job>, done: &mut Vec<LinkDone>) {
         if link.capacity() > self.link.capacity() && link.capacity() >= self.link.len() {
             link.extend(self.link.drain(..));
             core::mem::swap(&mut self.link, link);
@@ -164,9 +184,9 @@ pub(crate) fn save_in_flight(sh: &Shared) -> bool {
     book.save.is_some() || book.save_running
 }
 
-/// Queues a link job for a worker (game thread). The book's lock is a spin lock a worker also takes, so the
+/// Queues a job for a worker (game thread). The book's lock is a spin lock a worker also takes, so the
 /// queue and the results grow here, outside it, and are only swapped in under it.
-pub(crate) fn queue_link(sh: &Shared, job: LinkJob) {
+pub(crate) fn queue_link(sh: &Shared, job: Job) {
     let mut job = Some(job);
     loop {
         let (queued, owed) = {
@@ -226,20 +246,20 @@ pub(crate) fn run_one(sh: &Shared) -> Outcome<bool> {
         sh.jobs.lock().seeding = false;
         return Ok(true);
     }
-    let job = {
+    let mut job = {
         let mut book = sh.jobs.lock();
         let Some(job) = book.link.pop_front() else { return Ok(false) };
         book.running += 1;
         job
     };
-    let (result, error, kind) = match pipe::build_graphics(&sh.gpu.device, &job.input) {
+    let (result, error, kind) = match build(sh, &job) {
         Ok(p) => (p, String::new(), Refusal::Driver),
-        Err(r) => {
-            let why = BuildRefusal { linked: job.input.libs.is_some(), parts: PART_WHOLE };
-            let text = format!("{}: vkCreateGraphicsPipelines refused ({why}): {r:?}", job.what);
-            (vk::Pipeline::null(), text, refused::kind_of(r))
-        }
+        Err((r, text)) => (vk::Pipeline::null(), text, refused::kind_of(r)),
     };
+    if let Job::Compute(c) = &mut job {
+        // freed here, not by the game thread that takes the result
+        c.words = Vec::new();
+    }
     let filed = LinkDone { job, result, error, kind };
     let mut book = sh.jobs.lock();
     book.running = book.running.saturating_sub(1);
@@ -248,7 +268,34 @@ pub(crate) fn run_one(sh: &Shared) -> Outcome<bool> {
     Ok(true)
 }
 
-/// Link jobs queued or running. Any thread.
+/// `job`'s pipeline (worker), or what the driver answered and the text that says so.
+fn build(sh: &Shared, job: &Job) -> Result<vk::Pipeline, (vk::Result, String)> {
+    match job {
+        Job::Link(j) => pipe::build_graphics(&sh.gpu.device, &j.input).map_err(|r| {
+            let why = BuildRefusal { linked: j.input.libs.is_some(), parts: PART_WHOLE };
+            (r, format!("{}: vkCreateGraphicsPipelines refused ({why}): {r:?}", j.what))
+        }),
+        Job::Compute(j) => build_words(sh, &j.words, j.spec, j.layout, j.cache)
+            .map_err(|r| (r, format!("{}: vkCreateComputePipelines refused: {r:?}", j.what))),
+    }
+}
+
+/// The compute pipeline of code `words` (worker), through a module that is this build's alone.
+fn build_words(
+    sh: &Shared,
+    words: &[u32],
+    spec: [u32; 2],
+    layout: vk::PipelineLayout,
+    cache: vk::PipelineCache,
+) -> Result<vk::Pipeline, vk::Result> {
+    let module = shaders::make_module(sh, words)?;
+    let p = pipe::build_compute(&sh.gpu.device, module, spec, layout, cache);
+    // SAFETY: the module was made above for this build alone, which has returned.
+    unsafe { sh.gpu.device.destroy_shader_module(module, None) };
+    p
+}
+
+/// Jobs of the link queue waiting or running. Any thread.
 pub(crate) fn pending(sh: &Shared) -> u32 {
     let book = sh.jobs.lock();
     u32::try_from(book.link.len()).unwrap_or(u32::MAX).saturating_add(book.running)
@@ -306,12 +353,7 @@ pub(crate) fn warm_compute_run(sh: &Shared) -> Outcome<bool> {
         let (key, words) = &mut w.blobs[i];
         (*key, core::mem::take(words), w.cache, w.layout, w.spec)
     };
-    let built = shaders::make_module(sh, &words).ok().and_then(|module| {
-        let p = pipe::build_compute(&sh.gpu.device, module, spec, layout, cache).ok();
-        // SAFETY: the module was made above for this build alone, which has returned.
-        unsafe { sh.gpu.device.destroy_shader_module(module, None) };
-        p
-    });
+    let built = build_words(sh, &words, spec, layout, cache).ok();
     let mut book = sh.jobs.lock();
     if let Some(w) = book.warm.as_mut() {
         w.running = w.running.saturating_sub(1);
@@ -390,7 +432,7 @@ mod tests {
         assert!(book.cache_busy());
     }
 
-    fn job(obj: u64) -> LinkJob {
+    fn job(obj: u64) -> Job {
         let input = BuildInput {
             desc: crate::types::PipelineDescFfi::default(),
             dyn_blend: false,
@@ -402,11 +444,18 @@ mod tests {
             libs: None,
             cache: vk::PipelineCache::null(),
         };
-        LinkJob { obj, generation: 0, input, what: String::new() }
+        Job::Link(LinkJob { obj, generation: 0, input, what: String::new() })
+    }
+
+    fn obj(j: &Job) -> u64 {
+        match j {
+            Job::Link(l) => l.obj,
+            Job::Compute(c) => c.key,
+        }
     }
 
     /// What `queue_link` does under the lock and around it, on a book of its own.
-    fn queue(book: &mut JobBook, j: LinkJob) {
+    fn queue(book: &mut JobBook, j: Job) {
         if !book.has_room() {
             let owed = book.done.len() + book.link.len() + book.running as usize;
             let mut link = VecDeque::with_capacity((book.link.len() + 1) * 2);
@@ -426,7 +475,7 @@ mod tests {
             // every job queued or running can be filed without the results growing
             assert!(book.done.capacity() >= book.done.len() + book.link.len() + book.running as usize);
         }
-        assert_eq!(book.link.iter().map(|j| j.obj).collect::<Vec<_>>(), (0..9u64).collect::<Vec<_>>());
+        assert_eq!(book.link.iter().map(obj).collect::<Vec<_>>(), (0..9u64).collect::<Vec<_>>());
 
         // workers take and file all nine: neither list moves
         let (seats, at) = (book.done.capacity(), book.done.as_ptr());
@@ -440,6 +489,6 @@ mod tests {
         // results waiting to be taken still count against the room for the next job
         queue(&mut book, job(9));
         assert!(book.done.capacity() >= book.done.len() + book.link.len());
-        assert_eq!(book.done.iter().map(|d| d.job.obj).collect::<Vec<_>>(), (0..9u64).collect::<Vec<_>>());
+        assert_eq!(book.done.iter().map(|d| obj(&d.job)).collect::<Vec<_>>(), (0..9u64).collect::<Vec<_>>());
     }
 }

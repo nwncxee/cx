@@ -23,7 +23,7 @@ use crate::backend::{Device, Shared};
 use crate::device::{fault, interlude, latency, open, pacer, present, probe, sync, tally, timing};
 use crate::error::{LineBuf, Outcome, Refusal, TextOut};
 use crate::execute::{dof, frame_gen, record, upscale};
-use crate::pipeline::{cache, jobs, layout, library, pipeline, shaders};
+use crate::pipeline::{cache, compute_ahead, jobs, layout, library, pipeline, shaders};
 use crate::resources::{alias, buffers, copy, growing, images, memory, readback, residency, samplers, transfer};
 use crate::toolchain::shaderc::{self, CompileResult};
 use crate::toolchain::vma::{VirtualAlloc, VirtualBlock};
@@ -521,6 +521,12 @@ pub fn pipe_create_compute_spirv(dev: &Device, spirv: &[u8], label: &str) -> Out
     dev.game("pipe_create_compute_spirv", |sh, b| pipeline::create_compute_spirv(sh, b, spirv, label))
 }
 
+/// Creates a compute pipeline from SPIR-V once a worker has built it, or queues that build (`NotYet`) (game). A refusal
+/// that stands is told once: the same code asked for again is built again.
+pub fn pipe_create_compute_ahead(dev: &Device, spirv: &[u8], label: &str) -> Outcome<PipelineId> {
+    dev.game("pipe_create_compute_ahead", |sh, b| compute_ahead::create(sh, b, spirv, label))
+}
+
 /// Is the pipeline an optimised link (game)?
 pub fn pipe_optimised(dev: &Device, id: PipelineId) -> Outcome<bool> {
     dev.game("pipe_optimised", |_, b| Ok(library::optimised(b, id)))
@@ -596,12 +602,13 @@ pub fn pipe_cache_save_run(dev: &Device) -> Outcome<bool> {
     worker(dev, cache::save_run)
 }
 
-/// Runs one link job, or the worker cache's fill before the first (worker); false when none was queued.
+/// Runs one queued job, or the worker cache's fill before the first; false when none was queued. Any number of workers may
+/// call it at once.
 pub fn pipe_job_run(dev: &Device) -> Outcome<bool> {
     worker(dev, jobs::run_one)
 }
 
-/// Link jobs queued or running (any).
+/// Jobs queued or running for those workers (any).
 pub fn pipe_jobs_pending(dev: &Device) -> u32 {
     jobs::pending(dev.shared())
 }

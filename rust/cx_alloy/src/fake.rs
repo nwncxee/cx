@@ -20,6 +20,8 @@ pub struct Fake {
     pub live: Vec<(&'static str, u32, String)>,
     /// Labels whose create refuses, with what.
     pub refuse: Vec<(String, Refusal)>,
+    /// Labels of the compute pipelines asked for ahead, in turn.
+    pub ahead: Vec<String>,
     /// The last pipeline desc made.
     pub last_pipe: Option<PipelineDescFfi>,
     /// The last image descs made, by label.
@@ -109,6 +111,10 @@ impl PassDevice for FakeDevice {
     }
     fn compute(&self, _spirv: &[u8], label: &str) -> Outcome<PipelineId> {
         self.make("pipeline", label).map(PipelineId)
+    }
+    fn compute_ahead(&self, spirv: &[u8], label: &str) -> Outcome<PipelineId> {
+        self.s.borrow_mut().ahead.push(String::from(label));
+        self.compute(spirv, label)
     }
     fn drop_buffer(&self, id: BufferId) {
         if !id.is_null() {

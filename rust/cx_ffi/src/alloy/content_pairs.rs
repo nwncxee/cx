@@ -1,6 +1,6 @@
 //! The C ABI of a server's hosted stages (`cx_alloy::programs::content`): a content pair is read into a handle
 //! ([`cxrs_prog_content_read`]), whose programs are compiled off the game's thread and taken with
-//! [`cxrs_prog_content_poll`]; a sky pair is built at once ([`cxrs_prog_sky`]).
+//! [`cxrs_prog_content_poll`]; a sky pair is built at once ([`cxrs_prog_sky`]), or as a set ([`super::stage_set`]).
 //!
 //! **Thread:** the game's, every call.
 
@@ -45,7 +45,7 @@ pub const PAIR_COVER: u32 = 8;
 ///
 /// # Safety
 /// `p` readable, and each text valid for its length while the answer is used.
-unsafe fn names<'a>(p: *const PairNames) -> Option<(Names<'a>, u32, u32)> {
+pub(super) unsafe fn names<'a>(p: *const PairNames) -> Option<(Names<'a>, u32, u32)> {
     if !out_ok(p.cast_mut()) {
         return None;
     }

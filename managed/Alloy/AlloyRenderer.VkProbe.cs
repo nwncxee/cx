@@ -88,6 +88,8 @@ public sealed unsafe partial class AlloyRenderer
 
         if (s.SliceFace < 0)
         {
+            // under a loading picture a sky still being made sits out, and a cube taken now would go without it
+            if (StageResources.Covered && LoadProgress.Builds > 0) return;
             bool domeArrived = EnvProbe.Ready && !_probeDome && _skyN > 0;
             if (!domeArrived && !EnvProbe.Wanted(_eyePos, _frameSeq)) return;
             if (!ProbeLightSettled() || !EnvProbe.LightsSettled(AlloyLights.LastLightCount)) return;

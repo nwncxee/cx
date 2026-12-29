@@ -666,6 +666,9 @@ from the whole-stage environment `cx_stageenv`, one upload for both.
   every live native stage's images are made if they are not, or remade when a view resize changed a view-sized
   one, and its `once` passes run over them. They re-run after a device loss, after a module change, and
   whenever a resize remade any image.
+- Before that, once for the module, its passes are compiled. While a loading picture covers the screen that happens off the
+  frame: the stage and the sky it draws sit out until all of it is made, and the picture waits for them. On a frame that is
+  seen nothing could stand in for them, so they are compiled there and then, and that frame is late.
 - Then each stage drawn in the previous frame, or staged in this one, swaps its history images and runs its
   `frame` passes. The sky and the material pairs are staged ahead of the head, so their passes run before the
   frame draws them. A stage nothing draws — a sky indoors, a material none of the frame's batches use — stops costing
@@ -776,6 +779,11 @@ that keeps a dome where nothing was drawn, and `vPosWorld` is a point far along 
 area's skybox model only says that there is a sky: many servers' models are open at the top, and an engine drawn over one
 had a flat hole of the fog's colour there. A `.shd` that replaces the engine gets the screen's 0 to 1 in `vTexCoords` and no
 textures, not the dome's.
+
+It takes the sky over whole. Its passes, its program and the pipelines that draw it are built off the frame, side by side, and
+until the last of them is there the area's own sky draws on, the module's native one with its fog colour, overlay and cloud
+shadow or the game's. On the frame that finds everything built the engine takes them all over; a server that turns it on in
+the middle of play stops no frame. The same goes for switching it back on, when only the passes are to be built.
 
 Its values arrive in one std140 block, `CxSky` at binding 7 (`vec4 cxSkyV[716]`, 11456 bytes), packed each frame by
 Rust (`cx_core::alloy::sky`) and uploaded through the colour pass's buffer table. The block is declared through the

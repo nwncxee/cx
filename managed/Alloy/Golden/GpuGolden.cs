@@ -196,6 +196,7 @@ internal static partial class GpuGolden
         WarmUpSelfCheck(vk, check, log);
         ThrownLoadSelfCheck(vk, check);
         AlloyRenderer.RefusedContentSelfCheck(vk, check);
+        AlloyRenderer.SkyTakeoverSelfCheck(vk, check, log);
         EngineLayoutSelfCheck(vk, check, log);
         ResidencyApprovedSelfCheck(vk, check, log);
         MoveBackFoundSelfCheck(vk, check, log);

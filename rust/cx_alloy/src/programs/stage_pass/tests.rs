@@ -11,9 +11,9 @@ const TAKEN: &str = "Vulkan pass (cx_demo: cxdemo_vol): the cx_pass_cs override 
 
 /// Refuses every text that holds this; anything else is a module that binds nothing, or `binds` one.
 #[derive(Default)]
-struct Bare {
-    refuse: Option<&'static str>,
-    binds: Option<u32>,
+pub(in crate::programs) struct Bare {
+    pub refuse: Option<&'static str>,
+    pub binds: Option<u32>,
 }
 
 impl Compiler for Bare {

@@ -1078,7 +1078,7 @@ pub unsafe extern "C" fn cxrs_vk_pipe_cache_save_run(dev: *const Device) -> u8 {
     api::pipe_cache_save_run(d).unwrap_or(false) as u8
 }
 
-/// Runs one queued link job; status 0 with `*out_ran` 0 when none was queued. **Thread:** worker.
+/// Runs one queued build; status 0 with `*out_ran` 0 when none was queued. **Thread:** worker, several at once.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_vk_pipe_job_run(dev: *const Device, out_ran: *mut u8) -> u8 {
     let d = dev_or!(dev, BAD);
@@ -1088,7 +1088,7 @@ pub unsafe extern "C" fn cxrs_vk_pipe_job_run(dev: *const Device, out_ran: *mut 
     unsafe { give(out_ran, api::pipe_job_run(d).map(u8::from)) }
 }
 
-/// Link jobs queued or running. **Thread:** any.
+/// Builds queued or running. **Thread:** any.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_vk_pipe_jobs_pending(dev: *const Device) -> u32 {
     let d = dev_or!(dev, 0);

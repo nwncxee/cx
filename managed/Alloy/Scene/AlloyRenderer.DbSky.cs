@@ -31,11 +31,12 @@ public sealed unsafe partial class AlloyRenderer
         // object's own placement is wherever it was created, and the engine path corrects for that the same
         // way (SkyBox.Capture: pos += SkyPos - Gob.Position).
         Vector3 focus = SceneDb.SceneFocus[scene.Index];
-        // The CX sky engine, when it draws (SkyEngine.On: the switch, the server's driver, the failure latch -- all
-        // Rust's), replaces every dome role but the fog-tinted band with one draw of its own program over the whole view:
-        // the area's dome only says there is a sky, and one open at the top leaves no hole in the engine's. The engine is
-        // the whole sky, cross-fades included, so the later roles sit out. Off, it is this loop exactly as it was, and
-        // the edge from on to off gives the engine's images back.
+        // The CX sky engine, when it is on (SkyEngine.On: the switch, the server's driver, the failure latch -- all
+        // Rust's) and all of it is made, replaces every dome role but the fog-tinted band with one draw of its own program
+        // over the whole view: the area's dome only says there is a sky, and one open at the top leaves no hole in the
+        // engine's. The engine is the whole sky, cross-fades included, so the later roles sit out. Off, it is this loop
+        // exactly as it was, and the edge from on to off gives the engine's images back.
+        bool engineDrew = SkyStage.EngineDraws;
         // the looks follow the resource set: a module's cx_skylooks.2da read on the frame its content arrives
         SkyEngine.SyncLooks();
         bool engine = SkyEngine.On;
@@ -57,7 +58,8 @@ public sealed unsafe partial class AlloyRenderer
                     engineStaged = true;
                     continue;
                 }
-                // it cannot run (said once, latched): this role and every later one draw as the area has them
+                // it is still being made, or cannot run (said once, latched): this role and every later one draw as the
+                // area has them
                 engine = false;
             }
             Vector3 park = RustHost.P19SceneSkyParkOffset(focus, SceneDb.ObjPos[o]);
@@ -157,6 +159,8 @@ public sealed unsafe partial class AlloyRenderer
             { _dbSkyRefused++; _drawN = _skyFirst; _skyN = 0; SceneFog.EndSky(); return; }
         }
         _dbSkyStaged = _skyN;
+        // another sky draws than did: the environment probe takes it in, the cube it has standing until then
+        if (SkyStage.EngineDraws != engineDrew) _probeDome = false;
         SceneFog.EndSky();
     }
 

@@ -1,4 +1,4 @@
-//! The graphics pipelines the driver refused, and when each is asked for again.
+//! The pipelines the driver refused, and when each is asked for again.
 //!
 //! A refusal that may pass (no memory, a driver failure that names no cause) is built again by a worker, never by the
 //! frame: after [`FIRST_WAIT`] frames, then twice as long after each further refusal, up to [`LONGEST_WAIT`]. Until
@@ -10,6 +10,7 @@
 //! Empty while nothing is refused: a create then costs one length test here.
 
 use ash::vk;
+use core::hash::Hash;
 
 use crate::Refusal;
 use crate::backend::{FxMap, fx_map};
@@ -74,9 +75,12 @@ pub struct Noted {
     pub tries: u32,
 }
 
-/// The refused pipelines by key, on the game thread.
-pub struct RefusedPipes {
-    by_key: FxMap<PipeKey, Entry>,
+/// The graphics pipelines refused, by the state they are made of.
+pub type RefusedPipes = Refused<PipeKey>;
+
+/// Refused pipelines by key, on the game thread.
+pub struct Refused<K> {
+    by_key: FxMap<K, Entry>,
     /// Entries that are tried again, and how many of this run's were made since one first waited.
     waiting: u32,
     made: u32,
@@ -84,18 +88,18 @@ pub struct RefusedPipes {
     queued: bool,
 }
 
-impl RefusedPipes {
+impl<K: Copy + Eq + Hash> Refused<K> {
     pub const fn new() -> Self {
         Self { by_key: fx_map(), waiting: 0, made: 0, queued: false }
     }
 
     /// Was `key` refused and not made since?
-    pub fn holds(&self, key: &PipeKey) -> bool {
+    pub fn holds(&self, key: &K) -> bool {
         !self.by_key.is_empty() && self.by_key.contains_key(key)
     }
 
     /// `key` is asked for in frame `now`.
-    pub fn ask(&mut self, key: &PipeKey, now: i64) -> Ask {
+    pub fn ask(&mut self, key: &K, now: i64) -> Ask {
         match self.by_key.get(key) {
             None => Ask::Build,
             Some(Entry { at: Some(at), .. }) if now < *at => Ask::Wait,
@@ -108,7 +112,7 @@ impl RefusedPipes {
     }
 
     /// A build of `key` was refused with `kind` in frame `now`.
-    pub fn refuse(&mut self, key: PipeKey, kind: Refusal, now: i64) -> Noted {
+    pub fn refuse(&mut self, key: K, kind: Refusal, now: i64) -> Noted {
         let e = self.by_key.entry(key).or_insert(Entry { kind, tries: 0, at: None });
         let waited = e.at.is_some();
         e.kind = kind;
@@ -126,7 +130,7 @@ impl RefusedPipes {
     }
 
     /// `key` was made. How many a run of refusals got back, when this was the last one waiting.
-    pub fn made(&mut self, key: &PipeKey) -> Option<u32> {
+    pub fn made(&mut self, key: &K) -> Option<u32> {
         if self.by_key.is_empty() {
             return None;
         }
@@ -138,15 +142,10 @@ impl RefusedPipes {
         if self.waiting == 0 { Some(core::mem::take(&mut self.made)).filter(|n| *n > 0) } else { None }
     }
 
-    /// Shader `id` was destroyed: what was refused with it cannot be asked for again.
-    pub fn drop_shader(&mut self, id: u32) {
-        if self.by_key.is_empty() {
-            return;
-        }
-        self.by_key.retain(|k, _| !names(k, id));
-        self.waiting = self.by_key.values().filter(|e| e.at.is_some()).count() as u32;
-        if self.waiting == 0 {
-            self.made = 0;
+    /// `key`'s refusal is dropped: asked for again, it is built again.
+    pub fn forget(&mut self, key: &K) {
+        if self.by_key.remove(key).is_some_and(|e| e.at.is_some()) {
+            self.waiting -= 1;
         }
     }
 
@@ -161,7 +160,21 @@ impl RefusedPipes {
     }
 }
 
-impl Default for RefusedPipes {
+impl RefusedPipes {
+    /// Shader `id` was destroyed: what was refused with it cannot be asked for again.
+    pub fn drop_shader(&mut self, id: u32) {
+        if self.by_key.is_empty() {
+            return;
+        }
+        self.by_key.retain(|k, _| !names(k, id));
+        self.waiting = self.by_key.values().filter(|e| e.at.is_some()).count() as u32;
+        if self.waiting == 0 {
+            self.made = 0;
+        }
+    }
+}
+
+impl<K: Copy + Eq + Hash> Default for Refused<K> {
     fn default() -> Self {
         Self::new()
     }

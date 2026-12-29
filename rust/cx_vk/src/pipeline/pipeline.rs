@@ -25,7 +25,7 @@ use crate::device::{labels, tally};
 use crate::error::{LineBuf, Outcome, TextOut};
 use crate::pipeline::layout::VertexLayout;
 use crate::pipeline::library::{self, PipeKey, PipeObj};
-use crate::pipeline::refused::{self, Ask};
+use crate::pipeline::refused::{self, Ask, Noted};
 use crate::pipeline::{cache, jobs, layout, set_cache, shaders};
 use crate::resources::retire::{self, Dead};
 use crate::resources::tables::Table;
@@ -588,12 +588,24 @@ fn build_whole(sh: &Shared, b: &Backend, base: &BuildInput) -> Result<vk::Pipeli
 /// only counted.
 pub(crate) fn refuse(b: &mut Backend, key: PipeKey, kind: Refusal, why: fmt::Arguments<'_>) -> Refusal {
     let noted = b.pipe.refused.refuse(key, kind, b.dev.sync.timeline.frames);
+    say_refused(b, noted, kind, why);
+    if noted.waits { Refusal::NotYet } else { kind }
+}
+
+/// Logs what a refused build came to, or only counts it, as [`refuse`] says.
+pub(crate) fn say_refused(b: &mut Backend, noted: Noted, kind: Refusal, why: fmt::Arguments<'_>) {
     match (noted.waits, noted.tries) {
         (true, 1) => b.faults.note(kind, format_args!("{why} -- tried again later")),
         (true, _) => b.faults.count_only(kind),
         (false, n) => b.faults.note(kind, format_args!("{why} -- refused {n} time(s), left out until the shaders reload")),
     };
-    if noted.waits { Refusal::NotYet } else { kind }
+}
+
+/// Logs that the last of `n` refused pipelines that waited is made.
+pub(crate) fn say_made(n: u32) {
+    let mut line = LineBuf::new();
+    let _ = write!(line, "VkBackend: {n} pipeline(s) refused earlier are made -- none waits any more");
+    global_always(line.as_str());
 }
 
 /// [`refuse`] of a whole build on the game thread.
@@ -618,9 +630,7 @@ fn hand_out(sh: &Shared, b: &mut Backend, oid: u64, what: &str, own: Option<&Pip
                 o.refs = o.refs.saturating_add(1);
             }
             if let Some(n) = key.and_then(|k| b.pipe.refused.made(&k)) {
-                let mut line = LineBuf::new();
-                let _ = write!(line, "VkBackend: {n} pipeline(s) refused earlier are made -- none waits any more");
-                global_always(line.as_str());
+                say_made(n);
             }
             Ok(PipelineId(id))
         }
@@ -636,7 +646,7 @@ fn hand_out(sh: &Shared, b: &mut Backend, oid: u64, what: &str, own: Option<&Pip
 }
 
 /// The label a pipeline is created and logged under.
-fn what_of(label: &str) -> &str {
+pub(crate) fn what_of(label: &str) -> &str {
     if label.is_empty() { "pipeline" } else { label }
 }
 
@@ -731,7 +741,8 @@ pub(crate) fn create(sh: &Shared, b: &mut Backend, desc: &PipelineDescFfi, label
 
 /// Creates a pipeline when its whole build is ready (the id), else queues that build for a worker and refuses
 /// with `NotYet`, which is the answer too while a refusal that may pass waits to be tried again ([`refused`]). Any
-/// other refusal stands until the shaders go.
+/// other refusal stands until the shaders go. A compute desc is built now: ahead of its use a compute pipeline is asked
+/// for by its code (`compute_ahead`).
 pub(crate) fn create_async(sh: &Shared, b: &mut Backend, desc: &PipelineDescFfi, label: &str) -> Outcome<PipelineId> {
     library::swap_optimised(sh, b)?;
     if !desc.cs.is_null() {
@@ -848,6 +859,8 @@ pub(crate) fn create_compute_spirv(sh: &Shared, b: &mut Backend, spirv: &[u8], l
         let oid = library::add_obj(b, compute_obj(p, mask, what));
         return hand_out(sh, b, oid, what, None);
     }
+    // one a worker is still building is not waited for: that one is dropped when it comes
+    b.pipe.ahead.unask(key);
     let cs = shaders::create_spirv(sh, b, spirv, ShaderKind::Compute, what)?;
     let r = create_compute(sh, b, cs, what);
     let _ = shaders::destroy(sh, b, cs);
@@ -860,6 +873,7 @@ pub(crate) fn create_compute_spirv(sh: &Shared, b: &mut Backend, spirv: &[u8], l
 fn respecialize(sh: &Shared, b: &mut Backend, viz: bool) {
     library::orphan_all(sh, b);
     b.pipe.refused.clear();
+    b.pipe.ahead.clear();
     // cold (one chat command): the ids are copied so each rebuild may change the books
     let ids: Vec<u64> = b.pipe.library.shared.values().copied().collect();
     let (mut made, mut kept) = (0u32, 0u32);
@@ -981,6 +995,7 @@ pub(crate) fn close(sh: &Shared, b: &mut Backend) {
     }
     library::close(sh, b);
     b.pipe.refused.clear();
+    b.pipe.ahead.clear();
     b.pipe.pipelines = Table::new();
     let mut ids = Vec::new();
     b.pipe.shaders.ids_into(&mut ids);
