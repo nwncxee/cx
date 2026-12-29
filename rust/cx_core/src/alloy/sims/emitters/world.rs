@@ -165,10 +165,10 @@ impl World {
         if s > 0.0 { s } else { 1.0 }
     }
 
-    /// How much further than its model says an emitter reaches: sprites and speeds grow with the object, wind and chunks do not shrink.
+    /// [`grown`] on object `o`.
     #[inline]
     pub(super) fn growth<M: Maths>(&self, o: usize) -> f32 {
-        most(1.0, self.placed_scale::<M>(o))
+        grown(self.placed_scale::<M>(o))
     }
 
     fn textures(&self) -> Option<&Shared> {
@@ -224,6 +224,13 @@ impl World {
     }
 }
 
+/// How much further than its model says an emitter reaches on an object of `scale`: sprites and speeds grow with it, wind and chunks do not
+/// shrink.
+#[inline]
+pub(super) fn grown(scale: f32) -> f32 {
+    most(1.0, scale)
+}
+
 #[inline]
 fn place(col: *const Mat, i: usize, n: usize) -> V3 {
     if i < n {
@@ -250,6 +257,8 @@ pub(super) struct Pre<'a> {
     pub target: u32,
     pub refers: bool,
     pub effect: bool,
+    /// The scale that placed it: see [`World::placed_scale`].
+    pub scale: f32,
     pub rate: f32,
     pub detonate: bool,
 }
@@ -261,7 +270,7 @@ static NO_NODE: Node = Node {
 
 impl Pre<'_> {
     const NONE: Self = Self {
-        part: 0, obj: 0, model: 0, node_no: 0, node: &NO_NODE, block: None, pos: [0.0; 3], radius: 0.0, target: 0, refers: false, effect: false, rate: 0.0, detonate: false,
+        part: 0, obj: 0, model: 0, node_no: 0, node: &NO_NODE, block: None, pos: [0.0; 3], radius: 0.0, target: 0, refers: false, effect: false, scale: 1.0, rate: 0.0, detonate: false,
     };
 
     #[inline]
@@ -357,6 +366,7 @@ impl Sim {
         if p.aims() {
             (p.target, p.refers) = w.target(part, index(obj));
         }
+        p.scale = w.placed_scale::<M>(index(obj));
         p.radius = self.reach::<M>(w, &p, if p.has(flag::WIND) { wind } else { 0.0 });
         p.rate = p.now(ch::BIRTH_RATE);
         p.detonate = p.now(ch::DETONATE) != 0.0 || w.asked(part);
@@ -376,7 +386,7 @@ impl Sim {
             None => p.node.reach,
         };
         let thrown = if p.node.chunk != 0 { self.thrown_reach::<M>(w, p.part, p.pos) } else { 0.0 };
-        most(flown * w.growth::<M>(index(p.obj)), thrown)
+        most(flown * grown(p.scale), thrown)
     }
 
     /// How far the furthest object that `part` threw reaches from `pos`.
@@ -453,7 +463,7 @@ impl Sim {
             frame_start: at(ch::FRAME_START),
             frame_end: when(p.has(flag::RANDOM), ch::FRAME_END),
             size_start: when(bounces && n.chunk != 0, ch::SIZE_START),
-            scale: w.placed_scale::<M>(o),
+            scale: p.scale,
             part_scale: if (whole || bolt) && scale > 0.0 { scale } else { 1.0 },
             world_pos: p.pos,
             world_rot: rotation::<M>(&place),

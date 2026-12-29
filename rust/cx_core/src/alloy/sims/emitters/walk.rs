@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 use super::follow::{Deed, Picture};
 use super::say::{Held, Line, Say, verdict};
 use super::vec3::{V3, ZERO, add, len, len2, sub};
-use super::world::{Pre, World, beyond, carried, depth, index, now};
+use super::world::{Pre, World, beyond, carried, depth, grown, index, now};
 use super::{Ask, Frame, Kept, Maths, Sim, flag, halt, mode};
 use crate::alloy::core::world_impulses::WorldImpulsesCore;
 use crate::alloy::db::emitter_models::ch;
@@ -567,7 +567,7 @@ impl Sim {
             part_mark: w.parts().marked_at(part),
             posed: w.parts().posed_at(part),
             radius: p.radius,
-            growth: w.growth::<M>(o),
+            growth: grown(p.scale),
             wind: self.walk.wind,
             rate: p.rate,
             spacing: if p.rate > 0.0 { 1.0 / p.rate } else { 0.0 },

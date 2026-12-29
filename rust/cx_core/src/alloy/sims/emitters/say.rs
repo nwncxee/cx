@@ -85,12 +85,18 @@ type Key = (u32, i32, u8);
 /// How many of a kind are told of.
 const FIRST: u32 = 12;
 
+/// The bits of an entry of [`Say::told`] that are verdicts.
+const VERDICTS: u64 = 0xffff;
+
+/// Which part it is that a row has now, and when it was marked last.
+fn of_whom(w: &World, part: usize) -> [u64; 2] {
+    [w.parts().marked_at(part) as u64, u64::from(w.parts().id_at(part)) << 32]
+}
+
 #[derive(Clone)]
 pub struct Say {
-    /// By part what was said of it, of the part that had `id` and `mark` then.
-    mask: Vec<u16>,
-    id: Vec<u32>,
-    mark: Vec<i64>,
+    /// By part what was said of it, and of whom that was, in a line of the cache with it: see [`of_whom`].
+    told: Vec<[u64; 2]>,
     /// Everything that was ever said.
     seen: Vec<Key>,
     /// How many of those in no scene of ours were told of when the scene was gone through.
@@ -111,7 +117,7 @@ impl Say {
     pub const STRAYS: u32 = 8;
 
     pub fn new(parts: usize) -> Self {
-        Self { mask: vec![0; parts], id: vec![0; parts], mark: vec![0; parts], seen: Vec::new(), strays: 0, whole: 0, bolts: 0, skipped: Vec::new(), named: Vec::new(), aimed: 0 }
+        Self { told: vec![[0; 2]; parts], seen: Vec::new(), strays: 0, whole: 0, bolts: 0, skipped: Vec::new(), named: Vec::new(), aimed: 0 }
     }
 
     /// The first few are told of whole again, or nobody is any more. What was said of models stays.
@@ -123,13 +129,15 @@ impl Say {
     /// Nothing was said of any model yet.
     pub fn unsay(&mut self) {
         self.seen.clear();
-        self.mask.fill(0);
+        for t in &mut self.told {
+            t[1] &= !VERDICTS;
+        }
         self.strays = 0;
     }
 
     pub fn forget(&mut self, part: usize) {
-        if let Some(m) = self.mask.get_mut(part) {
-            *m = 0;
+        if let Some(t) = self.told.get_mut(part) {
+            t[1] &= !VERDICTS;
         }
     }
 
@@ -150,7 +158,7 @@ impl Say {
 
     /// Whether `verdict` was said of the part a row has now, or nothing is said any more.
     pub fn stamped(&self, w: &World, part: usize, verdict: u8) -> bool {
-        !self.room() || self.has(w, part) && self.mask[part] & 1 << verdict != 0
+        !self.room() || self.said(w, part) & 1 << verdict != 0
     }
 
     /// Whether there may be another line of [`line::CENSUS`].
@@ -158,21 +166,23 @@ impl Say {
         self.seen.len() < Self::MOST
     }
 
-    fn has(&self, w: &World, part: usize) -> bool {
-        part < self.mask.len() && self.id[part] == w.parts().id_at(part) && self.mark[part] == w.parts().marked_at(part)
+    /// What was said of the part a row has now, as it is marked now: a bit for each verdict.
+    fn said(&self, w: &World, part: usize) -> u64 {
+        let [mark, of] = of_whom(w, part);
+        self.told.get(part).map_or(0, |t| if t[0] == mark && t[1] & !VERDICTS == of { t[1] & VERDICTS } else { 0 })
     }
 
     /// Notes `verdict` for `part`. None when it was noted before, or somebody of its model had it.
     fn note(&mut self, w: &World, part: usize, verdict: u8) -> Option<Key> {
-        if !self.room() || !w.parts().live_at(part) || part >= self.mask.len() {
+        if !self.room() || !w.parts().live_at(part) || part >= self.told.len() {
             return None;
         }
-        if !self.has(w, part) {
-            (self.id[part], self.mark[part], self.mask[part]) = (w.parts().id_at(part), w.parts().marked_at(part), 0);
-        } else if self.mask[part] & 1 << verdict != 0 {
+        let said = self.said(w, part);
+        if said & 1 << verdict != 0 {
             return None;
         }
-        self.mask[part] |= 1 << verdict;
+        let [mark, of] = of_whom(w, part);
+        self.told[part] = [mark, of | said | 1 << verdict];
         let key = (w.part_model(part), w.part_node(part), verdict);
         (!self.seen.contains(&key)).then_some(key)
     }

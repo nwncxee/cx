@@ -6,7 +6,7 @@ use super::say::{Held, Line, line, verdict};
 use super::vec3::{V3, ZERO};
 use super::walk::{Look, Walk};
 use super::world::World;
-use super::{CHUNK_BORN, Maths, Sim, mode};
+use super::{Ask, CHUNK_BORN, Maths, Sim, Slot, mode};
 
 /// An emitter that needs the texture its node names, which C# takes and writes here.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -104,31 +104,31 @@ impl Sim {
     }
 
     fn after(&mut self, f: &Look, w: &World, k: usize, answer: usize) {
-        let (a, r) = (self.walk.asks[k], self.answers[answer]);
-        let part = a.part as usize;
+        let (Ask { part: row, obj, scene, spin, scale, world_pos, .. }, r) = (self.walk.asks[k], self.answers[answer]);
+        let part = row as usize;
         // a wish that waits for the texture is kept, which also keeps the emitter awake
         if r.asked != 0 {
             w.ask_again(part, r.asked == 1);
         }
         let Ok(s) = usize::try_from(r.slot) else { return };
-        let slot = self.slots[s];
-        if slot.chunk != 0 {
-            self.throw(w, s, a.scene, a.spin != 0.0, a.scale);
+        let Slot { chunk, live, tex, .. } = self.slots[s];
+        if chunk != 0 {
+            self.throw(w, s, scene, spin != 0.0, scale);
             self.tell.chunks += 1;
             return;
         }
-        let numbers = || Walk::numbers(w, part, a.obj, a.world_pos);
-        if slot.live <= 0 {
+        let numbers = || Walk::numbers(w, part, obj, world_pos);
+        if live <= 0 {
             let v = if r.faded != 0 { verdict::FADED } else if r.rate0 != 0 { verdict::RATE0 } else { verdict::EMPTY };
             self.walk.census_after(w, part, v, numbers);
             self.tell.idle += i32::from(f.frame.steps && f.frame.animates && r.faded == 0 && r.rate0 == 0);
             return;
         }
         // one whose texture is not there is not drawn, so it lives only once that is
-        let drawn = w.drawable(slot.tex) != 0;
+        let drawn = w.drawable(tex) != 0;
         self.walk.census_after(w, part, if drawn { verdict::LIVE } else { verdict::NO_TEXTURE }, numbers);
-        if !drawn && (slot.tex == 0 || w.tex_failed(slot.tex)) {
-            self.walk.lines.push(Line { what: line::PLAIN, part: a.part, obj: a.obj, tex: slot.tex, ..Line::default() });
+        if !drawn && (tex == 0 || w.tex_failed(tex)) {
+            self.walk.lines.push(Line { what: line::PLAIN, part: row, obj, tex, ..Line::default() });
         }
     }
 
