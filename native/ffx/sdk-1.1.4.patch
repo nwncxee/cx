@@ -38,6 +38,12 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1, its frame generation and Fidelity
     ffx_opticalflow_compute_optical_flow_advanced_pass_v5.glsl, ffx_opticalflow_compute_optical_flow_v5_dot.h (new): a second
     motion search, with packed dot products, for a device that accelerates them. GLSL has no msad4, and AMD's search without
     it is a third of what a generated frame costs.
+22. ffx_splat.h (new), ffx_frameinterpolation_reconstruct_previous_depth.h,
+    ffx_frameinterpolation_reconstruct_dilated_velocity_and_previous_depth.h, ffx_frameinterpolation_game_motion_vector_field.h:
+    the pixels a group moves along their motion are gathered in its shared memory, and each pixel they reach is written once
+    instead of up to four times.
+23. ffx_frameinterpolation_setup.h, ffx_frameinterpolation_callbacks_glsl.h: the setup clears no pixel that is written again
+    before it is read, or never read, and the distortion field is zero without a read of AMD's empty one.
 1 to 4 follow the fixes JonathanOrr/xplane-fsr3 found (MIT; its notice is in LICENSES.txt).
 
 
@@ -52,6 +58,94 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1, its frame generation and Fidelity
  
  void StoreLumaHistory(FfxInt32x2 iPxPos, FfxFloat32x4 fLumaHistory)
  {
+--- /dev/null
++++ b/sdk/include/FidelityFX/gpu/ffx_splat.h
+@@ -0,0 +1,85 @@
++// CX: a pass that moves pixels along their motion writes each to the four around the spot where it lands, and on every pixel the
++// largest value wins. Neighbours land side by side, so most of those image atomics went to a pixel that the same group had just
++// written. The group gathers its splats in shared memory instead, then writes every pixel it reached once.
++//
++// The pass defines SPLAT_CHANNELS, how many numbers a splat carries (1 or 2), and SplatStore. A splat of zeros counts as none.
++
++#ifndef FFX_SPLAT_H
++#define FFX_SPLAT_H
++
++// What a group of 8x8 threads reaches when it moves as one, and a pixel more on every side
++#define SPLAT_TILE_WIDTH 11
++#define SPLAT_TILE_SIZE (SPLAT_TILE_WIDTH * SPLAT_TILE_WIDTH)
++#define SPLAT_GROUP_THREADS 64
++
++// The threads share nothing but the tile. FFX_GROUP_MEMORY_BARRIER would wait for their image writes too.
++#define SPLAT_BARRIER memoryBarrierShared(); barrier()
++
++FFX_GROUPSHARED FfxUInt32 splatTile[SPLAT_TILE_SIZE][SPLAT_CHANNELS];
++FFX_GROUPSHARED FfxInt32x2 splatTilePos;
++
++// The upper left of the four pixels this thread writes to, and whether the four lie in the tile
++FfxInt32x2 splatPos;
++FfxBoolean splatInTile;
++
++// Writes a value to the image: on screen only, and only where it is larger than what is there.
++void SplatStore(FfxInt32x2 iPxPos, FfxUInt32x2 uValue);
++
++// Every thread of the group calls this before its first splat. The tile lies around the first thread's four pixels.
++void SplatBegin(FfxInt32x2 iPxPos)
++{
++    for (FfxUInt32 uTexel = gl_LocalInvocationIndex; uTexel < SPLAT_TILE_SIZE; uTexel += SPLAT_GROUP_THREADS)
++    {
++        splatTile[uTexel][0] = 0;
++#if SPLAT_CHANNELS == 2
++        splatTile[uTexel][1] = 0;
++#endif
++    }
++    if (gl_LocalInvocationIndex == 0)
++    {
++        splatTilePos = iPxPos - 1;
++    }
++    SPLAT_BARRIER;
++
++    splatPos = iPxPos;
++    splatInTile = all(FFX_LESS_THAN(FfxUInt32x2(iPxPos - splatTilePos), ffxBroadcast2(FfxUInt32(SPLAT_TILE_WIDTH - 1))));
++}
++
++// Splats to one of the thread's four pixels, by its offset of 0 or 1 on each axis. A thread that moves away from the first one
++// writes to the image itself.
++void Splat(FfxInt32x2 iOffset, FfxUInt32x2 uValue)
++{
++    if (splatInTile)
++    {
++        const FfxInt32x2 iTilePos = splatPos - splatTilePos + iOffset;
++        const FfxInt32 iTexel = iTilePos.y * SPLAT_TILE_WIDTH + iTilePos.x;
++        FFX_ATOMIC_MAX(splatTile[iTexel][0], uValue.x);
++#if SPLAT_CHANNELS == 2
++        FFX_ATOMIC_MAX(splatTile[iTexel][1], uValue.y);
++#endif
++    }
++    else
++    {
++        SplatStore(splatPos + iOffset, uValue);
++    }
++}
++
++// Every thread of the group calls this after its last splat.
++void SplatEnd()
++{
++    SPLAT_BARRIER;
++    for (FfxUInt32 uTexel = gl_LocalInvocationIndex; uTexel < SPLAT_TILE_SIZE; uTexel += SPLAT_GROUP_THREADS)
++    {
++#if SPLAT_CHANNELS == 2
++        const FfxUInt32x2 uValue = FfxUInt32x2(splatTile[uTexel][0], splatTile[uTexel][1]);
++#else
++        const FfxUInt32x2 uValue = FfxUInt32x2(splatTile[uTexel][0], 0);
++#endif
++        if (uValue.x != 0)
++        {
++            SplatStore(splatTilePos + FfxInt32x2(uTexel % SPLAT_TILE_WIDTH, uTexel / SPLAT_TILE_WIDTH), uValue);
++        }
++    }
++}
++
++#endif // FFX_SPLAT_H
 --- /dev/null
 +++ b/sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_compute_optical_flow_v5_dot.h
 @@ -0,0 +1,186 @@
@@ -1150,7 +1244,21 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1, its frame generation and Fidelity
  #ifdef FFX_DEBUG
 --- a/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_callbacks_glsl.h
 +++ b/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_callbacks_glsl.h
-@@ -482,7 +482,7 @@
+@@ -471,10 +471,11 @@
+ #endif
+ 
+ #if defined(FFX_FRAMEINTERPOLATION_BIND_SRV_DISTORTION_FIELD)
+-    layout(set = 0, binding = FFX_FRAMEINTERPOLATION_BIND_SRV_DISTORTION_FIELD) uniform texture2D  r_input_distortion_field;
++    // CX: we hand over no distortion field, so this was always the one zero texel AMD binds for none. Three passes read it for
++    // every pixel, and one of them for every depth it compares.
+     FfxFloat32x2 SampleDistortionField(FFX_PARAMETER_IN FfxFloat32x2 fUv)
+     {
+-        return textureLod(sampler2D(r_input_distortion_field, s_LinearClamp), fUv, 0.0).xy;
++        return FfxFloat32x2(0.0, 0.0);
+     }
+ #endif
+ 
+@@ -482,7 +483,7 @@
  // declare UAVs and UAV accessors
  ///////////////////////////////////////////////
  #ifdef FFX_FRAMEINTERPOLATION_BIND_UAV_OUTPUT
@@ -1187,3 +1295,163 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1, its frame generation and Fidelity
          }
      }
  
+--- a/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_game_motion_vector_field.h
++++ b/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_game_motion_vector_field.h
+@@ -23,6 +23,17 @@
+ #ifndef FFX_FRAMEINTERPOLATION_GAME_MOTION_VECTOR_FIELD_H
+ #define FFX_FRAMEINTERPOLATION_GAME_MOTION_VECTOR_FIELD_H
+ 
++#define SPLAT_CHANNELS 2
++#include "ffx_splat.h"
++
++void SplatStore(FfxInt32x2 iPxPos, FfxUInt32x2 packedVector)
++{
++    if (IsOnScreen(iPxPos, RenderSize()))
++    {
++        UpdateGameMotionVectorField(iPxPos, packedVector);
++    }
++}
++
+ FfxUInt32 getPriorityFactorFromViewSpaceDepth(FfxFloat32 fViewSpaceDepthInMeters)
+ {
+     fViewSpaceDepthInMeters = ffxPow(fViewSpaceDepthInMeters, 0.33f);
+@@ -65,16 +76,13 @@
+         const FfxUInt32x2 packedVectorPrimary = PackVectorFieldEntries(true, uHighPriorityFactorPrimary, uLowPriorityFactor, fMotionVectorHalf);
+ 
+         BilinearSamplingData bilinearInfo = GetBilinearSamplingData(fInterpolatedLocationUv, RenderSize());
++        SplatBegin(bilinearInfo.iBasePos);
+         for (FfxInt32 iSampleIndex = 0; iSampleIndex < 4; iSampleIndex++)
+         {
+             const FfxInt32x2 iOffset = bilinearInfo.iOffsets[iSampleIndex];
+-            const FfxInt32x2 iSamplePos = bilinearInfo.iBasePos + iOffset;
+-
+-            if (IsOnScreen(iSamplePos, RenderSize()))
+-            {
+-                UpdateGameMotionVectorField(iSamplePos, packedVectorPrimary);
+-            }
++            Splat(iOffset, packedVectorPrimary);
+         }
++        SplatEnd();
+     }
+ 
+     // Update secondary vectors
+--- a/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_reconstruct_dilated_velocity_and_previous_depth.h
++++ b/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_reconstruct_dilated_velocity_and_previous_depth.h
+@@ -23,6 +23,20 @@
+ #ifndef FFX_FRAMEINTERPOLATION_RECONSTRUCT_DILATED_VELOCITY_AND_PREVIOUS_DEPTH_H
+ #define FFX_FRAMEINTERPOLATION_RECONSTRUCT_DILATED_VELOCITY_AND_PREVIOUS_DEPTH_H
+ 
++#if !FFX_FRAMEINTERPOLATION_OPTION_INVERTED_DEPTH
++#error "CX: the splats keep the largest value, which is the nearest depth only where depth is inverted"
++#endif
++#define SPLAT_CHANNELS 1
++#include "ffx_splat.h"
++
++void SplatStore(FfxInt32x2 iPxPos, FfxUInt32x2 uDepth)
++{
++    if (IsOnScreen(iPxPos, RenderSize()))
++    {
++        UpdateReconstructedDepthPreviousFrame(iPxPos, ffxAsFloat(uDepth.x));
++    }
++}
++
+ void ReconstructPrevDepth(FfxInt32x2 iPxPos, FfxFloat32 fDepth, FfxFloat32x2 fMotionVector, FfxInt32x2 iPxDepthSize)
+ {
+     fMotionVector *= FfxFloat32(length(fMotionVector * DisplaySize()) > 0.1f);
+@@ -34,6 +48,7 @@
+ 
+     // Project current depth into previous frame locations.
+     // Push to all pixels having some contribution if reprojection is using bilinear logic.
++    SplatBegin(bilinearInfo.iBasePos);
+     for (FfxInt32 iSampleIndex = 0; iSampleIndex < 4; iSampleIndex++) {
+         
+         const FfxInt32x2 iOffset = bilinearInfo.iOffsets[iSampleIndex];
+@@ -41,12 +56,10 @@
+ 
+         if (fWeight > fReconstructedDepthBilinearWeightThreshold) {
+ 
+-            FfxInt32x2 iStorePos = bilinearInfo.iBasePos + iOffset;
+-            if (IsOnScreen(iStorePos, iPxDepthSize)) {
+-                UpdateReconstructedDepthPreviousFrame(iStorePos, fDepth);
+-            }
++            Splat(iOffset, FfxUInt32x2(ffxAsUInt32(fDepth), 0));
+         }
+     }
++    SplatEnd();
+ }
+ 
+ void FindNearestDepth(FFX_PARAMETER_IN FfxInt32x2 iPxPos, FFX_PARAMETER_IN FfxInt32x2 iPxSize, FFX_PARAMETER_OUT FfxFloat32 fNearestDepth, FFX_PARAMETER_OUT FfxInt32x2 fNearestDepthCoord)
+--- a/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_reconstruct_previous_depth.h
++++ b/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_reconstruct_previous_depth.h
+@@ -23,6 +23,20 @@
+ #ifndef FFX_FRAMEINTERPOLATION_RECONSTRUCT_PREVIOUS_DEPTH_H
+ #define FFX_FRAMEINTERPOLATION_RECONSTRUCT_PREVIOUS_DEPTH_H
+ 
++#if !FFX_FRAMEINTERPOLATION_OPTION_INVERTED_DEPTH
++#error "CX: the splats keep the largest value, which is the nearest depth only where depth is inverted"
++#endif
++#define SPLAT_CHANNELS 1
++#include "ffx_splat.h"
++
++void SplatStore(FfxInt32x2 iPxPos, FfxUInt32x2 uDepth)
++{
++    if (IsOnScreen(iPxPos, RenderSize()))
++    {
++        UpdateReconstructedDepthInterpolatedFrame(iPxPos, ffxAsFloat(uDepth.x));
++    }
++}
++
+ void ReconstructPrevDepth(FfxInt32x2 iPxPos, FfxUInt32 depthTarget, FfxFloat32 fDepth, FfxFloat32x2 fMotionVector, FfxInt32x2 iPxDepthSize)
+ {
+     const FfxFloat32x2 fUv = (iPxPos + FfxFloat32(0.5)) / iPxDepthSize;
+@@ -30,22 +44,20 @@
+     // Project current depth into previous frame locations.
+     // Push to all pixels having some contribution if reprojection is using bilinear logic.
+     BilinearSamplingData bilinearInfo = GetBilinearSamplingData(fUv + fMotionVector, RenderSize());
++    SplatBegin(bilinearInfo.iBasePos);
+     for (FfxInt32 iSampleIndex = 0; iSampleIndex < 4; iSampleIndex++)
+     {
+         const FfxInt32x2 iOffset = bilinearInfo.iOffsets[iSampleIndex];
+-        const FfxInt32x2 iSamplePos = bilinearInfo.iBasePos + iOffset;
+         const FfxFloat32 fSampleWeight = bilinearInfo.fWeights[iSampleIndex];
+ 
+         if (fSampleWeight > fReconstructedDepthBilinearWeightThreshold)
+         {
+-            if (IsOnScreen(iSamplePos, RenderSize()))
+-            {
+-                if (depthTarget != 0) {
+-                    UpdateReconstructedDepthInterpolatedFrame(iSamplePos, fDepth);
+-                }
++            if (depthTarget != 0) {
++                Splat(iOffset, FfxUInt32x2(ffxAsUInt32(fDepth), 0));
+             }
+         }
+     }
++    SplatEnd();
+ }
+ 
+ void reconstructPreviousDepth(FfxInt32x2 iPxPos)
+--- a/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_setup.h
++++ b/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_setup.h
+@@ -41,10 +41,18 @@
+     StoreGameMotionVectorFieldX(iPxPos, 0);
+     StoreGameMotionVectorFieldY(iPxPos, 0);
+ 
+-    StoreOpticalflowMotionVectorFieldX(iPxPos, 0);
+-    StoreOpticalflowMotionVectorFieldY(iPxPos, 0);
++    // CX: the field of the optical flow has a vector for every block of the display, so it fills only a corner of its images
++    if (all(FFX_LESS_THAN(iPxPos, GetOpticalFlowSize2())))
++    {
++        StoreOpticalflowMotionVectorFieldX(iPxPos, 0);
++        StoreOpticalflowMotionVectorFieldY(iPxPos, 0);
++    }
+ 
+-    StoreDisocclusionMask(iPxPos, FfxFloat32x2(0.0, 0.0));
++    // CX: the mask's own pass writes every pixel of it. A reset leaves that pass out.
++    if (Reset())
++    {
++        StoreDisocclusionMask(iPxPos, FfxFloat32x2(0.0, 0.0));
++    }
+ }
+ 
+ #endif // FFX_FRAMEINTERPOLATION_SETUP_H
