@@ -113,7 +113,7 @@ pub struct EmitterSim {
 }
 
 /// Every struct of this ABI, as `EmitterSim.Open` measures it.
-const LAYOUT: [usize; 306] = layout! {
+const LAYOUT: [usize; 307] = layout! {
     Particle { own head pos roll inh_decay inh_vel gap quat frame frame_time splat_normal vel prev_pos splat pad age }
     Kept { pos orient prev_pos prev_rot prev_world_pos prev_world_rot bx by bz leftover spawn_acc mode_clock seeded birthing fast_steps bolt_last_delta bolt_last_pos }
     Slot { index part part_gen kept tex tex_wait base cap live mode mover seen dist rng gob order opened chunk chunk_active }
@@ -123,7 +123,7 @@ const LAYOUT: [usize; 306] = layout! {
     Wake { was now }
     Blast { ask obj model at strength length tint glow projectile }
     Tell { emitters particles born died no_target capped cap_peak cap_lost reclaimed full faded rate0 held no_wind casts hits landed astray idle chunks aimed }
-    View { slots index records slot_of chunk_obj chunk_flags drawn casts wakes released freed grew answers tell seen pictures sources lines deeds thrown asks slots_n arena chunk_n drawn_n casts_n wakes_n released_n freed_n grew_n answers_n pictures_n sources_n lines_n deeds_n asks_n top free_n blast }
+    View { slots index records slot_of chunk_obj chunk_flags drawn casts wakes released freed grew answers tell seen pictures sources lines deeds thrown asks slots_n arena chunk_n drawn_n casts_n wakes_n released_n freed_n grew_n answers_n pictures_n sources_n lines_n deeds_n asks_n top free_n held_n blast }
     FrameIn { field_a field_b sources field_n sources_n frame dt t max_yaw max_pitch strength gain base eye fwd fovy aspect near far scene only steps animates first last again has_eye wind stirs culls air mist dust }
     Seen { in_scene in_view out_of_view dead hidden nowhere elsewhere no_def least most }
     Picture { part tex of }
@@ -328,9 +328,9 @@ mod tests {
 
     use super::*;
 
-    const OURS: [i32; 306] = {
-        let (mut a, mut i) = ([0; 306], 0);
-        while i < 306 {
+    const OURS: [i32; 307] = {
+        let (mut a, mut i) = ([0; 307], 0);
+        while i < 307 {
             a[i] = LAYOUT[i] as i32;
             i += 1;
         }
@@ -357,16 +357,16 @@ mod tests {
 
     #[test]
     fn another_layout_is_no_simulation() {
-        for at in [0, 7, 305] {
+        for at in [0, 7, 306] {
             let mut theirs = OURS;
             theirs[at] += 4;
             assert!(sim(&theirs).0.is_null(), "number {at}");
         }
-        assert!(sim(&OURS[..305]).0.is_null());
+        assert!(sim(&OURS[..306]).0.is_null());
         // SAFETY: null is allowed for all of these.
         unsafe {
-            assert!(cxrs_emitter_sim_new(-1, 16, 16, null(), null_mut(), null(), null_mut(), OURS.as_ptr(), 306).is_null());
-            assert!(cxrs_emitter_sim_new(8, 16, 16, null(), null_mut(), null(), null_mut(), null(), 306).is_null());
+            assert!(cxrs_emitter_sim_new(-1, 16, 16, null(), null_mut(), null(), null_mut(), OURS.as_ptr(), 307).is_null());
+            assert!(cxrs_emitter_sim_new(8, 16, 16, null(), null_mut(), null(), null_mut(), null(), 307).is_null());
             cxrs_emitter_sim_free(null_mut());
         }
     }

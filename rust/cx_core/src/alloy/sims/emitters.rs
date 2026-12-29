@@ -335,7 +335,7 @@ pub struct View {
     pub answers: *const Answer,
     pub tell: *mut Tell,
     /// What the walk met, and what it wants done; and by object the id of the one that was thrown, which C# writes when it made one.
-    pub seen: *const Seen,
+    pub seen: *mut Seen,
     pub pictures: *mut Picture,
     pub sources: *const Source,
     pub lines: *const Line,
@@ -361,6 +361,8 @@ pub struct View {
     /// Of the arena how much was ever given out, and in how many pieces what came back lies.
     pub top: i32,
     pub free_n: i32,
+    /// Slots that somebody has. While there is none, and nobody is filed as an emitter either, a walk would find nothing to do.
+    pub held_n: i32,
     pub blast: Blast,
 }
 
@@ -410,6 +412,7 @@ enum At {
 pub struct Sim {
     pool: EmitterPool,
     slots: Vec<Slot>,
+    held: i32,
     index: Vec<u32>,
     records: Vec<Particle>,
     /// By record the object of a chunk and what C# knows of it; as long as the arena once a chunk was born.
@@ -447,7 +450,7 @@ impl Sim {
     pub fn new(max_emitters: usize, max_parts: usize, max_objects: usize) -> Self {
         Self {
             pool: new_emitter_pool(max_emitters, max_parts, MIN_SLOTS, MAX_SLOTS as u32),
-            slots: Vec::new(), index: Vec::new(), records: Vec::new(), chunk_obj: Vec::new(), chunk_flags: Vec::new(), drawn: Vec::new(),
+            slots: Vec::new(), held: 0, index: Vec::new(), records: Vec::new(), chunk_obj: Vec::new(), chunk_flags: Vec::new(), drawn: Vec::new(),
             casts: Vec::new(), wakes: Vec::new(), released: Vec::new(), freed: Vec::new(), grew: Vec::new(), answers: Vec::new(),
             tell: Tell::default(), blast: Blast::default(), at: At::Ask(0), walk: walk::Walk::new(max_parts, max_objects),
         }
@@ -459,13 +462,13 @@ impl Sim {
             chunk_obj: self.chunk_obj.as_mut_ptr(), chunk_flags: self.chunk_flags.as_mut_ptr(), drawn: self.drawn.as_ptr(), casts: self.casts.as_mut_ptr(),
             wakes: self.wakes.as_ptr(), released: self.released.as_ptr(), freed: self.freed.as_ptr(), grew: self.grew.as_ptr(),
             answers: self.answers.as_ptr(), tell: &raw mut self.tell,
-            seen: &raw const self.walk.seen, pictures: self.walk.pictures.as_mut_ptr(), sources: self.walk.sources.as_ptr(), lines: self.walk.lines.as_ptr(),
+            seen: &raw mut self.walk.seen, pictures: self.walk.pictures.as_mut_ptr(), sources: self.walk.sources.as_ptr(), lines: self.walk.lines.as_ptr(),
             deeds: self.walk.deeds.as_ptr(), thrown: self.walk.thrown.lent(), asks: self.walk.asks.as_ptr(),
             slots_n: self.pool.tab_n as i32, arena: self.index.len() as i32, chunk_n: self.chunk_obj.len() as i32, drawn_n: self.drawn.len() as i32,
             casts_n: self.casts.len() as i32, wakes_n: self.wakes.len() as i32, released_n: self.released.len() as i32, freed_n: self.freed.len() as i32,
             grew_n: self.grew.len() as i32, answers_n: self.answers.len() as i32,
             pictures_n: self.walk.pictures.len() as i32, sources_n: self.walk.sources.len() as i32, lines_n: self.walk.lines.len() as i32,
-            deeds_n: self.walk.deeds.len() as i32, asks_n: self.walk.asks.len() as i32, top: self.pool.slot_top as i32, free_n: self.pool.free_count() as i32, blast: self.blast,
+            deeds_n: self.walk.deeds.len() as i32, asks_n: self.walk.asks.len() as i32, top: self.pool.slot_top as i32, free_n: self.pool.free_count() as i32, held_n: self.held, blast: self.blast,
         }
     }
 
@@ -507,6 +510,7 @@ impl Sim {
         if slot.tex != 0 {
             self.released.push(slot.tex);
         }
+        self.held -= i32::from(slot.part >= 0);
         self.slots[s] = Slot { index: s as i32, part: -1, seen: self.pool.frame, ..Slot::default() };
     }
 
@@ -543,6 +547,7 @@ impl Sim {
         }
         self.tell.reclaimed += i32::from(found.action == FIND_RECLAIMED);
         self.vacate(s);
+        self.held += 1;
         let slot = &mut self.slots[s];
         slot.part = part;
         slot.part_gen = part_gen;

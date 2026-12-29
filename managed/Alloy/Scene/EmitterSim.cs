@@ -114,6 +114,15 @@ internal static unsafe partial class EmitterSim
         if (!animating && stepping) { animating = true; _ungated++; UngatedOnce(scene); }
         _dbAnim = animating; _dbScene = scene.Value;
 
+        if (EmitterTable.Now.Count == 0 && _sim.V.HeldN == 0)
+        {
+            // nobody to meet, to let go or to draw: not worth the way to Rust
+            (_sim.V.DrawnN, _sim.V.AsksN) = (0, 0);
+            *_sim.V.Seen = new Seen { Least = float.MaxValue };
+            FrameZones.Add(FrameZones.Zone.Emit, tEmit);
+            return;
+        }
+
         _chunks.DeferDepth++;
         try
         {

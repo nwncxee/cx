@@ -205,7 +205,7 @@ internal static unsafe partial class EmitterSim
         /// <summary>By object the id of the one that a chunk emitter threw.</summary>
         public uint* Thrown;
         public Ask* Asks;
-        public int SlotsN, Arena, ChunkN, DrawnN, CastsN, WakesN, ReleasedN, FreedN, GrewN, AnswersN, PicturesN, SourcesN, LinesN, DeedsN, AsksN, Top, FreeN;
+        public int SlotsN, Arena, ChunkN, DrawnN, CastsN, WakesN, ReleasedN, FreedN, GrewN, AnswersN, PicturesN, SourcesN, LinesN, DeedsN, AsksN, Top, FreeN, HeldN;
         public Blast Blast;
     }
 
@@ -288,7 +288,7 @@ internal static unsafe partial class EmitterSim
                 Lies(&v, &v.SlotsN),
                 Lies(&v, &v.Arena), Lies(&v, &v.ChunkN), Lies(&v, &v.DrawnN), Lies(&v, &v.CastsN), Lies(&v, &v.WakesN), Lies(&v, &v.ReleasedN), Lies(&v, &v.FreedN),
                 Lies(&v, &v.GrewN), Lies(&v, &v.AnswersN), Lies(&v, &v.PicturesN), Lies(&v, &v.SourcesN), Lies(&v, &v.LinesN), Lies(&v, &v.DeedsN), Lies(&v, &v.AsksN),
-                Lies(&v, &v.Top), Lies(&v, &v.FreeN), Lies(&v, &v.Blast),
+                Lies(&v, &v.Top), Lies(&v, &v.FreeN), Lies(&v, &v.HeldN), Lies(&v, &v.Blast),
                 sizeof(FrameIn), Lies(&f, &f.FieldA), Lies(&f, &f.FieldB), Lies(&f, &f.Sources), Lies(&f, &f.FieldN), Lies(&f, &f.SourcesN), Lies(&f, &f.Frame), Lies(&f, &f.Dt),
                 Lies(&f, &f.T), Lies(&f, &f.MaxYaw), Lies(&f, &f.MaxPitch), Lies(&f, &f.Strength), Lies(&f, &f.Gain), Lies(&f, &f.Base), Lies(&f, &f.Eye), Lies(&f, &f.Fwd), Lies(&f, &f.Fovy), Lies(&f, &f.Aspect), Lies(&f, &f.Near), Lies(&f, &f.Far), Lies(&f, &f.Scene), Lies(&f, &f.Only),
                 Lies(&f, &f.Steps),

@@ -379,6 +379,7 @@ impl World {
             false
         });
         self.did[4] += left;
+        assert_eq!(self.sim.held as usize, held.len(), "frame {now}: slots that are said to be somebody's");
         assert!(self.kin.keys().eq(held.keys()), "frame {now}: {:?} have slots and {:?} should", held.keys(), self.kin.keys());
         let (mut texes, mut thrown, mut records) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
         assert!((0..self.sim.pool.tab_n).all(|s| self.sim.sound(s)) && self.sim.tell.astray == 0);
