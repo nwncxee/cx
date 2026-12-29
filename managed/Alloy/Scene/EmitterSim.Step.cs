@@ -124,6 +124,12 @@ internal static unsafe partial class EmitterSim
     {
         AskState a = _asks;
         if (a.Busy || (a.N == 0 && !last)) return;
+        if (a.N == 0 && a.First)
+        {
+            fixed (View* v = &_sim.V) cxrs_emitter_sim_rest(_sim.Handle, _frame, (byte)(a.Steps ? 1 : 0), v);
+            Hear();
+            return;
+        }
         a.Busy = true;
         try
         {

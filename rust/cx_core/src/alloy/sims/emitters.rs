@@ -564,6 +564,17 @@ impl Sim {
             })
     }
 
+    /// A frame, by its number, in which nobody is to be stepped: nothing is drawn, and time goes on for whoever is not looked at.
+    pub fn rest(&mut self, frame: i32, steps: bool) {
+        self.begin(frame);
+        self.at = At::Ask(0);
+        self.answers.clear();
+        self.drawn.clear();
+        if steps {
+            self.reclaim();
+        }
+    }
+
     /// One slot at most that nothing has looked at for a while.
     fn reclaim(&mut self) {
         if self.pool.tab_n > 0 && self.pool.frame >= 0 {

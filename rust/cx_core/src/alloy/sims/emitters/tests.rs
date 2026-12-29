@@ -386,7 +386,9 @@ fn a_resting_emitter_that_is_looked_at_is_not_forgotten() {
         if n < 200 {
             s.slots[0].seen = n;
         }
-        step(&mut s, n, 0.1, &[]);
+        // both ways to say that nobody is to be stepped
+        if n % 3 == 0 { s.rest(n, true) } else { step(&mut s, n, 0.1, &[]) }
+        assert!(s.drawn.is_empty() && s.answers.is_empty());
         assert_eq!(s.slots[0].part, if n <= 199 + 120 { 1 } else { -1 }, "frame {n}");
     }
 }

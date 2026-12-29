@@ -152,6 +152,17 @@ pub unsafe extern "C" fn cxrs_emitter_sim_run(t: *mut Sim, f: *const FrameIn, ai
     }
 }
 
+/// [`Sim::rest`]: what [`cxrs_emitter_sim_run`] is without asks, for a frame it was not called in.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_emitter_sim_rest(t: *mut Sim, frame: i32, steps: u8, view: *mut View) {
+    // SAFETY: the module's.
+    unsafe {
+        (*t).heard();
+        (*t).rest(frame, steps != 0);
+        view.write((*t).view());
+    }
+}
+
 /// What C# asks for outside of a frame.
 pub mod wish {
     /// The part is dead.
@@ -259,6 +270,8 @@ mod tests {
             assert_eq!(run(&FrameIn { again: 1, ..frame(2) }, &asks, &mut v), halt::DONE);
             assert_eq!((*v.tell).landed, 1);
 
+            cxrs_emitter_sim_rest(t, 3, 1, &mut v);
+            assert_eq!((v.drawn_n, v.answers_n, v.slots_n), (0, 0, 3));
             let forgotten = |part, v: &mut View| {
                 cxrs_emitter_sim_do(t, wish::FORGET, part, 3, v);
                 (these(v.freed, v.freed_n).to_vec(), these(v.released, v.released_n).to_vec())
