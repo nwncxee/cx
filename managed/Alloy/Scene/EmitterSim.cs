@@ -399,69 +399,74 @@ internal static unsafe partial class EmitterSim
             return false;
         }
 
-        // Dedicated fast path for out-of-view emitters: StepDb culls before checking fade, detonate,
-        // live slot particles, or motion tracking, so culled emitters stay asleep until they re-enter view.
-        if (sl.Kind == SleepCulled)
-        {
-            if (sl.IsEffect == 0)
-            {
-                if (sl.HasWind != 0 && stepWind != sl.WindLen)
-                { WakeSleep(part); return false; }
-                if (sl.NeedTarget != 0
-                    && (SceneDb.ObjPartFirst[o] != sl.ObjPartFirst || SceneDb.ObjPartCount[o] != sl.ObjPartCount
-                        || (sl.HasRefChild != 0 && TargetObj(part, o, out _))))
-                { WakeSleep(part); return false; }
-                if (sl.ExpectChunk != 0)
-                {
-                    int ces = SlotOf(part);
-                    if (ces >= 0 && (_tab[ces].Live > 0 || _tab[ces].ChunkActive))
-                    { WakeSleep(part); return false; }
-                }
-                int cblk = DbEmitterChannels.BlockOf(part);
-                if (cblk >= 0)
-                {
-                    long mark = SceneDb.Parts.MarkAt(part);
-                    if (sl.HadBlock == 0 || mark != sl.PartMark)
-                    {
-                        sl.Growth = ReachGrowth(o);
-                        sl.Radius = ViewRadiusFromBlock(sl.Model!.Nodes[sl.Node], cblk, sl.HasWind != 0 ? stepWind : 0f, sl.Growth);
-                        sl.PartMark = mark;
-                        sl.HadBlock = 1;
-                    }
-                }
-                else if (sl.HadBlock != 0)
-                { WakeSleep(part); return false; }
-            }
-            int cCompose = DbAnim.ComposeCount[o];
-            long cPose = SceneDb.PartPoseClock[part];
-            Vector3 cPos;
-            if (cCompose == sl.ObjComposeCount && cPose == sl.PoseClock)
-            {
-                cPos = sl.Pos;
-            }
-            else
-            {
-                // The object grew while its emitter slept: the radius is too small for it. The slack keeps a turning
-                // object's rounding from waking it.
-                if (sl.IsEffect == 0 && ReachGrowth(o) > sl.Growth * 1.01f) { WakeSleep(part); return false; }
-                ref Matrix4x4 pw = ref SceneDb.PartWorld[part];
-                cPos = new Vector3(pw.M41, pw.M42, pw.M43);
-                sl.Pos = cPos;
-                sl.ObjComposeCount = cCompose;
-                sl.PoseClock = cPose;
-            }
-            if (!cull || (_viewPlanes[sl.OutPlane].SignedDistance(cPos) >= -sl.Radius
-                          && InView(cPos, sl.Radius, out sl.OutPlane)))
-            {
-                WakeSleep(part);
-                return false;
-            }
-            if (sl.Radius < _dbRMin) _dbRMin = sl.Radius;
-            if (sl.Radius > _dbRMax) _dbRMax = sl.Radius;
-            _outOfView++;
-            return true;
-        }
+        return sl.Kind == SleepCulled ? StaysCulled(part, o, ref sl, cull, stepWind) : StaysAsleep(part, o, ref sl, cull, airOn, stepWind, dt);
+    }
 
+    /// <summary>Dedicated fast path for out-of-view emitters: StepDb culls before checking fade, detonate, live slot particles, or motion
+    /// tracking, so culled emitters stay asleep until they re-enter view. By itself, since most of a town is behind the camera.</summary>
+    private static bool StaysCulled(int part, int o, ref SleepEntry sl, bool cull, float stepWind)
+    {
+        if (sl.IsEffect == 0)
+        {
+            if (sl.HasWind != 0 && stepWind != sl.WindLen)
+            { WakeSleep(part); return false; }
+            if (sl.NeedTarget != 0
+                && (SceneDb.ObjPartFirst[o] != sl.ObjPartFirst || SceneDb.ObjPartCount[o] != sl.ObjPartCount
+                    || (sl.HasRefChild != 0 && TargetObj(part, o, out _))))
+            { WakeSleep(part); return false; }
+            if (sl.ExpectChunk != 0)
+            {
+                int ces = SlotOf(part);
+                if (ces >= 0 && (_tab[ces].Live > 0 || _tab[ces].ChunkActive))
+                { WakeSleep(part); return false; }
+            }
+            int cblk = DbEmitterChannels.BlockOf(part);
+            if (cblk >= 0)
+            {
+                long mark = SceneDb.Parts.MarkAt(part);
+                if (sl.HadBlock == 0 || mark != sl.PartMark)
+                {
+                    sl.Growth = ReachGrowth(o);
+                    sl.Radius = ViewRadiusFromBlock(sl.Model!.Nodes[sl.Node], cblk, sl.HasWind != 0 ? stepWind : 0f, sl.Growth);
+                    sl.PartMark = mark;
+                    sl.HadBlock = 1;
+                }
+            }
+            else if (sl.HadBlock != 0)
+            { WakeSleep(part); return false; }
+        }
+        int cCompose = DbAnim.ComposeCount[o];
+        long cPose = SceneDb.PartPoseClock[part];
+        Vector3 cPos;
+        if (cCompose == sl.ObjComposeCount && cPose == sl.PoseClock)
+        {
+            cPos = sl.Pos;
+        }
+        else
+        {
+            // The object grew while its emitter slept: the radius is too small for it. The slack keeps a turning
+            // object's rounding from waking it.
+            if (sl.IsEffect == 0 && ReachGrowth(o) > sl.Growth * 1.01f) { WakeSleep(part); return false; }
+            ref Matrix4x4 pw = ref SceneDb.PartWorld[part];
+            cPos = new Vector3(pw.M41, pw.M42, pw.M43);
+            sl.Pos = cPos;
+            sl.ObjComposeCount = cCompose;
+            sl.PoseClock = cPose;
+        }
+        if (!cull || (_viewPlanes[sl.OutPlane].SignedDistance(cPos) >= -sl.Radius
+                      && InView(cPos, sl.Radius, out sl.OutPlane)))
+        {
+            WakeSleep(part);
+            return false;
+        }
+        if (sl.Radius < _dbRMin) _dbRMin = sl.Radius;
+        if (sl.Radius > _dbRMax) _dbRMax = sl.Radius;
+        _outOfView++;
+        return true;
+    }
+
+    private static bool StaysAsleep(int part, int o, ref SleepEntry sl, bool cull, bool airOn, float stepWind, float dt)
+    {
         if (IsPartFaded(part)
             || SceneDb.PartDetonate[part] != 0
             || (sl.HasWind != 0 && sl.IsEffect == 0 && stepWind != sl.WindLen))
