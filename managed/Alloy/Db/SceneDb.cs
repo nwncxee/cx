@@ -161,7 +161,7 @@ public static partial class SceneDb
     // ---- objects (the CAurObject records) ----
     public static readonly Col<ObjKind> ObjKindOf = Bind<ObjKind>(nameof(ObjKindOf), MaxObjects);
     /// <summary>The model the object was created from (null for an empty/text object); its LOD siblings in <see cref="ObjLod"/>.</summary>
-    public static readonly ModelDef?[] ObjModel = new ModelDef?[MaxObjects];
+    public static readonly ModelColumn ObjModel = new(MaxObjects, "ObjModelRow");
     public static readonly Col<DbId> ObjScene = Bind<DbId>(nameof(ObjScene), MaxObjects);
     /// <summary>The last scene the object joined: what <c>CAurBehaviorCrossSceneAttach::SetScene(old,new)</c>
     /// @0x68c250 keeps at +0x70, so a control the game moved into a viewport scene goes back there.</summary>
@@ -293,7 +293,7 @@ public static partial class SceneDb
 
     // ---- parts (instance nodes) ----
     public static readonly Col<DbId> PartObj = Bind<DbId>(nameof(PartObj), MaxParts);
-    public static readonly ModelDef?[] PartModel = new ModelDef?[MaxParts];
+    public static readonly ModelColumn PartModel = new(MaxParts, "PartModelRow");
     /// <summary>The node this part instances, as an index into <see cref="PartModel"/>'s nodes.</summary>
     public static readonly Col<int> PartNode = Bind<int>(nameof(PartNode), MaxParts);
     /// <summary>Parent part index (absolute, into <see cref="Parts"/>), -1 for an object root.</summary>

@@ -167,6 +167,8 @@ pub const COLUMNS: &[Column] = &[
     col("SceneSkyDesired", Scenes, 4, Maker),
     // ---- objects ----
     col("ObjKindOf", Objects, 1, Maker),
+    // the id Rust knows the row's model by, which C# writes beside the model itself
+    col("ObjModelRow", Objects, 4, Maker),
     col("ObjScene", Objects, 4, ZERO).names(Scenes),
     col("ObjCrossScene", Objects, 4, ZERO).names(Scenes),
     col("ObjSceneKinds", Objects, 1, ZERO),
@@ -229,6 +231,7 @@ pub const COLUMNS: &[Column] = &[
     col("ObjSeamAppendOwner", Objects, 4, ZERO).names(Objects),
     // ---- parts ----
     col("PartObj", Parts, 4, EMPTY).names(Objects),
+    col("PartModelRow", Parts, 4, Maker),
     col("PartNode", Parts, 4, EMPTY),
     col("PartParent", Parts, 4, Empty(Fill::Words(&[NONE]))),
     col("PartLit", Parts, 4, Maker),

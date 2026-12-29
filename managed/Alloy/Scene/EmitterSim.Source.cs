@@ -615,7 +615,7 @@ internal static unsafe partial class EmitterSim
     }
 
     /// <summary>The model <c>classification</c> bit an <c>effect</c>/<c>effects</c> model sets (<c>Model+0x8e</c> bit 0).</summary>
-    private const byte ClassEffect = 1;
+    internal const byte ClassEffect = 1;
 
     /// <summary>The radius <c>CalculateRadius</c> gives an emitter whose owning object's model is classified as an effect.</summary>
     internal const float EffectRadius = 1000f;
@@ -699,9 +699,12 @@ internal static unsafe partial class EmitterSim
     /// one model share one. Keyed by the node, so there is no invalidation edge: the keys are a pure function
     /// of the immutable <see cref="NodeDef.Controllers"/>, and the memo dies with the model the cache drops.</summary>
     private static Vector4[] RestOf(NodeDef nd)
+        // Published only once filled: the resolve is idempotent, so two threads racing cost one duplicate
+        // array and no reader can see a half-written one.
+        => nd.EmRest ??= ReadRest(nd);
+
+    private static Vector4[] ReadRest(NodeDef nd)
     {
-        Vector4[]? r = nd.EmRest;
-        if (r != null) return r;
         var t = new Vector4[ChCount];
         for (int ord = 0; ord < ChCount; ord++)
         {
@@ -711,10 +714,16 @@ internal static unsafe partial class EmitterSim
                       ? new Vector4(c.Values[0], c.Values[1], c.Values[2], 0f) : Vector4.Zero
                 : new Vector4(c != null && c.Values.Length > 0 ? c.Values[0] : 0f, 0f, 0f, 0f);
         }
-        // Published only once filled: the resolve is idempotent, so two threads racing cost one duplicate
-        // array and no reader can see a half-written one.
-        nd.EmRest = t;
         return t;
+    }
+
+    /// <summary>What <paramref name="nd"/> says at rest, as Rust has it (<c>emitter_models::Node</c>): by channel, of a colour its first number.</summary>
+    internal static void StateRest(NodeDef nd, Span<float> to, out float sizeMid, out float sizeMidY, out Vector3 colorStart)
+    {
+        Vector4[] rest = nd.EmRest ?? ReadRest(nd);
+        for (int ord = 0; ord < to.Length; ord++) to[ord] = rest[ord].X;
+        (sizeMid, sizeMidY) = (rest[ChSizeMid].X, rest[ChSizeMidY].X);
+        colorStart = new Vector3(rest[ChColorStart].X, rest[ChColorStart].Y, rest[ChColorStart].Z);
     }
 
     /// <summary>This part's animated value for one controller, or the node's own rest key when no animation has
