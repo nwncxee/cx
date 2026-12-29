@@ -14,7 +14,7 @@ namespace CX.Alloy;
 /// overbright range instead of flattening to 8-bit white, and one full-screen pass spends it. The target owns
 /// its depth too, and a refusal is the whole frame's business: <see cref="Begin"/> is asked before staging.
 /// </summary>
-internal static unsafe class PostChain
+internal static unsafe partial class PostChain
 {
     /// <summary>Tonemap operators, <c>post.tonemap</c>'s stored value; the cfg and chat form is the name
     /// (<c>post.tonemap=aces</c>). There is no off: the shoulder is the identity below its knee and differs

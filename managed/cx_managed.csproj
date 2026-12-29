@@ -124,6 +124,8 @@
     <EmbeddedResource Include="Alloy/Golden/Fixtures/CasterOracle.tsv" LogicalName="golden/CasterOracle" />
     <!-- Which lights a frame has in a fixed script, and what it is told of each, recorded once (LightOracle). -->
     <EmbeddedResource Include="Alloy/Golden/Fixtures/LightOracle.tsv" LogicalName="golden/LightOracle" />
+    <!-- What each emitter does in a fixed script, particle by particle, and what the pass builds of it, recorded once (EmitterOracle). -->
+    <EmbeddedResource Include="Alloy/Golden/Fixtures/EmitterOracle.tsv" LogicalName="golden/EmitterOracle" />
     <!-- What of the draw records a frame sends (SendOracle.SelfCheck). -->
     <EmbeddedResource Include="Alloy/Golden/Fixtures/SendOracle.tsv" LogicalName="golden/SendOracle" />
     <!-- What the recipe table, the content rows and the material parser make of a fixed script, recorded once (RecipeOracle). -->

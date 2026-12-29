@@ -1,6 +1,7 @@
 using System;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using CX.Alloy.Mdl;
 using CX.Engine;
 using CX.Framework;
@@ -158,6 +159,16 @@ public static class HitTest
     }
 
     private static nint _groundSym = -1;
+
+    /// <summary>The engine's own word on <see cref="GroundPlane"/> stood in for until <see cref="Dispose"/>.</summary>
+    internal sealed unsafe class PlaneForCheck : System.IDisposable
+    {
+        private readonly nint _was = _groundSym;
+        private readonly int* _on = (int*)NativeMemory.AllocZeroed(sizeof(int));
+        internal PlaneForCheck() => _groundSym = (nint)_on;
+        internal void Set(bool on) => *_on = on ? 1 : 0;
+        public void Dispose() { _groundSym = _was; NativeMemory.Free(_on); }
+    }
 
     /// <summary>Casts the z=0 plane answered.</summary>
     public static long GroundHits;
