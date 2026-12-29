@@ -229,6 +229,9 @@ fn a_blast_stirs_the_air_before_its_particles_are_born() {
     assert_eq!((slot(&s, 1).live, slot(&s, 2).live, s.answers[2].slot), (1, 0, -1));
     assert_eq!(s.run::<Std>(&Frame { again: true, ..f }, None, &asks), halt::DONE);
     assert_eq!((slot(&s, 2).live, slot(&s, 3).live, s.answers[1].asked), (4, 1, 2));
+    s.begin(2);
+    assert_eq!(s.run::<Std>(&frame(2, 0.1), None, &asks), halt::DONE, "who is still asked has gone off already");
+    assert_eq!(slot(&s, 2).live, 4);
     // what C# never came back to is not gone on with
     let mut s = sim();
     assert_eq!(s.run::<Std>(&f, None, &asks), halt::BLAST);
@@ -379,17 +382,21 @@ fn a_full_table_lets_the_one_go_that_nobody_saw_for_longest() {
 
 #[test]
 fn a_resting_emitter_that_is_looked_at_is_not_forgotten() {
-    let mut s = sim();
-    let a = Ask { birth_rate: 1.0, ..ask(1, mode::SINGLE) };
-    step(&mut s, 1, 0.1, &[a]);
-    for n in 2..400 {
-        if n < 200 {
-            s.slots[0].seen = n;
+    // both ways to say that nobody is to be stepped
+    let ways: [fn(&mut Sim, i32); 2] = [|s, n| step(s, n, 0.1, &[]), |s, n| s.rest(n, true)];
+    for (way, rests) in ways.into_iter().enumerate() {
+        let mut s = sim();
+        let a = Ask { birth_rate: 1.0, ..ask(1, mode::SINGLE) };
+        step(&mut s, 1, 0.1, &[a]);
+        assert!(!s.drawn.is_empty() && !s.answers.is_empty());
+        for n in 2..400 {
+            if n < 200 {
+                s.slots[0].seen = n;
+            }
+            rests(&mut s, n);
+            assert!(s.drawn.is_empty() && s.answers.is_empty(), "way {way}");
+            assert_eq!(s.slots[0].part, if n <= 199 + 120 { 1 } else { -1 }, "way {way}, frame {n}");
         }
-        // both ways to say that nobody is to be stepped
-        if n % 3 == 0 { s.rest(n, true) } else { step(&mut s, n, 0.1, &[]) }
-        assert!(s.drawn.is_empty() && s.answers.is_empty());
-        assert_eq!(s.slots[0].part, if n <= 199 + 120 { 1 } else { -1 }, "frame {n}");
     }
 }
 
