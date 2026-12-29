@@ -629,6 +629,10 @@ fn an_emitter_reaches_as_far_as_what_it_throws() {
     let shard = *s.thrown.first().expect("it threw one");
     s.goes(shard, [11.5, 0.0, 0.0], 1.0);
     assert_eq!(reach(&s, c, 0.0), 12.0, "as far as the end of what it threw");
+    let row = s.part(c);
+    s.ends(c, true);
+    let next = s.object([0.0; 3], Facts::default(), &[Node { chunk: 1, pictured: 0, ..n }]);
+    assert_eq!((s.part(next), reach(&s, next, 0.0)), (row, 2.0), "what the last of its row threw is not its own");
 }
 
 #[test]

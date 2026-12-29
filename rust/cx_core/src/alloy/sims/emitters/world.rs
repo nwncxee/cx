@@ -381,8 +381,8 @@ impl Sim {
 
     /// How far the furthest object that `part` threw reaches from `pos`.
     fn thrown_reach<M: Maths>(&self, w: &World, part: usize, pos: V3) -> f32 {
-        let Some(slot) = self.pool.slot_of_part.get(part).and_then(|s| self.slots.get((*s as usize).wrapping_sub(1))) else { return 0.0 };
-        if slot.part != part as i32 || slot.chunk == 0 {
+        let Some(slot) = self.slot_at(w, part).map(|s| &self.slots[s]) else { return 0.0 };
+        if slot.chunk == 0 {
             return 0.0;
         }
         let block = self.index.get(slot.base as usize..(slot.base + slot.live) as usize).unwrap_or(&[]);
