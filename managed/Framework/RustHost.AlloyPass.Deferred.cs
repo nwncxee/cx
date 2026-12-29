@@ -117,6 +117,8 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     internal static extern byte cxrs_alloy_deferred_needs_records(int lights, byte debt, byte film, byte vol, byte sun);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
+    internal static extern byte cxrs_alloy_surfaces(float wet, float snow, float puddles, float view, byte spills);
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     internal static extern byte cxrs_alloy_deferred_full_record(byte reader, byte extWalk, byte extFilm, int w, int h);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern nuint cxrs_alloy_deferred_wave_note(byte waveOps, byte* noted, byte* buf, nuint cap);

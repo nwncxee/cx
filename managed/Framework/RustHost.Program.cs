@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
+using CX.Alloy;
 using CX.Graphics.Rhi;
 
 namespace CX.Framework;
@@ -98,6 +99,9 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_prog_free(nint dev, ulong handle);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cxrs_prog_cut(nint dev, ulong handle, uint on, uint flags, RustProgPollOut* outPoll);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_prog_declares(nint dev, ulong handle, RustProgDeclaresOut* outDeclares);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -177,6 +181,18 @@ public static unsafe partial class RustHost
         if (_shdThrown != null && g.Handle != 0 && g.Handle != held) cxrs_prog_free(dev, g.Handle);
         ShdRethrow();
         return new ProgGot(g.Handle, (g.Says & ProgGotMade) != 0, (g.Says & ProgGotEmbedded) != 0, lost.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    /// <summary>How far program <paramref name="whole"/> cut for frames of surfaces <paramref name="on"/> is: a worker compiles it from the
+    /// first ask on. Ready, <paramref name="handle"/> is it, given once and the caller's to free with <see cref="ProgFree"/>;
+    /// unasked, there is no such cut.</summary>
+    internal static ContentPoll ProgCut(nint dev, ulong whole, Surfaces on, bool scalarBlocks, out ulong handle, out string why)
+    {
+        RustProgPollOut o = default;
+        uint at = cxrs_prog_cut(dev, whole, (uint)on, scalarBlocks ? ProgScalarBlocks : 0, &o);
+        handle = o.Handle;
+        why = TakeP16GlslString(o.Why);
+        return (ContentPoll)at;
     }
 
     /// <summary>Frees a program and its modules; the pipelines made of them are their makers'.</summary>

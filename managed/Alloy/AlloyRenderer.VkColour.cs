@@ -66,6 +66,9 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>The material parameters a content sky declares, each by the lane it reads.</summary>
         public ContentStage.Param[] SkyParams = [];
         public readonly Dictionary<long, PipelineId> Pipes = new();
+        /// <summary>What it is cut to for frames with less on their surfaces (<see cref="VkCutReady"/>), by <see cref="Surfaces"/> less
+        /// one: its own, and empty until a frame could draw one.</summary>
+        public VkCutSlot[] Cuts = [];
         /// <summary>The native stages it is built from (-1: none), and its declarations that are their images
         /// (<see cref="VkStageAttach"/>).</summary>
         public int StageA = -1, StageB = -1;
@@ -156,6 +159,7 @@ public sealed unsafe partial class AlloyRenderer
     private static void VkProgFree(VkBackend vk, VkProg? p)
     {
         if (p == null) return;
+        foreach (VkCutSlot c in p.Cuts) VkProgFree(vk, c.Prog);
         VkProgUnlink(vk, p);
         if (p.Handle != 0) { RustHost.ProgFree(vk.Handle, p.Handle); return; }
         vk.Destroy(p.Vs);
