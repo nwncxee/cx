@@ -19,8 +19,7 @@ internal static partial class GpuGolden
 
     private static void HighlightMaskSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
     {
-        ReadOnlySpan<bool> modes = [false, true];
-        AlloyRenderer.WorldFixtureFrame?[]? rs = AlloyRenderer.VkWorldFixture(vk, log, modes, out string why, mask: true);
+        AlloyRenderer.WorldFixtureFrame?[]? rs = AlloyRenderer.VkWorldFixture(vk, log, [new(), new(Indirect: true)], out string why, mask: true);
         check.Expect(rs != null, $"highlight mask golden: the fixture recorded ({why})");
         if (rs == null) return;
         HighlightMaskInvariants(check, rs[0]!, "direct");

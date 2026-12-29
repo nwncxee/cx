@@ -128,6 +128,7 @@ internal static partial class GpuGolden
         SsrRecordSelfCheck(vk, check, log);
         ProbeFilterSelfCheck(vk, check, log);
         WorldPassSelfCheck(vk, check, log);
+        SurfaceCutsSelfCheck(vk, check, log);
         GrassPassSelfCheck(vk, check, log);
         ParticlePassSelfCheck(vk, check, log);
         BeamPassSelfCheck(vk, check, log);
