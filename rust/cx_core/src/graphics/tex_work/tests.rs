@@ -64,6 +64,42 @@ fn a_slot_waits_for_a_place_among_the_whole_images() {
 }
 
 #[test]
+fn a_preferred_image_goes_ahead_and_the_rest_keep_their_order() {
+    let mut w = TexWork::new();
+    for k in 0..MAX_PENDING {
+        w.offer(ticket(Lane::Full, k, 0));
+    }
+    for id in [500, 501, 502, 503] {
+        w.wait(id, 0);
+    }
+    w.prefer(&[502, 9, 4, 777, 500]);
+    assert_eq!((0..4).map(|_| w.start(false).unwrap().job).collect::<Vec<_>>(), [4, 9, 0, 1]);
+    let places: Vec<u32> = core::iter::from_fn(|| {
+        w.begin_drain(true, false, 0, 1);
+        let t = w.start(true)?;
+        w.hand_back(t);
+        w.take(Lane::Full, 0)?;
+        w.next_waiting()
+    })
+    .take(4)
+    .collect();
+    assert_eq!(places, [500, 502, 501, 503]);
+}
+
+#[test]
+fn what_is_filed_is_counted_and_what_a_lost_device_drops_is_not() {
+    let mut w = TexWork::new();
+    w.publish(Landed { id: 1, note: -1, ..Landed::default() });
+    w.publish(Landed { id: 2, failed: 1, note: -1, ..Landed::default() });
+    assert_eq!(w.filed(), 0, "published is not filed");
+    assert!(w.next_landed().is_some() && w.next_landed().is_some() && w.next_landed().is_none());
+    assert_eq!(w.filed(), 2);
+    w.publish(Landed { id: 3, note: -1, ..Landed::default() });
+    w.device_lost();
+    assert_eq!((w.next_landed(), w.filed()), (None, 2));
+}
+
+#[test]
 fn a_drain_stops_at_its_bytes_and_its_time_but_takes_one() {
     let mut w = TexWork::new();
     for k in 0..4 {

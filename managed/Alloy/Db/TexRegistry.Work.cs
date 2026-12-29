@@ -62,6 +62,8 @@ internal static unsafe partial class TexRegistry
     [DllImport("cxrs")] private static extern TexId cxrs_work_next_reminted();
     [DllImport("cxrs")] private static extern int cxrs_work_in_flight();
     [DllImport("cxrs")] private static extern int cxrs_work_fast_in_flight();
+    [DllImport("cxrs")] private static extern long cxrs_work_filed();
+    [DllImport("cxrs")] private static extern void cxrs_work_prefer(TexId* ids, int n);
     [DllImport("cxrs")] private static extern int cxrs_work_start(int hold, Ticket* o);
     [DllImport("cxrs")] private static extern int cxrs_work_hand_back(Ticket* ticket);
     [DllImport("cxrs")] private static extern void cxrs_work_begin_drain(int hold, int transfers, long start, long budget);
@@ -201,6 +203,15 @@ internal static unsafe partial class TexRegistry
 
     /// <summary>Fast-queue textures still decoding/uploading or waiting to be filed.</summary>
     internal static int FastInFlight => cxrs_work_fast_in_flight();
+
+    /// <summary>Results filed since the start, landed or failed.</summary>
+    internal static long Filed => cxrs_work_filed();
+
+    /// <summary>The whole images of <paramref name="ids"/> are the next to load.</summary>
+    internal static void Prefer(ReadOnlySpan<TexId> ids)
+    {
+        fixed (TexId* at = ids) cxrs_work_prefer(at, ids.Length);
+    }
 
     private static Job Rent() => _jobs.Take(cxrs_work_rent());
 

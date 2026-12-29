@@ -146,6 +146,11 @@ const fn decoded_cap(lane: Lane, hold: bool) -> i64 {
     }
 }
 
+/// The entries `first` names before the rest, both in the order they had.
+fn ahead<T>(q: &mut VecDeque<T>, first: impl Fn(&T) -> bool) {
+    q.make_contiguous().sort_by_key(|t| !first(t));
+}
+
 struct Queues {
     todo: VecDeque<Ticket>,
     done: VecDeque<Ticket>,
@@ -174,6 +179,8 @@ pub struct TexWork {
     /// Slots that found no place in the full lane.
     waiting: VecDeque<(u32, u32)>,
     landed: VecDeque<Landed>,
+    /// Results the game thread took to file, since the start.
+    filed: i64,
     /// Slots whose handle was made anew: a record staged while it had none drew black.
     reminted: VecDeque<u32>,
     /// Uploads under way, each in a place of its own; one that is done leaves its place to the next.
@@ -206,6 +213,7 @@ impl TexWork {
             lanes: [const { Queues::new() }; 3],
             waiting: VecDeque::new(),
             landed: VecDeque::new(),
+            filed: 0,
             reminted: VecDeque::new(),
             moving: Vec::new(),
             moving_free: Vec::new(),
@@ -240,7 +248,26 @@ impl TexWork {
     }
 
     pub fn next_landed(&mut self) -> Option<Landed> {
-        self.landed.pop_front()
+        let next = self.landed.pop_front();
+        self.filed += i64::from(next.is_some());
+        next
+    }
+
+    /// Results taken by [`next_landed`](Self::next_landed) so far, failures too: it grows for as long as textures arrive.
+    pub fn filed(&self) -> i64 {
+        self.filed
+    }
+
+    /// The whole images of `ids` go ahead of the others, in the lane and among the slots that wait for a place in it. Each
+    /// group keeps the order it had.
+    pub fn prefer(&mut self, ids: &[u32]) {
+        if ids.is_empty() {
+            return;
+        }
+        let mut wanted: Vec<u32> = ids.into();
+        wanted.sort_unstable();
+        ahead(&mut self.waiting, |&(id, _)| wanted.binary_search(&id).is_ok());
+        ahead(&mut self.lanes[Lane::Full as usize].todo, |t| wanted.binary_search(&t.id).is_ok());
     }
 
     pub fn next_reminted(&mut self) -> Option<u32> {

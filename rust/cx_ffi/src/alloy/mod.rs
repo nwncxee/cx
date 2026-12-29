@@ -25,6 +25,7 @@ pub mod frame_dispatch;
 pub mod frame_fill;
 pub mod hit_grid;
 pub mod lightmap_pack;
+pub mod load_builds;
 pub mod leafcut;
 pub mod mesh_bvh;
 pub mod model_store;

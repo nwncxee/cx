@@ -279,6 +279,7 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
         // latch), states in which the colour bracket's own Drain never runs.
         FramePump.Deferred = static () =>
         {
+            LoadProgress.FrameEnds();
             OwnedTextures.Drain(); SampleVram();
             LightmapBake.ReleaseIdle();
             // CX-117: the registry's uploads and bindless mints, the master palette's upload and the

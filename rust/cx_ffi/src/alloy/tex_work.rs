@@ -11,7 +11,7 @@ use cx_host::services::alloy::tex_workers::{self as workers, Gate, Hands, gate};
 
 use cx_host::platform::thread::OsMutexGuard;
 
-use super::textures::{exports, give, room};
+use super::textures::{exports, give, of, room};
 
 /// The queues behind the gate.
 struct Work(OsMutexGuard<'static, Gate>);
@@ -96,6 +96,10 @@ exports! {
     fn cxrs_work_next_reminted(w) -> u32 { w.next_reminted().unwrap_or(0) }
     fn cxrs_work_in_flight(w) -> i32 { w.in_flight() }
     fn cxrs_work_fast_in_flight(w) -> i32 { w.fast_in_flight() }
+    /// Results filed since the start.
+    fn cxrs_work_filed(w) -> i64 { w.filed() }
+    /// The whole images of these slots are the next to load.
+    fn cxrs_work_prefer(w, ids: *const u32, n: i32) { w.prefer(of(ids, n)); }
 
     fn cxrs_work_start(w, hold: i32, out: *mut Ticket) -> i32 { give(out, w.start(hold != 0)) }
     /// 0 when the job is the caller's to let go of.
