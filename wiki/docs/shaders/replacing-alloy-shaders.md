@@ -20,4 +20,8 @@ Every stage of Alloy's built-in Vulkan pipeline — lit shading, water, grass, s
 - **Re-dump after every CX release:** Run `/alloy shaderdump` after updating CX and diff the fresh dump against your override to catch layout or uniform changes immediately.
 - **Automatic safety fallback:** If an override fails to compile to SPIR-V or breaks one of Alloy's renderer contracts (per-draw data layout, alpha cutouts, skinning, or color space), Alloy discards it, falls back to the built-in stage, and logs the exact contract failure in `cx.log`.
 
+## Outlines in `cx_toon_fs`
+
+`cx_toon_fs` draws the game's Toon option, and finds its outlines in the depth it reads from `uDepth`. Under FSR that depth is at your screen's resolution and averaged over the last frames, so outlines hold still. Step from pixel to pixel with `textureSize(uDepth, 0)`, as the built-in stage does, not with the render size.
+
 For the full list of overridable stages and every contract rule a replacement must keep, see [`docs/shader-overrides.md`](https://github.com/nwncxee/cx/blob/main/docs/shader-overrides.md).

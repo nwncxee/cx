@@ -71,6 +71,11 @@ internal static unsafe partial class PostStack
         public int CoverW, CoverH, CoverCur;
         /// <summary>The coverage pair's move-backs as last seen.</summary>
         public int CoverMoves;
+        /// <summary>The depth the toon stage reads under FSR: its two display-size images taking turns, whether the one last
+        /// written holds a history, and their move-backs as last seen.</summary>
+        public bool SteadyValid, SteadySaid;
+        public ImageId Steady0, Steady1;
+        public int SteadyW, SteadyH, SteadyCur, SteadyMoves;
         /// <summary>The live stages Vulkan cannot draw yet, as last said; null before the first frame.</summary>
         public string? Missing;
         /// <summary>The stages drawn, one bit per stage, as last said; -1 before the first frame.</summary>
@@ -103,11 +108,13 @@ internal static unsafe partial class PostStack
     private static bool OnVulkan(Stage st) => st.Name is "gamma" or "toon" or "sharpen" or "vibrance" or "taa" or "aa"
                                               || st == _fbpost;
 
-    /// <summary>Every history on Vulkan starts over, TAA's and the FSR sky coverage's: the next frame takes the current one whole.</summary>
+    /// <summary>Every history on Vulkan starts over, TAA's, the FSR sky coverage's and the toon stage's depth: the next frame takes
+    /// the current one whole.</summary>
     internal static void ResetVk()
     {
         _vk.HistValid = false;
         _vk.CoverValid = false;
+        _vk.SteadyValid = false;
     }
 
     /// <summary>The module changed under the hosted chain: its program is spliced from the resource chain, so it
@@ -132,7 +139,7 @@ internal static unsafe partial class PostStack
         RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassPostAux);
         RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassStack);
         _vk.AuxTried = _vk.AuxRefused = 0;
-        _vk.SkyFogSaid = _vk.DofSkySaid = _vk.CoverSaid = false;
+        _vk.SkyFogSaid = _vk.DofSkySaid = _vk.CoverSaid = _vk.SteadySaid = false;
         MotionVectors.DropPrograms(vk);
         FbPostStage.DropProgram();
     }
@@ -266,6 +273,13 @@ internal static unsafe partial class PostStack
                        || (AlloyRenderer.SkyInvVp == default && !s.SkyFogged && FogVolume.Built);
         bool skyCover = fsr && !FrameInputs.Interior && skyNeed;
         if (!skyCover) s.CoverValid = false;
+        bool steady = fsr && (live & 1 << ToonAt) != 0;
+        if (!steady) s.SteadyValid = false;
+        if ((live & 1 << ToonAt) == 0 && !s.Steady0.IsNull)
+        {
+            vk.Destroy(s.Steady0); vk.Destroy(s.Steady1);
+            s.Steady0 = s.Steady1 = default;
+        }
         PostChainVk.SkyInput sky = (skyCover ? FsrSkyVk(vk, cl, depth, VkVelocity, depthW, depthH, dw, dh, s.FsrReset, log)
                                              : new PostChainVk.SkyInput(depth)) with { Fogged = s.SkyFogged };
         if (dofRan && skyNeed)
@@ -283,7 +297,7 @@ internal static unsafe partial class PostStack
         if (PostChainVk.ResolveSat)
         {
             // the stages would draw what the pair held before this frame
-            s.HistValid = false;
+            s.HistValid = s.SteadyValid = false;
             if (taa || fsr) MotionVectors.RollHistory();
             return true;
         }
@@ -308,6 +322,7 @@ internal static unsafe partial class PostStack
             cl.BeginLabel(fused ? "stage sharpen+vibrance"u8 : st.Label ??= System.Text.Encoding.UTF8.GetBytes("stage " + st.Name));
             ImageId hist = st.Name == "taa" ? TaaResolve(vk, cl, s, read, depth, log) : default;
             bool aa = st.Name == "aa";
+            ImageId reads = i == ToonAt && steady ? SteadyDepthVk(vk, cl, s, depth, vel, depthW, depthH, dw, dh, log) : depth;
             // the last stage draws the display rect, which may sit inside a larger screen image and needs the
             // clear for its margin; every earlier one draws the whole of the pair
             LoadOp load = last ? LoadOp.Clear : LoadOp.DontCare;
@@ -346,7 +361,7 @@ internal static unsafe partial class PostStack
                 f.Rt = SmaaStage.VkRt;
             }
             f.Slot = (byte)(fused ? RustHost.StackSharpVib : i);
-            f.Images = PostChainVk.PostImages(new PostChainVk.Inputs(read, default, depth, hist, Weights: aa ? SmaaStage.VkWeights : default,
+            f.Images = PostChainVk.PostImages(new PostChainVk.Inputs(read, default, reads, hist, Weights: aa ? SmaaStage.VkWeights : default,
                                                                       Wx: i == TaaAt ? wx : default));
             AuxDrawn d = !drew ? AuxDrawn.Failed
                        : st == _fbpost ? DrawHosted(vk, cl, v, ref f, last ? display : pair, into, load, to, log)
@@ -758,6 +773,60 @@ internal static unsafe partial class PostStack
         s.CoverCur ^= 1;
         s.CoverValid = true;
         return new(write, Cover: true);
+    }
+
+    /// <summary>The depth the toon stage finds its edges in on a frame FSR drew: <paramref name="depth"/>, this frame's
+    /// <paramref name="rw"/> x <paramref name="rh"/> world depth under <see cref="PostChain.JitterX"/>, averaged over the frames into the
+    /// <paramref name="dw"/> x <paramref name="dh"/> pixels of the colour FSR rebuilt. Read as it is, an edge in it moves by the jitter
+    /// every frame, and the outline with it. The depth itself when refused (logged).</summary>
+    private static ImageId SteadyDepthVk(VkBackend vk, CommandList cl, StackVkState s, ImageId depth, ImageId vel, int rw, int rh,
+                                         int dw, int dh, ExtenderLog log)
+    {
+        if (!AuxReady(vk, s, RustHost.PostAuxSteadyDepth, log) || !SteadyPair(vk, s, dw, dh))
+            return SteadyRefused(s, depth, "its program or its images were refused", log);
+        if (vk.MovedBack(ref s.SteadyMoves, s.Steady0, s.Steady1)) s.SteadyValid = false;
+        ImageId read = s.SteadyCur == 0 ? s.Steady0 : s.Steady1, write = s.SteadyCur == 0 ? s.Steady1 : s.Steady0;
+        cl.BeginLabel("steady depth"u8);
+        var f = new RustAlloyPostAuxFrame
+        {
+            Size = new Vector2(rw, rh),
+            Jitter = new Vector2(PostChain.JitterX * rw * 0.5f, PostChain.JitterY * rh * 0.5f),
+            Blend = s.FsrReset || !s.SteadyValid ? 1f : 0f,
+            Images = PostChainVk.PostImages(new PostChainVk.Inputs(default, default, depth, read, vel)),
+        };
+        AuxDrawn d = Aux(vk, cl, s, RustHost.PostAuxSteadyDepth, ref f, write, Format.Rg32F, LoadOp.DontCare, dw, dh, log);
+        cl.EndLabel();
+        s.SteadyValid = d == AuxDrawn.Drew;
+        if (d == AuxDrawn.Waits) return depth;
+        if (d != AuxDrawn.Drew) return SteadyRefused(s, depth, "its pipeline was refused", log);
+        s.SteadyCur ^= 1;
+        return write;
+    }
+
+    /// <summary>The steady depth's pair at <paramref name="w"/> x <paramref name="h"/>, made anew with no history when the size
+    /// changed; false when refused.</summary>
+    private static bool SteadyPair(VkBackend vk, StackVkState s, int w, int h)
+    {
+        if (!s.Steady0.IsNull && s.SteadyW == w && s.SteadyH == h) return true;
+        vk.Destroy(s.Steady0); vk.Destroy(s.Steady1);
+        s.Steady0 = PostChainVk.Target(vk, w, h, Format.Rg32F, "vk steady depth a");
+        s.Steady1 = PostChainVk.Target(vk, w, h, Format.Rg32F, "vk steady depth b");
+        s.SteadyW = w; s.SteadyH = h; s.SteadyValid = false;
+        if (!s.Steady0.IsNull && !s.Steady1.IsNull) return true;
+        vk.Destroy(s.Steady0); vk.Destroy(s.Steady1);
+        s.Steady0 = s.Steady1 = default;
+        return false;
+    }
+
+    /// <summary>The steady depth stood down this frame: said once, and the toon stage reads <paramref name="depth"/>.</summary>
+    private static ImageId SteadyRefused(StackVkState s, ImageId depth, string why, ExtenderLog log)
+    {
+        if (!s.SteadySaid)
+            log.Always($"PostStack: the toon stage's steady depth is OFF -- {why} (logged above). The stage finds its edges in this "
+                     + "frame's jittered depth, so the outline shimmers under FSR");
+        s.SteadySaid = true;
+        s.SteadyValid = false;
+        return depth;
     }
 
     /// <summary>The volumetric fog laid over <paramref name="hdr"/>'s bare-sky texels at <paramref name="rw"/> x <paramref name="rh"/>,

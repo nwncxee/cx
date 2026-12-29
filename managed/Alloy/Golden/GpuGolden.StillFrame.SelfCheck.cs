@@ -82,6 +82,56 @@ internal static partial class GpuGolden
                      $"storm sky clouds hold still under FSR 3.1 as they do with SMAA ({(stormFsrBad.Length == 0 ? "they do" : stormFsrBad)})");
         check.Expect(stormTaaBad.Length == 0,
                      $"storm sky clouds hold still under TAA as they do with SMAA ({(stormTaaBad.Length == 0 ? "they do" : stormTaaBad)})");
+        ToonStillFrameSelfCheck(vk, check, log, smaa);
+    }
+
+    /// <summary>How fast the view slides in the Toon check, in display pixels a frame.</summary>
+    private const float StillPan = 1.5f;
+
+    /// <summary>The outline of the client's Toon option over the same view, with grass in tufts: under FSR 3.1 at native size
+    /// and upscaled it adds no flicker and keeps its width as the view slides, and under TAA the creature's holds still. Oracles: the same view under FSR without
+    /// Toon, and the outline under SMAA, which draws no jitter. <paramref name="plain"/> is the view without it.</summary>
+    private static void ToonStillFrameSelfCheck(VkBackend vk, Checker check, ExtenderLog log, StillRun plain)
+    {
+        StillRun? smaa = StillDraw(vk, check, log, Post.AaSmaa, 1f, toon: true);
+        StillRun? taa = StillDraw(vk, check, log, Post.AaFsr, StillTaaScale, toon: true);
+        if (smaa == null || taa == null) return;
+        int want = StillInked(smaa, plain), creature = (int)StillKind.Creature;
+        check.Expect(want > 0, "Toon draws the creature's outline under SMAA");
+        check.Expect(taa.Flicker[creature] <= smaa.Flicker[creature] + StillTol,
+                     $"Toon's outline of the creature holds still under TAA: {taa.Flicker[creature]} pixels flicker (SMAA {smaa.Flicker[creature]})");
+        foreach (float scale in (float[])[1f, 0.9f, 0.5f])
+        {
+            StillRun? bare = StillDraw(vk, check, log, Post.AaFsr, scale), fsr = StillDraw(vk, check, log, Post.AaFsr, scale, toon: true);
+            if (bare == null || fsr == null) return;
+            string at = FormattableString.Invariant($"FSR 3.1 at {scale}"), bad = StillVerdict(fsr, bare, StillTol, "without Toon");
+            int inked = StillInked(fsr, plain);
+            log.Info($"GpuGolden: still frame, Toon under {at}: {StillSteps(fsr)}; {inked} pixels of outline, {want} under SMAA");
+            check.Expect(bad.Length == 0, $"Toon's outline holds still under {at} ({(bad.Length == 0 ? "it does" : bad)})");
+            check.Expect(inked >= want / 2 && inked <= want * 2,
+                         $"Toon draws the creature's outline under {at}: {inked} pixels, against {want} under SMAA (half to twice as many)");
+            StillRun? slid = StillDraw(vk, check, log, Post.AaFsr, scale, toon: true, pan: StillPan),
+                      slidBare = StillDraw(vk, check, log, Post.AaFsr, scale, pan: StillPan);
+            if (slid == null || slidBare == null) return;
+            int moving = StillInked(slid, slidBare);
+            log.Info($"GpuGolden: still frame, Toon under {at} as the view slides: {moving} pixels of outline");
+            check.Expect(moving >= want / 2 && moving <= want * 2,
+                         $"Toon keeps the creature's outline under {at} as the view slides: {moving} pixels, against {want} under SMAA (half to twice as many)");
+        }
+    }
+
+    /// <summary>How many of the creature's pixels <paramref name="toon"/> left at less than half the light of <paramref name="plain"/>.</summary>
+    private static int StillInked(StillRun toon, StillRun plain)
+    {
+        int n = 0;
+        for (int y = 0; y < StillDh; y++)
+            for (int x = 0; x < StillDw; x++)
+            {
+                if (!StillIn(StillKind.Creature, x, y)) continue;
+                int at = y * StillDw + x;
+                n += toon.Last[at].Length() < plain.Last[at].Length() * 0.5f ? 1 : 0;
+            }
+        return n;
     }
 
     /// <summary>The mean difference between two runs' last frames along the fireball's trail: the wall it crossed, behind it.</summary>

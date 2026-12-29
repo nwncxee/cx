@@ -1,6 +1,6 @@
 //! The post chain's own full-screen programs on Vulkan, the ones content cannot override (C# `PostStack.Vk.cs`):
-//! TAA's accumulator, FSR's sky coverage, the bare-sky fog, the DoF-blurred sky coverage, a movie's frame and the alpha frame
-//! generation starts from. Each is built
+//! TAA's accumulator, FSR's sky coverage, the bare-sky fog, the DoF-blurred sky coverage, a movie's frame, the alpha frame
+//! generation starts from and the depth held still for a stage after FSR. Each is built
 //! from its embedded text (`cx_fullscreen_v` over its fragment stage) by `crate::programs::slots`, asked for once per device
 //! and shader reload; the C# side hands in each draw's terms ([`AuxFrame`]) and splices what this pass records.
 
@@ -29,7 +29,9 @@ pub const SLOT_DOF_SKY: u8 = 3;
 pub const SLOT_MOVIE: u8 = 4;
 /// The finished world's alpha set to 1, its colour kept (`cx_opaque_f`).
 pub const SLOT_OPAQUE: u8 = 5;
-const SLOTS: usize = 6;
+/// The world depth held still under FSR's jitter, for a stage that reads it after (`cx_steadydepth_f`).
+pub const SLOT_STEADY_DEPTH: u8 = 6;
+const SLOTS: usize = 7;
 
 /// One draw's terms (C# mirror `RustAlloyPostAuxFrame`, 272 bytes). A program writes the ones it declares.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
@@ -118,7 +120,7 @@ impl Locs {
 }
 
 /// The programs' names, for what is said.
-const NAMES: [&str; SLOTS] = ["TAA accumulate", "FSR sky coverage", "bare-sky fog", "DoF sky coverage", "movie frame", "world alpha"];
+const NAMES: [&str; SLOTS] = ["TAA accumulate", "FSR sky coverage", "bare-sky fog", "DoF sky coverage", "movie frame", "world alpha", "steady depth"];
 
 /// How the program in `slot` meets its target.
 fn blend_of(slot: u8) -> Blend {

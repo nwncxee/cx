@@ -13,7 +13,7 @@ namespace CX.Alloy;
 /// Oracle: the same view under SMAA, which draws no jitter.</summary>
 internal static partial class GpuGolden
 {
-    private const int StillDw = 320, StillDh = 180, StillSettle = 24, StillMeasure = 24;
+    private const int StillDw = 320, StillDh = 180, StillSettle = 24, StillMeasure = 24, StillToonSettle = 136;
 
     /// <summary>The horizon row, in display pixels: sky above it.</summary>
     private const float StillHorizon = 50f;
@@ -114,8 +114,7 @@ internal static partial class GpuGolden
         }
         if (x >= 200f && y >= 120f)
         {
-            float blade = x / 3.3f + 0.15f * MathF.Sin(y * 0.4f);
-            return (blade - MathF.Floor(blade) < 0.4f ? new Vector3(0.12f, 0.45f, 0.08f) : new Vector3(0.03f, 0.12f, 0.02f), 0.6f);
+            return (StillBladeAt(x, y) ? new Vector3(0.12f, 0.45f, 0.08f) : new Vector3(0.03f, 0.12f, 0.02f), 0.6f);
         }
         if (x >= 120f && x < 200f && y >= 120f)
         {
@@ -124,6 +123,16 @@ internal static partial class GpuGolden
         }
         return (new Vector3(0.32f, 0.28f, 0.22f), 0.3f);
     }
+
+    /// <summary>Is a display point of the grass on a blade, not between two?</summary>
+    private static bool StillBladeAt(float x, float y)
+    {
+        float blade = x / 3.3f + 0.15f * MathF.Sin(y * 0.4f);
+        return blade - MathF.Floor(blade) < 0.4f;
+    }
+
+    /// <summary>The depth in every fourth gap of the grass under Toon: tufts that stand clear of the ground behind them.</summary>
+    private const float StillBladeGap = 0.3f;
 
     /// <summary>The highlight mask at a display point: the creature's silhouette.</summary>
     private static bool StillMaskAt(float x, float y)
@@ -169,14 +178,17 @@ internal static partial class GpuGolden
         };
     }
 
-    /// <summary>The view drawn <see cref="StillSettle"/> + <see cref="StillMeasure"/> frames through the frame's post tail under
-    /// anti-aliasing <paramref name="aa"/> at render scale <paramref name="scale"/>, the camera still. <paramref name="rawSparks"/>
+    /// <summary>The view drawn <see cref="StillSettle"/> (<see cref="StillToonSettle"/> with <paramref name="toon"/>) +
+    /// <see cref="StillMeasure"/> frames through the frame's post tail under anti-aliasing <paramref name="aa"/> at render scale <paramref name="scale"/>, the camera still. <paramref name="rawSparks"/>
     /// lays the sparks over the finished frame at render size with their jitter, as a new pass would; <paramref name="fireStep"/>
     /// moves the fireball that many display pixels a frame once settled, and NaN leaves it out; <paramref name="stormSky"/>
-    /// runs the thunderstorm sky cloud stage (<c>cx_stormsky_f</c>) depth-tested onto bare sky with the jittered projection.
+    /// runs the thunderstorm sky cloud stage (<c>cx_stormsky_f</c>) depth-tested onto bare sky with the jittered projection;
+    /// <paramref name="toon"/> switches the client's Toon option on, with the grass in tufts clear of the ground;
+    /// <paramref name="pan"/> slides the view that many display pixels a frame once settled, to end where a still view stands.
     /// Null when refused (logged).</summary>
     private static unsafe StillRun? StillDraw(VkBackend vk, Checker check, ExtenderLog log, string aa, float scale,
-                                              bool rawSparks = false, float fireStep = 0f, bool stormSky = false)
+                                              bool rawSparks = false, float fireStep = 0f, bool stormSky = false, bool toon = false,
+                                              float pan = 0f)
     {
         string keepAa = Post.Aa.V;
         float keepScale = Post.Scale.V, keepJx = PostChain.JitterX, keepJy = PostChain.JitterY;
@@ -208,7 +220,7 @@ internal static partial class GpuGolden
         BufferId rb = vk.CreateBuffer(new BufferDesc(StillDw * StillDh * 4, BufferUse.CopyDst | BufferUse.CopySrc, MemoryKind.Device, "golden still read"));
         try
         {
-            PostStack.StockGettersFixture(true);
+            if (toon) PostStack.ToonGettersFixture(); else PostStack.StockGettersFixture(true);
             string? why = Fsr.On ? FsrReadyHeld(vk, rw, rh, StillDw, StillDh) : null;
             bool made = why == null && vk.Resize(StillDw, StillDh) && AlloyRenderer.VkFixtureEnsure(vk, rw, rh, log)
                         && !hdr.IsNull && !depth.IsNull && !fbCol.IsNull && !fbDep.IsNull
@@ -219,6 +231,9 @@ internal static partial class GpuGolden
             TaaStage.Reset();
             var proj = Matrix4x4.CreatePerspectiveFieldOfView(1f, (float)StillDw / StillDh, 0.5f, 200f);
             Matrix4x4 view = Matrix4x4.Identity;
+            Matrix4x4 folded = Matrix4x4.Identity;
+            (folded.M43, folded.M33) = WorldDepth.Decode(0.5f, 200f);
+            ToonStage.SetProj(&folded);
             int* viewport = stackalloc int[4] { 0, 0, rw, rh };
             int* display = stackalloc int[4] { 0, 0, StillDw, StillDh };
             Span<ColorAttachment> fbCols = stackalloc ColorAttachment[1];
@@ -231,21 +246,24 @@ internal static partial class GpuGolden
             var mask = new byte[rw * rh * 4];
             var raw = new Vector3[rawSparks ? rw * rh : 0];
             var run = new StillRun();
+            int settle = toon ? StillToonSettle : StillSettle;
             bool reacts = Particles.VkFeedsUpscaler(Particles.VkAdd, PostChain.Jittered);
             Vector3[]? prev = null;
-            for (int n = 0; n < StillSettle + StillMeasure; n++)
+            for (int n = 0; n < settle + StillMeasure; n++)
             {
                 AlloyRenderer.VkFixtureNextFrame();
                 float jx = 0f, jy = 0f;
                 if (PostChain.Jittered) PostChain.Jitter(AlloyRenderer.FrameSeq, rw, rh, PostChain.JitterPhases(StillDw), out jx, out jy);
                 PostChain.JitterX = jx; PostChain.JitterY = jy;
-                float jxPx = jx * rw / 2f, jyPx = jy * rh / 2f;
-                float fireX = float.IsNaN(fireStep) ? float.NaN : StillFireX + Math.Max(0, n - StillSettle) * fireStep;
+                float slid = pan * Math.Clamp(n - settle - StillMeasure + 1, -StillMeasure, 0), slidNdc = 2f * slid / StillDw;
+                float jxPx = jx * rw / 2f + slid / sx, jyPx = jy * rh / 2f;
+                float fireX = float.IsNaN(fireStep) ? float.NaN : StillFireX + Math.Max(0, n - settle) * fireStep;
                 for (int j = 0; j < rh; j++)
                     for (int i = 0; i < rw; i++)
                     {
                         float x = (i + 0.5f - jxPx) * sx, y = (j + 0.5f - jyPx) * sy;
                         (Vector3 c, float d) = StillSceneAt(x, y);
+                        if (toon && d == 0.6f && !StillBladeAt(x, y) && (int)(x / 3.3f) % 4 == 0) d = StillBladeGap;
                         Vector3 spark = d < 0.5f ? StillSparkAt(x, y) : default;
                         Vector3 g = Vector3.Min(StillGlowAt(x, y, fireX) + (rawSparks ? default : spark), Vector3.One);
                         int p = j * rw + i, at = p * 4;
@@ -262,9 +280,11 @@ internal static partial class GpuGolden
                 if (!vk.Upload(hdr, 0, 0, MemoryMarshal.AsBytes(colour.AsSpan())) || !vk.Upload(depth, 0, 0, MemoryMarshal.AsBytes(depths.AsSpan()))
                     || !AlloyRenderer.VkLayersFixture(vk, glow, react) || !AlloyRenderer.VkMaskFixture(vk, rw, rh, mask, log))
                 { check.Expect(false, "still frame: an upload was refused (logged above)"); return null; }
-                Matrix4x4 projJ = proj;
+                Matrix4x4 projC = proj;
+                projC.M31 += slidNdc * proj.M34;
+                Matrix4x4 projJ = projC;
                 projJ.M31 += jx * proj.M34; projJ.M32 += jy * proj.M34;
-                Matrix4x4 vpJ = view * projJ, vpC = view * proj;
+                Matrix4x4 vpJ = view * projJ, vpC = view * projC;
                 var cl = new CommandList("golden still", 1 << 14, log);
                 var copyReg = new ImageRegion(0, 0, 0, 0);
                 cl.CopyImage(new CopyImageCmd(hdr, copyReg, fbCol, copyReg, rw, rh, 1));
@@ -277,8 +297,8 @@ internal static partial class GpuGolden
                 cl.BindSet(0, new BindSet(default, default, [new ImageBinding(0, fbCol, fbSamp), new ImageBinding(1, fbDep, fbSamp)], default));
                 var fbPush = new StillFbPush
                 {
-                    Rect = new Vector4(2f * StillFbX0 / StillDw - 1f + jx, 2f * StillFbY0 / StillDh - 1f + jy,
-                                       2f * StillFbX1 / StillDw - 1f + jx, 2f * StillFbY1 / StillDh - 1f + jy),
+                    Rect = new Vector4(2f * StillFbX0 / StillDw - 1f + jx + slidNdc, 2f * StillFbY0 / StillDh - 1f + jy,
+                                       2f * StillFbX1 / StillDw - 1f + jx + slidNdc, 2f * StillFbY1 / StillDh - 1f + jy),
                     InvSize = new Vector4(1f / rw, 1f / rh, 0f, 0f),
                 };
                 cl.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<StillFbPush>(in fbPush)));
@@ -295,7 +315,7 @@ internal static partial class GpuGolden
                 Vector3[] up = SkyLevels(got);
                 for (int y = 0; y < StillDh; y++) Array.Copy(up, (StillDh - 1 - y) * StillDw, now, y * StillDw, StillDw);
                 if (rawSparks) StillLayOver(now, raw, rw, rh);
-                if (prev != null && n > StillSettle)
+                if (prev != null && n > settle)
                     for (int k = 0; k < StillNames.Length; k++)
                     {
                         float sum = 0f, peak = 0f;
@@ -333,14 +353,15 @@ internal static partial class GpuGolden
         }
     }
 
-    /// <summary>Each kind whose step under <paramref name="run"/> passes its step under <paramref name="smaa"/> by more than
-    /// <paramref name="tol"/> levels, named with both steps; empty when every kind holds still as SMAA does.</summary>
-    private static string StillVerdict(StillRun run, StillRun smaa, int tol)
+    /// <summary>Each kind whose step under <paramref name="run"/> passes its step under <paramref name="smaa"/>, the run
+    /// <paramref name="named"/>, by more than <paramref name="tol"/> levels, named with both steps; empty when every kind holds
+    /// still as it does there.</summary>
+    private static string StillVerdict(StillRun run, StillRun smaa, int tol, string named = "SMAA")
     {
         string bad = "";
         for (int k = 0; k < StillNames.Length; k++)
             if (run.Flicker[k] > smaa.Flicker[k] + tol)
-                bad += FormattableString.Invariant($"{(bad.Length == 0 ? "" : "; ")}{StillNames[k]} flickers in {run.Flicker[k]} pixels (SMAA {smaa.Flicker[k]})");
+                bad += FormattableString.Invariant($"{(bad.Length == 0 ? "" : "; ")}{StillNames[k]} flickers in {run.Flicker[k]} pixels ({named} {smaa.Flicker[k]})");
         return bad;
     }
 

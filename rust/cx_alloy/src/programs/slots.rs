@@ -70,6 +70,7 @@ pub fn find(pass: u8, slot: u32) -> Option<Slot> {
         (PASS_POST_AUX, post_aux::SLOT_DOF_SKY) => Slot::shipped("dof sky coverage", "cx_dofsky_f"),
         (PASS_POST_AUX, post_aux::SLOT_MOVIE) => Slot::shipped("movie", "cx_movie_vk_f"),
         (PASS_POST_AUX, post_aux::SLOT_OPAQUE) => Slot::shipped("world alpha", "cx_opaque_f"),
+        (PASS_POST_AUX, post_aux::SLOT_STEADY_DEPTH) => Slot::shipped("steady depth", "cx_steadydepth_f"),
         (PASS_STACK, stack::SLOT_FUSED) => Slot::FUSED,
         (PASS_STACK, n) if (n as usize) < STAGES.len() => STAGES[n as usize],
         (PASS_STACK, n @ stack::SLOT_SMAA_EDGE..stack::SLOT_SMAA_WEIGHT) => Slot::smaa(true, i32::from(n - stack::SLOT_SMAA_EDGE)),

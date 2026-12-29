@@ -186,6 +186,7 @@ public sealed unsafe partial class AlloyRenderer
         yield return OraclePostCase("taa resolve", RustHost.PassPostAux, RustHost.PostAuxTaa);
         yield return OraclePostCase("movie", RustHost.PassPostAux, RustHost.PostAuxMovie);
         yield return OraclePostCase("world alpha", RustHost.PassPostAux, RustHost.PostAuxOpaque);
+        yield return OraclePostCase("steady depth", RustHost.PassPostAux, RustHost.PostAuxSteadyDepth);
         foreach (string r in PostStack.OracleStages())
             if (r != FbPostStage.ShdFs) yield return OraclePostCase($"stack {r}", RustHost.PassStack, PostStack.OracleSlot(r));
         yield return OraclePostCase("stack sharpen+vibrance", RustHost.PassStack, RustHost.StackSharpVib);

@@ -897,7 +897,10 @@ previous output to.
 
 The contract a stage keeps: declare `vec4 CxStage(vec4 c)` over the display-space input and hand
 display space on; the shared main dithers after it. `uDepth` carries the frame's depth for a stage
-that wants it, reversed: 1 at the near plane, 0 at the far plane and the sky. Under the projection the stack hands
+that wants it; take its size from `textureSize(uDepth, 0)`, which is not always `uSrc`'s. Under FSR the colour a stage
+reads is whole and still, but the frame's depth moves by a sub-pixel jitter every frame. `cx_toon_fs` is handed a
+depth averaged over the frames at the display's size instead, so an outline drawn from it holds still; the other stages
+read the jittered one. The depth is reversed: 1 at the near plane, 0 at the far plane and the sky. Under the projection the stack hands
 a stage, that depth is the NDC z itself, so it linearises as `uProj[3].z / (d + uProj[2].z)` (`CxDepthViewZ` in
 `cx_depthlin`), not through GL's `d * 2.0 - 1.0`. A stage whose override AND embedded text both fail is dropped from the stack with
 `PostStack: the <name> stage did not build -- DROPPED`, and the frame resolves without it.

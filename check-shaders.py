@@ -782,6 +782,7 @@ def programs(g):
         "fsr bare-sky fog": (g["cx_fullscreen_v"], g["cx_skyfog_f"]),
         "dof sky coverage": (g["cx_fullscreen_v"], g["cx_dofsky_f"]),
         "world alpha": (g["cx_fullscreen_v"], g["cx_opaque_f"]),
+        "steady depth": (g["cx_fullscreen_v"], g["cx_steadydepth_f"]),
         "mover motion": (g["cx_motion_v"], g["cx_motion_f"]),
         "taa resolve": (g["cx_fullscreen_v"], g["cx_taa_f"]),
         "mip chain (hi-Z)": (define(g["cx_spd_c"], "CX_SPD_HIZ 1"),),

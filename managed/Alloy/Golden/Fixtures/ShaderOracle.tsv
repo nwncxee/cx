@@ -331,6 +331,7 @@ source	cx_ssrrec.glsl	f367853ecf66ff35
 source	cx_ssrres_f.glsl	3905ac9c7ec1cb43
 source	cx_ssrtrace_f.glsl	27f3d6983a4a839b
 source	cx_stageenv.glsl	659b143a9ece971e
+source	cx_steadydepth_f.glsl	e6585e281aac7de3
 source	cx_storm_f.glsl	f0b167889d0ca44f
 source	cx_storm_v.glsl	1ed92ebc10421e77
 source	cx_stormsky_f.glsl	be9c0beeaa26e752
@@ -786,6 +787,9 @@ interface	post movie	opaque=sampler2D uSrc@0.10t; push.Vertex=32; push.Fragment=
 stage	post world alpha	Vertex	001a4254cbbe2d84	vk-828ac4642ee90506b3d902e0edf419edd4dd30a54ae211870680d0141205ecdf.spv	2040	7604585cda8b444f
 stage	post world alpha	Fragment	a7fcbbeb70da15ce	vk-d7b9454d34385d73d29eb375fb5d14ff066209f7d371c6eb9bc74e4e4dde9392.spv	884	688a732f84888613
 interface	post world alpha	push.Vertex=32; push.Fragment=32; Vertex= writes 0; Fragment= writes 0
+stage	post steady depth	Vertex	a65c2fcd1b7ef32c	vk-4f94ae80b9bded7f54c3cfd17b82561020a44805593a5db4648f3627e7221982.spv	2296	55a513d202f0c237
+stage	post steady depth	Fragment	3846043980c1d16e	vk-f0d969e94b257fc81007225517ff1f30e1d65c690d2a7e29d099fdd83eb088eb.spv	8884	772be38a8abb3244
+interface	post steady depth	as post cx_skycov_f.glsl
 stage	post stack cx_postgam_fs	Vertex	e1c8327476246c76	vk-af8c1d01f48333809d53e8c03913f33d6aa0b1d29472ef04bed96d88b46255d1.spv	2244	8626afd05633cd52
 stage	post stack cx_postgam_fs	Fragment	52a68ef2b75a42c1	vk-f14dc759c91d9d36ebd46561f096b7ded98625bde21149ceebad56a33808c087.spv	3728	f23d9ef89aa99a81
 interface	post stack cx_postgam_fs	loose=16,float uDither@0+4/0,float uGamma@4+4/0; opaque=CxLoose CxLoose@0.4u,sampler2D uSrc@0.10t,sampler2D uDepth@0.12t; push.Vertex=32; push.Fragment=32; Vertex=52 writes 0; Fragment=10 12 52 writes 0
