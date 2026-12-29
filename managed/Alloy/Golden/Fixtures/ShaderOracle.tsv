@@ -80,7 +80,7 @@ source	cx_dofsky_f.glsl	f019c064d6f1d253
 source	cx_drawbuf.glsl	0c752d2e0c3183fe
 source	cx_envblk.glsl	5981985008f966a6
 source	cx_envcoords.glsl	61dfe453bd69151d
-source	cx_fbpost_f.glsl	b14cc33d7de54bea
+source	cx_fbpost_f.glsl	994e8b934730150c
 source	cx_fbpost_fs.glsl	19451566ca1c84a5
 source	cx_featdecl.glsl	f6ccc72e4e4ad6bf
 source	cx_flbob_cs.glsl	d45c2a625806b2a1
@@ -808,13 +808,13 @@ stage	post stack sharpen+vibrance	Vertex	9e9e0a04c1d5a462	vk-27376f817d178ee5835
 stage	post stack sharpen+vibrance	Fragment	a0d49a697e21b109	vk-460e887d791b0c90d8231df07d282ef2b828aadc5bc84f90fb897ebc23594f63.spv	13264	5df56c1f2f4017f2
 interface	post stack sharpen+vibrance	loose=32,float uDither@0+4/0,vec2 uDepthLin@8+8/0,float uSharpAa@16+4/0,float uVibrance@20+4/0; opaque=CxLoose CxLoose@0.4u,sampler2D uSrc@0.10t,sampler2D uDepth@0.12t; push.Vertex=32; push.Fragment=32; Vertex=52 writes 0; Fragment=10 12 52 writes 0
 stage	post stack cx_fbpost_fs [quality 0]	Vertex	e98de4c8ee0a8513	vk-da2b2581e967003d15bb8f197f4d53d5da1011ae038a63af64f1a1463a10057a.spv	2968	740bb81e9de99ca1
-stage	post stack cx_fbpost_fs [quality 0]	Fragment	a92fdf9ac8553ac5	vk-0c71cd1fee7b750a2b617d20d6aa648e6641d5a3eaf205ec623ad39b575718d3.spv	6032	e4a10743e3e6cdc4
+stage	post stack cx_fbpost_fs [quality 0]	Fragment	9426f60daa39a14c	vk-decf87092bc566fe6451e969a17f9679d7e60930322e66f4e2f80db0cdceec52.spv	6032	e4a10743e3e6cdc4
 interface	post stack cx_fbpost_fs [quality 0]	loose=304,float uDither@0+4/0,vec3 pixelParams@16+12/0,float uNdcToView@28+4/0,vec3 clipParams@32+12/0,mat4 m_view@48+64/0,mat4 m_view_inv@112+64/0,int uTimeOfDay@176+4/0i,vec3 uPlayerPos@192+12/0,vec3 uCamPos@208+12/0,vec3 uCamFocus@224+12/0,vec2 uKeyholeCam@240+8/0,vec3 uAreaWind@256+12/0,int uAreaFlags@268+4/0i,vec4 uFogParams@272+16/0,vec4 uFogColor@288+16/0; opaque=CxLoose CxLoose@0.4u,sampler2D uSrc@0.10t,sampler2D uDepth@0.12t,CxEngine CxEngine@0.2u; push.Vertex=32; push.Fragment=32; Vertex=52 writes 0; Fragment=10 12 50 52 writes 0
 stage	post stack cx_fbpost_fs [quality 1]	Vertex	e98de4c8ee0a8513	vk-da2b2581e967003d15bb8f197f4d53d5da1011ae038a63af64f1a1463a10057a.spv	2968	740bb81e9de99ca1
-stage	post stack cx_fbpost_fs [quality 1]	Fragment	6bf0ebcddbfdcdea	vk-c105b9c81e212ba286f98d2d2decb3fbf4f486764e1d576a3a72c092273d65ce.spv	6032	e4a10743e3e6cdc4
+stage	post stack cx_fbpost_fs [quality 1]	Fragment	b957a821c1340c2b	vk-a5db55e320857679defd6cbd3f18ae78cc41c2ad8034ce567e15b4d444bf91c4.spv	6032	e4a10743e3e6cdc4
 interface	post stack cx_fbpost_fs [quality 1]	as post stack cx_fbpost_fs [quality 0]
 stage	post stack cx_fbpost_fs [quality 2]	Vertex	e98de4c8ee0a8513	vk-da2b2581e967003d15bb8f197f4d53d5da1011ae038a63af64f1a1463a10057a.spv	2968	740bb81e9de99ca1
-stage	post stack cx_fbpost_fs [quality 2]	Fragment	5866d1761cde005c	vk-91264bf7dffaa40fffd2e34d83015fbc227951a430729ad908b9254027f378ab.spv	6032	e4a10743e3e6cdc4
+stage	post stack cx_fbpost_fs [quality 2]	Fragment	b2d72583c58f823f	vk-36ef29f7e6db50c0d525252056767944462ed228cd1f65f26f91cb02b22695e8.spv	6032	e4a10743e3e6cdc4
 interface	post stack cx_fbpost_fs [quality 2]	as post stack cx_fbpost_fs [quality 0]
 stage	post smaa edges [off]	Vertex	c6f51a65dee49318	vk-77be3185aa4f8cb5116f7f30dd488b34735852e2f770c05957cdd00d0e993b2d.spv	2196	e0ed70eeb727bf09
 stage	post smaa edges [off]	Fragment	9ec4e3d8b7e7456f	vk-6aa687edcb143f30533976d1e29663df58f1cf0dd7f85cca04ab6a12705f9f4e.spv	10960	1f1bcb29a22797e9
@@ -1049,10 +1049,10 @@ stage	gui engine pair	Vertex	18e1cb1c270263ed	vk-036e75449af22d75f174acbb5b819d2
 stage	gui engine pair	Fragment	2f19a346e51a31cc	vk-70e83cdd209b08e76272887d1d575ad42de3513cf3817b575c08eb2f0127094c.spv	1436	68aca10cd624f236
 interface	gui engine pair	loose=80,mat4 m_mvp@0+64/0,float fGain@64+4/0; opaque=CxLoose CxLoose@0.4u,sampler2D texUnit0@0.0t; push.Vertex=32; push.Fragment=32; Vertex=52 writes 0; Fragment=0 52 writes 0
 stage	post chain	Vertex	f636dddb283c6c47	vk-89ed9cebbeb8e1d3a65e2cbe73546358687d01bb96ae8655da2948abce3fed87.spv	3024	16f6579fb1c31ed1
-stage	post chain	Fragment	b50e6b467c1b4078	vk-7bc77e70b4b754bbc43b1903dd3bd9867fa44b46b3f10fc73e97304dea3c60f7.spv	6580	1fdb237ed053ec2e
+stage	post chain	Fragment	3b756bf8ef039f68	vk-f2216adb168885c5f3869eb2dc87541fde12e6b3c72178e38758751904946e00.spv	6580	1fdb237ed053ec2e
 interface	post chain	loose=320,float uDither@0+4/0,vec3 pixelParams@16+12/0,float uNdcToView@28+4/0,vec3 clipParams@32+12/0,mat4 m_view@48+64/0,mat4 m_view_inv@112+64/0,int uTimeOfDay@176+4/0i,vec3 uPlayerPos@192+12/0,vec3 uCamPos@208+12/0,vec3 uCamFocus@224+12/0,vec2 uKeyholeCam@240+8/0,vec3 uAreaWind@256+12/0,int uAreaFlags@268+4/0i,vec4 uFogParams@272+16/0,vec4 uFogColor@288+16/0,float scriptableFloat1@304+4/0; opaque=CxLoose CxLoose@0.4u,sampler2D uSrc@0.10t,sampler2D uDepth@0.12t,CxEngine CxEngine@0.2u; push.Vertex=32; push.Fragment=32; Vertex=52 writes 0; Fragment=10 12 50 52 writes 0
 stage	post chain, native stage	Vertex	e98de4c8ee0a8513	vk-da2b2581e967003d15bb8f197f4d53d5da1011ae038a63af64f1a1463a10057a.spv	2968	740bb81e9de99ca1
-stage	post chain, native stage	Fragment	a524149db44c4948	vk-1e9f074b14cad819ac69f68bbb0940e46daa2c7ac9d6628b56fc7b803fd04005.spv	6120	81dc3397784279c0
+stage	post chain, native stage	Fragment	b80be10e6c1389d1	vk-0b894640038b6fcba8becf6715e2c6e2bdbe16c5308f6a3f77f4b0b7a528e44c.spv	6120	81dc3397784279c0
 interface	post chain, native stage	loose=304,float uDither@0+4/0,vec3 pixelParams@16+12/0,float uNdcToView@28+4/0,vec3 clipParams@32+12/0,mat4 m_view@48+64/0,mat4 m_view_inv@112+64/0,int uTimeOfDay@176+4/0i,vec3 uPlayerPos@192+12/0,vec3 uCamPos@208+12/0,vec3 uCamFocus@224+12/0,vec2 uKeyholeCam@240+8/0,vec3 uAreaWind@256+12/0,int uAreaFlags@268+4/0i,vec4 uFogParams@272+16/0,vec4 uFogColor@288+16/0; opaque=CxLoose CxLoose@0.4u,sampler2D uSrc@0.10t,sampler2D uDepth@0.12t,CxEngine CxEngine@0.2u,sampler2D cxGlare@0.36t; push.Vertex=32; push.Fragment=32; Vertex=52 writes 0; Fragment=10 12 36 50 52 writes 0
 stage	stage pass writes one, samples two	Compute	0b08c75b5c99cb98	vk-59748464fba70b1502bf884f7fbadd4bc191deeb860b35c7c361ab4b5289ec30.spv	1560	facbf3647d1ca85a
 interface	stage pass writes one, samples two	opaque=sampler3D cxVolume@0.36t,sampler2D cxHist@0.37t,image2D cxBand@0.0i; push.Compute=32; Compute=36 37 80 writes 0
@@ -1105,13 +1105,13 @@ stage	world Lit under a hak's display hook @scalar	Vertex	09603e15772a0746	vk-8c
 stage	world Lit under a hak's display hook @scalar	Fragment	12ef6fc45bac6e96	vk-482c77dd8ce6a29fcd62c74916bc375274cd2f4091dcead336af8135ad5e1591.spv	464352	8d9540a7f7448b8f
 interface	world Lit under a hak's display hook @scalar	as world Lit
 stage	post stack cx_fbpost_fs [quality 0] @scalar	Vertex	e98de4c8ee0a8513	vk-da2b2581e967003d15bb8f197f4d53d5da1011ae038a63af64f1a1463a10057a.spv	2968	740bb81e9de99ca1
-stage	post stack cx_fbpost_fs [quality 0] @scalar	Fragment	a84768ee704c1181	vk-b290b97f992ec66ae684d4fb64a4ceac0c2e460840a259e1720578d9f9087fb3.spv	6064	add4e951221396c2
+stage	post stack cx_fbpost_fs [quality 0] @scalar	Fragment	eacf0f39c2d1ae0b	vk-f35e964bab03528221509eee9436e09db113ad0d221c30638b53b1b5bb56c045.spv	6064	add4e951221396c2
 interface	post stack cx_fbpost_fs [quality 0] @scalar	as post stack cx_fbpost_fs [quality 0]
 stage	post stack cx_fbpost_fs [quality 1] @scalar	Vertex	e98de4c8ee0a8513	vk-da2b2581e967003d15bb8f197f4d53d5da1011ae038a63af64f1a1463a10057a.spv	2968	740bb81e9de99ca1
-stage	post stack cx_fbpost_fs [quality 1] @scalar	Fragment	0c9bf7ad0843dab8	vk-3429da695f146c32ef687827d37c6559e602a1f5a2eb9d181158775ea0407f3d.spv	6064	add4e951221396c2
+stage	post stack cx_fbpost_fs [quality 1] @scalar	Fragment	3178167128487a0d	vk-193d888ade6021feda87395e43bea4916d6e2a8ba42f91f95a156ee09bb386fd.spv	6064	add4e951221396c2
 interface	post stack cx_fbpost_fs [quality 1] @scalar	as post stack cx_fbpost_fs [quality 0]
 stage	post stack cx_fbpost_fs [quality 2] @scalar	Vertex	e98de4c8ee0a8513	vk-da2b2581e967003d15bb8f197f4d53d5da1011ae038a63af64f1a1463a10057a.spv	2968	740bb81e9de99ca1
-stage	post stack cx_fbpost_fs [quality 2] @scalar	Fragment	7e76badfa0295a02	vk-0204a56b096d20afdfdfed94a13ef28cb2746f7bac956fb88442b0ea92873c82.spv	6064	add4e951221396c2
+stage	post stack cx_fbpost_fs [quality 2] @scalar	Fragment	239474bdad4f377a	vk-3b4ba7e9a3c3b69f462f9a96316f94b903934ff239cd7d3a32dcf5f12a2fb213.spv	6064	add4e951221396c2
 interface	post stack cx_fbpost_fs [quality 2] @scalar	as post stack cx_fbpost_fs [quality 0]
 stage	sky pass cx_se_noise @scalar	Compute	2fb19630ffd662ad	vk-c365a5cc6641edc6ac0e145c06fe2bbfc6dbbe6fade352a232dcf77a1ca77b38.spv	22972	dd2dc2cb10f59ebb
 interface	sky pass cx_se_noise @scalar	as sky pass cx_se_noise
@@ -1217,10 +1217,10 @@ stage	gui model pair @scalar	Vertex	e6060a03e6cdd84f	vk-d009bece127bf25a98d93578
 stage	gui model pair @scalar	Fragment	26bd90f0ca069e98	vk-513379035011636fe4568f2d23c64db696531231b4244f247054aafa2f51902c.spv	54600	15e1bdfab9a0ef5b
 interface	gui model pair @scalar	as gui model pair
 stage	post chain @scalar	Vertex	f636dddb283c6c47	vk-89ed9cebbeb8e1d3a65e2cbe73546358687d01bb96ae8655da2948abce3fed87.spv	3024	16f6579fb1c31ed1
-stage	post chain @scalar	Fragment	140a803fb5e3f900	vk-faaab895573148b0b9794cf7c980096704ade2924d896e9b5d2ff2b17453aa91.spv	6612	9aa0b35ab7f4ad9d
+stage	post chain @scalar	Fragment	395ba63d2f2198eb	vk-7247e446a72669f78f08f21f4778ea39e08509924c4260bfb664551116e72349.spv	6612	9aa0b35ab7f4ad9d
 interface	post chain @scalar	as post chain
 stage	post chain, native stage @scalar	Vertex	e98de4c8ee0a8513	vk-da2b2581e967003d15bb8f197f4d53d5da1011ae038a63af64f1a1463a10057a.spv	2968	740bb81e9de99ca1
-stage	post chain, native stage @scalar	Fragment	cf6bab4352aaa04f	vk-5f51853db2b1534f8113071f8341d1bdb8bce14a317e9bf6a712bb8275829b1e.spv	6152	644e9c3a1373357f
+stage	post chain, native stage @scalar	Fragment	2b4fd9efa6ddad9c	vk-58eb6bc7b940cf883ea87dc98093e6f3e5dfdfad144b545f0a349ae8e4333651.spv	6152	644e9c3a1373357f
 interface	post chain, native stage @scalar	as post chain, native stage
 behaviour	stage cx_fixalphaoflit fragment	e1a296552a75c259 cuts post setsalpha forwardonly |  |  | , edits on the lit colour (forward only)
 behaviour	stage cx_fixalphaoflit vertex	9603e482bfc6d602 |  |  | 
@@ -1580,12 +1580,12 @@ behaviour	ladder stack sharpen+vibrance, one overridden	 | not fused | noted not
 behaviour	ladder stack fbpost, no chain to host	 | not built | noted nothing | 
 behaviour	ladder stack fbpost, a chain	post stack fbpost in 32.4: 16f6579fb1c31ed1 1fdb237ed053ec2e, last | ready | noted nothing | 
 behaviour	ladder stack fbpost, a chain, the device refuses	post stack fbpost in 32.4: 16f6579fb1c31ed1 1fdb237ed053ec2e, last, refused | sits the session out | noted nothing | ReflectedProgram: post stack fbpost was REFUSED by its pass (1) / PostStack: the fbpost stage did not build on Vulkan (logged above) -- it sits the session out
-behaviour	ladder stack fbpost, a chain that does not compile	post stack fbpost in 32.4: nothing, last, refused | sits the session out | noted nothing | ReflectedProgram: post stack fbpost did not compile -- vk post stack fbpost fs:227: error: '#error' : oracle\\n / PostStack: the fbpost stage did not build on Vulkan (logged above) -- it sits the session out
+behaviour	ladder stack fbpost, a chain that does not compile	post stack fbpost in 32.4: nothing, last, refused | sits the session out | noted nothing | ReflectedProgram: post stack fbpost did not compile -- vk post stack fbpost fs:245: error: '#error' : oracle\\n / PostStack: the fbpost stage did not build on Vulkan (logged above) -- it sits the session out
 behaviour	ladder stack fbpost, a chain under a host override that does not compile	post stack fbpost in 32.4: nothing, refused; post stack fbpost in 32.4: 16f6579fb1c31ed1 1fdb237ed053ec2e, last | ready | noted post fbpost | ReflectedProgram: post stack fbpost did not compile -- vk post stack fbpost fs:3: error: '#error' : oracle\\n / PostStack: the fbpost override did not build on Vulkan (logged above) -- building the embedded stage
 behaviour	ladder stack fbpost, a native stage	post stack fbpost in 32.4: 740bb81e9de99ca1 81dc3397784279c0 | ready, native, 1 image(s) | noted nothing | StageResources: cx_fsfbpostpr.shd declares 1 image(s) and 0 pass(es)
 behaviour	ladder stack fbpost, a native stage the device refuses	post stack fbpost in 32.4: 740bb81e9de99ca1 81dc3397784279c0, refused; post stack fbpost in 32.4: 16f6579fb1c31ed1 1fdb237ed053ec2e, last | tries again, then ready | noted nothing | StageResources: cx_fsfbpostpr.shd declares 1 image(s) and 0 pass(es) / ReflectedProgram: post stack fbpost was REFUSED by its pass (1) / StageResources: cx_fsfbpostpr.shd is not run -- its Vulkan post program did not build (logged above). Its host runs fsfbpostpr.shd, the stage the engine runs, instead.
-behaviour	ladder stack fbpost, a native stage that does not compile	post stack fbpost in 32.4: nothing, refused; post stack fbpost in 32.4: 16f6579fb1c31ed1 1fdb237ed053ec2e, last | tries again, then ready | noted nothing | StageResources: cx_fsfbpostpr.shd declares 1 image(s) and 0 pass(es) / ReflectedProgram: post stack fbpost did not compile -- vk post stack fbpost fs:220: error: '#error' : oracle\\n / StageResources: cx_fsfbpostpr.shd is not run -- its Vulkan post program did not build (logged above). Its host runs fsfbpostpr.shd, the stage the engine runs, instead.
-behaviour	ladder stack fbpost, a native stage and a chain that do not compile	post stack fbpost in 32.4: nothing, refused; post stack fbpost in 32.4: nothing, last, refused | tries again, then sits the session out | noted nothing | StageResources: cx_fsfbpostpr.shd declares 1 image(s) and 0 pass(es) / ReflectedProgram: post stack fbpost did not compile -- vk post stack fbpost fs:220: error: '#error' : oracle\\n / StageResources: cx_fsfbpostpr.shd is not run -- its Vulkan post program did not build (logged above). Its host runs fsfbpostpr.shd, the stage the engine runs, instead. / ReflectedProgram: post stack fbpost did not compile -- vk post stack fbpost fs:227: error: '#error' : oracle\\n / PostStack: the fbpost stage did not build on Vulkan (logged above) -- it sits the session out
+behaviour	ladder stack fbpost, a native stage that does not compile	post stack fbpost in 32.4: nothing, refused; post stack fbpost in 32.4: 16f6579fb1c31ed1 1fdb237ed053ec2e, last | tries again, then ready | noted nothing | StageResources: cx_fsfbpostpr.shd declares 1 image(s) and 0 pass(es) / ReflectedProgram: post stack fbpost did not compile -- vk post stack fbpost fs:238: error: '#error' : oracle\\n / StageResources: cx_fsfbpostpr.shd is not run -- its Vulkan post program did not build (logged above). Its host runs fsfbpostpr.shd, the stage the engine runs, instead.
+behaviour	ladder stack fbpost, a native stage and a chain that do not compile	post stack fbpost in 32.4: nothing, refused; post stack fbpost in 32.4: nothing, last, refused | tries again, then sits the session out | noted nothing | StageResources: cx_fsfbpostpr.shd declares 1 image(s) and 0 pass(es) / ReflectedProgram: post stack fbpost did not compile -- vk post stack fbpost fs:238: error: '#error' : oracle\\n / StageResources: cx_fsfbpostpr.shd is not run -- its Vulkan post program did not build (logged above). Its host runs fsfbpostpr.shd, the stage the engine runs, instead. / ReflectedProgram: post stack fbpost did not compile -- vk post stack fbpost fs:245: error: '#error' : oracle\\n / PostStack: the fbpost stage did not build on Vulkan (logged above) -- it sits the session out
 behaviour	ladder resolve, nothing overridden, the device refuses	post resolve in 30.0: 65d959d1586bdaf1 a30f136b06e09e3a, last, refused | handed over | noted nothing | ReflectedProgram: post resolve was REFUSED by its pass (1)
 behaviour	ladder resolve, a good override	post resolve in 30.0: 65d959d1586bdaf1 1c80417863e18bee | handed over | noted nothing | 
 behaviour	ladder resolve, a good override, the device refuses it	post resolve in 30.0: 65d959d1586bdaf1 1c80417863e18bee, refused; post resolve in 30.0: 65d959d1586bdaf1 a30f136b06e09e3a, last | handed over | noted post resolve | ReflectedProgram: post resolve was REFUSED by its pass (1) / PostChainVk: the resolve's override did not build (logged above) -- building the embedded stage

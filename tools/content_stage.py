@@ -1756,6 +1756,28 @@ TARGET_FIXTURE = {
         "inc_standard": "void ApplyStandardShader()\n{\n    ApplyTargetGroundHighlighting(FragmentColor);\n}\n",
     }, ("ApplyColorSpace", "ApplyTargetGroundHighlighting", "RevertColorSpace")),
 }
+# A server's fsfbpostpr that reads every name inc_common and inc_uniforms give a post program. The bridge follows neither
+# file, so cx_fbpost_f has to supply each one: a single name it lacks fails the compile, and the server's whole post chain
+# (its spell telegraphs, its weather) is off for the session.
+POST_FIXTURE = {"fsfbpostpr": '#define SHADER_TYPE 2\n#include "inc_common"\n#include "inc_uniforms"\nvoid main()\n{\n    float f = 0.0;\n'
+                + "".join(f"    f += {e};\n" for e in (
+                    "screenParams.x + screenWidth + screenHeight", "pixelParams.x + vPixelSize.x + invScreenWidth + invScreenHeight + fAspectRatio",
+                    "clipParams.x + nearClip + farClip + fDepthToLinearModifier", "PI + vVertexTexCoords.x + float(userinputMousePosition.x)",
+                    "m_proj[0].x + m_proj_inv[0].x + m_vp_inv[0].x + m_view_inv[0].x + m_view[0].x", "float(subvariant) + fAlphaDiscardValue",
+                    "float(sceneCurrentFrame + worldtimerTimeOfDay)",
+                    "float(moduleYear + moduleMonth + moduleDay + moduleHour + moduleDawnHour + moduleDuskHour + moduleMinutesPerHour)",
+                    "playerPosition.x + playerCameraDist + float(playerInCutscene)",
+                    "cameraPosition.x + cameraPitch + cameraYaw + cameraFocus.x + cameraViewAngle + float(cameraDialogState)",
+                    "float(MAX_WINDS + windPointSourcesCount) + windPointSourcesPosition[0].x + windPointSourcesRadius[0]",
+                    "windPointSourcesDuration[0] + windPointSourcesIntensity[0] + windPointSourcesTimeRemaining[0]",
+                    "areaGlobalWind.x + areaWeatherDensity + float(areaFlags + areaWeatherType) + bboxMin.x + bboxMax.x",
+                    "float(NWAREA_FLAG_INTERIOR + NWAREA_FLAG_UNDERGROUND + NWAREA_FLAG_NATURAL)",
+                    "float(NWAREA_WEATHER_CLEAR + NWAREA_WEATHER_RAIN + NWAREA_WEATHER_SNOW)",
+                    "(COLOR_BLACK + COLOR_WHITE + COLOR_GREY + COLOR_RED + COLOR_GREEN + COLOR_BLUE + COLOR_MAGENTA + COLOR_YELLOW + COLOR_CYAN).r",
+                    "sqr(f) + GetFragmentViewZ() + ColorToBrightness(vec3(f)) + ColorToBrightness(vec4(f)) + ColorToLuma(vec3(f)) + ColorToLuma(vec4(f))",
+                    "ApplyColorSpace(f) + ApplyColorSpace(vec3(f)).x + ApplyColorSpace(vec4(f)).x",
+                    "RevertColorSpace(f) + RevertColorSpace(vec3(f)).x + RevertColorSpace(vec4(f)).x"))
+                + "    AlphaDiscard(f);\n    FragmentColor = vec4(f);\n    gl_FragColor = FragmentColor;\n}\n"}
 # Mirrors ContentStage.SelfCheck's AlloyBranch case: CX_ALLOY conditionals nested in a dead branch, an #else, an #elif
 # that opens a plain conditional, and the lines that survive.
 ALLOY_NEST = ("a\n#ifndef CX_ALLOY\n#ifdef CX_ALLOY\nb\n#else\nc\n#endif\n#if X\nd\n#endif\n#else\ne\n"

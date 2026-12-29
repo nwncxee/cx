@@ -1207,9 +1207,12 @@ def content_programs(g):
 
 def post_programs(raw, g):
     """The hosted post stage once per corpus of CX_CONTENT_STAGES, over the game's own set: the fsfbpostpr that chain
-    resolves -- a corpus's own, telegraphs and all, or stock's over the corpus's inc_postpr -- run whole."""
+    resolves -- a corpus's own, telegraphs and all, or stock's over the corpus's inc_postpr -- run whole. Ahead of them, on
+    every machine, content_stage.POST_FIXTURE, which reads every name the engine's headers give such a stage."""
     stock = content_stage.stock_shaders(paths.get("NWN_DIR") or "")
     out, texts = {}, {g["cx_fbpost_fs"]}
+    out["post stack fbpost (fixture: every engine name a post program has)"] = (
+        g["cx_post_vs"], splice(raw["cx_fbpost_fs"], {}, raw, read=content_stage.POST_FIXTURE.get))
     for d in CONTENT_STAGES if stock else []:
         fs = splice(raw["cx_fbpost_fs"], {}, raw, read=content_stage.Chain([d], stock))
         if fs not in texts:
