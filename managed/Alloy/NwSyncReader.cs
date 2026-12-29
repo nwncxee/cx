@@ -141,6 +141,13 @@ internal static unsafe partial class NwSyncReader
     internal static bool ShouldEnqueuePack(ushort restype, int blobLen, bool background)
         => RustHost.P17AaNwSyncShouldEnqueuePack(restype, blobLen, CachePack.MaxRecordBytes, background);
 
+    /// <summary>Does a read go past the pack, which is then neither asked for the blob nor given it? One that streams does, while an area
+    /// loads too. A slot takes <see cref="CachePack.DefaultSlotMaxBytes"/> and then nothing before the next start, which empties the other
+    /// slot to go on there: the textures of a few areas would push out the models, walkmeshes, shaders and sounds that the game stands
+    /// still for. Under the bake's hold a texture goes in. The pack writes nothing then, so what fits its queue is all it gets of them.</summary>
+    private static bool PassesThePack(ushort restype, bool background)
+        => background && (restype == ResTypeWav || !LightmapBake.Hold);
+
     /// <summary>Persistent content-addressed pack cache for foreground NWSync blobs so repeat creature, placeable,
     /// walkmesh, shader, portrait, and sound loads avoid random 4 KiB overflow-page chains across multi-GB SQLite shards.</summary>
     private sealed class PackState
@@ -443,8 +450,7 @@ internal static unsafe partial class NwSyncReader
         byte* sha = stackalloc byte[HexLen + 1];
         void* blob = null;
         int blobLen = 0;
-        // What is read under a loading screen is kept in the pack, though it streams, so that the next one finds it there.
-        bool passing = background && !Db.TexRegistry.UnderLoadingScreen;
+        bool passing = PassesThePack(restype, background);
         bool packable = IsPackableResType(restype, passing);
         CachePack? pack = packable ? _pack.Pack : null;
         CachePack.PackKey packKey = default;
@@ -1232,12 +1238,37 @@ internal static unsafe partial class NwSyncReader
         }
     }
 
+    // Given a texture and a sound that stream, and a model the game waits for
+    // When each is read in play, while the game loads an area, and under the bake's hold
+    // Then the model goes into the pack each time, the texture under the hold alone, and the sound never
+    private static void PassesThePackSelfCheck(Checker check)
+    {
+        bool hold = LightmapBake.Hold;
+        try
+        {
+            LightmapBake.Hold = false;
+            var play = Packed();
+            Db.TexRegistry.AreaLoads(true);
+            var area = Packed();
+            Db.TexRegistry.AreaLoads(false);
+            LightmapBake.Hold = true;
+            var held = Packed();
+            check.Expect(play == (false, false, true) && area == play && held == (true, false, true),
+                         $"of a streaming texture, a streaming sound and a model the pack takes {play} in play, {area} while an area loads and {held} under the hold");
+        }
+        finally { LightmapBake.Hold = hold; }
+
+        static (bool Texture, bool Sound, bool Model) Packed() => (Goes(ResTypeTga, true), Goes(ResTypeWav, true), Goes(ResTypeMdl, false));
+        static bool Goes(ushort restype, bool background) => ShouldEnqueuePack(restype, 1024, PassesThePack(restype, background));
+    }
+
     internal static bool SelfCheck(ExtenderLog log)
     {
         _log ??= log;
         var check = new Checker(log, "NwSyncReader.SelfCheck");
         PriorityGateSelfCheck(check);
         PackCacheSelfCheck(check);
+        PassesThePackSelfCheck(check);
         // Foreground pack classification: hot models/walkmeshes/shaders/2da/sounds/portraits pack; world background never packs.
         check.Expect(IsPackableResType(ResTypeMdl, background: false)
                      && IsPackableResType(ResTypeWok, background: false)
