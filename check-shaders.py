@@ -1047,12 +1047,13 @@ def content_pair(g, vs, fs, chain):
     return vtext, ftext, vres, fres
 
 
-def sky_pair(g, vs, fs, chain, native_vs=False, native_fs=False):
+def sky_pair(g, vs, fs, chain, native_vs=False, native_fs=False, cover=False):
     """Mirrors SkyStage.Texts + ContentStage.SkyRegion: custom sky vertex half hosted in cx_ownlit_vs (else
-    cx_own_vs), sky fragment half whole in cx_sky_fs under cx_skyenv_f / cx_vanwhole_f."""
+    cx_own_vs, or cx_skycover_v for the sky engine, which covers the view), sky fragment half whole in cx_sky_fs under
+    cx_skyenv_f / cx_vanwhole_f."""
     vres = fres = None
     if vs is None:
-        vtext = g["cx_own_vs"]
+        vtext = g["cx_skycover_v" if cover else "cx_own_vs"]
     else:
         raw_vs = expand_includes("cx_ownlit_vs.glsl", swap={"cx_host_v.glsl": f"{SKY_VS_MARK}{vs} {fs or ''}\n{VS_STUB}// $VANILLA-END\n"})
         at = raw_vs.index(SKY_VS_MARK)
@@ -1708,7 +1709,7 @@ def engine_programs(raw, g):
     if native_host(ENGINE_DOME, text) != "sky":
         fail(f"its text reads as a {native_host(ENGINE_DOME, text)} stage, not a sky")
         return out, bad
-    svt, sft, _, sfr = sky_pair(g, None, ENGINE_DOME, chain, native_fs=True)
+    svt, sft, _, sfr = sky_pair(g, None, ENGINE_DOME, chain, native_fs=True, cover=True)
     if sfr is not None and sfr.refused:
         fail(sfr.refused)
         return out, bad

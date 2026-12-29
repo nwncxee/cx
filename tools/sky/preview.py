@@ -289,12 +289,13 @@ def is_image_type(t):
 # --engine, aim=moon points at the engine's built-in moon rather than the calendar's. With --engine, flash= is the
 # strike's power and flashaz= its bearing (degrees clockwise from north); strike=dist,height,kind,spread places it
 # (km out and up, kind 0 a sheet, 1 a bolt, 2 heat lightning; the engine's SKY_STRIKE, default its schema row) and
-# strikeseed= sets where a sheet has wandered; its colour is the look's LIGHTNING_COL. Another sky sets its own uniforms raw: u.<name>=x[,y[,z[,w]]] for a float/vec,
+# strikeseed= sets where a sheet has wandered; its colour is the look's LIGHTNING_COL. precip=rain[,snow[,dust[,slant]]] is
+# what falls under the engine's clouds (SKY_PRECIP). Another sky sets its own uniforms raw: u.<name>=x[,y[,z[,w]]] for a float/vec,
 # i.<name>=n for an int (e.g. u.scriptableVec3=0,0,1,0).
 DEFAULTS = dict(year=1372, month=6, day=15, hour=12.0, cover=0.0, storm=0.0, phase=0.5, tint=(0, 0, 0),
                 flash=0.0, flashaz=0.0, comet=-1.0, cometseed=0.37, noir=0, yaw=180.0, pitch=15.0, fov=70.0,
                 t=3600.0, moon=1, armed=1, aim="", main=1, eyez=8.0, flare=1, occlude=(), spin=0.0, dt=0.0, orbit=0.0,
-                tears=1, tearseed=0.0, strike=(), strikeseed=0.0, clouds=1)
+                tears=1, tearseed=0.0, strike=(), strikeseed=0.0, clouds=1, precip=())
 
 
 def parse_scene(text):
@@ -306,7 +307,7 @@ def parse_scene(text):
             continue
         if k not in s:
             sys.exit(f"unknown scene key {k} (have: {', '.join(s)})")
-        s[k] = (tuple(float(x) for x in v.split(",")) if k in ("tint", "occlude", "strike") else v if k == "aim"
+        s[k] = (tuple(float(x) for x in v.split(",")) if k in ("tint", "occlude", "strike", "precip") else v if k == "aim"
                 else int(v) if isinstance(s[k], int) else float(v))
     return s
 
@@ -884,6 +885,7 @@ class EngineBlock:
         self.set(out, "SKY_STORM", min(max(s["storm"], 0.0), 1.0))
         tint = s["tint"] if any(s["tint"]) else (1.0, 1.0, 1.0)
         self.set(out, "SKY_CLOUD_TINT", *tint)
+        self.set(out, "SKY_PRECIP", *s["precip"])
         self.set(out, "SKY_FLASH_POWER", s["flash"])
         self.set(out, "SKY_FLASH_AZIMUTH", s["flashaz"])
         if s["strike"]:

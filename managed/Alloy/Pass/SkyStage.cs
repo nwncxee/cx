@@ -23,7 +23,7 @@ internal static unsafe class SkyStage
     /// <see cref="RustHost.ShdTokens"/> entry: the splice runs BEFORE token expansion, so a marker naming
     /// a token would ask the resource chain for a file called <c>$SKYFS$</c>.</summary>
     private const string FsToken = "$SKYFS$";
-    /// <summary>The CX sky engine's dome: a native sky stage hosted here under <c>CX_NATIVE</c>, its text and the
+    /// <summary>The CX sky engine: a native sky stage hosted here under <c>CX_NATIVE</c>, its text and the
     /// passes its <c>#pragma cx_pass</c> lines name embedded (<c>cx_se_*.glsl</c>) rather than read off the resource
     /// chain. A content file of this resref overrides it like any other.</summary>
     internal const string ShdEngine = "cx_skyengine";
@@ -147,11 +147,12 @@ internal static unsafe class SkyStage
         return e.Prog;
     }
 
-    /// <summary>The CX sky engine's dome: <see cref="ShdEngine"/> hosted as a native fragment stage over the fullbright
-    /// vertex stage, its text embedded (<see cref="VanillaShader.Owned"/>), built on first sight and cached for the
-    /// module. A stage put away by <see cref="RetireEngine"/> is declared again here. 0 when it cannot run -- the
-    /// table is full, the stage or its program would not build -- and then the latch is taken (said once): the
-    /// area's own sky draws for the rest of the session. Staging path: once per staged sky per frame.</summary>
+    /// <summary>The CX sky engine: <see cref="ShdEngine"/> hosted as a native fragment stage over the whole view
+    /// (<c>cx_skycover_v</c>: no dome's mesh, so a dome open at the top leaves no hole in it), its text embedded
+    /// (<see cref="VanillaShader.Owned"/>), built on first sight and cached for the module. A stage put away by
+    /// <see cref="RetireEngine"/> is declared again here. 0 when it cannot run -- the table is full, the stage or its
+    /// program would not build -- and then the latch is taken (said once): the area's own sky draws for the rest of the
+    /// session. Staging path: once per staged sky per frame.</summary>
     internal static uint EngineProgram()
     {
         var g = _gl;
@@ -183,7 +184,7 @@ internal static unsafe class SkyStage
         e.NatFs = StageResources.Declare(ShdEngine, _log, embedded: true);
         e.NatFsLive = true;
         if (!StageResources.Live(e.NatFs)) return EngineFailed(ref e, "its native stage would not declare (see the line above)");
-        e.Prog = Build("", e.Fs, false, true, vkName);
+        e.Prog = Build("", e.Fs, false, true, vkName, cover: true);
         if (e.Prog == 0)
         {
             StageResources.Fail(e.NatFs, "the sky engine's program did not build (see the compile log above)", _log);
@@ -238,11 +239,12 @@ internal static unsafe class SkyStage
     }
 
     /// <summary>The content stage pair GL program <paramref name="prog"/> hosts, and whether either half hosts a
-    /// native version: what a second backend needs to build the same dome. False for a program this cache does
-    /// not hold.</summary>
-    internal static bool Hosted(uint prog, out string vs, out string fs, out bool nativeVs, out bool nativeFs, out int stageVs, out int stageFs)
+    /// native version: what a second backend needs to build the same dome. <paramref name="cover"/> is the sky engine's,
+    /// which covers the view. False for a program this cache does not hold.</summary>
+    internal static bool Hosted(uint prog, out string vs, out string fs, out bool nativeVs, out bool nativeFs, out int stageVs, out int stageFs,
+                                out bool cover)
     {
-        vs = ""; fs = ""; nativeVs = nativeFs = false; stageVs = stageFs = -1;
+        vs = ""; fs = ""; nativeVs = nativeFs = cover = false; stageVs = stageFs = -1;
         var g = _gl;
         for (int i = 0; i < g.Count; i++)
             if (g.Progs[i].Prog == prog && prog != 0)
@@ -254,19 +256,21 @@ internal static unsafe class SkyStage
                 nativeFs = e.NatFsLive;
                 stageVs = nativeVs ? e.NatVs : -1;
                 stageFs = nativeFs ? e.NatFs : -1;
+                cover = e.Engine;
                 return true;
             }
         return false;
     }
 
-    /// <summary>Sky pair (<paramref name="vs"/>, <paramref name="fs"/>) by the names its halves run under, an empty one stock.</summary>
-    internal static PairNames Names(string vs, string fs, bool nativeVs, bool nativeFs)
-        => new(vs.Length > 0 && nativeVs ? StageResources.Prefix + vs : vs, fs.Length > 0 && nativeFs ? StageResources.Prefix + fs : fs, nativeVs, nativeFs);
+    /// <summary>Sky pair (<paramref name="vs"/>, <paramref name="fs"/>) by the names its halves run under, an empty one stock;
+    /// <paramref name="cover"/> for the sky engine's, which covers the view.</summary>
+    internal static PairNames Names(string vs, string fs, bool nativeVs, bool nativeFs, bool cover = false)
+        => new(vs.Length > 0 && nativeVs ? StageResources.Prefix + vs : vs, fs.Length > 0 && nativeFs ? StageResources.Prefix + fs : fs, nativeVs, nativeFs, cover);
 
     /// <summary><paramref name="vkName"/> once the pair is known to be in the resource chain, for the Vulkan sky to build
     /// (<c>cx_alloy::programs::content</c>); 0 when it is not (said there).</summary>
-    private static uint Build(string vs, string fs, bool nativeVs, bool nativeFs, uint vkName)
-        => RustHost.SkyThere(Names(vs, fs, nativeVs, nativeFs)) ? vkName : 0;
+    private static uint Build(string vs, string fs, bool nativeVs, bool nativeFs, uint vkName, bool cover = false)
+        => RustHost.SkyThere(Names(vs, fs, nativeVs, nativeFs, cover)) ? vkName : 0;
 
     /// <summary>Diagnostic: the stages built this session and the ones that refused, by name -- "no stage named",
     /// "a stage that would not build" and "a native stage running" are different facts and read differently; why a

@@ -22,7 +22,8 @@ internal struct RustAlloySkyPassFrame
 }
 
 /// <summary>One staged dome, matching <c>cx_alloy::sky::SkyDome</c> (104 bytes): its program (<c>VkProg.Rust</c>, 0 for
-/// none), the format's layout and vertices, the engine blend indices, its draw, and where its loose block and own
+/// none), the format's layout and vertices, the engine blend indices, whether it covers the view (the sky engine: one
+/// triangle its program makes, no layout, vertices or draw), its draw, and where its loose block and own
 /// images sit in the call's lists, and the engine's names of its textures.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustAlloySkyDome
@@ -30,8 +31,8 @@ internal struct RustAlloySkyDome
     public ulong Prog;
     public VertexLayoutId Layout;
     public BufferId Vertices;
-    public byte Src, Dst;
-    private byte _p0, _p1;
+    public byte Src, Dst, Cover;
+    private byte _p0;
     public int DrawBase, Count, FirstIndex, BaseVertex;
     public int BlockAt, BlockLen, OwnAt, OwnN, ImagesAt, ImagesN;
     public SkyTexUnits Tex;

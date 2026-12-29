@@ -47,8 +47,9 @@ internal struct RustProgSkyOut
     public RustP16GlslBuf Params;
 }
 
-/// <summary>A hosted pair: the name each half runs under, and whether that is its native stage.</summary>
-internal readonly record struct PairNames(string Vs, string Fs, bool NativeVs = false, bool NativeFs = false);
+/// <summary>A hosted pair: the name each half runs under, and whether that is its native stage. <c>Cover</c> is the sky
+/// engine's: its fragment half over the whole view instead of over a dome's mesh.</summary>
+internal readonly record struct PairNames(string Vs, string Fs, bool NativeVs = false, bool NativeFs = false, bool Cover = false);
 
 /// <summary>A content pair read into the lit stages: <see cref="Handle"/> names it in Rust until <see cref="RustHost.ContentDrop"/>.
 /// A half that adds nothing to its stock counterpart has no translation; <see cref="Deferred"/> says the lit stage in use can
@@ -64,7 +65,7 @@ internal enum ContentPoll : uint { Unasked, Waiting, Ready, Refused, RefusedUnit
 /// call.</summary>
 public static unsafe partial class RustHost
 {
-    private const uint PairNativeVs = 1, PairNativeFs = 2, PairNoHost = 4;   // not-an-offset: flags
+    private const uint PairNativeVs = 1, PairNativeFs = 2, PairNoHost = 4, PairCover = 8;   // not-an-offset: flags
     private const uint PairReads = 1, PairPlain = 2, PairDeferred = 4, PairPollPeek = 2;   // not-an-offset: answers and flags
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -88,7 +89,7 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_prog_sky_text(RustProgPairNames* args, RustShdText images, uint flags, RustP16GlslBuf* outText);
 
-    private static uint PairFlags(in PairNames n) => (n.NativeVs ? PairNativeVs : 0) | (n.NativeFs ? PairNativeFs : 0);
+    private static uint PairFlags(in PairNames n) => (n.NativeVs ? PairNativeVs : 0) | (n.NativeFs ? PairNativeFs : 0) | (n.Cover ? PairCover : 0);
 
     /// <summary>Reads content pair <paramref name="names"/>, which the log calls <paramref name="feat"/>, from the resource chain
     /// into the lit stages. Null with no <paramref name="refused"/>: both halves add nothing to the stock pair.

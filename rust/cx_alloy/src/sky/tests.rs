@@ -186,6 +186,37 @@ fn a_probe_face_keeps_its_alpha() {
 }
 
 #[test]
+fn a_cover_draws_one_triangle_over_the_view_with_no_mesh() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (SkyState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "sky engine");
+    let cover = SkyDome { prog: h, src: 2, dst: 0, cover: 1, block_len: 16, ..SkyDome::default() };
+    // the main view and a probe's face, whether or not the arena holds a mesh yet
+    for (probe, index) in [(0, BufferId(3)), (1, BufferId::NULL)] {
+        let f = SkyFrame { probe, index, ..frame() };
+        let r = run(&mut s, &mut c, &dev, &f, &[cover], &[]);
+        assert_eq!((r.out.status, r.out.drawn, r.out.sat_out), (status::RECORDED, 1, 0));
+        let p = dev.s.borrow().last_pipe.unwrap();
+        assert!(p.layout.is_null() && p.raster.cull == CullMode::None as u8);
+        assert_eq!((p.raster.depth_clamp, p.depth.test, p.depth.write, p.depth.compare), (1, 1, 0, CompareOp::LessEqual as u8));
+        let v = cmds(&r.words);
+        assert!(!v.iter().any(|c| matches!(c, Cmd::BindVertexBuffer { .. } | Cmd::DrawIndexed(_))), "{v:?}");
+        let draws: Vec<_> = v.iter().filter(|c| matches!(c, Cmd::Draw { .. })).collect();
+        assert_eq!(draws.len(), 1, "{v:?}");
+    }
+    // the fog band's mesh draws over it in the same pass
+    let r = run(&mut s, &mut c, &dev, &frame(), &[cover, dome(h, 41)], &[]);
+    let kinds: Vec<_> = cmds(&r.words).iter().filter_map(|c| match c {
+        Cmd::Draw { .. } => Some("plain"),
+        Cmd::BindVertexBuffer { .. } => Some("mesh"),
+        Cmd::DrawIndexed(_) => Some("indexed"),
+        _ => None,
+    }).collect();
+    assert_eq!(kinds, ["plain", "mesh", "indexed"]);
+}
+
+#[test]
 fn a_frame_without_the_pass_block_sits_its_readers_out() {
     let _serial = TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);

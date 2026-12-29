@@ -38,6 +38,8 @@ pub const PAIR_NATIVE_VS: u32 = 1;
 pub const PAIR_NATIVE_FS: u32 = 2;
 /// Its regions keep their stubs: the self-checks' alone.
 pub const PAIR_NO_HOST: u32 = 4;
+/// It is a sky that covers the view, over no dome's mesh.
+pub const PAIR_COVER: u32 = 8;
 
 /// The names at `p`.
 ///
@@ -50,7 +52,7 @@ unsafe fn names<'a>(p: *const PairNames) -> Option<(Names<'a>, u32, u32)> {
     let n = unsafe { *p };
     let (vs, fs) = unsafe { (text_in(n.vs.ptr, n.vs.len)?, text_in(n.fs.ptr, n.fs.len)?) };
     let native = (n.flags & PAIR_NATIVE_VS != 0, n.flags & PAIR_NATIVE_FS != 0);
-    Some((Names { vs, fs, native }, n.flags, n.feat))
+    Some((Names { vs, fs, native, cover: n.flags & PAIR_COVER != 0 }, n.flags, n.feat))
 }
 
 /// The pair is held and runs.

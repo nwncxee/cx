@@ -32,9 +32,10 @@ public sealed unsafe partial class AlloyRenderer
         // way (SkyBox.Capture: pos += SkyPos - Gob.Position).
         Vector3 focus = SceneDb.SceneFocus[scene.Index];
         // The CX sky engine, when it draws (SkyEngine.On: the switch, the server's driver, the failure latch -- all
-        // Rust's), replaces every dome role but the fog-tinted band with one draw of its own program over the first
-        // dome's parts: the engine is the whole sky, cross-fades included, so the later roles sit out. Off, it is
-        // this loop exactly as it was, and the edge from on to off gives the engine's images back.
+        // Rust's), replaces every dome role but the fog-tinted band with one draw of its own program over the whole view:
+        // the area's dome only says there is a sky, and one open at the top leaves no hole in the engine's. The engine is
+        // the whole sky, cross-fades included, so the later roles sit out. Off, it is this loop exactly as it was, and
+        // the edge from on to off gives the engine's images back.
         // the looks follow the resource set: a module's cx_skylooks.2da read on the frame its content arrives
         SkyEngine.SyncLooks();
         bool engine = SkyEngine.On;
@@ -46,14 +47,18 @@ public sealed unsafe partial class AlloyRenderer
             if (!SceneDb.Objects.Valid(obj) || !SceneDb.ObjVisible[obj.Index]) { _dbSkyRefused++; continue; }
             int o = obj.Index;
             bool tinted = (SceneDb.ObjFlags[o] & ObjFlag.FogTint) != 0;
-            uint engineProg = 0;
             if (engine && !tinted)
             {
                 if (engineStaged) continue;
-                engineProg = SkyStage.EngineProgram();
-                // 0: it cannot run (said once, latched) -- this role and every later one draw as the area has them
-                if (engineProg == 0) engine = false;
-                else engineStaged = true;
+                uint engineProg = SkyStage.EngineProgram();
+                if (engineProg != 0)
+                {
+                    if (!StageSkyCover(engineProg, obj)) { _dbSkyRefused++; _drawN = _skyFirst; _skyN = 0; SceneFog.EndSky(); return; }
+                    engineStaged = true;
+                    continue;
+                }
+                // it cannot run (said once, latched): this role and every later one draw as the area has them
+                engine = false;
             }
             Vector3 park = RustHost.P19SceneSkyParkOffset(focus, SceneDb.ObjPos[o]);
             int first = SceneDb.ObjPartFirst[o], count = SceneDb.ObjPartCount[o];
@@ -72,7 +77,7 @@ public sealed unsafe partial class AlloyRenderer
                 // A material naming its own shader stage(s) (a content sky) is hosted; a stage that will not build
                 // refuses the sky rather than drawing a bare dome.
                 MtrDef? mtr = SceneDb.PartMtr[p];
-                uint prog = engineProg != 0 ? engineProg : SkyProgram(mtr);
+                uint prog = SkyProgram(mtr);
                 if (prog == uint.MaxValue) { staged = -1; break; }
                 TexId id0 = DbTexOf(p, recipe, 0);
                 uint texName = 0;
@@ -101,7 +106,7 @@ public sealed unsafe partial class AlloyRenderer
                     if (prog == 0) SceneFog.NoteSkyDb(id0, roles[r].Alpha);
                 }
                 rec.Cos = 1f; rec.Sin = 0f; rec.Dissolve = 0f;
-                rec.Alpha = tinted || engineProg != 0 ? 1f : roles[r].Alpha;
+                rec.Alpha = tinted ? 1f : roles[r].Alpha;
                 rec.AmbR = 1f; rec.AmbG = 1f; rec.AmbB = 1f; rec.AmbW = 0f;
                 rec.DifR = 1f; rec.DifG = 1f; rec.DifB = 1f; rec.DifW = 0f;
                 rec.EmiR = 0f; rec.EmiG = 0f; rec.EmiB = 0f; rec.EmiW = 0f;
@@ -137,9 +142,8 @@ public sealed unsafe partial class AlloyRenderer
                 MarkRecordDirty(srec);
                 _skFmt[_skyN] = (int)MeshArena.FormatOf(DrawRecipe.Range(recipe));
                 _skMode[_skyN] = EngineTokens.TRIANGLES;   // gl-ok: an enum value staged for the pass, no call
-                // the engine's dome replaces what is under it, whichever role it stands in for
-                _skSrc[_skyN] = engineProg != 0 ? DbSky.BlendSrcAlpha : roles[r].Src;
-                _skDst[_skyN] = engineProg != 0 ? DbSky.BlendZero : roles[r].Dst;
+                _skSrc[_skyN] = roles[r].Src;
+                _skDst[_skyN] = roles[r].Dst;
                 _skAlpha[_skyN] = rec.Alpha;
                 _skProg[_skyN] = prog;
                 _skTexMask[_skyN] = texMask;
@@ -154,6 +158,32 @@ public sealed unsafe partial class AlloyRenderer
         }
         _dbSkyStaged = _skyN;
         SceneFog.EndSky();
+    }
+
+    /// <summary>The sky engine's one draw, <paramref name="prog"/> over the whole view for sky object <paramref name="obj"/>: no
+    /// mesh, texture or material of the dome's, so nothing of the area's model has to have arrived. It takes a slot of the
+    /// draw list as a dome's part does and leaves it empty. False when the lists are full.</summary>
+    private static bool StageSkyCover(uint prog, DbId obj)
+    {
+        if (_drawN >= MaxOwned || _skyN >= MaxSkyDraws) return false;
+        int srec = RustHost.P19SceneSkyRecordSlot(_recOwnCap, _skyN);
+        if (srec < 0) return false;
+        CullPass.Pack(ref _dSrc[_drawN], 0, 0, 0, srec, 0, 0);
+        _dSlot[_drawN] = srec;
+        _skFmt[_skyN] = SkyCoverFmt;
+        // it replaces what is under it, whichever role it stands in for
+        _skSrc[_skyN] = DbSky.BlendSrcAlpha;
+        _skDst[_skyN] = DbSky.BlendZero;
+        _skTint[_skyN] = Vector3.One;
+        _skAlpha[_skyN] = 1f;
+        _skProg[_skyN] = prog;
+        _skTex[_skyN] = default;
+        _skTexMask[_skyN] = 0;
+        _skMtr[_skyN] = null;
+        _skObj[_skyN] = obj.Value;
+        _skyN++;
+        _drawN++;
+        return true;
     }
 
     /// <summary>The hosted program for a sky part's material: 0 for the plain unlit stage (no custom stage),

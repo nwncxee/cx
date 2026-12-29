@@ -48,7 +48,7 @@ const OWN_F: &str = "#define SHADER_TYPE 2\n#include \"inc_standard\"\nuniform f
                      ApplyStandardShader();\n    gl_FragColor = FragmentColor;\n}\n";
 
 fn names<'a>(vs: &'a str, fs: &'a str) -> Names<'a> {
-    Names { vs, fs, native: (false, false) }
+    Names { vs, fs, native: (false, false), cover: false }
 }
 
 fn go(n: Names, c: &mut Fake) -> (Read, Vec<String>) {
@@ -183,6 +183,24 @@ fn a_sky_is_hosted_in_the_skys_stages() {
     let s = a_sky(names("sv", ""), &mut c).0.unwrap();
     assert!(s.fs.contains("// stock sky fragment\n") && s.fs.contains("CxVanOut = CxWholeTexel * vec4(uTint, 1.0);"));
     assert_eq!(s.params.len(), 1);
+}
+
+#[test]
+fn a_sky_that_covers_the_view_reads_no_mesh() {
+    let mut c = chain(&[("sf", SKY_F)]);
+    // an override of the dome's vertex stage is not the cover's
+    let own = super::source::get("cx_own_vs.glsl", &mut Lines::new());
+    c.over.push(("cx_own_vs", own + "// MINE\n"));
+    let dome = a_sky(names("", "sf"), &mut c).0.unwrap();
+    let (cover, said) = a_sky(Names { cover: true, ..names("", "sf") }, &mut c);
+    let cover = cover.unwrap();
+    assert!(said.iter().all(|l| !l.contains("override")), "{said:?}");
+    assert!(dome.vs.contains("in vec3 aPos;") && dome.vs.contains("CxDrawBuf"));
+    assert!(cover.vs.contains("gl_VertexID") && !cover.vs.contains("aPos") && !cover.vs.contains("CxDrawBuf") && !cover.vs.contains("MINE"));
+    assert_eq!((cover.fs, cover.params), (dome.fs, dome.params), "the fragment half is the same stage");
+    let t = sky_translate(&Sky { vs: cover.vs, fs: String::from("#version 460 core\nin vec3 vWorld;\nout vec4 o;\nvoid main() { o = vec4(vWorld, 1.0); }\n"),
+                                 ..Sky::default() }, "", DeviceOpts::default()).unwrap();
+    assert!(t.error.is_none(), "{:?}", t.error);
 }
 
 #[test]

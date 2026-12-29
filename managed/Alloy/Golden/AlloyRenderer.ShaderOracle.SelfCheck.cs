@@ -217,8 +217,8 @@ public sealed unsafe partial class AlloyRenderer
             yield return Case.Pair($"gui window {(UiDrawKind)k}", GuiPassVk.WindowText((UiDrawKind)k));
     }
 
-    /// <summary>CX's own sky engine: its dome and the passes its <c>cx_pass</c> lines declare, built as a module's native
-    /// stage is. The one native stage that reads no resource chain.</summary>
+    /// <summary>CX's own sky engine: its stage over the view and the passes its <c>cx_pass</c> lines declare, built as a
+    /// module's native stage is. The one native stage that reads no resource chain.</summary>
     private static IEnumerable<Case> OracleSkyEngine(ExtenderLog log)
     {
         StageResources.Forget();
@@ -226,7 +226,7 @@ public sealed unsafe partial class AlloyRenderer
         foreach (string p in StageResources.OraclePasses(id))
             yield return Case.Compute($"sky pass {p}", RustHost.ProgStagePassText(p, $"oracle {p}", StageResources.VkImageList(id, -1), VulkanToolchain.ScalarBlocks));
         string stage = SkyStage.ShdEngine[StageResources.Prefix.Length..];
-        VkProgramText? made = RustHost.SkyText(SkyStage.Names("", stage, false, true), StageResources.VkImageList(id, -1), VulkanToolchain.ScalarBlocks);
+        VkProgramText? made = RustHost.SkyText(SkyStage.Names("", stage, false, true, cover: true), StageResources.VkImageList(id, -1), VulkanToolchain.ScalarBlocks);
         VkProgramText dome = made == null ? new VkProgramText { Error = "no sky text" } : made;
         dome.Fs = ShaderOracleContent.Pinned(dome.Fs);
         yield return Case.Pair("sky engine dome", dome);
