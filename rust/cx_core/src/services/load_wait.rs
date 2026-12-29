@@ -3,8 +3,9 @@
 //! area-change effect ([`area_swap`](crate::ui::area_swap)) both go by it.
 //!
 //! It is armed when the server is told that the area is loaded, and runs from the first frame that shows the area with the player
-//! in it. It is over as soon as nothing is missing, when nothing has come for [`STALL_MS`], and when it has taken all the time the
-//! player gives it (`ui.loadwait`), whatever the counts say by then ([`verdict`]). The player may end it before that.
+//! in it. It is over as soon as nothing is missing, when nothing has come for [`STALL_MS`] ([`BUILD_STALL_MS`] while a program is
+//! being built), and when it has taken all the time the player gives it (`ui.loadwait`), whatever the counts say by then
+//! ([`verdict`]). The player may end it before that.
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -12,6 +13,10 @@ use vstd::prelude::*;
 /// Milliseconds in which nothing came after which the rest is not waited for.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const STALL_MS: u64 = 3_000;
+/// The same while a program is being built. A driver takes up to 7 s over the first pipeline of a lit program (an RTX 3070 with the
+/// driver's own cache off), and the count stands still until it has it.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const BUILD_STALL_MS: u64 = 15_000;
 /// Milliseconds that [`A_FEW`] missing things are given before a cover goes up for them. The game's own load screen still hides most
 /// of the area for so long, and a cover that is gone again at once is a flicker.
 pub const FLICKER_MS: u64 = 250;
@@ -31,19 +36,22 @@ pub const STALLED: u8 = 3;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const CAP: u8 = 4;
 
-/// Whether the wait is over, and why. Times are milliseconds: since it began, since something last came, and the most it may take.
+/// Whether the wait is over, and why, with so much missing. Times are milliseconds: since it began, since something last came, and
+/// the most it may take.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
-        r == NOTHING <==> (left > 0 && waited < most && quiet < STALL_MS),
-        r == IN <==> left == 0,
+        r == NOTHING <==> ((textures > 0 || builds > 0) && waited < most
+            && quiet < (if builds > 0 { BUILD_STALL_MS } else { STALL_MS })),
+        r == IN <==> (textures == 0 && builds == 0),
         r == CAP ==> waited >= most,
 ))]
-pub const fn verdict(left: u32, waited: u64, quiet: u64, most: u64) -> u8 {
-    if left == 0 {
+pub const fn verdict(textures: u32, builds: u32, waited: u64, quiet: u64, most: u64) -> u8 {
+    let stall = if builds > 0 { BUILD_STALL_MS } else { STALL_MS };
+    if textures == 0 && builds == 0 {
         IN
     } else if waited >= most {
         CAP
-    } else if quiet >= STALL_MS {
+    } else if quiet >= stall {
         STALLED
     } else {
         NOTHING
@@ -145,10 +153,11 @@ impl LoadWait {
         }
         (self.textures, self.builds, self.filed) = (s.textures, s.builds, s.filed);
         let count = |n: i32| u32::try_from(n).unwrap_or(0);
-        let left = count(s.textures).saturating_add(count(s.builds));
+        let (textures, builds) = (count(s.textures), count(s.builds));
+        let left = textures.saturating_add(builds);
         self.most = self.most.max(left);
         let waited = s.now.saturating_sub(self.began);
-        let over = verdict(left, waited, s.now.saturating_sub(self.came), s.most);
+        let over = verdict(textures, builds, waited, s.now.saturating_sub(self.came), s.most);
         let stays = over == NOTHING;
         if !stays {
             self.end();
@@ -210,12 +219,27 @@ mod tests {
     #[test]
     fn it_is_over_three_seconds_after_the_last_thing_came() {
         let mut w = armed();
-        w.step(&seen(0, 5, 5, 0));
-        for (ms, textures, builds, filed) in [(2_900, 5, 5, 1), (5_800, 4, 5, 1), (8_700, 4, 4, 1), (11_000, 6, 4, 1), (11_699, 6, 4, 1)] {
+        w.step(&seen(0, 5, 1, 0));
+        for (ms, textures, builds, filed) in [(2_900, 5, 0, 0), (5_800, 5, 0, 1), (8_700, 4, 0, 1), (11_000, 6, 0, 1), (11_699, 6, 0, 1)] {
             assert_eq!(w.step(&seen(ms, textures, builds, filed)).stays, 1, "{ms} ms");
         }
-        let o = w.step(&seen(11_700, 6, 4, 1));
+        let o = w.step(&seen(11_700, 6, 0, 1));
         assert_eq!((o.event, o.stays, w.owed()), (STALLED, 0, false), "that more is missing is nothing come");
+    }
+
+    /// The first pipeline of a lit program was seen to take 3.0 to 7.2 s, in which no count moves.
+    #[test]
+    fn a_program_is_given_fifteen_seconds_where_a_texture_is_given_three() {
+        let over = |textures, builds| {
+            let mut w = armed();
+            w.step(&seen(0, textures, builds, 0));
+            (1..200).map(|n| n * 100).find(|&ms| w.step(&seen(ms, textures, builds, 0)).event == STALLED)
+        };
+        assert_eq!([over(3, 0), over(3, 1), over(0, 1)], [Some(3_000), Some(15_000), Some(15_000)]);
+        let mut w = armed();
+        w.step(&seen(0, 3, 1, 0));
+        assert_eq!(w.step(&seen(7_200, 3, 0, 0)).stays, 1, "it is built, and the textures have three seconds from then");
+        assert_eq!((w.step(&seen(10_199, 3, 0, 0)).stays, w.step(&seen(10_200, 3, 0, 0)).event), (1, STALLED));
     }
 
     #[test]
@@ -241,7 +265,7 @@ mod tests {
         assert_eq!([at(8, 0, 249), at(8, 0, 250), at(5, 4, 16), at(900, 0, 999), at(1, 0, 1_000)], [(0, 0), (1, 0), (1, 0), (1, 0), (1, 1)]);
     }
 
-    /// No counts, however wrong, keep it past the time it is given or three seconds past the last thing that came.
+    /// No counts, however wrong, keep it past the time it is given, or past the last thing that came by more than they are given.
     #[test]
     fn it_always_ends() {
         let mut rng = 0x10ad_u64;
@@ -266,7 +290,8 @@ mod tests {
                 if w.step(&s).stays == 0 {
                     break;
                 }
-                assert!(s.now < most && s.now < came + 3_000, "{s:?} stays, though the last thing came at {came}");
+                let given = if s.builds > 0 { 15_000 } else { 3_000 };
+                assert!(s.now < most && s.now < came + given, "{s:?} stays, though the last thing came at {came}");
                 s.now += 1 + roll(700);
             }
             assert!(!w.owed());

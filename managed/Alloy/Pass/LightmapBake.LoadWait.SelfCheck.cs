@@ -13,6 +13,7 @@ internal static unsafe partial class LightmapBake
     internal static void LoadWaitSelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "LightmapBake.LoadWaitSelfCheck");
+        UiCategory.Declare();   // the wait's setting is one of the UI's, whose groups declare in their own order first
         ExtenderLog? live = _log;
         bool edge = _edgePending, armed = _noLoadEdge, master = Lightmap.G.Master!.V;
         int wait = UiKnobs.LoadWait.V, swap = UiKnobs.AreaSwap.V;
