@@ -26,6 +26,9 @@ uniform highp vec3 pixelParams;
 #define invScreenWidth (pixelParams.x)
 #define invScreenHeight (pixelParams.y)
 #define fAspectRatio (pixelParams.z)
+#define screenParams (vec2(1.0) / pixelParams.xy)
+#define screenWidth (screenParams.x)
+#define screenHeight (screenParams.y)
 uniform highp float uNdcToView;
 #define fNDCToView uNdcToView
 #define fPixelToDistanceCoeffModifier (2.0 * uNdcToView)
@@ -40,6 +43,9 @@ uniform highp mat4 m_view_inv;
 // (AlloyRenderer.UploadFeatureTerms) and, in the one block every environment shares, the terms the engine hands
 // every program by name -- the projection, the calendar, the frame counter, the weather and the wind's sources
 #include "cx_envblk.glsl"
+#define m_proj_inv (inverse(m_proj))
+#define m_vp_inv (m_view_inv * m_proj_inv)
+#define subvariant 0
 uniform int uTimeOfDay;
 #define worldtimerTimeOfDay uTimeOfDay
 uniform highp vec3 uPlayerPos, uCamPos, uCamFocus;
@@ -86,6 +92,18 @@ uniform vec4 uFogParams, uFogColor;
 float sqr(float a) { return a * a; }
 float ColorToLuma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 float ColorToLuma(vec4 c) { return ColorToLuma(c.rgb); }
+float ColorToBrightness(vec3 c) { return dot(c, vec3(0.3333333)); }
+float ColorToBrightness(vec4 c) { return ColorToBrightness(c.rgb); }
+float ApplyColorSpace(float c) { return sign(c) * pow(abs(c), $SRGB$); }
+vec3 ApplyColorSpace(vec3 c) { return sign(c) * pow(abs(c), vec3($SRGB$)); }
+vec4 ApplyColorSpace(vec4 c) { return vec4(ApplyColorSpace(c.rgb), c.a); }
+float RevertColorSpace(float c) { return sign(c) * pow(abs(c), 1.0 / $SRGB$); }
+vec3 RevertColorSpace(vec3 c) { return sign(c) * pow(abs(c), vec3(1.0 / $SRGB$)); }
+vec4 RevertColorSpace(vec4 c) { return vec4(RevertColorSpace(c.rgb), c.a); }
+float GetFragmentViewZ() { return -nearClip / (1.0 - gl_FragCoord.z * fDepthToLinearModifier); }
+// a surface's alpha test: a pass over the whole screen has nothing to cut, and stock's own never cuts below 0
+#define fAlphaDiscardValue (-1.0)
+void AlphaDiscard(float a) { }
 
 // The chain's working colour, which its includes write; and its OUTPUT, which the splice points gl_FragColor at --
 // a separate global, so a chain whose main declares its own FragmentColor still reaches the screen.

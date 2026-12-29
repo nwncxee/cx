@@ -80,6 +80,6 @@ A server's own `inc_target.shd` runs in Alloy's lit shaders, on the ground, crea
 
 ### The post-processing chain
 
-A fork of `fsfbpostpr.shd` (or `inc_postpr.shd`) runs whole in display space, so post-process effects driven by scriptable uniforms (such as ground spell indicators) keep working under Alloy too.
+A fork of `fsfbpostpr.shd` (or `inc_postpr.shd`) runs whole in display space, so post-process effects driven by scriptable uniforms (such as ground spell indicators) keep working under Alloy too. It can read every value the game's `inc_common.shd` and `inc_uniforms.shd` give a post shader. If it doesn't compile, `cx.log` says `the fbpost stage did not build` with the compiler's error above it, and none of its effects draw.
 
 Next: add persistent GPU images, compute passes, and HDR lighting with [Native Shaders & Shims](native-shaders.md).
