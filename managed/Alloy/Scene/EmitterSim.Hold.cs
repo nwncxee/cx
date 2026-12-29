@@ -6,8 +6,8 @@ namespace CX.Alloy;
 internal static unsafe partial class EmitterSim
 {
     /// <summary>Every texture a taken emitter slot holds, marked drawn this frame, and how many slots held one. An emitter
-    /// turned away from keeps its slot for <see cref="StaleFrames"/>, and an atlas evicted meanwhile came back on the
-    /// white stand-in, as flat quads. Cold: an eviction's.</summary>
+    /// turned away from keeps its slot for <see cref="StaleFrames"/>, and an atlas evicted meanwhile came back with
+    /// no image to draw. Cold: an eviction's.</summary>
     internal static int HoldTextures()
     {
         int held = 0;

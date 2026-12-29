@@ -654,7 +654,8 @@ public sealed unsafe partial class AlloyRenderer
             RecordUploads.Claim(RecordWhole.Grew);
             if (s.Records.IsNull || s.TexH.IsNull) { s.RecCap = 0; return false; }
         }
-        SendTable.Sent sent = PlanSends(s, cap, whole, _sends.Tables, 0, (uint)OwnedTextures.WhiteTid(), (uint)OwnedTextures.NullTid());
+        SendTable.Sent sent = PlanSends(s, cap, whole, _sends.Tables, 0,
+                                        (uint)OwnedTextures.StandInTid(StandIn.White), (uint)OwnedTextures.StandInTid(StandIn.Clear), (uint)OwnedTextures.NullTid());
         ReadOnlySpan<byte> rec = MemoryMarshal.AsBytes(_dData.AsSpan(0, cap));
         int rb = DrawFloats * sizeof(float), hb = TexHandles.MaterialSlots * sizeof(uint);
         ReadOnlySpan<byte> textures = MemoryMarshal.AsBytes(new Lent<uint>(sent.Places, cap * TexHandles.MaterialSlots).AsSpan());
@@ -770,8 +771,10 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>Asks what goes to the device of the first <paramref name="cap"/> records, whose textures' places are for table
-    /// <paramref name="table"/>, and where the textures are that stand for others.</summary>
-    private static SendTable.Sent PlanSends(VkColourState s, int cap, bool whole, long table, long moved, uint white, uint none)
+    /// <paramref name="table"/>, and where the textures are that stand for others: <paramref name="white"/> for a picture there is none
+    /// of, and <paramref name="clear"/> for one that waits for room, whose part is classed by it already, so that a card shows no square
+    /// and a wall the grey of it.</summary>
+    private static SendTable.Sent PlanSends(VkColourState s, int cap, bool whole, long table, long moved, uint white, uint clear, uint none)
     {
         VkBackend? dev = VkTextures.Seated;
         SendTable.Sent sent;
@@ -780,7 +783,7 @@ public sealed unsafe partial class AlloyRenderer
             sent = SendTable.Plan(new()
             {
                 Marked = marked, Names = names, Table = table, Moved = moved, Frame = dev?.Frame ?? 0, Marks = Math.Min(s.DirtyN, s.Dirty.Length), Count = cap,
-                White = white, None = none, All = whole, Device = dev != null,
+                White = white, Clear = clear, None = none, All = whole, Device = dev != null,
             });
         }
         if (sent.Whole && !whole) RecordUploads.Claim(RecordWhole.Handover);

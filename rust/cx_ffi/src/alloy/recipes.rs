@@ -10,6 +10,7 @@ use alloc::boxed::Box;
 use cx_core::alloy::db::draw_recipe::{RETIRE_NOT_HELD, RETIRE_NOW};
 use cx_core::alloy::db::recipe_class::Routes;
 use cx_core::alloy::db::recipes::{Gone, Head, Key, Late, Place, Recipes, SharedView, TEXTURES, Terms};
+use cx_core::alloy::db::stand_in::stand_in;
 use cx_host::services::alloy::content_table::Table;
 use cx_host::services::alloy::scene::scene;
 use cx_host::services::alloy::scene_audit::Seats;
@@ -225,6 +226,12 @@ pub unsafe extern "C" fn cxrs_recipes_look(t: *mut Recipes, r: i32, late: *const
         t.note_moved(r);
     }
     i32::from(moved)
+}
+
+/// See [`stand_in`]: `class` is what the part is drawn as, `flags` are its recipe's.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_recipes_stand_in(comes: i32, class: u8, flags: u16, env: i32) -> i32 {
+    stand_in(comes != 0, class, flags, env != 0) as i32
 }
 
 /// Asks the look of every recipe under one of these diffuses again; answers how many moved.

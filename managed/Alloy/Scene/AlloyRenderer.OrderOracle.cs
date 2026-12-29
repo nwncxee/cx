@@ -330,6 +330,7 @@ public sealed unsafe partial class AlloyRenderer
         private string Name(int tid)
         {
             if (tid == 0) return "t0";
+            tid = StageForCheck.StandInsAlike(tid);
             if (!_names.TryGetValue(tid, out int n)) _names[tid] = n = _names.Count + 1;
             return $"t{n}";
         }

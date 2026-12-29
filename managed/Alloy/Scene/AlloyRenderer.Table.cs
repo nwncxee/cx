@@ -161,7 +161,7 @@ public sealed unsafe partial class AlloyRenderer
     /// bind-path batch cuts on its textures) even when the record itself does not move.</summary>
     private static readonly int[] _recTid = StageTable.Pinned<int>(MaxOwned);
     /// <summary>The <see cref="TexRegistry.TableSerial"/> this slot's textures were last resolved under; 0 is
-    /// "never, or ask again", which an unsettled resolve (a white stand-in, a slot still loading) stamps. While
+    /// "never, or ask again", which an unsettled resolve (a slot still loading) stamps. While
     /// it matches, <c>StageDbPart</c> serves the slot's eight handles and its tids from the memos. The registry
     /// bumps the serial to bust every slot; this slot's own override column busts it via <see cref="DbTexDirty"/>.</summary>
     private static readonly int[] _recTexStamp = StageTable.Pinned<int>(MaxOwned);

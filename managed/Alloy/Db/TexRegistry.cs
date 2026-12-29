@@ -24,7 +24,7 @@ internal enum TexKind : byte
 }
 
 /// <summary>Where a registry slot is in its life. Every state is explicit and counted: a texture that is not
-/// <see cref="TexRegistry.Resident"/> draws the white stand-in, and <see cref="Failed"/> says so on the period
+/// <see cref="TexRegistry.Resident"/> draws a <see cref="StandIn"/>, and <see cref="Failed"/> says so on the period
 /// line rather than leaving a hole nobody can name.</summary>
 internal enum TexState : byte { Free, Loading, Resident, Failed, Idle }
 
@@ -386,12 +386,12 @@ internal static unsafe partial class TexRegistry
 
     // ---- what a draw reads (lock-free; see the class remarks) ----
 
-    /// <summary>The resident bindless handle for <paramref name="id"/>, or 0 -- which the caller draws the
-    /// white stand-in for. The one thing the record feed asks per draw; a plain array read.</summary>
+    /// <summary>The resident bindless handle for <paramref name="id"/>, or 0 -- which the caller draws a
+    /// <see cref="StandIn"/> for. The one thing the record feed asks per draw; a plain array read.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static ulong Handle(TexId id) => Valid(id) ? _handle[id.Index] : 0UL;
 
-    /// <summary>This slot's GL name and resident bindless handle, or false -- the caller then draws the white
+    /// <summary>This slot's GL name and resident bindless handle, or false -- the caller then draws a
     /// stand-in, which is an explicit, counted state and not a hole. A consumer that binds by NAME as well as
     /// by handle wants both, as the bitmap font atlases do.</summary>
     internal static bool TryResident(TexId id, out uint name, out ulong handle)
@@ -506,7 +506,7 @@ internal static unsafe partial class TexRegistry
     {
         if (_h->DepOverflow != 0 && LoudOnce("deps"))
             _log?.Always("TexRegistry: the pool of parts that wait for a texture is FULL -- a part it lost will not be told when its "
-                + "texture arrives and keeps the white stand-in until something else dirties it");
+                + "texture arrives and keeps its stand-in until something else dirties it");
     }
 
     // ---- loud, once per cause ----

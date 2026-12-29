@@ -53,17 +53,28 @@ public sealed unsafe partial class AlloyRenderer
         internal bool Baking;
         /// <summary>A part the camera does not see: the fold has it, and no pass does.</summary>
         internal Func<int, bool>? OffScreen;
-        /// <summary>Is there a white stand-in for a part whose picture is not there? Until the main thread has minted one, a worker leaves such a part to it.</summary>
-        internal static bool White
+        /// <summary>Are there stand-ins for a part whose picture is not there? Until the main thread has made one, a worker leaves such a part to it.</summary>
+        internal static bool StandIns
         {
             set
             {
-                DropHandle(StandIn);
-                RustHost.P19TexStandInSetWhite(value ? StandIn : 0u);
-                if (value && !Probe(StandIn, out _, out int free)) (_hTid[free], _hVal[free]) = (StandIn, StandIn + 1);
+                for (StandIn which = StandIn.White; which <= StandIn.Clear; which++)
+                {
+                    uint name = NameOf(which);
+                    DropHandle(name);
+                    RustHost.P19TexStandInSet((int)which, value ? name : 0u);
+                    if (value && !Probe((int)name, out _, out int free)) (_hTid[free], _hVal[free]) = ((int)name, HandleOf(which));
+                }
             }
         }
-        private const int StandIn = 0x00F0_0000;   // not-an-offset: a texture name far above any the host mints
+        /// <summary>A stand-in's name here, and its handle.</summary>
+        private static uint NameOf(StandIn which) => FirstStandIn + 2 * (uint)which;
+        internal static uint HandleOf(StandIn which) => NameOf(which) + 1;
+        private static bool StandsIn(uint name) => name - FirstStandIn < StandInWords.Length;
+        /// <summary>One name for all of them, for a table that is not about which one a part draws.</summary>
+        internal static int StandInsAlike(int name) => StandsIn((uint)name) ? (int)FirstStandIn : name;
+        private const uint FirstStandIn = 0x00F0_0000;   // not-an-offset: a texture name far above any the host mints
+        private static readonly string[] StandInWords = ["white", "white's", "grey", "grey's", "clear", "clear's"];
         internal static float LodScale { set => _lodScale = value; }
         internal static bool Water { set => _waterArmed = value; }
 
@@ -98,9 +109,9 @@ public sealed unsafe partial class AlloyRenderer
             PoseTable.EmptyForCheck();
             _back.Push(PoseTable.EmptyForCheck);
             _back.Push(PltColors.FreshForCheck());
-            int white = OwnedTextures.WhiteName;
-            _back.Push(() => { White = false; RustHost.P19TexStandInSetWhite((uint)white); });
-            White = true;
+            int[] made = [.. Enumerable.Range(0, (int)StandIn.Clear + 1).Select(static k => OwnedTextures.StandInName((StandIn)k))];
+            _back.Push(() => { StandIns = false; for (int k = 0; k < made.Length; k++) RustHost.P19TexStandInSet(k, (uint)made[k]); });
+            StandIns = true;
             PltColors.Upload();
             Declare();
             _from = Clocks();
@@ -291,8 +302,7 @@ public sealed unsafe partial class AlloyRenderer
         private string Name(uint name)
         {
             if (name == 0) return "0";
-            if (name == StandIn) return "white";
-            if (name == StandIn + 1) return "white's";
+            if (StandsIn(name)) return StandInWords[name - FirstStandIn];
             if (!_names.TryGetValue(name, out int n)) _names[name] = n = _names.Count + 1;
             return $"t{n}";
         }

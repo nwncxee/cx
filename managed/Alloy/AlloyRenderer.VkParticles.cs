@@ -235,17 +235,17 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>Say, once per texture and for the first few, that a group's texture has no Vulkan copy: its sprites
-    /// draw on the white stand-in, as flat quads.</summary>
+    /// draw nothing meanwhile.</summary>
     private static void VkPartNoTex(VkPartState s, uint tex)
     {
         if (s.NoTexSaidN >= s.NoTexSaid.Length || Array.IndexOf(s.NoTexSaid, tex, 0, s.NoTexSaidN) >= 0) return;
         s.NoTexSaid[s.NoTexSaidN++] = tex;
-        _log?.Always($"AlloyRenderer: particle texture {tex} has NO Vulkan copy -- its sprites draw on the white stand-in, as flat "
-                   + $"untextured quads ({s.NoTex} such bind(s) so far)");
+        _log?.Always($"AlloyRenderer: particle texture {tex} has NO Vulkan copy -- its sprites draw nothing until it has one "
+                   + $"({s.NoTex} such bind(s) so far)");
     }
 
     /// <summary>A bind for the groups after it (<see cref="VkWorldOwnBind"/>): the loose and pass blocks, the record and
-    /// order buffers, the group's texture at <paramref name="texSlot"/> (the white stand-in, counted, for one Vulkan has
+    /// order buffers, the group's texture at <paramref name="texSlot"/> (the clear stand-in, counted, for one Vulkan has
     /// no copy of), and the depth copy when <paramref name="soft"/>; the frame's light table and froxel lists, and the
     /// stand-ins for the rest, are the world's. False for a program Rust refused.</summary>
     private static bool VkPartWorldBind(VkPartState s, VkProg p, int texSlot, VkColourState c, int loose, int pass, uint tex, bool soft)
@@ -258,12 +258,13 @@ public sealed unsafe partial class AlloyRenderer
         return VkWorldOwnBind(p, loose, storage, pass, 0, own[..n]);
     }
 
-    /// <summary>A group's texture at <paramref name="slot"/>, or the white stand-in, counted.</summary>
+    /// <summary>A group's texture at <paramref name="slot"/>, or the clear stand-in, counted: a sprite's shape is its texture's alpha, and any
+    /// colour in its place is a square.</summary>
     private static ImageBinding VkPartTex(VkPartState s, int slot, VkColourState c, uint tex)
     {
         ImageId img = tex != 0 ? VkTextures.Image((int)tex) : default;
         SamplerId own = img.IsNull ? default : VkTextures.SamplerId((int)tex);
-        if (img.IsNull) { s.NoTex++; VkPartNoTex(s, tex); img = VkTextures.Image(OwnedTextures.WhiteTid()); }
+        if (img.IsNull) { s.NoTex++; VkPartNoTex(s, tex); img = VkTextures.Image(OwnedTextures.StandInTid(StandIn.Clear)); }
         return new ImageBinding((uint)slot, img.IsNull ? c.Tex2D : img, VkPartSampler(Particles.OwnedSampler, s.Samp, own));
     }
 

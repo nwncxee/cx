@@ -91,7 +91,7 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>The part's eight material handles onto its record, the only way a lit stage reaches its textures: an
-    /// empty diffuse draws the white stand-in. <paramref name="slots"/> loses each map with no handle, which draws
+    /// empty diffuse draws the stand-in <paramref name="tid"/>. <paramref name="slots"/> loses each map with no handle, which draws
     /// unbound. <paramref name="moved"/> says that the record has to be sent. False when a worker met what only the main thread may do: register an arrival on overflow, or mint the stand-in. <paramref name="reflects"/>, for a part that has one, goes where
     /// a content pair has <c>texture6</c>.</summary>
     private static bool DbStageHandles(int i, int part, int recipe, int tid, bool main, ref int slots, ref bool settled, out bool moved, bool registerDeps = true, TexId reflects = default)
@@ -105,7 +105,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             TexId id = !reflects.IsNull && s == 1 + DrawRecipe.FlowSlot ? reflects : DbTexOf(part, recipe, s);
             ulong h = TexRegistry.Handle(id);
-            // 0 on the diffuse draws the white stand-in, 0 on a map slot draws it unbound; either way the
+            // 0 on the diffuse draws a stand-in, 0 on a map slot draws it unbound; either way the
             // record is told when the real one lands, which replaces a per-frame re-resolve of every slot.
             // ...and a slot still LOADING with a handle is drawing its preview: the full chain is on its way.
             if (!id.IsNull && (h == 0 || TexRegistry.StateOf(id) == TexState.Loading))
@@ -275,19 +275,20 @@ public sealed unsafe partial class AlloyRenderer
             // final resolve is memoised; one still waiting on an arrival is re-asked next frame, which keeps
             // the arrival window live and leaves the skip to the steady state.
             // A resolve that is final the OTHER way counts too, or it re-resolves for ever: a part with no
-            // diffuse at all (`bitmap null`) and one whose load FAILED both draw the white texel, and neither
+            // diffuse at all (`bitmap null`) and one whose load FAILED both draw as vanilla does without, and neither
             // can improve -- Fail bumps the serial once and the slot then answers the same for the session.
             // That is a real population, not a corner (junk material names on placeables: "2", NullTex,
             // Standardmaterial), and leaving it unsettled put every one of
             // them back on the per-frame re-resolve the skip exists to end.
             bool settled = (diffuseName != 0 && TexRegistry.StateOf(diffuse) != TexState.Loading) || TexRegistry.Final(diffuse);
             settled &= reflectsFinal;
-            // No diffuse (`bitmap null`) or one still in flight draws on the white texel, as the engine does
-            // (OwnedTextures.WhiteTid): handle 0 and GL name 0 sample transparent/opaque BLACK, which hid a door's sam.
+            // One texel stands for a diffuse that is not there, another for one still in flight than for none (`bitmap null`)
+            // or a failed one: handle 0 and GL name 0 sample transparent/opaque BLACK, which hid a door's sam.
             if (tid == 0)
             {
-                if (!main && OwnedTextures.WhiteName == 0) { c = snap; return Deferred; }
-                tid = main ? OwnedTextures.WhiteTid() : OwnedTextures.WhiteName;
+                StandIn which = DrawRecipe.StandInOf(recipe, comes: !TexRegistry.Final(diffuse), _oCls[i], env);
+                if (!main && OwnedTextures.StandInName(which) == 0) { c = snap; return Deferred; }
+                tid = main ? OwnedTextures.StandInTid(which) : OwnedTextures.StandInName(which);
             }
             if (!DbStageHandles(i, part, recipe, tid, main, ref slots, ref settled, out bool renamed, reflects: reflects)) { c = snap; return Deferred; }
             if (renamed) facts |= StageTable.Fact.Renamed;
@@ -479,7 +480,7 @@ public sealed unsafe partial class AlloyRenderer
     private static float _tileMaxD, _tileMaxRad;
     private static bool _saidTileMax;
 
-    /// <summary>Why a TILE record carries the white stand-in while the census says its recipe resolved.
+    /// <summary>Why a TILE record carries a stand-in while the census says its recipe resolved.
     /// Prints the whole chain once the records have settled: the recipe's diffuse id, the registry's state
     /// for it, whether a handle exists, the per-part override, and how many times this population has been
     /// staged at all -- a record that is staged ONCE and never again cannot pick up a late arrival.</summary>

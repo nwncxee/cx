@@ -42,9 +42,9 @@ internal static partial class GpuGolden
         OwnedTextures.ContextLost();
         try
         {
-            int nullTid = OwnedTextures.NullTidOn(vk);
+            int nullTid = OwnedTextures.StandInTidOn(vk, StandIn.Black);
             uint nullIdx = nullTid > 0 ? VkTextures.Index(nullTid) : 0u;
-            check.Expect(nullTid > 0 && OwnedTextures.NullName == nullTid && nullIdx != 0,
+            check.Expect(nullTid > 0 && OwnedTextures.StandInName(StandIn.Black) == nullTid && nullIdx != 0,
                          $"OwnedTextures.NullTid did not mint a bindless map stand-in (tid={nullTid}, idx={nullIdx})");
             // Given a texture index past what the GPU seats and the map-slot stand-in NullTid
             // When a stage samples them

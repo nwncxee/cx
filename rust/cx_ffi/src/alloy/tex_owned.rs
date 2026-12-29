@@ -48,8 +48,8 @@ use cx_host::services::alloy::owned_textures::{
     owned_res_clear, owned_res_contains, owned_res_copy_all, owned_res_get, owned_res_len,
     owned_res_set, owned_retire, owned_set_armed, owned_set_budget_cfg_mb,
     owned_set_budget_override, owned_set_drip_frame, owned_set_len, owned_set_retired,
-    owned_set_stat, owned_set_add, owned_set_clear, owned_set_copy_all, owned_stand_in_get,
-    owned_stand_in_set_black, owned_stand_in_set_white, owned_trans_check_live, owned_trans_enqueue,
+    owned_set_stat, owned_set_add, owned_set_clear, owned_set_copy_all, owned_stand_in,
+    owned_stand_in_set, owned_trans_check_live, owned_trans_enqueue,
     owned_trans_note_done, owned_trans_note_fail, owned_trans_note_stale, owned_trans_release,
     owned_trans_snap, owned_try_stat, owned_warm_commit_cells, owned_warm_resolve_cells,
     vk_alloc_name, vk_bytes, vk_get_meta, vk_has, vk_index_synthetic, vk_is_wanted, vk_kept_sums, vk_mark_drawn, vk_mark_held, vk_park_synthetic,
@@ -700,35 +700,15 @@ pub unsafe extern "C" fn cxrs_p19_tex_borrow_restore(
     1
 }
 
+/// See [`owned_stand_in`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_tex_stand_in_get(out_white: *mut u32, out_black: *mut u32) -> u8 {
-    if (!out_white.is_null() && !out_white.is_aligned())
-        || (!out_black.is_null() && !out_black.is_aligned())
-    {
-        return 0;
-    }
-    let (w, b) = owned_stand_in_get();
-    if !out_white.is_null() {
-        unsafe {
-            *out_white = w;
-        }
-    }
-    if !out_black.is_null() {
-        unsafe {
-            *out_black = b;
-        }
-    }
-    1
+pub extern "C" fn cxrs_p19_tex_stand_in(which: u32) -> u32 {
+    owned_stand_in(which as usize)
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_tex_stand_in_set_white(t: u32) {
-    owned_stand_in_set_white(t);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_tex_stand_in_set_black(t: u32) {
-    owned_stand_in_set_black(t);
+pub extern "C" fn cxrs_p19_tex_stand_in_set(which: u32, t: u32) {
+    owned_stand_in_set(which as usize, t);
 }
 
 #[unsafe(no_mangle)]

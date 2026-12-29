@@ -154,8 +154,7 @@ public sealed unsafe partial class AlloyRenderer
         VkTextures.ParkForCheck(OracleTexParked);
         bool parked = true;
         pins.Hold(true, _ => { if (parked) parked = false; else VkTextures.UnparkForCheck(OracleTexParked); }, true);
-        RustHost.P19TexStandInGet(out _, out uint black);
-        pins.Hold(black, RustHost.P19TexStandInSetBlack, 0u);
+        pins.Hold((uint)OwnedTextures.StandInName(StandIn.Black), static t => RustHost.P19TexStandInSet((int)StandIn.Black, t), 0u);
     }
 
     private static ImageId OracleImage(VkBackend vk, string name, ImageKind kind = ImageKind.Tex2D)

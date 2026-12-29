@@ -29,8 +29,8 @@ internal static unsafe class SendTable
         public long Moved;
         public long Frame;
         public int Marks, Count;
-        /// <summary>The texture that stands for a picture there is none of, and for another map.</summary>
-        public uint White, None;
+        /// <summary>The texture that stands for a picture there is none of, for one that waits for room, and for another map.</summary>
+        public uint White, Clear, None;
         public bool All, Device;
     }
 
@@ -61,7 +61,7 @@ internal static unsafe class SendTable
         ReadOnlySpan<int> layout =
         [
             sizeof(Ask), At(&a, &a.Marked), At(&a, &a.Names), At(&a, &a.Table), At(&a, &a.Moved), At(&a, &a.Frame), At(&a, &a.Marks), At(&a, &a.Count),
-            At(&a, &a.White), At(&a, &a.None), At(&a, &a.All), At(&a, &a.Device),
+            At(&a, &a.White), At(&a, &a.Clear), At(&a, &a.None), At(&a, &a.All), At(&a, &a.Device),
             sizeof(Sent), At(&s, &s.RecordRuns), At(&s, &s.TextureRuns), At(&s, &s.Places), At(&s, &s.RecordRunCount), At(&s, &s.TextureRunCount),
             At(&s, &s.White), At(&s, &s.None), At(&s, &s.Whole),
             sizeof(Run), At(&r, &r.First), At(&r, &r.Count),

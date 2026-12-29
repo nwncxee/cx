@@ -149,7 +149,7 @@ internal static class Renderer
                                   + "(uses NVIDIA low-latency or AMD Anti-Lag when supported; has no effect on other GPUs).");
 
         TexPreview = G.Toggle("texpreview", "Texture streaming previews", true, Tier.Advanced, Effect.Live,
-                              help: "Show quick blurry previews while area textures finish loading. Off shows blank white until ready.").AllowServer();
+                              help: "Show quick blurry previews while area textures finish loading. Off shows plain grey until ready.").AllowServer();
         A2c = G.Dropdown("a2c", "Hair & foliage smoothing", new[] { 0, 2, 4, 8 }, 4, new[] { "off", "2x", "4x", "8x" }, tier: Tier.Advanced,
                          help: "Softens jagged cutout edges on hair and leaves using multi-sample blending. Off uses sharp hard edges.").AllowServer();
         A2cMask = G.Toggle("a2cmask", "a2cmask", false, Tier.ChatOnly);

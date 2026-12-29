@@ -385,7 +385,7 @@ internal static unsafe partial class DrawRecipe
     /// <summary>Recipes whose model was evicted while a part still named them: kept until that part lets go.</summary>
     internal static int RetiredInUse => _head->RetiredInUse;
 
-    /// <summary>How many recipes actually have a resolved diffuse, and how many are drawing the white stand-in.
+    /// <summary>How many recipes actually have a resolved diffuse, and how many are drawing a stand-in.
     /// "Most surfaces are untextured" is a question about these two numbers and nothing else.</summary>
     internal static (int named, int resolved, int standIn) DiffuseCensus()
     {
@@ -470,6 +470,9 @@ internal static unsafe partial class DrawRecipe
     /// <summary>The diffuse's coverage is measured, so <see cref="Cls"/> is no longer the conservative guess.</summary>
     internal static bool Measured(int r) => TexRegistry.Coverage(Tex(r, 0)) != TexCoverage.Unknown;
     internal static RecipeFlag Flags(int r) => _flags[r];
+    /// <summary>What stands for the diffuse of a part that draws this recipe as class <paramref name="cls"/>: one that <paramref name="comes"/>
+    /// is still loading, any other is null or failed. <paramref name="env"/> when its alpha is how much the part reflects.</summary>
+    internal static StandIn StandInOf(int r, bool comes, byte cls, bool env) => cxrs_recipes_stand_in(comes ? 1 : 0, cls, _flags[r], env ? 1 : 0);
     internal static int Src(int r) => _src[r];
     internal static int Dst(int r) => _dst[r];
     internal static int Feat(int r) => _feat[r];
@@ -495,7 +498,7 @@ internal static unsafe partial class DrawRecipe
     internal static ParamRow Params(int r) => _param[r];
 
     internal static float FeatF(int r, int k) => _featF[r * 4 + k];
-    /// <summary>The resident bindless handle for one texture slot, or 0 -- which the draw submits the white
+    /// <summary>The resident bindless handle for one texture slot, or 0 -- which the draw submits a
     /// stand-in for: an explicit, counted state, never a hole.</summary>
     internal static ulong TexHandle(int r, int s) => TexRegistry.Handle(Tex(r, s));
     /// <summary>The registry slot one texture slot names, so a record feed can register the part it is

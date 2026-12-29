@@ -112,11 +112,12 @@ impl TexSlots {
         }
     }
 
+    /// Watch 2 hears of it without a preview too: what cast nothing while it loaded is drawn from now on.
     pub(super) fn stream_failed(&mut self, i: usize, had_preview: bool) {
         let id = make_tex_id(i, self.book.table.slot_gen[i]);
         let w = self.lent.stream_watch[i].get();
         self.lent.stream_watch[i].set(0);
-        if w != 0 && had_preview {
+        if w == 2 || w != 0 && had_preview {
             self.note_stream(id);
         }
     }
