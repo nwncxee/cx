@@ -33,29 +33,15 @@ internal static unsafe partial class EmitterSim
         {
             int part = first + k + 1;
             SceneDb.PartWorld[part] = Matrix4x4.CreateTranslation(at[k]);
-            Emitter e = default;
-            FillDb(part, ref e);
-            int s = FindDb(part, obj.Gen);
-            slots[k] = s;
-            if (s < 0) continue;
-            _tab[s].Rng = 12345u + (uint)k;
-            Open(ref _tab[s], in e);
+            slots[k] = Seat(part, obj.Gen);
+            _tab[slots[k]].Rng = 12345u + (uint)k;
         }
         for (int f = 0; f < frames; f++)
         {
             before?.Invoke(f);
             for (int k = 0; k < nodes.Length; k++)
             {
-                int s = slots[k];
-                if (s < 0) continue;
-                Emitter e = default;
-                if (FillDb(first + k + 1, ref e))
-                {
-                    e.M = _tab[s].Mut;
-                    StepOne(ref _tab[s], ref e, MistFixture.Frame);
-                    _tab[s].Mut = e.M;
-                }
-                live[k, f] = _tab[s].Live;
+                live[k, f] = StepPart(first + k + 1, MistFixture.Frame);
             }
             GroundMist.Step(MistFixture.Frame, Vector2.Zero);
         }

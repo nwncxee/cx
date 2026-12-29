@@ -262,6 +262,16 @@ internal static unsafe partial class AlloyWind
     internal static Vector3 Wind(Vector3 at, float dt)
         => RustHost.P18SceneWindEval(at, dt, _fieldA, _fieldB, _t, _base, _maxYaw, _maxPitch, _src.AsSpan(0, _count));
 
+    /// <summary>What <see cref="Wind"/> takes the wind from, for whoever asks at many places at once.</summary>
+    internal readonly ref struct Blowing
+    {
+        internal readonly ReadOnlySpan<float> A = _fieldA, B = _fieldB;
+        internal readonly ReadOnlySpan<RustP18WindSourceRec> Sources = _src.AsSpan(0, _count);
+        internal readonly float T = _t, MaxYaw = _maxYaw, MaxPitch = _maxPitch;
+        internal readonly Vector3 Base = _base;
+        public Blowing() { }
+    }
+
     /// <summary><c>WindManager::pointSourceWindVector</c> @0x4907d0: every source whose sphere contains
     /// <paramref name="at"/> pushes away from itself, linearly to nothing at its own radius.</summary>
     private static Vector3 PointWind(Vector3 at) => RustHost.P18SceneWindPoint(at, _src.AsSpan(0, _count));

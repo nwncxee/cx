@@ -217,4 +217,10 @@ internal static partial class WorldImpulses
         log.Info(check.Ok ? "WorldImpulses.SelfCheck: passed" : "WorldImpulses.SelfCheck: FAILED");
         return check.Ok;
     }
+
+    /// <summary>What the field does to a particle in <paramref name="dt"/>, as <c>emitters::motion</c> asks it.</summary>
+    private static Vector3 SampleParticleDisplacement(Vector3 at, float dt, uint excludeObj = 0u, uint excludeModel = 0u)
+        => HasActive && ParticleGain > 0f
+            ? RustHost.P17AcImpSampleField(ref _s.Core, at, PartWaveSpeed * ParticleGain, PartWakeSpeed * ParticleGain, includeWalkers: true, excludeObj, excludeModel) * dt
+            : Vector3.Zero;
 }

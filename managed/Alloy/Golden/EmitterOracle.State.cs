@@ -42,9 +42,7 @@ internal static unsafe partial class EmitterSim
             _cenNoScene = 0;
             Array.Clear(_tables.CenMask);
             _frame = 1000;   // which slot is looked at for being forgotten hangs on it
-            // an arena that no scene before has made larger
-            cxrs_emitter_pool_sync_arena_cap(_emitterPool, 0);
-            _tables.ArenaCap = 0;
+            Tells(Do.BeginAnew);   // an arena that no scene before has made larger
             _log = new ExtenderLog { Tap = say };
             _noTexSaid = new NoTexSaidState();
             _dt = _clock;
@@ -116,18 +114,25 @@ internal static unsafe partial class EmitterSim
             yield return ("walk", $"{Told([("in", _inView), ("out", _outOfView), ("held", _held), ("idle", _idle), ("faded", _fadeExit), ("rate0", _rate0), ("no target", _p2pNoTarget), ("aimed", DbTargets), ("ungated", _ungated),
                 ("dead", _dbDead), ("hidden", _dbDisabled), ("nowhere", _dbNoScene), ("elsewhere", _dbOtherScene), ("no def", _dbNoDef)])}, radius {(_dbRMin == float.MaxValue ? "-" : F(_dbRMin))}..{F(_dbRMax)}");
             yield return ("births", Told([("emitters", _emitters), ("particles", _particles), ("born", _spawned), ("died", _died), ("peak", _capPeak), ("capped", _capped), ("lost", _capLost), ("reclaimed", _reclaimed), ("full", _full), ("resets", _resets),
-                ("chunks", _chunk), ("spawned", _chunkSpawned), ("refused", _chunkRefused), ("casts", _bounce.Casts), ("hits", _bounce.Hits), ("landed", _bounce.Landed), ("no wind", _windRefused), ("no gust", _gustRefused)]));
-            yield return ("slots", $"{Count()} of {_tabN}, arena {_tables.ArenaCap}, top {cxrs_emitter_pool_slot_top(_emitterPool)}, free spans {cxrs_emitter_pool_free_count(_emitterPool)}: {List(Slots(), all, " | ")}");
+                ("chunks", _chunk), ("spawned", _chunkSpawned), ("refused", _chunkRefused), ("casts", Bounced.Casts), ("hits", Bounced.Hits), ("landed", Bounced.Landed), ("no wind", _windRefused), ("no gust", _gustRefused)]));
+            yield return ("slots", $"{Count()} of {_tabN}, arena {_sim.V.Arena}, top {_sim.V.Top}, free spans {_sim.V.FreeN}: {List(Slots(), all, " | ")}");
             yield return ("state", List(States(all), all, " | "));
             yield return ("sleep", List(Sleepers(), all, " | "));
             yield return ("particles", List(Populations(all), all, " | "));
-            yield return ("order", List([.. Enumerable.Range(0, _orderN).Select(static i => $"p{_tab[_order[i]].Part}@{F(_tab[_order[i]].Dist)}/{_tab[_order[i]].Order}")], all, " "));
+            yield return ("order", List([.. Enumerable.Range(0, _sim.V.DrawnN).Select(static i => SlotDrawn(i)).Select(static s => $"p{_tab[s].Part}@{F(_tab[s].Dist)}/{_tab[s].Order}")], all, " "));
             yield return ("chunks", List(Chunks(), all, " | "));
             yield return ("asked", List([.. Enumerable.Range(0, SceneDb.Parts.High).Where(static p => SceneDb.PartDetonate[p] != 0).Select(static p => $"p{p}={SceneDb.PartDetonate[p]}")], all, " "));
         }
 
         /// <summary>The counts that are not nothing.</summary>
         private static string Told((string Name, int N)[] of) => of.All(static c => c.N == 0) ? "-" : string.Join(' ', of.Where(static c => c.N != 0).Select(static c => Text($"{c.Name} {c.N}")));
+
+        /// <summary>The next state of an emitter's chance, a step of xorshift32.</summary>
+        private static uint Mix(uint x)
+        {
+            x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+            return x == 0 ? 0x1234567u : x;
+        }
 
         private static int Count() { int n = 0; for (int i = 0; i < _tabN; i++) if (_tab[i].Part >= 0) n++; return n; }
 
@@ -184,7 +189,7 @@ internal static unsafe partial class EmitterSim
             for (int i = 0; i < _tabN; i++)
             {
                 if (_tab[i].Part < 0 || _tab[i].Live <= 0) continue;
-                string[] each = [.. Enumerable.Range(0, _tab[i].Live).Select(k => One(At(ref _tab[i], k), RecIndex(_ptrs[_tab[i].Base + k])))];
+                string[] each = [.. Enumerable.Range(0, _tab[i].Live).Select(k => One(At(ref _tab[i], k), RecordAt(_tab[i].Base + k)))];
                 if (all != null) foreach (string e in each) all($"p{_tab[i].Part} {e}");
                 said.Add($"p{_tab[i].Part} {each.Length} {TexRegistry.OracleHost.Digest(string.Join('\n', each))} {each[^1][..each[^1].IndexOf(" roll", StringComparison.Ordinal)]}");
             }
@@ -197,12 +202,12 @@ internal static unsafe partial class EmitterSim
         private static string[] Chunks()
         {
             var said = new List<string>();
-            for (int r = 0; r < _chunks.Obj.Length; r++)
+            for (int r = 0; r < _sim.V.ChunkN; r++)
             {
-                DbId id = _chunks.Obj[r];
-                if (id.IsNull && _chunks.Flags[r] == 0) continue;
-                said.Add(!SceneDb.Objects.Valid(id) ? $"#{r}={(id.IsNull ? "none" : "gone")}:{_chunks.Flags[r]}"
-                    : Text($"#{r}=o{id.Value}:{_chunks.Flags[r]} {(SceneDb.ObjScene[id.Index].IsNull ? "nowhere" : "in")} {V(SceneDb.ObjPos[id.Index])} {Q(SceneDb.ObjRot[id.Index])} x{F(SceneDb.ObjScale[id.Index])} {DbAnim.CurrentAnimation(id) ?? "-"}"));
+                DbId id = ChunkOf(r);
+                if (id.IsNull && ChunkFlag(r) == 0) continue;
+                said.Add(!SceneDb.Objects.Valid(id) ? $"#{r}={(id.IsNull ? "none" : "gone")}:{ChunkFlag(r)}"
+                    : Text($"#{r}=o{id.Value}:{ChunkFlag(r)} {(SceneDb.ObjScene[id.Index].IsNull ? "nowhere" : "in")} {V(SceneDb.ObjPos[id.Index])} {Q(SceneDb.ObjRot[id.Index])} x{F(SceneDb.ObjScale[id.Index])} {DbAnim.CurrentAnimation(id) ?? "-"}"));
             }
             if (_chunks.PendingDestroy.Count != 0) said.Add($"{_chunks.PendingDestroy.Count} to destroy");
             return [.. said];
@@ -276,7 +281,7 @@ internal static unsafe partial class Particles
     private static string HandedForCheck(int i)
     {
         ref Emit e = ref _st.Tab[_st.Order[i]];
-        return EmitterSim.ForCheck.Text($"p{e.Part} {e.PartCount} of {e.PartRoom}{(e.DbTex != 0 ? " tex" : "")}{(e.Parts == null ? " nowhere" : "")} rows {e.RecCap}@{e.RecBase}, look {EmitterSim.ForCheck.F(e.Emissive)}{(e.EmissiveSettled ? "" : "?")}");
+        return EmitterSim.ForCheck.Text($"p{e.Part} {e.PartCount} of {e.PartRoom}{(e.DbTex != 0 ? " tex" : "")}{(e.Parts.IsNone ? " nowhere" : "")} rows {e.RecCap}@{e.RecBase}, look {EmitterSim.ForCheck.F(e.Emissive)}{(e.EmissiveSettled ? "" : "?")}");
     }
 }
 

@@ -167,12 +167,14 @@ internal static unsafe partial class EmitterSim
         public void Fresh()
         {
             Reset();
-            Reserve(ArenaRoom);
+            Emitter room = Params(ModeLightning);
+            room.BirthRate = ArenaRoom;
+            Slot0(in room);
+            Tells(Do.Forget, CheckPart);
             Particles.Forget();
             for (int k = 0; k < 2; k++)
             {
-                _slots[k] = FindDb(_parts[k].Index, _parts[k].Gen);
-                _tab[_slots[k]].Mode = ModeFountain;
+                _slots[k] = Seat(_parts[k].Index, _parts[k].Gen);
             }
         }
 
@@ -182,12 +184,12 @@ internal static unsafe partial class EmitterSim
         {
             ref Slot slot = ref _tab[_slots[k]];
             Emitter e = Params(ModeFountain);
-            e.BirthRate = n; e.Life = 1f;
-            Grow(ref slot, in e, 0f);
+            (e.Part, e.BirthRate, e.Life) = (_parts[k].Index, n, 1f);
+            Drive(ref e, 0f, gen: _parts[k].Gen);
             slot.Live = n;
             for (int i = 0; i < n; i++)
             {
-                var p = new Particle(_ptrs[slot.Base + i]);
+                Particle p = EmitterSim.At(ref slot, i);
                 p.Pos = At(i, dx, dy);
                 p.Age = 0f; p.Frame = 0; p.Splat = 0;
             }

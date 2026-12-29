@@ -113,7 +113,7 @@ internal static unsafe partial class Particles
         /// indifferent to who stepped them -- <see cref="EmitterSim"/>'s pool records are laid out as engine
         /// <c>Particle</c>s -- which is what lets one build loop serve the owned simulation and the engine's
         /// own walk.</summary>
-        public IntPtr* Parts;
+        public ParticleList Parts;
         public int PartCount;
         /// <summary>The particles the enroller has room for, which its block is sized to.</summary>
         public int PartRoom;
@@ -245,18 +245,18 @@ internal static unsafe partial class Particles
     /// <c>Scene::DoEmitterBucket</c> is not called. The same two jobs the render hook had -- learn the
     /// population and its transform -- minus the suppression, because there is no original left to decline.
     /// The caller walks in its own back-to-front order, so capture order still IS draw order.</summary>
-    internal static void Enroll(IntPtr em, int part, uint dbTex, IntPtr scene, IntPtr* parts, int count, int room)
+    internal static void Enroll(IntPtr em, int part, uint dbTex, IntPtr scene, ParticleList parts, int count, int room)
     {
         // CX-188: `part` is always a database part index. The engine arm this used to carry (an engine
         // PartEmitter*, its Scene checked for the world BSP and the table dropped on an area change) had no
         // caller: EmitterSim's only Enroll passes slot.Part, and nothing fills a snapshot from a PartEmitter.
-        if (_off || !Enabled.V || parts == null || count <= 0 || part < 0) return;
+        if (_off || !Enabled.V || parts.IsNone || count <= 0 || part < 0) return;
         Capture(em, part, dbTex, parts, count, Math.Max(count, room));
     }
 
     /// <summary>Record this emitter and its place in the sort. Returns its table slot, or -1 when the table
     /// is full -- which is not a failure, it just leaves the emitter vanilla.</summary>
-    private static int Capture(IntPtr em, int part, uint dbTex, IntPtr* parts, int count, int room)
+    private static int Capture(IntPtr em, int part, uint dbTex, ParticleList parts, int count, int room)
     {
         PartTableState st = _st;
         // The capture window opens on the first emitter of a new pass: DoEmitterBucket walks the sorted list
@@ -461,7 +461,7 @@ internal static unsafe partial class Particles
         // short. The engine does the same subtraction.
         count = RustHost.P18EnvPartEffectiveCount(slot.PartCount, type);
         if (count < 1 || e.Life == 0f) { _decEmpty++; return false; }
-        if (slot.Parts == null) { _decEmpty++; return false; }
+        if (slot.Parts.IsNone) { _decEmpty++; return false; }
 
         // CX-120: the texture is a TexRegistry GL name, resolved by the simulation when it took the
         // emitter's slot. Zero means the atlas has not landed yet -- the registry marks its dependents
@@ -660,7 +660,7 @@ internal static unsafe partial class Particles
         // nothing when the viz dial is off and it is the difference between "particles are wrong" and
         // "Motion_Blur is wrong", which are questions of very different size.
         float vizType = type;
-        IntPtr* parts = e.Parts;
+        ParticleList parts = e.Parts;
         float u0 = 0f, u1 = 1f, v0 = 0f, v1 = 1f;
         Span<ParticleRec> recs = dst;
         int written = 0;
@@ -671,7 +671,7 @@ internal static unsafe partial class Particles
 
         for (int i = 0; i < count; i++)
         {
-            var pt = new Particle(parts[i]);
+            Particle pt = parts[i];
             if (pt.IsNull) continue;
             bool pSplat = pt.Splat != 0;
 
@@ -723,7 +723,7 @@ internal static unsafe partial class Particles
                 if (type == 6) { far = pt.PrevPos; d = pos - far; }
                 else
                 {
-                    var nxt = new Particle(parts[i + 1]);
+                    Particle nxt = parts[i + 1];
                     if (nxt.IsNull) continue;
                     far = pos; pos = nxt.Pos; d = pos - far;
                 }
@@ -802,7 +802,7 @@ internal static unsafe partial class Particles
             Put(ref rec, pos, col, far, colFar, right, soft, up, vizType, centre, litTinted, u0, u1, v0, v1,
                 PrevCentre(fresh, rec.Centre, centre));
             rec.NextCell = BitConverter.UInt32BitsToSingle(next.Uv);
-            rec.Fx = look > 0 ? new Vector4(share, pt.Age, OwnNumber(parts[i]), next.Mix) : default;
+            rec.Fx = look > 0 ? new Vector4(share, pt.Age, OwnNumber(pt.Ptr), next.Mix) : default;
         }
         return written;
     }
@@ -1032,7 +1032,7 @@ internal static unsafe partial class Particles
         for (int i = 0; i < st.TabN; i++)
         {
             if (st.Tab[i].Part < 0) continue;
-            st.Tab[i].Parts = null;
+            st.Tab[i].Parts = default;
             st.Tab[i].PartCount = 0;
         }
     }

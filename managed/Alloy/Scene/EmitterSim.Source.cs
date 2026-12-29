@@ -91,8 +91,6 @@ internal struct Emitter
     internal bool HasOwner;
     internal Vector3 OwnerPos;
     internal Quat OwnerRot;
-    /// <summary>Is the owner forcing animation while the scene is not animating?</summary>
-    internal bool ForceAnimated;
     /// <summary>The scale sprites, spawn extents and speeds are measured in: the one that placed the emitter on its object
     /// (<see cref="EmitterSim.PlacedScale"/>). One without an owner is unscaled.</summary>
     internal float Scale;
@@ -370,7 +368,6 @@ internal static unsafe partial class EmitterSim
         ref Matrix4x4 ow = ref SceneDb.ObjWorld[o];
         e.OwnerPos = ow.Translation;
         e.OwnerRot = SceneDb.ObjRot[o];
-        e.ForceAnimated = false;
         e.Scale = PlacedScale(o);
         e.PartScale = mode == ModeLightning && SceneDb.PartScale[part] > 0f ? SceneDb.PartScale[part] : 1f;
         e.Faded = IsPartFaded(part);
@@ -470,7 +467,6 @@ internal static unsafe partial class EmitterSim
         ref Matrix4x4 ow = ref SceneDb.ObjWorld[o];
         e.OwnerPos = ow.Translation;
         e.OwnerRot = SceneDb.ObjRot[o];
-        e.ForceAnimated = false;
         e.Scale = PlacedScale(o);
         e.PartScale = SceneDb.PartScale[part] > 0f ? SceneDb.PartScale[part] : 1f;
         // PartEmitter::AnimateParticles @0x5ac660 exits while the owning TileData's reveal (+0xc8) is below 1;
@@ -633,15 +629,15 @@ internal static unsafe partial class EmitterSim
     /// its distance plus its cull sphere's radius. Zero for an emitter that throws no chunks.</summary>
     private static float ChunkReach(int part, Vector3 pos)
     {
-        int at = (uint)part < (uint)_tables.SlotOfPart.Length ? _tables.SlotOfPart[part] - 1 : -1;
-        if (at < 0 || at >= _tabN || _tab[at].Part != part || !_tab[at].Chunk) return 0f;
+        int at = _slotOfPart[part] - 1;
+        if ((uint)at >= (uint)_tabN || _tab[at].Part != part || !_tab[at].Chunk) return 0f;
         ref Slot slot = ref _tab[at];
         float reach = 0f;
         for (int i = 0; i < slot.Live; i++)
         {
-            int r = RecIndex(_ptrs[slot.Base + i]);
-            if ((uint)r >= (uint)_chunks.Obj.Length || !SceneDb.Objects.Valid(_chunks.Obj[r])) continue;
-            Vector4 sphere = SceneDb.ObjSphere[_chunks.Obj[r].Index];
+            DbId id = ChunkOf(RecordAt(slot.Base + i));
+            if (!SceneDb.Objects.Valid(id)) continue;
+            Vector4 sphere = SceneDb.ObjSphere[id.Index];
             reach = MathF.Max(reach, Vector3.Distance(pos, new Vector3(sphere.X, sphere.Y, sphere.Z)) + sphere.W);
         }
         return reach;

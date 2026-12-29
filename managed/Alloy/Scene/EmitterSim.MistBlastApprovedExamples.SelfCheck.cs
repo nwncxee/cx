@@ -305,10 +305,6 @@ internal static unsafe partial class EmitterSim
     {
         SceneDb.PartWorld[part] = Matrix4x4.CreateTranslation(pos);
         DbAnim.FireEventsForCheck(obj, anim, from, to);
-        Emitter e = default;
-        if (!FillDb(part, ref e)) return;
-        e.M = _tab[s].Mut;
-        StepOne(ref _tab[s], ref e, dt);
-        _tab[s].Mut = e.M;
+        StepPart(part, dt);
     }
 }

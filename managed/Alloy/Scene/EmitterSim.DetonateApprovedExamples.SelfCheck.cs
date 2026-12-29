@@ -21,7 +21,7 @@ internal static unsafe partial class EmitterSim
         Reset();
         DetonateReach(check);
         Reset();
-        DetonateTexWait(check);
+        // D4, a burst that waits for its texture: cx_core emitters/tests.rs.
         Reset();
         log.Info(check.Ok ? "EmitterSim.DetonateApprovedExamples.SelfCheck: passed" : "EmitterSim.DetonateApprovedExamples.SelfCheck: FAILED");
     }
@@ -104,30 +104,6 @@ internal static unsafe partial class EmitterSim
         UnseatBlast(obj, first, ReachParts);
     }
 
-    // Given a one-shot Explosion burst whose texture is still streaming on first cast
-    // When frames tick while the texture is loading
-    // Then detonation is deferred up to ExplosionTexWaitMax and fires as soon as the texture lands or the grace caps
-    private static void DetonateTexWait(Checker check)
-    {
-        float wait = 0f;
-        check.Expect(ShouldDeferExplosionBurst(chunk: false, asked: true, birthRate: 6, modeClock: 0f, texPending: true, dt: 0.1f, ref wait) && wait > 0.09f,
-            "D4: Explosion burst defers while texture is still loading inside grace window");
-        check.Expect(ShouldDeferExplosionBurst(chunk: false, asked: true, birthRate: 6, modeClock: 0f, texPending: true, dt: 0.2f, ref wait) && wait > 0.29f,
-            "...and continues deferring while still under ExplosionTexWaitMax");
-        check.Expect(!ShouldDeferExplosionBurst(chunk: false, asked: true, birthRate: 6, modeClock: 0f, texPending: false, dt: 0.016f, ref wait),
-            "...and fires immediately once the texture becomes drawable");
-        wait = 0f;
-        check.Expect(ShouldDeferExplosionBurst(chunk: false, asked: true, birthRate: 6, modeClock: 0f, texPending: true, dt: 0.4f, ref wait),
-            "...defers at 0.4s (< 0.5s)");
-        check.Expect(!ShouldDeferExplosionBurst(chunk: false, asked: true, birthRate: 6, modeClock: 0f, texPending: true, dt: 0.2f, ref wait),
-            "...and stops deferring once ExplosionTexWaitMax is reached so a missing texture never stalls forever");
-        wait = 0f;
-        check.Expect(!ShouldDeferExplosionBurst(chunk: true, asked: true, birthRate: 6, modeClock: 0f, texPending: true, dt: 0.016f, ref wait)
-                  && !ShouldDeferExplosionBurst(chunk: false, asked: true, birthRate: 6, modeClock: 1f, texPending: true, dt: 0.016f, ref wait)
-                  && !ShouldDeferExplosionBurst(chunk: false, asked: false, birthRate: 6, modeClock: 0f, texPending: true, dt: 0.016f, ref wait),
-            "...and never defers chunk emitters, unrequested bursts, or already-burst slots");
-    }
-
     /// <summary>Does the snapshot of <paramref name="part"/> ask its emitter to burst?</summary>
     private static bool Asked(int part)
     {
@@ -148,12 +124,7 @@ internal static unsafe partial class EmitterSim
     private static int BlastFrame(DbId obj, int part, int s, AnimDef anim, float from, float to)
     {
         DbAnim.FireEventsForCheck(obj, anim, from, to);
-        Emitter e = default;
-        if (!FillDb(part, ref e)) return -1;
-        e.M = _tab[s].Mut;
-        ExplosionBirth(ref _tab[s], ref e, IntPtr.Zero, 1f / 60f);
-        _tab[s].Mut = e.M;
-        return _tab[s].Live;
+        return StepPart(part, 1f / 60f);
     }
 
     /// <summary>An animation 2 s long with <paramref name="first"/> at 0.25 s and <paramref name="second"/> at
