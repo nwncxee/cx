@@ -33,6 +33,10 @@ uniform ivec3 uAirTiles;    // xy = interior tile grid size (0 = mask off), z = 
 /// Steps along the part of the ray the air lies across, and the farthest the march looks, metres.
 const int CX_AIR_STEPS = 16;
 const float CX_AIR_FAR = 64.0;
+/// The finest step the march takes, metres, and the fewest it makes. A step lays the exact mean of the layer over its height
+/// whatever its length (CxAirDustSpan), and the noise is no finer than this: a short way through thin air takes fewer steps, not shorter ones.
+const float CX_AIR_FINEST = 0.2;
+const int CX_AIR_FEWEST = 4;
 /// Sub-step ceilings for the density march: near steps (< CX_AIR_SPLIT_FAR) keep up to four base sub-steps
 /// and refine steep ledges up to six sub-steps; far grazing steps (>= CX_AIR_SPLIT_FAR) stay at two base
 /// sub-steps with no split, capping worst-case grazing-angle march work and wave divergence.
@@ -191,6 +195,35 @@ float CxAirNoise(vec2 travelled, vec2 f1, vec2 flow, float heightAboveFloor)
 int CxAirWaveCount() { return (uImpCounts.w & 1) != 0 ? uImpCounts.x : 0; }
 int CxAirWakeCount() { return (uImpCounts.w & 1) != 0 ? uImpCounts.y : 0; }
 
+/// The most the live waves can raise the air along this ray, metres (CxAirWaveRoom).
+float cxAirRoom = 0.0;
+
+/// The most any live wave can raise the air on the ray from the eye along dir between t0 and t1, metres: the lift of
+/// CxAirWaveSample at its largest (a wisp of 0.65 + 0.70, against a wall), in CxAirAt's scale and under its cap. It dies with
+/// the crest, seconds before the wave itself does, and a wave farther off than its band (radius + 2.8) raises nothing here.
+float CxAirWaveRoom(vec3 dir, float t0, float t1)
+{
+    int wn = CxAirWaveCount();
+    if (wn <= 0) return 0.0;
+    if (abs(dir.z) > 1e-6)
+    {
+        float ta = (uAirSlab.x - uEyePos.z) / dir.z, tb = (uAirSlab.y + 2.2 - uEyePos.z) / dir.z;
+        t0 = max(t0, min(ta, tb));
+        t1 = min(t1, max(ta, tb));
+    }
+    if (t1 <= t0) return 0.0;
+    vec2 o = uEyePos.xy + dir.xy * t0, s = dir.xy * (t1 - t0);
+    float len2 = dot(s, s), crest = 0.0;
+    for (int i = 0; i < wn; i++)
+    {
+        vec2 q = o - uImpWavePos[i].xy;
+        q += s * (len2 > 1e-8 ? clamp(-dot(q, s) / len2, 0.0, 1.0) : 0.0);
+        float band = uImpWavePos[i].w + 2.8;
+        if (dot(q, q) < band * band) crest = max(crest, uImpWaveParam[i].z * clamp(uImpWaveTint[i].w * uImpScale.x, 0.0, 2.0));
+    }
+    return min(crest * (1.35 * 1.35 + 0.35) * 1.35, 2.2);
+}
+
 void CxAirWaveSample(vec2 pxy, float baseFloor, vec2 f1, out vec2 waveDisp, out float waveClear, out float waveBoost, out float waveLift)
 {
     waveDisp = vec2(0.0);
@@ -292,9 +325,8 @@ vec2 CxAirAt(vec3 p, vec3 dir, float dl, float end, bool allowSplit, out bool ne
                          min(c01.x > CX_AIR_WALL ? c01.x : 1e9, c11.x > CX_AIR_WALL ? c11.x : 1e9));
     float maxFloor = max(max(c00.x, c10.x), max(c01.x, c11.x));
     float maxTop = max(max(max(c00.w, c10.w), max(c01.w, c11.w)), uAirSlab.w);
-    float wavePad = CxAirWaveCount() > 0 ? 2.5 : 0.0;
     float slopeBound = 3.0 + 2.1 * dl;
-    if (p.z >= maxFloor + maxTop + slopeBound + wavePad || p.z <= minFloor - slopeBound) return vec2(0.0);
+    if (p.z >= maxFloor + maxTop + slopeBound + cxAirRoom || p.z <= minFloor - slopeBound) return vec2(0.0);
     vec4 p00 = CxAirPlane(c), p10 = CxAirPlane(c + ivec2(1, 0)), p01 = CxAirPlane(c + ivec2(0, 1)), p11 = CxAirPlane(c + ivec2(1, 1));
     bool jx0 = CxAirBlends(c00, p00, c10, p10, vec2(1.0, 0.0));
     bool jx1 = CxAirBlends(c01, p01, c11, p11, vec2(1.0, 0.0));
@@ -320,7 +352,7 @@ vec2 CxAirAt(vec3 p, vec3 dir, float dl, float end, bool allowSplit, out bool ne
     float maxTilt = max(max(abs(p00.x) + abs(p00.y), abs(p10.x) + abs(p10.y)),
                         max(abs(p01.x) + abs(p01.y), abs(p11.x) + abs(p11.y)));
     float pad = 0.5 * maxTilt;
-    if (p.z - maxHz >= maxFloor + maxTop + pad + wavePad) return vec2(0.0);
+    if (p.z - maxHz >= maxFloor + maxTop + pad + cxAirRoom) return vec2(0.0);
     if (p.z + maxHz <= minFloor - pad) return vec2(0.0);
     if (allowSplit && (maxTilt > 0.8 || !(jx0 && jx1 && jy0 && jy1)))
     {
@@ -674,7 +706,8 @@ vec4 CxAirMarch(ivec2 q)
         else if (uEyePos.y < uAirBoundsXY.y || uEyePos.y > uAirBoundsXY.w) return vec4(0.0, 0.0, 0.0, 1.0);
         if (t1 <= t0) return vec4(0.0, 0.0, 0.0, 1.0);
     }
-    float slabHi = uAirSlab.y + (CxAirWaveCount() > 0 ? 2.5 : 0.0);
+    cxAirRoom = CxAirWaveRoom(dir, t0, t1);
+    float slabHi = uAirSlab.y + cxAirRoom;
     if (abs(dir.z) > 1e-6)
     {
         float ta = (uAirSlab.x - uEyePos.z) / dir.z, tb = (slabHi - uEyePos.z) / dir.z;
@@ -684,7 +717,8 @@ vec4 CxAirMarch(ivec2 q)
     else if (uEyePos.z < uAirSlab.x || uEyePos.z > slabHi) return vec4(0.0, 0.0, 0.0, 1.0);
     if (t1 <= t0) return vec4(0.0, 0.0, 0.0, 1.0);
 
-    float dl = (t1 - t0) / float(CX_AIR_STEPS);
+    int steps = clamp(int(ceil((t1 - t0) / CX_AIR_FINEST)), CX_AIR_FEWEST, CX_AIR_STEPS);
+    float dl = (t1 - t0) / float(steps);
     bool pitDown = d > 0.0 && dir.z < -0.85;
     int nearSub = clamp(int(ceil(dl)), 1, CX_AIR_NEAR_SUB_MAX);
     int farSub = clamp(int(ceil(dl)), 1, CX_AIR_SUB_MAX);
@@ -692,7 +726,7 @@ vec4 CxAirMarch(ivec2 q)
     vec4 stepData[CX_AIR_STEPS];
     vec4 stepSpan[CX_AIR_STEPS];
     int first = -1, last = -1;
-    for (int k = 0; k < CX_AIR_STEPS; k++)
+    for (int k = 0; k < steps; k++)
     {
         vec2 stepTau = vec2(0.0);
         float stepFloor = 0.0;
