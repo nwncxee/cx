@@ -393,6 +393,8 @@ fn roomy<T>(v: &mut Vec<T>, to: usize) -> bool {
 const LOOKED_AT: usize = 256;
 /// The most particles an emitter is given room for before it has them. One that comes to have more is given twice the room each time.
 const AT_REST: i32 = 4096;
+/// The most links a bolt has. They are all there from its first frame, so that a bolt has its room at once, however absurd its rate.
+const MOST_LINKS: i32 = 65_536;
 
 impl Sim {
     pub fn new(max_emitters: usize, max_parts: usize) -> Self {
@@ -612,7 +614,7 @@ impl Sim {
         let rate = ask.birth_rate;
         let want = emit_want_f32(slot.mode, rate, ask.life, dt);
         // rate times life is what there is once the first of them die, which of a life of hours is never seen
-        let want = if slot.mode == mode::LIGHTNING { want } else { want.min(AT_REST) };
+        let want = want.min(if slot.mode == mode::LIGHTNING { MOST_LINKS } else { AT_REST });
         let births = if slot.mode == mode::FOUNTAIN && rate > 0.0 {
             if ask.trail != 0 {
                 1 + whole(rate * len::<M>(add(sub(kept.pos, kept.prev_pos), kept.leftover)))

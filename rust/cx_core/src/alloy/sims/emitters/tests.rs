@@ -147,6 +147,20 @@ fn a_block_is_as_large_as_what_lives_in_it() {
 }
 
 #[test]
+fn a_bolt_of_an_absurd_rate_has_no_more_than_the_most_links() {
+    let bolt = |part, rate| Ask { birth_rate: rate, has_target: 1, target_pos: [1.0, 0.0, 0.0], bolt_delay: 9.0, ..ask(part, mode::LIGHTNING) };
+    for rate in [1e7, 3e9, f32::MAX] {
+        let mut s = sim();
+        for n in 0..3 {
+            step(&mut s, n, 0.1, &[bolt(1, rate), bolt(2, 6000.0)]);
+        }
+        let (absurd, sane) = (slot(&s, 1), slot(&s, 2));
+        assert_eq!((absurd.live, absurd.cap, sane.live), (65_536, 65_536, 6000), "at a rate of {rate}");
+        assert!(s.records.len() <= 1 << 18 && s.tell().cap_lost > 0, "{} records, {} lost", s.records.len(), s.tell().cap_lost);
+    }
+}
+
+#[test]
 fn what_lands_is_thrown_back_or_lies() {
     let v = |[x, y, z]: V3| Vec3F { x, y, z };
     let z = v([0.0, 0.0, 1.0]);

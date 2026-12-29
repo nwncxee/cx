@@ -192,7 +192,7 @@ impl Hand<'_> {
             return;
         }
         if want > self.slot.cap {
-            self.tell.cap_lost += want - self.slot.cap;
+            self.tell.cap_lost = self.tell.cap_lost.saturating_add(want - self.slot.cap);
             want = self.slot.cap;
         }
         m.mode_clock += dt;
