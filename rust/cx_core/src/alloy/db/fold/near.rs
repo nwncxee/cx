@@ -37,8 +37,11 @@ pub fn missing(db: &impl Scene, seats: &Seats, recipes: &Recipes, loading: impl 
         }
         let parts = clamp_part_range(it.first, it.count, seats.parts() as i32);
         for part in parts.first..parts.first + parts.count {
-            let recipe = seats.held(db, part as usize).and_then(|slot| recipes.held(seats.recipe_at(slot)));
-            let id = recipe.map_or(0, |r| textures[r][0].get());
+            let Some(slot) = seats.held(db, part as usize) else { continue };
+            let id = match db.own_diffuse(part as usize) {
+                0 => recipes.held(seats.recipe_at(slot)).map_or(0, |r| textures[r][0].get()),
+                own => own,
+            };
             if id != 0 && loading(id) {
                 out.push(Missing { id, away });
             }

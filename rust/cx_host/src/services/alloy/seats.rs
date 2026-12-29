@@ -25,6 +25,7 @@ use super::textures;
 const PART_OBJ: usize = column_named("PartObj", 4);
 const PART_SLOT: usize = column_named("PartSlot", 4);
 const PART_RECIPE: usize = column_named("PartRecipe", 4);
+const PART_TEXTURES: usize = column_named("PartTexId", 4);
 const OBJ_SCENE: usize = column_named("ObjScene", 4);
 const OBJ_FIRST: usize = column_named("ObjPartFirst", 4);
 const OBJ_COUNT: usize = column_named("ObjPartCount", 4);
@@ -43,6 +44,8 @@ pub struct World {
     pub part_obj: *const u32,
     pub part_slot: *mut i32,
     pub part_recipe: *const i32,
+    /// Four of a part, the diffuse first.
+    pub part_textures: *const [u32; 4],
     pub obj_scene: *const u32,
     pub obj_first: *const i32,
     pub obj_count: *const i32,
@@ -75,6 +78,7 @@ impl World {
             part_obj: at(PART_OBJ).cast(),
             part_slot: at(PART_SLOT).cast(),
             part_recipe: at(PART_RECIPE).cast(),
+            part_textures: at(PART_TEXTURES).cast(),
             obj_scene: at(OBJ_SCENE).cast(),
             obj_first: at(OBJ_FIRST).cast(),
             obj_count: at(OBJ_COUNT).cast(),
@@ -163,6 +167,11 @@ impl Scene for World {
     fn recipe_of(&self, part: usize) -> i32 {
         // SAFETY: as in `object_of`.
         unsafe { self.part_recipe.add(part).read() }
+    }
+
+    fn own_diffuse(&self, part: usize) -> u32 {
+        // SAFETY: as in `object_of`; one element of the four, as the module's rule has it.
+        unsafe { self.part_textures.add(part).cast::<u32>().read() }
     }
 
     fn is_world(&self, id: u32) -> bool {

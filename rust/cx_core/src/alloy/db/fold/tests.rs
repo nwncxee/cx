@@ -16,6 +16,8 @@ struct Db {
     object: Vec<Object>,
     owner: Vec<u32>,
     recipe: Vec<i32>,
+    /// The diffuse a part has of its own.
+    own: Vec<u32>,
     seat: Vec<i32>,
 }
 
@@ -67,6 +69,9 @@ impl Scene for Db {
     fn recipe_of(&self, part: usize) -> i32 {
         self.recipe[part]
     }
+    fn own_diffuse(&self, part: usize) -> u32 {
+        self.own[part]
+    }
     fn is_world(&self, id: u32) -> bool {
         id == WORLD
     }
@@ -114,6 +119,7 @@ impl Host {
                 object: vec![Object::default(); objects],
                 owner: vec![0; parts],
                 recipe: vec![-1; parts],
+                own: vec![0; parts],
                 seat: vec![-1; parts],
             },
             seats: Seats::new(Sizes { slots, recipes: RECIPES, parts, objects }),
@@ -883,6 +889,17 @@ fn what_is_missing_near_the_player_is_named_once_and_the_nearest_first() {
     h.end(gone);
     h.frame();
     assert_eq!(look(&h, 81.0)[0], (2, 24.0));
+
+    // of the three parts that are left there, the first draws with 2 and the last with 3, unless they have a texture of their own
+    let first = h.db.object[h.live()[0]].first as usize;
+    let mut with = |own: [u32; 2]| {
+        [h.db.own[first], h.db.own[first + 2]] = own;
+        look(&h, 100.0)
+    };
+    assert_eq!(with([0, 0]), [(2, 5.0)]);
+    assert_eq!(with([8, 0]), [(8, 5.0)], "2 is drawn nowhere");
+    assert!(with([3, 0]).is_empty(), "its own is in, whether or not its recipe's is");
+    assert_eq!(with([3, 8]), [(8, 5.0)], "and its own is on its way where its recipe's is in");
 }
 
 /// Objects come, go, change and move in every order for many frames, on few rows, and after each frame a slot holds what the
