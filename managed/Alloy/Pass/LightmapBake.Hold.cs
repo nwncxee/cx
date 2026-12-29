@@ -451,7 +451,13 @@ internal static unsafe partial class LightmapBake
     private static void WaitOver(string why, in LoadProgress.Waits last)
     {
         LoadProgress.WaitEnd();
-        if (_hold.Wait.Stays) _log?.Info($"LoadWait: over after {last.Time:F1} s ({why}); still missing: {Missing(last)}");
+        if (_hold.Wait.Stays)
+        {
+            // where nothing is missing any more, the build named is of the frame before
+            string rest = last.Textures + last.Builds > 0 ? $"still missing: {Missing(last)}"
+                        : $"the last to come was {(LoadProgress.BuildNamed is { Length: > 0 } build ? build : "a texture")}";
+            _log?.Info($"LoadWait: over after {last.Time:F1} s ({why}); {rest}");
+        }
         bool own = _hold.WaitRaised;
         _hold.Wait = default; _hold.WaitRaised = _hold.OverSwap = _hold.Words = false;
         if (own) { Release(why); return; }

@@ -23,6 +23,8 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use ash::vk;
+use cx_host::platform::clock::monotonic_secs_f64;
+use cx_host::services::alloy::load_builds;
 
 use crate::backend::{Backend, FxMap, Shared, fx_map};
 use crate::device::tally;
@@ -252,10 +254,16 @@ pub(crate) fn run_one(sh: &Shared) -> Outcome<bool> {
         book.running += 1;
         job
     };
+    let from = monotonic_secs_f64();
     let (result, error, kind) = match build(sh, &job) {
         Ok(p) => (p, String::new(), Refusal::Driver),
         Err((r, text)) => (vk::Pipeline::null(), text, refused::kind_of(r)),
     };
+    let what = match &job {
+        Job::Link(j) => &j.what,
+        Job::Compute(j) => &j.what,
+    };
+    load_builds::built_off_frame((monotonic_secs_f64() - from) * 1000.0, format_args!("pipeline {what}"));
     if let Job::Compute(c) = &mut job {
         // freed here, not by the game thread that takes the result
         c.words = Vec::new();
