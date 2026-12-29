@@ -103,7 +103,7 @@ internal static unsafe partial class EmitterSim
     [StructLayout(LayoutKind.Sequential)]
     private struct Tell
     {
-        public int Emitters, Particles, Born, Died, NoTarget, Capped, CapPeak, CapLost, Reclaimed, Full, Faded, Rate0, Held, NoWind, Casts, Hits, Landed;
+        public int Emitters, Particles, Born, Died, NoTarget, Capped, CapPeak, CapLost, Reclaimed, Full, Faded, Rate0, Held, NoWind, Casts, Hits, Landed, Astray;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -197,7 +197,7 @@ internal static unsafe partial class EmitterSim
                 sizeof(Blast), Lies(&b, &b.Ask), Lies(&b, &b.At), Lies(&b, &b.Projectile),
                 sizeof(Tell), Lies(&t, &t.Emitters), Lies(&t, &t.Particles), Lies(&t, &t.Born), Lies(&t, &t.Died), Lies(&t, &t.NoTarget), Lies(&t, &t.Capped), Lies(&t, &t.CapPeak),
                 Lies(&t, &t.CapLost), Lies(&t, &t.Reclaimed), Lies(&t, &t.Full), Lies(&t, &t.Faded), Lies(&t, &t.Rate0), Lies(&t, &t.Held), Lies(&t, &t.NoWind), Lies(&t, &t.Casts),
-                Lies(&t, &t.Hits), Lies(&t, &t.Landed),
+                Lies(&t, &t.Hits), Lies(&t, &t.Landed), Lies(&t, &t.Astray),
                 sizeof(View), Lies(&v, &v.Slots), Lies(&v, &v.Index), Lies(&v, &v.Records), Lies(&v, &v.SlotOf), Lies(&v, &v.ChunkObj), Lies(&v, &v.ChunkFlags), Lies(&v, &v.Drawn),
                 Lies(&v, &v.Casts), Lies(&v, &v.Wakes), Lies(&v, &v.Released), Lies(&v, &v.Freed), Lies(&v, &v.Grew), Lies(&v, &v.Answers), Lies(&v, &v.Tell), Lies(&v, &v.SlotsN),
                 Lies(&v, &v.Arena), Lies(&v, &v.ChunkN), Lies(&v, &v.DrawnN), Lies(&v, &v.CastsN), Lies(&v, &v.WakesN), Lies(&v, &v.ReleasedN), Lies(&v, &v.FreedN),

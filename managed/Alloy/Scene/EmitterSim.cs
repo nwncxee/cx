@@ -249,6 +249,7 @@ internal static unsafe partial class EmitterSim
                 Queue(in pre, in e, existSlot);
             }
             Settle(last: true);
+            if (stepping) Audit();
             for (int i = 0; i < _sim.V.DrawnN; i++)
             {
                 ref Slot slot = ref _tab[(int)_sim.V.Drawn[i].Slot];
@@ -263,6 +264,17 @@ internal static unsafe partial class EmitterSim
             FlushChunkDestroys();
         }
         FrameZones.Add(FrameZones.Zone.Emit, tEmit);
+    }
+
+    /// <summary>Looks at one slot a frame, whose part has to be an emitter that is still there. One of a part that ended unheard is let go,
+    /// with its texture and the objects it threw, and counted.</summary>
+    private static void Audit()
+    {
+        if (_tabN == 0) return;
+        ref Slot slot = ref _tab[(int)((uint)_frame % (uint)_tabN)];
+        if (slot.Part < 0 || (EmitterTable.Has(slot.Part) && SlotOf(slot.Part) >= 0)) return;
+        _sim.V.Tell->Astray++;
+        Tells(Do.Forget, slot.Part);
     }
 
     /// <summary>Hand one stepped emitter's particles to the draw pass, drawn with texture name <paramref name="tex"/>.</summary>
@@ -1341,6 +1353,7 @@ internal static unsafe partial class EmitterSim
         if (freeSpans != 0) s += $" free-spans={freeSpans}";
         if (_reclaimed != 0) s += $" reclaimed={_reclaimed}";
         if (_full != 0) s += $" table-full={_full}";
+        if (_sim.V.Tell->Astray != 0) s += $" ASTRAY={_sim.V.Tell->Astray}";
         // CX-104: where the population came from, and how much of it the owned cull kept. A zero culled count
         // in a big area means the cull is not running (no camera), not that everything is on screen.
         s += $" src=db({DbInputs.EmitterCount}) scene={_dbScene} anim={(_dbAnim ? 1 : 0)}"

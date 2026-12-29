@@ -326,6 +326,36 @@ fn a_record_keeps_its_object_and_a_block_that_moves_takes_the_living_ones_along(
 }
 
 #[test]
+fn a_slot_that_says_what_cannot_be_is_counted() {
+    let whole = || {
+        let mut s = sim();
+        step(&mut s, 1, 0.5, &[Ask { birth_rate: 8.0, life: 5.0, ..ask(1, mode::FOUNTAIN) }, Ask { birth_rate: 1.0, ..ask(2, mode::SINGLE) }]);
+        s.forget_part(2);
+        s
+    };
+    assert!(whole().sound(0) && whole().sound(1));
+    let wrong: [fn(&mut Sim); 9] = [
+        |s| s.slots[0].live = s.slots[0].cap + 1,
+        |s| s.slots[0].part_gen += 1,
+        |s| s.slots[0].base += 1,
+        |s| s.slots[0].cap = i32::MAX,
+        |s| s.pool.slot_of_part[1] = 0,
+        |s| s.index[0] = 0,
+        |s| s.index[0] = s.index[1],
+        |s| s.index[0] = 1000,
+        |s| (s.slots[0].part, s.slots[0].tex) = (-1, 4),
+    ];
+    for (k, f) in wrong.into_iter().enumerate() {
+        let mut s = whole();
+        f(&mut s);
+        assert!(!s.sound(0), "fault {k}");
+        s.begin(2);
+        s.reclaim();
+        assert_eq!(s.tell().astray, 1);
+    }
+}
+
+#[test]
 fn a_map_entry_that_went_missing_is_found_again() {
     let mut s = sim();
     (1..9).for_each(|p| assert_eq!(s.find(p, 1, 1), Some(p as usize - 1)));

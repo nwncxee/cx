@@ -748,6 +748,13 @@ internal static unsafe partial class EmitterSim
         int topBefore = _sim.V.Top;
         int sc = Slot0(in ec);
         check.Expect(_tab[sc].Cap == 128 && _sim.V.Top == topBefore, "...and the next emitter has it, not more of the arena");
+
+        // No part 12 was ever filed, which is what the slot of a part that ended unheard looks like.
+        (int frameWas, int astray) = (_frame, _sim.V.Tell->Astray);
+        _frame = _tabN + sc;
+        Audit();
+        check.Expect(_slotOfPart[12] == 0 && _tab[sc].Part < 0 && _sim.V.Tell->Astray == astray + 1, "the slot of a part that is gone is let go, and counted");
+        (_frame, _sim.V.Tell->Astray) = (frameWas, astray);
     }
 
     private static ModelDef DbModel(int flags)

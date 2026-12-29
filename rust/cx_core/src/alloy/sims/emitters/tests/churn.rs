@@ -296,6 +296,7 @@ impl World {
         self.did[4] += left;
         assert!(self.kin.keys().eq(held.keys()), "frame {now}: {:?} have slots and {:?} should", held.keys(), self.kin.keys());
         let (mut texes, mut thrown, mut records) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+        assert!((0..self.sim.pool.tab_n).all(|s| self.sim.sound(s)) && self.sim.tell.astray == 0);
         for (part, &s) in &held {
             let (slot, k) = (self.sim.slots[s], &self.kin[part]);
             assert_eq!(slot.live as usize, k.ages.len(), "frame {now}: part {part} {k:?}");

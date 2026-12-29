@@ -85,7 +85,7 @@ pub struct FrameIn {
 }
 
 /// Every struct of this ABI, as `EmitterSim.Open` measures it.
-const LAYOUT: [usize; 202] = layout! {
+const LAYOUT: [usize; 203] = layout! {
     Particle { own head pos roll inh_decay inh_vel gap quat frame frame_time splat_normal vel prev_pos splat pad age }
     Kept { pos orient prev_pos prev_rot prev_world_pos prev_world_rot bx by bz leftover spawn_acc mode_clock seeded birthing fast_steps bolt_last_delta bolt_last_pos }
     Slot { index part part_gen kept tex tex_wait base cap live mode mover seen dist rng gob order opened chunk chunk_active }
@@ -94,7 +94,7 @@ const LAYOUT: [usize; 202] = layout! {
     Cast { ask rec was end point normal hit }
     Wake { was now }
     Blast { ask at projectile }
-    Tell { emitters particles born died no_target capped cap_peak cap_lost reclaimed full faded rate0 held no_wind casts hits landed }
+    Tell { emitters particles born died no_target capped cap_peak cap_lost reclaimed full faded rate0 held no_wind casts hits landed astray }
     View { slots index records slot_of chunk_obj chunk_flags drawn casts wakes released freed grew answers tell slots_n arena chunk_n drawn_n casts_n wakes_n released_n freed_n grew_n answers_n top free_n blast }
     FrameIn { field_a field_b sources field_n sources_n frame dt t max_yaw max_pitch strength gain base eye steps animates first last again has_eye wind stirs }
 };
@@ -188,9 +188,9 @@ mod tests {
 
     use super::*;
 
-    const OURS: [i32; 202] = {
-        let (mut a, mut i) = ([0; 202], 0);
-        while i < 202 {
+    const OURS: [i32; 203] = {
+        let (mut a, mut i) = ([0; 203], 0);
+        while i < 203 {
             a[i] = LAYOUT[i] as i32;
             i += 1;
         }
@@ -217,16 +217,16 @@ mod tests {
 
     #[test]
     fn another_layout_is_no_simulation() {
-        for at in [0, 7, 201] {
+        for at in [0, 7, 202] {
             let mut theirs = OURS;
             theirs[at] += 4;
             assert!(sim(&theirs).0.is_null(), "number {at}");
         }
-        assert!(sim(&OURS[..201]).0.is_null());
+        assert!(sim(&OURS[..202]).0.is_null());
         // SAFETY: null is allowed for all of these.
         unsafe {
-            assert!(cxrs_emitter_sim_new(-1, 16, null_mut(), OURS.as_ptr(), 202).is_null());
-            assert!(cxrs_emitter_sim_new(8, 16, null_mut(), null(), 202).is_null());
+            assert!(cxrs_emitter_sim_new(-1, 16, null_mut(), OURS.as_ptr(), 203).is_null());
+            assert!(cxrs_emitter_sim_new(8, 16, null_mut(), null(), 203).is_null());
             cxrs_emitter_sim_free(null_mut());
         }
     }

@@ -280,6 +280,8 @@ pub struct Tell {
     pub casts: i32,
     pub hits: i32,
     pub landed: i32,
+    /// Slots that were found to say what cannot be, by [`Sim::sound`] or by C#.
+    pub astray: i32,
 }
 
 /// Where everything lies until the next call.
@@ -387,6 +389,8 @@ fn roomy<T>(v: &mut Vec<T>, to: usize) -> bool {
     v.try_reserve_exact(to.saturating_sub(v.len())).is_ok()
 }
 
+/// The entries of a block that [`Sim::sound`] looks at.
+const LOOKED_AT: usize = 256;
 /// The most particles an emitter is given room for before it has them. One that comes to have more is given twice the room each time.
 const AT_REST: i32 = 4096;
 
@@ -543,11 +547,29 @@ impl Sim {
         self.pool.sync_arena_cap(0);
     }
 
+    /// Whether what slot `s` says of itself, its block and its part can be.
+    pub fn sound(&self, s: usize) -> bool {
+        let (a, b) = (&self.slots[s], &self.pool.slots[s]);
+        if a.part < 0 {
+            return b.part < 0 && (a.cap, a.live, a.tex) == (0, 0, 0);
+        }
+        let (Ok(from), Ok(n)) = (usize::try_from(a.base), usize::try_from(a.cap)) else { return false };
+        // a block's entries are its own records in some order, which their sum says well enough
+        let own = |k: &u32| (*k as usize).checked_sub(from + 1).is_some_and(|k| k < n);
+        (a.part, a.part_gen, a.base as u32, a.cap as u32) == (b.part, b.slot_gen, b.base, b.cap)
+            && self.pool.slot_of_part.get(a.part as usize) == Some(&(s as u32 + 1))
+            && (0..=a.cap).contains(&a.live)
+            && self.index.get(from..from + n).is_some_and(|block| {
+                block[..n.min(LOOKED_AT)].iter().all(own) && (n > LOOKED_AT || block.iter().map(|&k| k as usize - 1 - from).sum::<usize>() == n * n.saturating_sub(1) / 2)
+            })
+    }
+
     /// One slot at most that nothing has looked at for a while.
     fn reclaim(&mut self) {
         if self.pool.tab_n > 0 && self.pool.frame >= 0 {
-            // a slot that rests is looked at by C# alone
             let s = self.pool.frame as usize % self.pool.tab_n;
+            self.tell.astray += i32::from(!self.sound(s));
+            // a slot that rests is looked at by C# alone
             self.pool.slots[s].seen = self.slots[s].seen;
         }
         if let Ok(s) = usize::try_from(self.pool.reclaim_one()) {
