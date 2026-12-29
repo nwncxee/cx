@@ -83,9 +83,11 @@ pub fn demand_tex_ticks() -> i64 {
     DEMAND_TEX_TICKS.load(Ordering::Acquire)
 }
 
+/// Does the engine read a resource at this moment? With `step`, a whole network step counts as one read: it may demand a
+/// resource after another, and each then finds the disk idle. `LoadArea` runs inside such a step.
 #[inline]
-pub fn foreground_io_active() -> bool {
-    DEMAND_DEPTH.load(Ordering::Acquire) > 0 || NET_DEPTH.load(Ordering::Acquire) > 0
+pub fn foreground_io_active(step: bool) -> bool {
+    DEMAND_DEPTH.load(Ordering::Acquire) > 0 || step && NET_DEPTH.load(Ordering::Acquire) > 0
 }
 
 #[inline]
@@ -315,4 +317,23 @@ unsafe extern "C" fn on_gui(self_ptr: isize, dt: f32) -> i64 {
     };
     frame_zones::add(ZONE_GUI, t, 0);
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `LoadArea` runs in a network step of seconds, in which the engine reads for a small part of the time. Whoever reads
+    /// beside it may take the whole step for one read, as in play, or stop for no more than the demands.
+    #[test]
+    fn a_network_step_is_a_read_of_the_engines_only_where_that_is_asked_for() {
+        unsafe extern "C" fn step(_: isize, _: i32) -> i64 {
+            i64::from(foreground_io_active(true)) * 10 + i64::from(foreground_io_active(false))
+        }
+        NET_ORIG.store(step as *const () as *mut c_void, Ordering::Release);
+        // SAFETY: the step above reads neither of its arguments.
+        assert_eq!(unsafe { on_net(0, 0) }, 10);
+        NET_ORIG.store(core::ptr::null_mut(), Ordering::Release);
+        assert!(!foreground_io_active(true), "the step is over");
+    }
 }

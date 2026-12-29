@@ -8,6 +8,7 @@
 
 use alloc::vec::Vec;
 
+use cx_core::alloy::assets::nwsync::nwsync_effective_bg_cap;
 use cx_core::graphics::tex_work::{TexWork, Ticket};
 
 use crate::platform::thread::{self, Cpus, OsMutex, OsMutexGuard, Wake};
@@ -72,13 +73,19 @@ impl Gate {
         who
     }
 
+    /// How many may read the NWSync store at once. Never all of them: a file of its own waits for no turn.
+    fn readers(&self) -> usize {
+        let most = nwsync_effective_bg_cap(0, self.hold || self.work.loading()) as usize;
+        most.min(self.threads.saturating_sub(1)).max(1)
+    }
+
     fn startable(&self) -> bool {
-        !self.by_hand && self.work.startable(self.hold).is_some()
+        !self.by_hand && self.work.startable(self.hold, self.readers()).is_some()
     }
 
     fn start(&mut self) -> Option<(Ticket, Hands)> {
-        let hands = self.hands.filter(|_| self.startable())?;
-        Some((self.work.start(self.hold)?, hands))
+        let (hands, readers) = (self.hands.filter(|_| !self.by_hand)?, self.readers());
+        Some((self.work.start(self.hold, readers)?, hands))
     }
 
     /// Worker `me` is about to wait, and is to be woken from here on. False when it has no need to: a job queued since it last
@@ -126,6 +133,26 @@ pub fn begin_drain(hold: bool, transfers: bool, start: i64, budget: i64) {
     let mut g = gate();
     g.hold = hold;
     g.work.begin_drain(hold, transfers, start, budget);
+}
+
+/// The job is through with the store: a worker may start on the next one that reads it.
+pub fn has_read(job: i32) {
+    let who = {
+        let mut g = gate();
+        g.work.has_read(job);
+        if g.startable() { g.rouse(false) } else { 0 }
+    };
+    wake(who);
+}
+
+/// The game starts to load an area, or has loaded it: more may read the store from here on, so all that wait look again.
+pub fn area_loads(starts: bool) {
+    let who = {
+        let mut g = gate();
+        g.work.area_loads(starts);
+        g.rouse(true)
+    };
+    wake(who);
 }
 
 /// Wakes every worker that waits: there may be room again for what they decode.

@@ -222,6 +222,9 @@ internal static unsafe class TexStream
         /// <summary>Inside <c>LoadArea</c>: <see cref="TexLoad.Offer"/>'s main-thread ticks, the engine's own
         /// <c>CExoResMan::Demand</c> ticks, and the ticks <c>cx-load</c> was busy beside it.</summary>
         public long Offers, Demands, Busy, DemMdl, DemOther, DemCalls;
+        /// <summary>What the texture registry's workers were through with at the entry, the return and the placement, and what
+        /// was still on its way then.</summary>
+        public long TexStart, TexEnd, TexPlaced, TexLeft;
     }
     private static Transition _t;
     /// <summary>Per segment of <see cref="_t"/> (<see cref="Segment"/>): the drain's ticks and builds.</summary>
@@ -253,7 +256,11 @@ internal static unsafe class TexStream
         ModelLoad.OnLoadArea(area);
         _t.LoadStart = Stopwatch.GetTimestamp();
         _inLoadArea = true;
+        _t.TexStart = Db.TexRegistry.HandedBack;
+        Db.TexRegistry.AreaLoads(true);
         int ok = (*_loadAreaSlot)(area, camera, loadscreen);
+        Db.TexRegistry.AreaLoads(false);
+        _t.TexEnd = Db.TexRegistry.HandedBack;
         _inLoadArea = false;
         CX.Services.Perf.ModelZonesService.MarkLoadEnd();
         _t.LoadEnd = Stopwatch.GetTimestamp();
@@ -284,6 +291,8 @@ internal static unsafe class TexStream
             _t.Placed = Stopwatch.GetTimestamp();
             if (_t.Sent == 0) _t.Sent = _t.Placed;
             _t.QueuedAtPlace = _queue.Count;
+            _t.TexPlaced = Db.TexRegistry.HandedBack;
+            _t.TexLeft = Db.TexRegistry.InFlight;
         }
         (*_placedSlot)(msg);
     }
@@ -327,6 +336,8 @@ internal static unsafe class TexStream
             line += $" | held {Seg(2, "", t.Sent, t.Placed == 0 ? end : t.Placed).TrimStart()}{LightmapBake.HeldClause()}";
             line += t.Placed == 0 ? " | never placed"
                   : $" | placed {(t.Placed - t.LoadStart) / f:F2} s after LoadArea began, {t.QueuedAtPlace} textures still queued, drained {Seg(3, "", t.Placed, end).TrimStart()} later";
+            line += $" | Alloy's textures: {t.TexEnd - t.TexStart} decoded in LoadArea";
+            if (t.Placed != 0) line += $", {t.TexPlaced - t.TexStart} by the placement, {t.TexLeft} still on their way then";
         }
         line += $" | streaming {(On ? $"on, {PlacedMs} ms/frame (to the send {LoadingMs}, under the hold 0)" : "off")}{(cut != null ? $" -- cut short: {cut}" : "")}";
         string src = ResSources.Line();
