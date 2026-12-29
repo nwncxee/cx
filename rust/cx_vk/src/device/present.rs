@@ -776,13 +776,38 @@ fn submit_held(sh: &Shared, b: &mut Backend) -> Outcome<()> {
     crate::execute::record::submit_held(sh, b, None)
 }
 
-/// Records and queues the present's own work for window image `idx`, showing `what`: waits the pending acquire,
-/// signals the image's ready semaphore. Answers the graphics value the submit signals. A failed recording or submit puts
-/// every layout it moved back.
+/// Records and queues the present's own work for window image `idx`, showing `what`, and signals the image's ready
+/// semaphore. Answers as [`submit_own`] does.
 fn submit_present(sh: &Shared, b: &mut Backend, idx: usize, what: Show) -> Outcome<u64> {
     let Some(&ready) = b.dev.swap.present_sems.get(idx) else {
         return Err(b.faults.note(Refusal::Stale, format_args!("Present: window image {idx} has no ready semaphore")));
     };
+    submit_own(sh, b, ready, |sh, b, cmd| record_present(sh, b, cmd, idx, what))
+}
+
+/// The frame a present would generate from the prepared one, with no window image to go on: for a self-check, whose device
+/// has no window. The frame's list is queued first, and the present after this one ends the frame.
+pub(crate) fn generate_unseen(sh: &Shared, b: &mut Backend) -> Outcome<ImageId> {
+    submit_held(sh, b)?;
+    submit_own(sh, b, vk::Semaphore::null(), |sh, b, cmd| {
+        let mut undo = PresentUndo::default();
+        if frame_gen::generate(sh, b, cmd, &mut undo) {
+            return Ok(undo);
+        }
+        undo.restore(b);
+        Err(b.faults.note(Refusal::BadArg, format_args!("no frame was generated: none was prepared, or it was refused above")))
+    })?;
+    Ok(frame_gen::made(b))
+}
+
+/// Records and queues work of the present's own: waits the pending acquire, signals `ready` (null: nothing). Answers the
+/// graphics value the submit signals. A failed recording or submit puts every layout it moved back.
+fn submit_own(
+    sh: &Shared,
+    b: &mut Backend,
+    ready: vk::Semaphore,
+    record: impl FnOnce(&Shared, &mut Backend, vk::CommandBuffer) -> Outcome<PresentUndo>,
+) -> Outcome<u64> {
     let (slot, sc) = sync::take_slot(sh, b, Lane::Graphics)?;
     let dev = &sh.gpu.device;
     // SAFETY: `take_slot` answers a slot whose last submit has finished, so its pool's command buffer is idle.
@@ -797,7 +822,7 @@ fn submit_present(sh: &Shared, b: &mut Backend, idx: usize, what: Show) -> Outco
     // The present never goes beside async work: its answer (whether it joined) is not needed.
     let _ = sync::begin_recording(b, Lane::Graphics, false);
     timing::time_begin(sh, b, slot, sc.cmd);
-    let recorded = record_present(sh, b, sc.cmd, idx, what);
+    let recorded = record(sh, b, sc.cmd);
     timing::time_end(sh, b, slot, sc.cmd, recorded.is_ok());
     // SAFETY: `sc.cmd` is recording; nothing records into it after this.
     let ended = unsafe { dev.end_command_buffer(sc.cmd) };

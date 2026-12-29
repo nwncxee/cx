@@ -109,6 +109,7 @@ internal static partial class GpuGolden
         FsrResolveApprovedSelfCheck(vk, check, log);
         FsrSkyRegressionSelfCheck(vk, check, log);
         FsrGlowSelfCheck(vk, check, log);
+        FrameGenSelfCheck(vk, check, log);
         CoplanarSelfCheck(vk, check, log);
         StillFrameSelfCheck(vk, check, log);
         StillFrameApprovedSelfCheck(vk, check, log);

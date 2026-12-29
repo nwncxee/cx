@@ -152,6 +152,8 @@ pub struct FrameGen {
     run: Run,
     /// Frames made and queued for the window.
     pub(crate) shown: u64,
+    /// Frames made from the depth and motion FSR dilated.
+    pub(crate) shared: u64,
 }
 
 // SAFETY: the context pointers are opaque handles of the leaf, used only by whoever holds the backend.
@@ -172,6 +174,7 @@ impl FrameGen {
             prepared: None,
             run: Run { now: false, before: false, turn: 0 },
             shown: 0,
+            shared: 0,
         }
     }
 }
@@ -550,6 +553,7 @@ pub(crate) fn generate(sh: &Shared, b: &mut Backend, cmd: vk::CommandBuffer, und
         return false;
     }
     g.run.now = true;
+    g.shared += u64::from(!fsr.is_null());
     true
 }
 
@@ -567,14 +571,15 @@ pub(crate) fn end_present(b: &mut Backend) {
     g.run.end();
 }
 
-/// Drops the context and its images so the next ready question makes them afresh, keeping the shown count and lifting no
+/// Drops the context and its images so the next ready question makes them afresh, keeping the counts and lifting no
 /// refusal. Precondition: the GPU is idle.
 pub(crate) fn forget(sh: &Shared, b: &mut Backend) {
     drop_images(sh, b);
-    let shown = b.exec.frame_gen.shown;
+    let (shown, shared) = (b.exec.frame_gen.shown, b.exec.frame_gen.shared);
     let refused = b.exec.frame_gen.refused.take();
     close(sh, b);
     b.exec.frame_gen.shown = shown;
+    b.exec.frame_gen.shared = shared;
     b.exec.frame_gen.refused = refused;
 }
 
