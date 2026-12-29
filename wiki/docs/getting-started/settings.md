@@ -52,7 +52,7 @@ The FPS overlay shows both numbers, as in `72 FPS (FG: 144 FPS)`: first the fram
 
 ## Area change effect
 
-**Area change effect** (`ui.areaswap`, off by default) replaces the loading screen between two areas. The area you leave comes apart, and the one you enter builds up in its place as soon as it can be drawn. It doesn't make the load longer, and the picture keeps moving while the game is busy loading.
+**Area change effect** (`ui.areaswap`, off by default) replaces the loading screen between two areas. The area you leave comes apart, and the one you enter builds up in its place once what is around you is there ([While an area loads](#while-an-area-loads)). The picture keeps moving while the game is busy loading.
 
 | Style | What you see |
 | --- | --- |
@@ -67,6 +67,16 @@ The FPS overlay shows both numbers, as in `72 FPS (FG: 144 FPS)`: first the fram
 If moving pictures make you feel ill, pick **Just load**. A server can choose a style for you or draw one of its own, but once you have picked Just load yourself, neither changes what you see.
 
 Server owners: `ui.areaswap` can be held like other settings, by number (`0` Off to `6` Just load), and a `cx_areachange.shd` in your hak or NWSync replaces the look. See [the area change](https://github.com/nwncxee/cx/blob/main/docs/shader-overrides.md#the-area-change) for how to write one.
+
+## While an area loads
+
+With Alloy on, the loading screen or your area change effect stays up until the textures around your character are in. It goes as soon as they are, or once none has arrived for three seconds. **Wait for nearby textures** (`ui.loadwait`, under **Interface → Theme & fonts**) is the longest it may stay for them: 20 seconds by default, and 0 shows the area at once. Any key, click or step ends the wait. The server hears that you have arrived before the wait starts.
+
+Textures further away go on loading while you play. Until a surface has its texture it is plain grey, and glows, particles and most leaves stay invisible. A white surface means that its texture is missing from your files or could not be read.
+
+The first time you enter a module after an update of CX, your graphics driver or the server's shaders, the wait can take longer while the driver prepares them. If you end it early, water and a server's own materials look plain until theirs are ready. When a server turns the CX sky on, the area keeps its own sky until the new one is ready, then changes over at once.
+
+CX keeps the lighting it has baked on disk, so an area you come back to loads faster. `lightmap.disk` in `cx.cfg` is the space it may use: 8192 MiB by default, from 64 to 65536. When that is full, the files unused for longest are deleted, about a tenth at a time and only while nothing is loading. On a nearly full disk CX keeps less, so that 2 GiB stay free.
 
 ## Settings, knobs, and `cx.cfg`
 
