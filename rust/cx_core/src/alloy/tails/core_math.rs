@@ -19,7 +19,6 @@ use crate::math::{
     sqrt_f32, tan_f32, v3_cross, v3_dot, v3_sub,
 };
 
-use super::cull_stage::stage_ring_grow_cap;
 use super::types::*;
 
 // ===========================================================================
@@ -195,17 +194,6 @@ pub const fn frame_graph_intervals_disjoint(
     b_last: u32,
 ) -> bool {
     a_last < b_first || b_last < a_first
-}
-
-/// Overflow-free `FrameInputs` light-array growth (`RecordLocalLight`, `RecordAreaLight`).
-#[inline]
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(next =>
-    ensures
-        1 <= next && next <= FRAME_INPUTS_MAX_LIGHTS,
-        (need >= 1 && need <= FRAME_INPUTS_MAX_LIGHTS) ==> next >= need,
-))]
-pub fn frame_inputs_next_cap(cur: i32, need: i32) -> i32 {
-    stage_ring_grow_cap(cur, need, FRAME_INPUTS_MAX_LIGHTS)
 }
 
 /// Monotonic `PassRegistry` admission guard: once sealed or at cap, registration is refused.

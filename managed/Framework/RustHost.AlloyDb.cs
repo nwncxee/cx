@@ -403,35 +403,10 @@ public static unsafe partial class RustHost
 
     // ---- 5. DbLights (`cxrs_p17_db_light_*`) ----
 
-    internal const byte LightAdmitReject = 0;
-    internal const byte LightAdmitLocal = 1;
-    internal const byte LightAdmitDir = 2;
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern ulong cxrs_p17_db_light_fnv1a_mix(ulong h, ulong v);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_db_light_classify_admit(byte enabled, float range, float inten, float r, float g, float b, float dirRange);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_db_light_subtracts(float r, float g, float b);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern float cxrs_p17_db_light_area_term_clamp(float v);
-
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_db_light_adjust(
         float range, float inten, float radiusMult, float overbrightScale,
         float r, float g, float b, RustLightAdjusted* outAdj);
-
-    internal static ulong P17DbLightFnv1aMix(ulong h, ulong v) => cxrs_p17_db_light_fnv1a_mix(h, v);
-
-    internal static byte P17DbLightClassifyAdmit(bool enabled, float range, float inten, Vector3 rgb, float dirRange)
-        => cxrs_p17_db_light_classify_admit(enabled ? (byte)1 : (byte)0, range, inten, rgb.X, rgb.Y, rgb.Z, dirRange);
-
-    internal static bool P17DbLightSubtracts(Vector3 rgb) => cxrs_p17_db_light_subtracts(rgb.X, rgb.Y, rgb.Z) != 0;
-
-    internal static float P17DbLightAreaTermClamp(float v) => cxrs_p17_db_light_area_term_clamp(v);
 
     internal static void P17DbLightAdjust(float range, float inten, float radiusMult, float overbrightScale, ref Vector3 rgb, out float adjR)
     {

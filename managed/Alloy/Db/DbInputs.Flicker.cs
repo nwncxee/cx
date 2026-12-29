@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using CX.Alloy.Mdl;
 using CX.Framework;
 
@@ -13,6 +14,7 @@ namespace CX.Alloy.Db;
 internal static partial class DbInputs
 {
     /// <summary>One channel's authored pulse: the lowest and highest key across every pulse track the node has.</summary>
+    [StructLayout(LayoutKind.Sequential)]
     internal struct PulseRange { public float Lo, Hi; public bool Any => Hi > 0f; }
 
     private struct PartPulseEntry
@@ -25,11 +27,8 @@ internal static partial class DbInputs
 
     private sealed class FlickerEvalState
     {
-        public bool SuppressWave;
-        public bool LastFlickered;
-        public float LastKeep;
-        public float LastPhase;
-        public Vector3 LastBaseCol;
+        /// <summary>The time a check gives in place of the clock's.</summary>
+        public float? At;
     }
 
     private static readonly PartPulseEntry[] _partPulse = new PartPulseEntry[SceneDb.MaxParts];
@@ -41,32 +40,17 @@ internal static partial class DbInputs
     /// <summary>Supermodel hops searched for the node's animations.</summary>
     private const int MaxSuper = 8;
 
-    /// <summary>When true, <see cref="Flicker"/> clamps radius/multiplier to pulse peaks and records flicker terms
-    /// without scaling colour by the wall-clock wave, keeping structural signatures flicker-free.</summary>
-    internal static bool SuppressFlickerWave
-    {
-        get => _flkEval.SuppressWave;
-        set => _flkEval.SuppressWave = value;
-    }
-
-    /// <summary>Returns and clears the flicker parameters captured by the most recent <see cref="Flicker"/> call.</summary>
-    internal static bool TakeLastFlicker(out float keep, out float phase, out Vector3 baseCol)
-    {
-        if (!_flkEval.LastFlickered) { keep = 1f; phase = 0f; baseCol = default; return false; }
-        _flkEval.LastFlickered = false;
-        keep = _flkEval.LastKeep; phase = _flkEval.LastPhase; baseCol = _flkEval.LastBaseCol;
-        return true;
-    }
-
     /// <summary>Wall-clock seconds since boot for deterministic flicker evaluation.</summary>
     internal static float FlickerTime()
-        => (float)((Stopwatch.GetTimestamp() - _flkT0) / (double)Stopwatch.Frequency);
+        => _flkEval.At ?? (float)((Stopwatch.GetTimestamp() - _flkT0) / (double)Stopwatch.Frequency);
+
+    /// <summary>A check's own time, null for the clock's.</summary>
+    internal static float? TimeForCheck { get => _flkEval.At; set => _flkEval.At = value; }
 
     /// <summary>Steady the reach and flicker the colour of light <paramref name="l"/> when an animation is
     /// driving it through an authored pulse. Untouched otherwise, and when <c>light.flicker</c> is 0.</summary>
     private static void Flicker(ref DbLight l, int part)
     {
-        _flkEval.LastFlickered = false;
         float amp = Lighting.Flicker.V;
         if (amp <= 0f || part < 0) return;
         byte anim = SceneDb.PartLitAnim[part];
@@ -79,11 +63,6 @@ internal static partial class DbInputs
         if ((anim & DbAnim.LitMul) != 0 && In(mu, l.Multiplier)) { keep *= mu.Lo / mu.Hi; l.Multiplier = mu.Hi; }
         if (keep >= 1f) return;
         float phase = (uint)(long)l.Id * 2654435761u * (MathF.Tau / 4294967296f);
-        _flkEval.LastFlickered = true;
-        _flkEval.LastKeep = keep;
-        _flkEval.LastPhase = phase;
-        _flkEval.LastBaseCol = l.Colour;
-        if (_flkEval.SuppressWave) return;
         l.Colour *= Wave(FlickerTime() * Lighting.FlickerSpeed.V, phase, MathF.Min(1f, (1f - keep) * amp));
     }
 

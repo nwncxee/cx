@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using CX.Alloy.Db;
 using CX.Framework;
 
 namespace CX.Alloy;
@@ -78,33 +79,27 @@ public static class FrameInputs
     /// <summary><c>Scene::SetBlindLights</c> is up (for every scene): one object's lights alone light the walk, so
     /// the baked pages (every static light) and the fog's sky term stand down with the area pair.</summary>
     public static bool Blind { get => _cur.Blind; set => _cur.Blind = value; }
-    // --- The light snapshot: every active point light in the area, read from the LightManager MASTER list
-    // once per world frame by SceneInputs. Values are COPIED, never the PartLight* (the engine frees it on
-    // area/module boundaries -- the AurTexture lifetime lesson); the id is kept for equality only.
-    //
-    // #257: no fixed worst-case array survives here. Both sets grow to whatever the master list holds, so
-    // there is no ceiling to overflow, no overflow counter to read, and no nearest-K eviction to churn --
-    // CasterPass::CubePass does its own nearest-first pick against its cube budget, which is the only
-    // selection that was ever load-bearing.
+    // --- The light snapshot: every active point light in the area, walked once per world frame and read in
+    // place (LightRig). CasterPass::CubePass does its own nearest-first pick against its cube budget, which is
+    // the only selection that was ever load-bearing.
 
     /// <summary>Shadow-worthy point lights recorded this frame.</summary>
-    public static int LocalLightCount { get => _cur.LocalLightCount; set => _cur.LocalLightCount = value; }
-    /// <summary>Engine light identity (the <c>PartLight*</c> from the master-list walk) -- the slot-binding
-    /// key. NEVER dereferenced outside the walk; used only for equality, where a recycled pointer simply
-    /// reads as a new light.</summary>
-    public static IntPtr[] LocalLightId { get => _cur.LocalLightId; set => _cur.LocalLightId = value; }
+    public static int LocalLightCount { get => LightRig.Now.Casters; set => LightRig.Now.Casters = value; }
+    /// <summary>The light's identity in the scene database (<c>DbInputs.LitId</c>) -- the slot-binding key,
+    /// used only for equality.</summary>
+    public static Col<IntPtr> LocalLightId => LightRig.CasterId;
     /// <summary>World-space light position (<c>PlPos</c>, +0xac) -- the cube's bake origin. It is the SAME
     /// value <see cref="AreaLightPosRange"/> shades from, deliberately: a cube baked from anywhere else
     /// computes occlusion for a light that is not where the BRDF thinks it is.</summary>
-    public static Vector3[] LocalLightPos { get => _cur.LocalLightPos; set => _cur.LocalLightPos = value; }
+    public static Col<Vector3> LocalLightPos => LightRig.CasterPos;
     /// <summary>Light reach (cube far plane) = <c>GetLightAdjustedRadius</c>, the engine's own lit radius off
     /// <c>PartLight+0x70</c>: exactly the sphere the receiver's attenuation has support over, so nothing
     /// outside it is worth baking.</summary>
-    public static float[] LocalLightRange { get => _cur.LocalLightRange; set => _cur.LocalLightRange = value; }
+    public static Col<float> LocalLightRange => LightRig.CasterReach;
     /// <summary>Light RGB (<c>+0x64</c>) -- for light-&gt;slot matching / debug, not the cube itself.</summary>
-    public static Vector3[] LocalLightColor { get => _cur.LocalLightColor; set => _cur.LocalLightColor = value; }
+    public static Col<Vector3> LocalLightColor => LightRig.CasterColour;
     /// <summary>Somebody or something that moves holds this light (a creature's torch, a spell, a door's lamp).</summary>
-    public static bool[] LocalLightCarried { get => _cur.LocalLightCarried; set => _cur.LocalLightCarried = value; }
+    public static Col<bool> LocalLightCarried => LightRig.CasterCarried;
     /// <summary>Current area carries the ARE interior flag -- no sun, so nothing directional is worth
     /// rendering there. Recomputed once per frame by <see cref="SceneInputs"/> (which walks the engine's
     /// own area chain); false until an area is known, which is the exterior-shaped default.</summary>
@@ -125,124 +120,66 @@ public static class FrameInputs
     public static bool HasFocus { get => _cur.HasFocus; set => _cur.HasFocus = value; }
     /// <summary>The shadow focus (player position) -- the nearest-K key for overflow areas.</summary>
     public static Vector3 Focus { get => _cur.Focus; set => _cur.Focus = value; }
-    /// <summary>Starting capacity of both snapshots. Not a ceiling: a denser area grows them once and keeps
-    /// the larger arrays for the session. A dense live area runs ~120 lights.</summary>
-    private const int InitialLights = 256;
-
-    /// <summary>Record one shadow-casting point light (identity, world pos, reach, RGB). Dedup by IDENTITY,
-    /// so a repeat walk in the same frame refreshes the entry rather than doubling it. Alloc-free in the
-    /// steady state -- <see cref="ResetLocalLights"/> has already sized them off the master list, so the
-    /// growth branch below is a guard rather than a path.</summary>
-    public static void RecordLocalLight(IntPtr id, Vector3 pos, float range, Vector3 color, bool carried = false)
+    /// <summary>For a check: one shadow-casting point light more, which has not been recorded yet.</summary>
+    internal static void RecordLocalLight(IntPtr id, Vector3 pos, float range, Vector3 color, bool carried = false)
     {
         if (!float.IsFinite(range) || range < 0f) range = 0f;
-        for (int i = 0; i < LocalLightCount; i++)
-            if (LocalLightId[i] == id)
-            { LocalLightPos[i] = pos; LocalLightRange[i] = range; LocalLightColor[i] = color; LocalLightCarried[i] = carried; return; }
-        if (LocalLightCount == LocalLightId.Length)
-        {
-            int n = RustHost.P19TailsFrameInputsNextCap(LocalLightId.Length, LocalLightCount + 1);
-            if (n <= LocalLightCount) return;
-            Array.Resize(ref _cur.LocalLightId, n); Array.Resize(ref _cur.LocalLightPos, n);
-            Array.Resize(ref _cur.LocalLightRange, n); Array.Resize(ref _cur.LocalLightColor, n);
-            Array.Resize(ref _cur.LocalLightCarried, n);
-        }
         int at = LocalLightCount++;
-        LocalLightId[at] = id; LocalLightPos[at] = pos; LocalLightRange[at] = range; LocalLightColor[at] = color;
-        LocalLightCarried[at] = carried;
+        (LocalLightId[at], LocalLightPos[at], LocalLightRange[at], LocalLightColor[at], LocalLightCarried[at]) = (id, pos, range, color, carried);
     }
 
-    /// <summary>Clear the per-frame shadow-candidate set (top of each master-list walk). <paramref
-    /// name="expect"/> is the master list's own count, which the recorded set is a subset of -- so sizing
-    /// off it here is what keeps <see cref="RecordLocalLight"/> from ever allocating on the render thread.</summary>
-    public static void ResetLocalLights(int expect)
-    {
-        LocalLightCount = 0;
-        if (expect <= LocalLightId.Length) return;
-        int n = RustHost.P19TailsFrameInputsNextCap(LocalLightId.Length, expect);
-        if (n <= LocalLightId.Length) return;
-        Array.Resize(ref _cur.LocalLightId, n); Array.Resize(ref _cur.LocalLightPos, n);
-        Array.Resize(ref _cur.LocalLightRange, n); Array.Resize(ref _cur.LocalLightColor, n);
-        Array.Resize(ref _cur.LocalLightCarried, n);
-    }
+    /// <summary>For a check: no light casts a shadow.</summary>
+    internal static void ResetLocalLights() => (LocalLightCount, LightRig.Now.InPlace) = (0, 0);
 
     // --- Extender-owned point lighting: EVERY active point light in the area (shadow-casting or not),
     // snapshotted from the same master-list walk and fed to the Alloy pass's clustered light SSBO (#83).
 
     /// <summary>Point lights snapshotted this walk -- the Alloy path's set. The deferred path has no light
     /// ceiling by design, and neither has the snapshot that feeds it.</summary>
-    public static int LightCount { get => _cur.LightCount; set => _cur.LightCount = value; }
+    public static int LightCount { get => LightRig.Now.Count; set => LightRig.Now.Count = value; }
     /// <summary>Live point lights admitted by the walk, before <see cref="SceneInputs"/> appends post-departure
     /// fadeout ghosts. Focus lighting reads only these so fading ghosts cannot keep an area lit.</summary>
-    public static int LiveLightCount { get => _cur.LiveLightCount; set => _cur.LiveLightCount = value; }
+    public static int LiveLightCount { get => LightRig.Now.Live; set => LightRig.Now.Live = value; }
     /// <summary>Scene handle value (<c>DbId.Value</c>) whose light rig is currently published, or 0 when unset
     /// (e.g. off-device tests recording lights directly).</summary>
-    public static uint LightScene { get => _cur.LightScene; set => _cur.LightScene = value; }
+    public static uint LightScene { get => LightRig.Now.Scene; set => LightRig.Now.Scene = value; }
     /// <summary>World pos (xyz) + lit range (w), packed as one vec4 per light.</summary>
-    public static Vector4[] AreaLightPosRange { get => _cur.AreaLightPosRange; set => _cur.AreaLightPosRange = value; }
+    public static Col<Vector4> AreaLightPosRange => LightRig.PosRange;
     /// <summary>Light RGB (sRGB as stored in PartLight; the shader linearizes).</summary>
-    public static Vector3[] AreaLightColor { get => _cur.AreaLightColor; set => _cur.AreaLightColor = value; }
+    public static Col<Vector3> AreaLightColor => LightRig.Colour;
     /// <summary>PartLight identity per area light (equality only) -- keys the CPU-side light-&gt;cube-slot
     /// bind.</summary>
-    public static IntPtr[] AreaLightId { get => _cur.AreaLightId; set => _cur.AreaLightId = value; }
+    public static Col<IntPtr> AreaLightId => LightRig.Id;
     /// <summary>Cube slot per area light (-1 = casts no shadow / no cube) -- resolved at the pass slot right
     /// after the bake, so the mapping and the cube contents are the same frame's, and read by the owned
     /// lit stage.</summary>
-    public static int[] AreaLightSlot { get => _cur.AreaLightSlot; set => _cur.AreaLightSlot = value; }
+    public static Col<int> AreaLightSlot => LightRig.Slot;
     /// <summary>Ambient-class light (PartLight type@0x80 != 0): vanilla adds <c>c * att</c> straight to the
     /// ambient term, no N.L and no shadow. Uploaded as cube slot <see cref="AmbientSlot"/>.</summary>
-    public static bool[] AreaLightAmbient { get => _cur.AreaLightAmbient; set => _cur.AreaLightAmbient = value; }
+    public static Col<bool> AreaLightAmbient => LightRig.Ambient;
     /// <summary>The slot value the lit stage reads as "ambient class"; -1 stays "no cube".</summary>
     public const int AmbientSlot = -2;
     /// <summary>This light is in the lightmap pages (the three-branch static rule, classified at the walk).
     /// A baked surface skips it in the real-time loop; uploaded as the static bit in the record's w.</summary>
-    public static bool[] AreaLightStatic { get => _cur.AreaLightStatic; set => _cur.AreaLightStatic = value; }
+    public static Col<bool> AreaLightStatic => LightRig.Fixed;
     /// <summary>A static light's index in the bake's set (-1 = none), uploaded above the static bit: what a
     /// baked surface's pick names its mover shares by.</summary>
-    public static int[] AreaLightSetIndex { get => _cur.AreaLightSetIndex; set => _cur.AreaLightSetIndex = value; }
+    public static Col<int> AreaLightSetIndex => LightRig.SetIndex;
     /// <summary>Area lights that resolved to a real cube slot on the last walk. Zero while cubes render is
     /// exactly the "shadows are on but invisible" state -- the receiver's no-slot path returns full light
     /// and says nothing.</summary>
     public static int LightsWithCube { get => _cur.LightsWithCube; set => _cur.LightsWithCube = value; }
-    /// <summary>Restart the snapshot (top of each master-list walk -- the walk is idempotent, so the latest
-    /// walk simply wins). <paramref name="expect"/> is the master list's own count: sizing off it means a
-    /// dense area grows the arrays once, at the top of its first walk, instead of doubling mid-walk.</summary>
-    public static void BeginAreaLights(int expect)
-    {
-        LightCount = 0;
-        LiveLightCount = 0;
-        LightScene = 0;
-        if (expect > AreaLightPosRange.Length)
-        {
-            int n = RustHost.P19TailsFrameInputsNextCap(AreaLightPosRange.Length, expect);
-            if (n > AreaLightPosRange.Length) GrowArea(n);
-        }
-    }
+    /// <summary>For a check: no light at all, of no scene.</summary>
+    internal static void BeginAreaLights() => (LightCount, LiveLightCount, LightScene, LightRig.Now.InPlace) = (0, 0, 0, 0);
 
-    private static void GrowArea(int n)
-    {
-        Array.Resize(ref _cur.AreaLightPosRange, n); Array.Resize(ref _cur.AreaLightColor, n);
-        Array.Resize(ref _cur.AreaLightId, n); Array.Resize(ref _cur.AreaLightSlot, n); Array.Resize(ref _cur.AreaLightAmbient, n);
-        Array.Resize(ref _cur.AreaLightStatic, n); Array.Resize(ref _cur.AreaLightSetIndex, n);
-    }
-
-    public static void RecordAreaLight(IntPtr id, Vector3 pos, float range, Vector3 color, bool ambient = false, bool isStatic = false, int setIndex = -1, bool ghost = false)
+    /// <summary>For a check: one light more.</summary>
+    internal static void RecordAreaLight(IntPtr id, Vector3 pos, float range, Vector3 color)
     {
         if (!float.IsFinite(range) || range < 0f) range = 0f;
-        if (LightCount == AreaLightPosRange.Length)
-        {
-            int n = RustHost.P19TailsFrameInputsNextCap(AreaLightPosRange.Length, LightCount + 1);
-            if (n <= LightCount) return;
-            GrowArea(n);
-        }
-        AreaLightPosRange[LightCount] = new Vector4(pos, range);
-        AreaLightColor[LightCount] = color;
-        AreaLightId[LightCount] = id;
-        AreaLightAmbient[LightCount] = ambient;
-        AreaLightStatic[LightCount] = isStatic && !ambient;
-        AreaLightSetIndex[LightCount] = setIndex;
-        AreaLightSlot[LightCount++] = -1;
-        if (!ghost) LiveLightCount = LightCount;
+        int at = LightCount++;
+        (AreaLightPosRange[at], AreaLightColor[at], AreaLightId[at]) = (new Vector4(pos, range), color, id);
+        (AreaLightAmbient[at], AreaLightStatic[at], AreaLightSetIndex[at], AreaLightSlot[at]) = (false, false, -1, -1);
+        LiveLightCount = LightCount;
     }
 
     /// <summary>The frame's inputs as a VALUE the frame owns, in the one instance <see cref="_cur"/> that the
@@ -278,12 +215,6 @@ public static class FrameInputs
         public Vector3 AreaDiffuseDir;
         public Vector3 SkyLight;
         public bool Blind;
-        public int LocalLightCount;
-        public IntPtr[] LocalLightId = new IntPtr[InitialLights];
-        public Vector3[] LocalLightPos = new Vector3[InitialLights];
-        public float[] LocalLightRange = new float[InitialLights];
-        public Vector3[] LocalLightColor = new Vector3[InitialLights];
-        public bool[] LocalLightCarried = new bool[InitialLights];
         public bool Interior;
         public bool Night;
         public Vector2 AreaExtent;
@@ -291,16 +222,6 @@ public static class FrameInputs
         public byte ChanceLightning;
         public bool HasFocus;
         public Vector3 Focus;
-        public int LightCount;
-        public int LiveLightCount;
-        public uint LightScene;
-        public Vector4[] AreaLightPosRange = new Vector4[InitialLights];
-        public Vector3[] AreaLightColor = new Vector3[InitialLights];
-        public IntPtr[] AreaLightId = new IntPtr[InitialLights];
-        public int[] AreaLightSlot = new int[InitialLights];
-        public bool[] AreaLightAmbient = new bool[InitialLights];
-        public bool[] AreaLightStatic = new bool[InitialLights];
-        public int[] AreaLightSetIndex = new int[InitialLights];
         public int LightsWithCube;
     }
 

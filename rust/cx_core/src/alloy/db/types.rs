@@ -146,12 +146,6 @@ pub const LIGHT_ADMIT_DIR: u8 = 2;
 /// `AlloyLights.SrgbGamma` (`2.2`).
 pub const LIGHT_SRGB_GAMMA: f32 = 2.2;
 
-/// FNV-1a 64-bit offset basis (`DbLights.DynamicSignature`).
-pub const LIGHT_FNV1A_OFFSET: u64 = 14_695_981_039_346_656_037;
-
-/// FNV-1a 64-bit prime (`DbLights.DynamicSignature`).
-pub const LIGHT_FNV1A_PRIME: u64 = 1_099_511_628_211;
-
 /// Maximum slots in `TextSlotPool` (16-bit index field).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const TEXT_POOL_MAX_CAP: usize = 65_536;

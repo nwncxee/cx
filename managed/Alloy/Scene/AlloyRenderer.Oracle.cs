@@ -36,7 +36,7 @@ public sealed unsafe partial class AlloyRenderer
         private readonly Dictionary<string, string> _was = new(StringComparer.Ordinal);
         private readonly DbSnapshot _table = DbTableSnapshot();
         private readonly long[] _from;
-        private readonly int _enrolled = _enrollGen;
+        private readonly int _enrolled = _enrollGen, _reclassified = _dbReclassSlots;
         private readonly int[] _into = new int[MaxOwned];
 
         /// <summary>Columns named like a seat's that <see cref="Declare"/> neither lists nor leaves out by name.</summary>
@@ -66,6 +66,7 @@ public sealed unsafe partial class AlloyRenderer
         public void Dispose()
         {
             DbTableRestore(_table);
+            _dbReclassSlots = _reclassified;
             for (int k = 0; k < _columns.Count; k++) _aside[k].CopyTo(_columns[k].At(0, Window));
             AreaGrid.Begin();
             DbGrid.Reset();

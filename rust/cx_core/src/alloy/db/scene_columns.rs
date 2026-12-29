@@ -309,7 +309,7 @@ pub const COLUMNS: &[Column] = &[
     col("TileFade", Tiles, 4, Maker),
     col("TileFadeAcc", Tiles, 4, Maker),
     col("TileReveal", Tiles, 4, Maker),
-    col("TileLightIds", Tiles, 4, Maker).wide(8).made(NONE),
+    col("TileLightIds", Tiles, 4, Maker).wide(8).names(Lights),
     col("TileLightCount", Tiles, 4, Maker),
     col("TileFadeBmin", Tiles, 12, Maker),
     col("TileFadeBmax", Tiles, 12, Maker),

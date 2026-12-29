@@ -6,26 +6,6 @@ using System.Text;
 namespace CX.Framework;
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct RustP18DepartedLightRec
-{
-    public ulong Id;
-    public Vector4 PosRange;
-    public Vector3 Color;
-    public byte Ambient, _p0, _p1, _p2;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustP18GhostLightRec
-{
-    public ulong Id;
-    public Vector4 PosRange;
-    public Vector3 Color;
-    public int Left;
-    public byte Ambient, _p0, _p1, _p2;
-    public uint _padEnd;
-}
-
-[StructLayout(LayoutKind.Sequential)]
 internal struct RustP18FocusUpdateOut
 {
     public Vector3 Focus;
@@ -165,55 +145,40 @@ public static unsafe partial class RustHost
         nint hooks, nint frames, byte enabled, int stage, nuint frameEdgeCb);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern void cxrs_p18_scene_inputs_revoke();
+    private static extern int cxrs_p18_scene_inputs_begin(
+        byte hasFollow, Vector3* followPos, Vector3* groundPos, RustP18FocusUpdateOut* outRes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_scene_inputs_has_fading();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern uint cxrs_p18_scene_inputs_ghost_count();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p18_scene_inputs_try_begin_pass();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern void cxrs_p18_scene_inputs_mark_pass_done();
+    private static extern void cxrs_p18_scene_inputs_frame_edge();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_scene_inputs_update_focus(
         byte hasFollow, Vector3* followPos, Vector3* groundPos, RustP18FocusUpdateOut* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern uint cxrs_p18_scene_inputs_fade_departed(
-        RustP18DepartedLightRec* curPtr, nuint curLen, int fadeFrames,
-        RustP18GhostLightRec* outPtr, nuint outCap);
 
     internal static bool P18SceneInputsInit(HookService hooks, bool enabled, int stage, nint frameEdgeCb)
         => cxrs_p18_scene_inputs_init(
             hooks.RustHandle, FrameRegistry.Global.RustHandle,
             enabled ? (byte)1 : (byte)0, stage, unchecked((nuint)frameEdgeCb)) != 0;
 
-    internal static void P18SceneInputsRevoke() => cxrs_p18_scene_inputs_revoke();
-    internal static bool P18SceneInputsHasFading() => cxrs_p18_scene_inputs_has_fading() != 0;
-    internal static int P18SceneInputsGhostCount() => (int)cxrs_p18_scene_inputs_ghost_count();
-    internal static int P18SceneInputsTryBeginPass() => cxrs_p18_scene_inputs_try_begin_pass();
-    internal static void P18SceneInputsMarkPassDone() => cxrs_p18_scene_inputs_mark_pass_done();
-
-    internal static RustP18FocusUpdateOut P18SceneInputsUpdateFocus(
-        bool hasFollow, Vector3 followPos, Vector3 groundPos)
+    /// <summary>The shadow slot of a frame begins: how far it goes, below 0 for not at all, and from 2 on the frame's focus.</summary>
+    internal static int P18SceneInputsBegin(Vector3? follow, Vector3 groundPos, out RustP18FocusUpdateOut focus)
     {
+        Vector3 at = follow.GetValueOrDefault();
         RustP18FocusUpdateOut res = default;
-        cxrs_p18_scene_inputs_update_focus(hasFollow ? (byte)1 : (byte)0, &followPos, &groundPos, &res);
-        return res;
+        int stage = cxrs_p18_scene_inputs_begin(follow.HasValue ? (byte)1 : (byte)0, &at, &groundPos, &res);
+        focus = res;
+        return stage;
     }
 
-    internal static int P18SceneInputsFadeDeparted(
-        ReadOnlySpan<RustP18DepartedLightRec> cur, int fadeFrames, Span<RustP18GhostLightRec> outGhosts)
+    internal static void P18SceneInputsFrameEdge() => cxrs_p18_scene_inputs_frame_edge();
+
+    /// <summary>The frame's focus alone, for a check.</summary>
+    internal static RustP18FocusUpdateOut P18SceneInputsUpdateFocus(Vector3? follow, Vector3 groundPos)
     {
-        fixed (RustP18DepartedLightRec* cp = cur)
-        fixed (RustP18GhostLightRec* op = outGhosts)
-            return (int)cxrs_p18_scene_inputs_fade_departed(
-                cp, (nuint)cur.Length, fadeFrames, op, (nuint)outGhosts.Length);
+        Vector3 at = follow.GetValueOrDefault();
+        RustP18FocusUpdateOut res = default;
+        cxrs_p18_scene_inputs_update_focus(follow.HasValue ? (byte)1 : (byte)0, &at, &groundPos, &res);
+        return res;
     }
 
     // ---- 2. FrameDelta, FrameRead, PlaceableHold, TileFadeRamp, Unseen, Target*, AreaGrid ----

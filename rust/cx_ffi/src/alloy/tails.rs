@@ -272,11 +272,6 @@ pub unsafe extern "C" fn cxrs_p19_tails_frame_graph_validate(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_tails_frame_inputs_next_cap(cur: i32, need: i32) -> i32 {
-    frame_inputs_next_cap(cur, need)
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p19_tails_pass_registry_can_register(
     is_sealed: u8,
     count: i32,
@@ -1457,49 +1452,6 @@ pub unsafe extern "C" fn cxrs_p19_tails_text_bake_gui_scale(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p19_tails_emitter_ch_of_type(ctl_type: i32) -> i32 {
     emitter_ch_of_type(ctl_type)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_tails_emitter_ch_slot_offset(
-    block: i32,
-    ch: i32,
-    block_count: i32,
-) -> i32 {
-    if block_count < 0 || block_count > EMITTER_MAX_BLOCKS {
-        return -1;
-    }
-    emitter_ch_slot_offset(block, ch, block_count)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_tails_emitter_ch_grow_blocks(cur_cap: i32, max_blocks: i32) -> i32 {
-    if max_blocks < 1 || max_blocks > EMITTER_MAX_BLOCKS {
-        return 1;
-    }
-    emitter_ch_grow_blocks(cur_cap, max_blocks)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_tails_emitter_ch_blend(
-    cx: f32,
-    cy: f32,
-    cz: f32,
-    cw: f32,
-    tx: f32,
-    ty: f32,
-    tz: f32,
-    tw: f32,
-    weight: f32,
-    is_explosion: u8,
-    ctl_type: i32,
-    out_xyzw: *mut f32,
-) -> u8 {
-    if !mut_ptr_ok(out_xyzw) {
-        return 0;
-    }
-    let r = emitter_ch_blend([cx, cy, cz, cw], [tx, ty, tz, tw], weight, is_explosion != 0, ctl_type);
-    unsafe { *(out_xyzw as *mut [f32; 4]) = r; }
-    1
 }
 
 #[unsafe(no_mangle)]

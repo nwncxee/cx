@@ -73,8 +73,8 @@ internal static unsafe partial class Particles
         Vector3 areaBase = AreaTintBase();
         if (n <= 0) return Vector3.Min(areaBase, Vector3.One);
 
-        Vector4[] posRange = FrameInputs.AreaLightPosRange;
-        Vector3[] colour = FrameInputs.AreaLightColor;
+        Col<Vector4> posRange = FrameInputs.AreaLightPosRange;
+        Col<Vector3> colour = FrameInputs.AreaLightColor;
         if (n <= TintGridThreshold)
         {
             _tintLights += n;
@@ -140,7 +140,7 @@ internal static unsafe partial class Particles
         st.Globals[st.GlobalCount++] = idx;
     }
 
-    private static void BuildTintGrid(Vector4[] posRange, Vector3[] colour, int n)
+    private static void BuildTintGrid(Col<Vector4> posRange, Col<Vector3> colour, int n)
     {
         TintGridState st = _tint;
         if (st.LightCells.Length < n)

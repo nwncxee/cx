@@ -31,6 +31,8 @@ pub mod cut;
 pub mod db_table;
 pub mod draw_recipe;
 #[cfg(not(verus_keep_ghost))]
+pub mod emitters;
+#[cfg(not(verus_keep_ghost))]
 pub mod fold;
 pub mod glass;
 pub mod hit_grid;
@@ -48,6 +50,8 @@ pub mod recipe_class;
 #[cfg(not(verus_keep_ghost))]
 pub mod recipes;
 pub mod record_table;
+#[cfg(not(verus_keep_ghost))]
+pub mod rig;
 #[cfg(not(verus_keep_ghost))]
 pub mod route;
 pub mod scene_columns;

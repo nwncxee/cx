@@ -61,9 +61,9 @@ public static class SceneFeed
         Vector3 focus = SceneDb.SceneFocus[scene.Index];
         bool hasExclude = SceneDb.Objects.Valid(exclude);
         int n = Math.Min(FrameInputs.LiveLightCount, FrameInputs.LightCount);
-        Vector4[] posRange = FrameInputs.AreaLightPosRange;
-        Vector3[] colour = FrameInputs.AreaLightColor;
-        IntPtr[] ids = FrameInputs.AreaLightId;
+        Col<Vector4> posRange = FrameInputs.AreaLightPosRange;
+        Col<Vector3> colour = FrameInputs.AreaLightColor;
+        Col<IntPtr> ids = FrameInputs.AreaLightId;
 
         Vector3 c = Vector3.Zero;
         for (int k = 0; k < n; k++)
@@ -133,6 +133,13 @@ public static class SceneFeed
         // does: DrawOwned refuses a frame with no measured world camera, terminally for the session.
         AlloyCamera.NoteDbView(in ViewOf(in v), v.World);
         if (!Ok(scene)) return;
+        SceneTerms(scene, in v, in h);
+        CamTerms(v.CamPos, v.CamRot, v.Fovy, v.Aspect, v.Near, v.Far, v.W, v.H, v.Perspective);
+    }
+
+    /// <summary><see cref="TickFromView"/> without the renderer's own view latch, which a check must not claim.</summary>
+    internal static void TermsForCheck(DbId scene, in RenderSnapshot.ViewRec v, in FrameHoist h)
+    {
         SceneTerms(scene, in v, in h);
         CamTerms(v.CamPos, v.CamRot, v.Fovy, v.Aspect, v.Near, v.Far, v.W, v.H, v.Perspective);
     }

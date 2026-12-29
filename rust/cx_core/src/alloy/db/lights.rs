@@ -11,7 +11,7 @@ use vstd::prelude::*;
 use super::types::{LIGHT_SET_MAX, LIGHT_SET_MIN, LIGHT_SLOT_MAX, LIGHT_SLOT_NONE};
 use super::types::{
     LightAdjustedF32, LightSlotDecoded, CX_LIGHT_SET, CX_LIGHT_STATIC, CX_LIGHT_STATIC_THRESHOLD,
-    LIGHT_ADMIT_DIR, LIGHT_ADMIT_LOCAL, LIGHT_ADMIT_REJECT, LIGHT_FNV1A_PRIME, LIGHT_RESYNC_PERIOD,
+    LIGHT_ADMIT_DIR, LIGHT_ADMIT_LOCAL, LIGHT_ADMIT_REJECT, LIGHT_RESYNC_PERIOD,
     LIGHT_SLOT_AMBIENT, LIGHT_SRGB_GAMMA,
 };
 
@@ -212,14 +212,7 @@ verus! {
 // NaN/Inf-Safe Float Math (`verifier::external`)
 // ===========================================================================
 
-/// FNV-1a 64-bit step (`DbLights.Mix`).
-#[inline]
-#[cfg_attr(verus_keep_ghost, verifier::external)]
-pub const fn light_fnv1a_mix(h: u64, v: u64) -> u64 {
-    (h ^ v).wrapping_mul(LIGHT_FNV1A_PRIME)
-}
-
-/// NaN-safe light admission classifier (`DbLights.Admit`).
+/// NaN-safe light admission classifier (`rig::admit`).
 /// Fixes C# NaN bypass where `NaN <= 0` and `NaN >= DirectionalRange` both evaluated false.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external)]

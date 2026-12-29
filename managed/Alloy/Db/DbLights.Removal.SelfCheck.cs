@@ -8,12 +8,7 @@ namespace CX.Alloy.Db;
 internal static partial class DbLights
 {
     /// <summary>Reset cached rig signature state after a synthetic check.</summary>
-    internal static void ResetForSelfCheck()
-    {
-        _sigValid = false;
-        _sinceResync = 0;
-        _sig = 0;
-    }
+    internal static void ResetForSelfCheck() => LightRig.ForgetForCheck(all: false);
 
     /// <summary>End-to-end light removal checks over a synthetic database (oracle: hand-expected light counts,
     /// radii across consecutive walks, reuse counts, and attachment chains).</summary>
@@ -45,9 +40,9 @@ internal static partial class DbLights
             check.Expect(FrameInputs.LightCount == 1 && FrameInputs.LocalLightCount == 1,
                          $"attached light enters rig and local casters ({FrameInputs.LightCount}, {FrameInputs.LocalLightCount})");
 
-            long reusedBefore = _reused;
+            long reusedBefore = LightRig.Now.Reused;
             Walk(scene, in noArea);
-            check.Expect(_reused == reusedBefore + 1, "steady scene reuses cached rig on frame 2");
+            check.Expect(LightRig.Now.Reused == reusedBefore + 1, "steady scene reuses cached rig on frame 2");
 
             SceneDb.ObjScene[obj.Index] = default;
             Walk(scene, in noArea);
@@ -102,14 +97,14 @@ internal static partial class DbLights
             (obj, pObj) = SpawnLightObj(scene, dynModel, ObjFlag.None, Vector3.UnitX);
             (objOther, pOther) = SpawnLightObj(other, dynModel, ObjFlag.None, new Vector3(10f, 0f, 0f));
             Walk(scene, in noArea);
-            reusedBefore = _reused;
+            reusedBefore = LightRig.Now.Reused;
             Walk(scene, in noArea);
-            check.Expect(_reused == reusedBefore + 1, "scene with an off-scene neighbour still reuses rig");
+            check.Expect(LightRig.Now.Reused == reusedBefore + 1, "scene with an off-scene neighbour still reuses rig");
 
             SceneDb.PartWorld[pOther.Index] = Matrix4x4.CreateTranslation(25f, 0f, 0f);
-            reusedBefore = _reused;
+            reusedBefore = LightRig.Now.Reused;
             Walk(scene, in noArea);
-            check.Expect(_reused == reusedBefore + 1 && FrameInputs.LightCount == 1,
+            check.Expect(LightRig.Now.Reused == reusedBefore + 1 && FrameInputs.LightCount == 1,
                          "moving an off-scene light does not rebuild or enter this scene's rig");
 
             SceneDb.ObjScene[objOther.Index] = scene;
@@ -145,7 +140,7 @@ internal static partial class DbLights
                          "a light attached to a SeamFlag.Character object is dynamic, not static");
             check.Expect(TryLightForPart(pPlc.Index, out DbLight lPlc) && lPlc.Static,
                          "a settled light attached to a placeable remains static");
-            check.Expect(DbInputs.Carried(in lGlow) && DbInputs.Carried(in lDirect) && DbInputs.Carried(in lChar) && !DbInputs.Carried(in lPlc),
+            check.Expect(DbInputs.Carried(lGlow.Obj, lGlow.Part) && DbInputs.Carried(lDirect.Obj, lDirect.Part) && DbInputs.Carried(lChar.Obj, lChar.Part) && !DbInputs.Carried(lPlc.Obj, lPlc.Part),
                          "a creature's lights are carried, a placeable's is not");
             Walk(scene, in noArea);
             for (int pass = 0; pass < 2; pass++)
@@ -174,8 +169,8 @@ internal static partial class DbLights
             SceneInputs.Revoke();
             ResetForSelfCheck();
             Lighting.Fadeout.V = fadeWas;
-            FrameInputs.BeginAreaLights(0);
-            FrameInputs.ResetLocalLights(0);
+            FrameInputs.BeginAreaLights();
+            FrameInputs.ResetLocalLights();
         }
     }
 

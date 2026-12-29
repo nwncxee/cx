@@ -8,7 +8,7 @@
 //! - `TileBuild.Plan` 16-bit bucket vertex cap (`<= 65535`), strict pre-order parent DAG validity,
 //!   and triangle index bounds
 //! - `TextFontBake` overflow-free atlas byte sizing, in-place crop bounds, and power-of-two growth
-//! - `DbEmitterChannels` 34-channel ID lookup (`< 34`), overflow-free slot offset, and block growth
+//! - `DbEmitterChannels` 34-channel ID lookup (`< 34`)
 //! - `SeamDraw` view lookup bounds & FNV-1a signature hashing
 
 extern crate alloc;
@@ -28,7 +28,6 @@ use crate::math::{
 };
 
 use super::core_math::pow_f32;
-use super::cull_stage::stage_ring_grow_cap;
 use super::types::*;
 
 // Ambient layer sub-codes passed by `AirScene.Ambient.cs`
@@ -363,49 +362,6 @@ pub const fn emitter_ch_of_type(ctl_type: i32) -> i32 {
         452 => 33, // EmColorMid
         _ => -1,
     }
-}
-
-/// Verified flat slot index `block * 34 + ch` for `DbEmitterChannels`, or `-1` if out of bounds.
-#[inline]
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(off =>
-    requires
-        0 <= block_count && block_count <= EMITTER_MAX_BLOCKS,
-    ensures
-        off == -1 || (0 <= off && off < block_count * EMITTER_CHANNELS_COUNT),
-        (0 <= block && block < block_count && 0 <= ch && ch < EMITTER_CHANNELS_COUNT)
-            ==> off == block * EMITTER_CHANNELS_COUNT + ch,
-))]
-pub fn emitter_ch_slot_offset(block: i32, ch: i32, block_count: i32) -> i32 {
-    if block < 0 || block >= block_count || ch < 0 || ch >= EMITTER_CHANNELS_COUNT {
-        return -1;
-    }
-    #[cfg(verus_keep_ghost)]
-    proof! {
-        assert(block * EMITTER_CHANNELS_COUNT + ch < block_count * EMITTER_CHANNELS_COUNT)
-            by(nonlinear_arith)
-            requires 0 <= block && block < block_count, 0 <= ch && ch < EMITTER_CHANNELS_COUNT,
-                     block_count <= EMITTER_MAX_BLOCKS;
-    }
-    block * EMITTER_CHANNELS_COUNT + ch
-}
-
-/// Overflow-free emitter channel block table growth (`DbEmitterChannels.BlockFor`).
-#[inline]
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(next =>
-    requires
-        1 <= max_blocks && max_blocks <= EMITTER_MAX_BLOCKS,
-    ensures
-        1 <= next && next <= max_blocks,
-))]
-pub fn emitter_ch_grow_blocks(cur_cap: i32, max_blocks: i32) -> i32 {
-    let want = if cur_cap < 1 {
-        1
-    } else if cur_cap >= max_blocks {
-        max_blocks
-    } else {
-        cur_cap + 1
-    };
-    stage_ring_grow_cap(cur_cap, want, max_blocks)
 }
 
 /// Verified view-list lookup (`SeamDraw.PerView`), returning matching index or `-1`.
@@ -2213,7 +2169,7 @@ pub fn seam_draw_order_sig(scene_vals: &[u32], whys: &[u8]) -> u64 {
 #[cfg(verus_keep_ghost)]
 verus! {
     /// Proves Air drift/pollen/noise bounds, TileBuild 16-bit bucket cap, TextFontBake atlas
-    /// overflow-free sizing, and DbEmitterChannels 34-channel slot bounds.
+    /// overflow-free sizing, and DbEmitterChannels 34-channel bounds.
     pub fn prove_air_and_db_tail_invariants(
         raw_due: i64,
         slot: i32,
@@ -2221,13 +2177,10 @@ verus! {
         w: i32,
         h: i32,
         ctl_type: i32,
-        block: i32,
-        block_count: i32,
     )
         requires
             1 <= w && w <= TEXT_BAKE_MAX_ATLAS_SIDE,
             1 <= h && h <= TEXT_BAKE_MAX_ATLAS_SIDE,
-            0 <= block_count && block_count <= EMITTER_MAX_BLOCKS,
     {
         let sp = air_drift_spawn_budget(raw_due);
         assert(sp <= AIR_DRIFT_MAX_SPAWNS);
@@ -2242,8 +2195,6 @@ verus! {
         let ch = emitter_ch_of_type(ctl_type);
         if ch >= 0 {
             assert(ch < EMITTER_CHANNELS_COUNT);
-            let off = emitter_ch_slot_offset(block, ch, block_count);
-            assert(off == -1 || (0 <= off && off < block_count * EMITTER_CHANNELS_COUNT));
         }
     }
 }

@@ -20,7 +20,7 @@ internal static unsafe partial class EmitterSim
 {
     /// <summary>Emitters tracked at once: initial slot table capacity and safety ceiling; doubles on demand.</summary>
     private const int InitialEmitters = 256;
-    private const int MaxEmitters = DbInputs.MaxEmitters;
+    private const int MaxEmitters = SceneDb.MaxParts;
     /// <summary>Arena growth, in particles: starts here and doubles on demand while recycling released slices
     /// through the Rust coalescing free list instead of wiping live blocks.</summary>
     private const int MinSlots = 4096, MaxSlots = 1 << 30;

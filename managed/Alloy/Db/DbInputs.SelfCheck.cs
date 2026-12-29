@@ -17,6 +17,7 @@ internal static partial class DbInputs
         try
         {
             KindsAndLifetime(check);
+            HeldAndTied(check);
             LightGrowth(check);
             EmitterAndChannelGrowth(check);
             LightmapKeys(check);
@@ -92,6 +93,47 @@ internal static partial class DbInputs
         SceneDb.Parts.Free(hl); SceneDb.Parts.Free(he); SceneDb.Parts.Free(hm);
         SceneDb.Objects.Free(obj);
         SceneDb.Parts.TakeDirty(); SceneDb.Objects.TakeDirty();
+    }
+
+    /// <summary>A light of the light table that a creature holds goes about with it and is never baked; tying a light to a part, and untying it,
+    /// is heard by a rig that keeps the lights of the last frame; and the session edge leaves no emitter filed.</summary>
+    private static void HeldAndTied(Checker check)
+    {
+        ModelDef m = KindModel();
+        DbId obj = SceneDb.Objects.Alloc(), holder = SceneDb.Objects.Alloc(), lit = SceneDb.Lights.Alloc();
+        DbId hl = SceneDb.Parts.Alloc(), he = SceneDb.Parts.Alloc();
+        DbFeed.InitObject(obj.Index); DbFeed.InitObject(holder.Index);
+        SceneDb.LitObj[lit.Index] = obj;
+        SceneDb.LitTile[lit.Index] = default;
+        SceneDb.LitPart[lit.Index] = -1;
+        check.Expect(LitLight(lit.Index, out DbLight l) && l.Static, "a placed object's light of the table holds still");
+        SceneDb.ObjFlags[holder.Index] |= ObjFlag.Creature;
+        SceneDb.ObjAttachTo[obj.Index] = holder;
+        check.Expect(LitLight(lit.Index, out l) && !l.Static, "...and does not once a creature holds that object");
+        SceneDb.ObjAttachTo[obj.Index] = default;
+
+        foreach ((DbId part, int node) in new[] { (hl, 1), (he, 2) })
+        {
+            DbFeed.InitPart(part.Index);
+            SceneDb.PartObj[part.Index] = obj;
+            SceneDb.PartModel[part.Index] = m;
+            SceneDb.PartNode[part.Index] = node;
+            PartCreated(part.Index);
+        }
+        uint rev = LightRev;
+        RegisterTileLight(hl.Index, lit.Index);
+        check.Expect(LightRev != rev && LitOf(hl.Index) == lit.Index, "a filed light tied to a row of the table is news to the rig");
+        rev = LightRev;
+        RegisterTileLight(hl.Index, -1);
+        check.Expect(LightRev != rev && LitOf(hl.Index) == -1, "...and so is one that is untied");
+
+        check.Expect(EmitterCount == 1 && EmitterTable.Has(he.Index), $"one emitter is filed ({EmitterCount})");
+        Reset();
+        check.Expect(EmitterCount == 0 && !EmitterTable.Has(he.Index) && LightCount == 0, $"the session edge leaves none ({EmitterCount})");
+
+        SceneDb.Parts.Free(hl); SceneDb.Parts.Free(he); SceneDb.Lights.Free(lit);
+        SceneDb.Objects.Free(holder); SceneDb.Objects.Free(obj);
+        SceneDb.Parts.TakeDirty(); SceneDb.Lights.TakeDirty(); SceneDb.Objects.TakeDirty();
     }
 
     /// <summary>The light table grows cleanly past its initial capacity without spilling live lights.</summary>

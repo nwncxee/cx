@@ -1026,8 +1026,8 @@ public static partial class TileBuildCheck
         DbInputs.Reset();
         SceneDb.Scenes.Free(scene);
         SceneDb.Lights.TakeDirty(); SceneDb.Objects.TakeDirty(); SceneDb.Scenes.TakeDirty();
-        FrameInputs.BeginAreaLights(0);
-        FrameInputs.ResetLocalLights(0);
+        FrameInputs.BeginAreaLights();
+        FrameInputs.ResetLocalLights();
         Lighting.Fadeout.V = fadeWas;
     }
 

@@ -16,6 +16,7 @@ pub mod db_anim;
 pub mod db_scene;
 
 pub mod emitter_pool;
+pub mod emitters;
 pub mod fluid_hull;
 pub mod fluid_water;
 pub mod frame_arena;
@@ -80,6 +81,7 @@ pub mod scene_sim;
 pub mod seam;
 pub mod seats;
 pub mod sends;
+pub mod rig;
 pub mod route;
 pub mod seam_assets;
 pub mod program;

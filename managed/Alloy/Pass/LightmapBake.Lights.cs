@@ -59,9 +59,9 @@ internal static unsafe partial class LightmapBake
     /// instead of holding them off-view or rate-throttled across multiple walks.</summary>
     internal static bool SettlingClose => Hold || (!_closed && _loadArmed && _clsArea != IntPtr.Zero);
 
-    /// <summary>Record one otherwise-static light refused because its object's animation runs have not yet settled,
+    /// <summary>Record <paramref name="lights"/> otherwise-static lights refused because their object's animation runs have not yet settled,
     /// so <see cref="EndWalk"/> waits for the blend before closing the static set.</summary>
-    internal static void NoteUnsettled() { if (_drift.InWalk && !_closed) CensusUnsettled++; }
+    internal static void NoteUnsettled(int lights) { if (_drift.InWalk && !_closed) CensusUnsettled += lights; }
     /// <summary>The census of the closing walk: after the close the walk counts only static / dynamic.</summary>
     private static int _closeStatic, _closeDynamic;
 
@@ -145,8 +145,8 @@ internal static unsafe partial class LightmapBake
     /// <summary>The static lights of this area by quantised position and reach, filled by the walks before the
     /// set closes and read-only after.</summary>
     private static readonly Dictionary<ulong, int> _seen = new(512);
-    /// <summary>The same set by light object: after the close a light is the set's only near its own entry, and
-    /// <see cref="Gone"/> names the entries a walk missed.</summary>
+    /// <summary>The same set by the row a light has: after the close a light is the set's only near its own entry
+    /// (<see cref="Holds"/>), and <see cref="Gone"/> names the entries a walk missed.</summary>
     private static readonly Dictionary<IntPtr, int> _seenPtr = new(512);
 
     /// <summary>An area edge: the next walk is a NEW area, whatever the area pointer says -- a server
@@ -221,7 +221,7 @@ internal static unsafe partial class LightmapBake
         if (_closed)
         {
             // Only a light near its own entry was baked.
-            if (_seenPtr.TryGetValue(id, out int at) && Near(_stPosR[at], pos, adjR))
+            if (_seenPtr.TryGetValue(Row(id), out int at) && Near(_stPosR[at], pos, adjR) && Holds(at, id, adjR, color))
             {
                 Drifted(id, at, pos, adjR, color);
                 CensusStatic++; setIndex = SetIndexOf(id, pos, adjR); return true;
@@ -237,8 +237,23 @@ internal static unsafe partial class LightmapBake
             int n = _stN * 2;
             Array.Resize(ref _stPosR, n); Array.Resize(ref _stCol, n);
         }
-        _seen[key] = _stN; _seenPtr[id] = _stN;
+        if (_drift.Whose.Length <= _stN) Array.Resize(ref _drift.Whose, _stPosR.Length);
+        _seen[key] = _stN; _seenPtr[Row(id)] = _stN; _drift.Whose[_stN] = id;
         _stPosR[_stN] = new Vector4(pos, adjR); _stCol[_stN++] = color;
+        return true;
+    }
+
+    /// <summary>The row of a light, which the next light may have.</summary>
+    private static IntPtr Row(IntPtr light) => (IntPtr)(long)(uint)(long)light;
+
+    /// <summary>Is entry <paramref name="at"/> light <paramref name="id"/>'s? One that has the row of the light that was baked is another light, which went
+    /// when that did, and only where it lights as the entry does is there nothing to bake: it takes it over then.</summary>
+    private static bool Holds(int at, IntPtr id, float adjR, Vector3 color)
+    {
+        if (_drift.Whose[at] == id) return true;
+        Vector4 was = _stPosR[at];
+        if (SetTerm(new Vector4(was.X, was.Y, was.Z, adjR), color) != SetTerm(was, _stCol[at])) return false;
+        _drift.Whose[at] = id;
         return true;
     }
 
@@ -260,8 +275,8 @@ internal static unsafe partial class LightmapBake
     {
         if (!Produces || Array.IndexOf(_drift.Met, false, 0, _stN) < 0) return;
         bool fresh = false;
-        foreach (var (id, i) in _seenPtr)
-            if (!_drift.Met[i] && _drift.EverGone.Add(id)) fresh = true;
+        foreach (var (_, i) in _seenPtr)
+            if (!_drift.Met[i] && _drift.EverGone.Add(_drift.Whose[i])) fresh = true;
         if (!_reopen && !Reclose(fresh)) return;
         int gone = 0;
         foreach (var (id, i) in _seenPtr)
@@ -306,12 +321,14 @@ internal static unsafe partial class LightmapBake
     private const int MaxRemovalCloses = 64;
 
     /// <summary>The area's drift and removal re-closes so far, whether each cap has been said, which set entries
-    /// the closed walk has met, and which lights already left once; replaced at an area edge.</summary>
+    /// the closed walk has met, whose they are, and which lights already left once, by their whole ids; replaced at an area edge.</summary>
     private sealed class DriftState
     {
         public int Closes, RemovalCloses;
         public bool Said, RemovalSaid, InWalk;
         public bool[] Met = [];
+        /// <summary>Whose each entry is: the light's row, and above its 32 bits whose turn it is to have that row (<see cref="LightRig.Candidate.Id"/>).</summary>
+        public IntPtr[] Whose = [];
         public readonly System.Collections.Generic.HashSet<IntPtr> EverGone = new();
     }
     private static DriftState _drift = new();
@@ -412,8 +429,8 @@ internal static unsafe partial class LightmapBake
     /// <summary>A set light's place, reach and colour, as every bake log line shows one.</summary>
     private static string Fmt(Vector4 pr, Vector3 c) => $"({pr.X:F2},{pr.Y:F2},{pr.Z:F2}) r {pr.W:F2} col ({c.X:F2},{c.Y:F2},{c.Z:F2})";
 
-    /// <summary>A light as the bake's log lines name it: its database id, which is not a Part and is never dereferenced.</summary>
-    private static string Who(IntPtr light) => light == IntPtr.Zero ? "'?'" : $"db light {light:x}";
+    /// <summary>A light as the bake's log lines name it: its row in the database, which is not a Part and is never dereferenced.</summary>
+    private static string Who(IntPtr light) => light == IntPtr.Zero ? "'?'" : $"db light {Row(light):x}";
 
     /// <summary>The per-instance half of the bake key: an order-independent xor over the static lights
     /// whose sphere touches the instance's bounds -- position and range at 5 cm, full colour at 1/255.

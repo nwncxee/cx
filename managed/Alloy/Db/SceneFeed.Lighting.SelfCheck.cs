@@ -192,8 +192,8 @@ internal static class SceneFeedLightingSelfCheck
             DbInputs.Reset();
             SceneInputs.Revoke();
             Lighting.Fadeout.V = fadeWas;
-            FrameInputs.BeginAreaLights(0);
-            FrameInputs.ResetLocalLights(0);
+            FrameInputs.BeginAreaLights();
+            FrameInputs.ResetLocalLights();
             FrameInputs.HasAreaAmbient = ambWas;
             FrameInputs.HasAreaDiffuse = difWas;
             FrameInputs.AreaAmbient = ambColWas;

@@ -133,7 +133,9 @@ public static partial class SceneDb
         string drawn = BatchTable.Audited();
         if (drawn.Length != 0) all += " | batches:" + drawn;
         string cast = CasterTable.Audited();
-        return cast.Length == 0 ? all : all + " | casters:" + cast;
+        if (cast.Length != 0) all += " | casters:" + cast;
+        string lit = LightRig.Audited();
+        return lit.Length == 0 ? all : all + " | lights:" + lit;
     }
 
     /// <summary><see cref="TableStats"/> without the audit's part.</summary>
@@ -645,10 +647,10 @@ public static partial class SceneDb
     /// <summary>The two per-tile ramps <c>TileFadeRamp</c> drives, and the camera-fade hysteresis accumulator.</summary>
     public static readonly Col<float> TileFade = Bind<float>(nameof(TileFade), MaxTiles), TileFadeAcc = Bind<float>(nameof(TileFadeAcc), MaxTiles), TileReveal = Bind<float>(nameof(TileReveal), MaxTiles);
     /// <summary>The tile's lights in <see cref="Lights"/>: <see cref="TileLightStride"/> slots per tile,
-    /// each a raw index or -1. NOT a contiguous run -- <see cref="DbTable"/>'s free list is LIFO, so after the
+    /// each a light's id, or none. NOT a contiguous run -- <see cref="DbTable"/>'s free list is LIFO, so after the
     /// first area change two lights allocated together land out of order.</summary>
     public const int TileLightStride = 8;
-    public static readonly Col<int> TileLightIds = Bind<int>(nameof(TileLightIds), MaxTiles * TileLightStride);
+    public static readonly Col<DbId> TileLightIds = Bind<DbId>(nameof(TileLightIds), MaxTiles * TileLightStride);
     public static readonly Col<int> TileLightCount = Bind<int>(nameof(TileLightCount), MaxTiles);
     /// <summary>World bounds of the tile's <c>tilefade 1</c> geometry together: the UNION, used to ask
     /// whether any of it is in view. NOT the occlusion test -- see <see cref="TileFadeBoxLo"/>.</summary>
