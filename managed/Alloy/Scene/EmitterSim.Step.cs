@@ -34,6 +34,8 @@ internal static unsafe partial class EmitterSim
         public bool Steps, Animates;
         /// <summary>No call was made in this walk yet; one is being made.</summary>
         public bool First, Busy;
+        /// <summary>For <c>EmitterOracle</c> alone, who has every ask of a frame in it: the step may begin before the walk is done.</summary>
+        public System.Collections.Generic.List<Ask>? Told;
 
         public void Clear()
         {
@@ -137,6 +139,7 @@ internal static unsafe partial class EmitterSim
         {
             int n = a.N;
             (a.N, a.Chunks) = (0, 0);
+            a.Told?.AddRange(a.Of.AsSpan(0, n));
             StepAsked(n, last);
             for (int i = 0; i < n; i++) After(i);
         }

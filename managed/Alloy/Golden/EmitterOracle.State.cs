@@ -33,6 +33,7 @@ internal static unsafe partial class EmitterSim
         private readonly Dictionary<string, ModelDef> _models = new(StringComparer.OrdinalIgnoreCase);
         private readonly int _frameWas = _frame;
         private int _seq;
+        private readonly List<Ask> _told = [];
 
         internal ForCheck(Action<string> say)
         {
@@ -46,6 +47,7 @@ internal static unsafe partial class EmitterSim
             _log = new ExtenderLog { Tap = say };
             _noTexSaid = new NoTexSaidState();
             _dt = _clock;
+            _asks.Told = _told;
             (Armed, _saidHeld) = (true, false);
             Enabled.SetTransient(true);
             Dumps(false);
@@ -60,6 +62,7 @@ internal static unsafe partial class EmitterSim
         {
             EmitterSim.Reset();
             ResetPeriod();
+            _asks.Told = null;
             foreach (DbId o in _floors) if (SceneDb.Objects.Valid(o)) HitGrid.Remove(o.Index);
             foreach (ModelDef m in _walks) MeshBvh.Evict(m);
             (bool armed, bool on, _log, _dbDumped, _dbBoltDumped, _dbSkipDumped, _dbSkipSeenN, _cenNoScene, _saidHeld) = _was;
@@ -121,6 +124,8 @@ internal static unsafe partial class EmitterSim
             yield return ("particles", List(Populations(all), all, " | "));
             yield return ("order", List([.. Enumerable.Range(0, _sim.V.DrawnN).Select(static i => SlotDrawn(i)).Select(static s => $"p{_tab[s].Part}@{F(_tab[s].Dist)}/{_tab[s].Order}")], all, " "));
             yield return ("chunks", List(Chunks(), all, " | "));
+            yield return ("ask", List([.. _told.Select(One)], all, " | "));
+            _told.Clear();
             yield return ("asked", List([.. Enumerable.Range(0, SceneDb.Parts.High).Where(static p => SceneDb.PartDetonate[p] != 0).Select(static p => $"p{p}={SceneDb.PartDetonate[p]}")], all, " "));
         }
 
@@ -195,6 +200,15 @@ internal static unsafe partial class EmitterSim
             }
             return [.. said];
         }
+
+        /// <summary>Everything an emitter is stepped by, every number to its last bit. Of the texture whether there is one.</summary>
+        private static string One(Ask a)
+            => Text($"p{a.Part}.{a.PartGen} o{a.Obj}.{a.Gen} m{a.Mode}/{a.Kind}/{a.Flags} order {a.Order}{(a.Tex != 0 ? " tex" : "")} of {a.Model:x8}")
+             + Said([("chunk", a.Chunk), ("looped", a.Looped), ("trail", a.Trail), ("owned", a.HasOwner), ("aimed", a.HasTarget), ("scene", a.HasScene), ("faded", a.Faded), ("asked", a.Detonate), ("pending", a.TexPending), ("taken", a.Taken), ("worn", a.OnCreature), ("flies", a.Projectile)])
+             + Text($" cone {F(a.ConeCap)} wind {F(a.WindStrength)} rate {F(a.BirthRate)} life {F(a.Life)} speed {F(a.Velocity)}+{F(a.RandVel)} spread {F(a.Spread)} spin {F(a.Spin)} mass {F(a.Gravity)} bounce {F(a.Bounce)} ")
+             + Text($"curve {F(a.CombineTime)}/{F(a.Bezier2)}/{F(a.Bezier3)} pull {F(a.Drag)}/{F(a.Pull)}/{F(a.DeadSpace)} from {F(a.SpawnX)}/{F(a.SpawnY)} blur {F(a.BlurLength)} bolt {F(a.BoltDelay)}/{F(a.BoltRadius)}/{F(a.ZigZag)} ")
+             + Text($"cells {F(a.FrameStart)}-{F(a.FrameEnd)} size {F(a.SizeStart)} x{F(a.Scale)}/{F(a.PartScale)} at {V(a.WorldPos)} {Q(a.WorldRot)} owner {V(a.OwnerPos)} {Q(a.OwnerRot)} target {V(a.TargetPos)} {Q(a.TargetRot)} tint {V(a.Tint)}");
+        private static string Said((string Name, bool Is)[] of) => string.Concat(of.Where(static x => x.Is).Select(static x => $" {x.Name}"));
 
         private static string One(Particle p, int record)
             => Text($"#{record} {V(p.Pos)} v{V(p.Vel)} age {F(p.Age)} roll {F(p.Roll)} cell {p.Frame}+{F(p.FrameTime)} was {V(p.PrevPos)} q{Q(p.Quat)} n{V(p.SplatNormal)}{(p.Splat != 0 ? " lies" : "")}{(p.InhDecay != 0f || p.InhVel != default ? $" with {V(p.InhVel)}*{F(p.InhDecay)}" : "")}");
@@ -288,4 +302,18 @@ internal static unsafe partial class PostChain
 {
     /// <summary>Whether the frame has light above white, without which no material's look is drawn.</summary>
     internal static void ArmedForCheck(bool on) => Armed = on;
+}
+
+internal static partial class GroundMist
+{
+    /// <summary>What the emitters gave the mist, and what their blasts did to it.</summary>
+    internal static string EmittedForCheck()
+    {
+        GroundMistState s = _s;
+        MistSource[] all = [.. s.Source.AsSpan(0, s.Sources)];
+        if (!s.Any && all.Length == 0) return "no mist";
+        var depths = new System.Text.StringBuilder();
+        foreach (float d in s.Depth) depths.Append(BitConverter.SingleToInt32Bits(d)).Append(' ');
+        return $"mist {TexRegistry.OracleHost.Digest(depths.ToString())} of {EmitterSim.ForCheck.List([.. all.Select(static x => $"{EmitterSim.ForCheck.V(x.At)} r{EmitterSim.ForCheck.F(x.Reach)} up {EmitterSim.ForCheck.F(x.Rise)}")], null, " | ")}";
+    }
 }
