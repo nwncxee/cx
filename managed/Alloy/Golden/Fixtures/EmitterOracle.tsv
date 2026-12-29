@@ -16827,3 +16827,1368 @@ drawn	a long session: everybody leaves, frame 1	0 in 0 groups, eye -1.0000008/-1
 held	a long session: everybody leaves, frame 1	orp_smoke 0 orp_spark 0
 slots	a long session: everybody leaves, frame 2	0 of 61, arena 4096, top 0, free spans 0: -
 air	a long session: everybody leaves, frame 2	0 gusts, 1 waves fb71fcd2 -11/24/1/2.9511626, 2 wakes 8f569603 -5/18/0/0.9
+walk	blasts of stones: orange: sprites	in 1 idle 1, radius 3.2718725..3.2718725
+births	blasts of stones: orange: sprites	peak 11
+slots	blasts of stones: orange: sprites	1 of 1, arena 4096, top 16, free spans 0: 0 p2.0 m2/0 0/16@0 o1/0, a21cac13 +0
+state	blasts of stones: orange: sprites	p2 889cc9c7 5/6/1
+sleep	blasts of stones: orange: sprites	-
+particles	blasts of stones: orange: sprites	-
+order	blasts of stones: orange: sprites	-
+chunks	blasts of stones: orange: sprites	-
+asked	blasts of stones: orange: sprites	-
+air	blasts of stones: orange: sprites	0 gusts, 0 waves, 0 wakes
+handed	blasts of stones: orange: sprites	-
+drawn	blasts of stones: orange: sprites	0 in 0 groups, eye 0/0/0, e3b0c442: -
+held	blasts of stones: orange: sprites	orp_smoke 0 orp_spark 0
+said	blasts of stones: orange: sprites	EmitterSim: the particle arena grew to 4096 particles (0 MiB) | EmitterSim: [db census] orp_first/n1 part=2 obj=1 -> empty | EmitterSim: [db census] ...rate=6.00 life=0.75 mode=2 type=0 size=0.50 alpha=1.00->0.00 vel=2.00 faded=False loop=False chunk=False trail=False keyed=0 at=(5.0,6.0,1.0)
+slots	blasts of stones: orange: sprites go off	1 of 1, arena 4096, top 16, free spans 0: 0 p2.0 m2/0 0/16@0 o1/0, a21cac13 +0 waits 0.03125 tex
+asked	blasts of stones: orange: sprites go off	p2=1
+held	blasts of stones: orange: sprites go off	orp_smoke 1 orp_spark 0
+said	blasts of stones: orange: sprites go off	-
+walk	blasts of stones: orange: sprites gone	-, radius -..0
+births	blasts of stones: orange: sprites gone	-
+slots	blasts of stones: orange: sprites gone	0 of 1, arena 4096, top 0, free spans 0: 0 is free
+state	blasts of stones: orange: sprites gone	-
+asked	blasts of stones: orange: sprites gone	-
+held	blasts of stones: orange: sprites gone	orp_smoke 0 orp_spark 0
+walk	blasts of stones: orange: before, frame 1	in 4 idle 2, radius 2.5821068..3.2718725
+births	blasts of stones: orange: before, frame 1	peak 11 chunks 2
+slots	blasts of stones: orange: before, frame 1	4 of 4, arena 4096, top 64, free spans 0: 4 3b1a6e3e: 0 p2.1 m2/0 chunks 0/16@0 o1048577/0, a2004cf4 +0
+state	blasts of stones: orange: before, frame 1	4 94d4de0b: p2 a9c26ced 0/6/1
+held	blasts of stones: orange: before, frame 1	orp_smoke 2 orp_spark 0
+said	blasts of stones: orange: before, frame 1	4 8ce2b2df: EmitterSim: [db census] orp_smokes/n1 part=4 obj=2 -> empty
+walk	blasts of stones: orange: before, frame 2	in 4 idle 3, radius 2.5821068..3.2718725
+births	blasts of stones: orange: before, frame 2	peak 11 chunks 1
+slots	blasts of stones: orange: before, frame 2	4 of 4, arena 4096, top 64, free spans 0: 4 10842c2e: 0 p2.1 m2/0 chunks 0/16@0 unseen o1048577/0, a2004cf4 +0
+state	blasts of stones: orange: before, frame 2	4 2f5cd311: p2 a9c26ced 0/6/1
+sleep	blasts of stones: orange: before, frame 2	p2 1.0 r3.2718725 at 0/6/1 | p4 6.0 r3.2718725 at -1/6/1 | p5 6.0 r2.5821068 at -1/6/1
+said	blasts of stones: orange: before, frame 2	EmitterSim: [db census] orp_orange/n1 part=2 obj=1048577 -> empty | EmitterSim: [db census] ...rate=6.00 life=0.75 mode=2 type=0 size=0.50 alpha=1.00->0.00 vel=2.00 faded=False loop=False chunk=True trail=False keyed=0 at=(0.0,6.0,1.0)
+walk	blasts of stones: orange: before, frame 3	in 4 idle 1, radius 2.5821068..3.2718725
+births	blasts of stones: orange: before, frame 3	emitters 2 particles 2 born 3 peak 11 chunks 1 spawned 1
+slots	blasts of stones: orange: before, frame 3	4 of 4, arena 4096, top 64, free spans 0: 4 4b673692: 0 p2.1 m2/0 chunks 0/16@0 unseen o1048577/0, a2004cf4 +0
+state	blasts of stones: orange: before, frame 3	4 321441b0: p2 a9c26ced 0/6/1
+sleep	blasts of stones: orange: before, frame 3	p2 1.0 r3.2718725 at 0/6/1
+particles	blasts of stones: orange: before, frame 3	p4 1 98db5860 #16 -0.9979/5.9051/1 v0.01767468/0.051334307/1.8091855 age 0 | p5 1 fd5f5a13 #32 -1.0726/6.0527/1 v-0.016260905/0.0033367157/1.659917 age 0 | p6 1 9aa6630b #48 -1.1298/5.9458/1 v-0.27738953/0.0062114676/1.616359 age 0
+order	blasts of stones: orange: before, frame 3	p4@702/0 p5@702/0
+chunks	blasts of stones: orange: before, frame 3	#48=o3:1 in -1.1298/5.9458/1 1/0/0/0 x1 impact
+handed	blasts of stones: orange: before, frame 3	p4 1 of 16 tex rows 0@0, look 1 | p5 1 of 16 tex rows 0@0, look 1
+drawn	blasts of stones: orange: before, frame 3	2 in 1 groups, eye 0/-19.999998/5.999999, 5cbfa591: p4 class 2 1 from 0 | p5 class 2 1 from 16
+said	blasts of stones: orange: before, frame 3	4 1baef960: EmitterSim: [db census] orp_smokes/n1 part=4 obj=2 -> live
+births	blasts of stones: orange: before, frame 4	emitters 2 particles 2 peak 11 chunks 1
+slots	blasts of stones: orange: before, frame 4	4 of 4, arena 4096, top 64, free spans 0: 4 d0827849: 0 p2.1 m2/0 chunks 0/16@0 unseen o1048577/0, a2004cf4 +0
+state	blasts of stones: orange: before, frame 4	4 94d4de0b: p2 a9c26ced 0/6/1
+particles	blasts of stones: orange: before, frame 4	p4 1 6d037896 #16 -0.99734765/5.906704/1.056537 v0.01767468/0.051334307/1.7325449 age 0.03125 | p5 1 926788d3 #32 -1.0731082/6.0528045/1.0518724 v-0.016260905/0.0033367157/1.659917 age 0.03125 | p6 1 b3415dec #48 -1.1384684/5.945994/1.0505112 v-0.27738953/0.0062114676/1.5397184 age 0.03125
+chunks	blasts of stones: orange: before, frame 4	#48=o3:1 in -1.1384684/5.945994/1.0505112 0.99972534/-0.0039638546/8.876094E-05/0.023097528 x1 impact
+handed	blasts of stones: orange: before, frame 4	p4 1 of 16 tex rows 16@0, look 1 | p5 1 of 16 tex rows 16@16, look 1
+drawn	blasts of stones: orange: before, frame 4	2 in 1 groups, eye 0/-19.999998/5.999999, d9b62d07: p4 class 2 1 from 0 | p5 class 2 1 from 16
+said	blasts of stones: orange: before, frame 4	-
+walk	blasts of stones: orange: goes off, frame 1	in 4, radius 2.5821068..3.2718725
+births	blasts of stones: orange: goes off, frame 1	emitters 2 particles 2 born 6 peak 11 chunks 2 spawned 6
+slots	blasts of stones: orange: goes off, frame 1	4 of 4, arena 4096, top 64, free spans 0: 4 653317ca: 0 p2.1 m2/0 chunks+ 6/16@0 o1048577/0, 5ee052b3 +48
+state	blasts of stones: orange: goes off, frame 1	4 d8473640: p2 2c1b8fd1 0/6/1 clock 1
+sleep	blasts of stones: orange: goes off, frame 1	-
+particles	blasts of stones: orange: goes off, frame 1	4 11f1121c: p2 6 9b40432b #5 0.052899998/6.0169/1 v-0.044432048/-0.1283837/1.694563 age 0
+chunks	blasts of stones: orange: goes off, frame 1	7 435c306d: #0=o4:1 in -0.126/5.9909/1 1/0/0/0 x1 impact
+air	blasts of stones: orange: goes off, frame 1	1 gusts: 0/6/1 r6 0.5/0.5 x1, 1 waves 2a590482 0/6/1/1.408314, 0 wakes
+drawn	blasts of stones: orange: goes off, frame 1	2 in 1 groups, eye 0/-19.999998/5.999999, 9660923f: p4 class 2 1 from 0 | p5 class 2 1 from 16
+births	blasts of stones: orange: goes off, frame 2	emitters 2 particles 4 born 3 peak 11 chunks 2 spawned 1
+slots	blasts of stones: orange: goes off, frame 2	4 of 4, arena 4096, top 64, free spans 0: 4 1417576e: 0 p2.1 m2/0 chunks+ 6/16@0 o1048577/0, 5ee052b3 +0
+state	blasts of stones: orange: goes off, frame 2	4 321441b0: p2 a9c26ced 0/6/1
+particles	blasts of stones: orange: goes off, frame 2	4 c9d3e269: p2 6 1f13ed40 #5 0.051511496/6.012888/1.0529552 v-0.044432048/-0.1283837/1.6179224 age 0.03125
+chunks	blasts of stones: orange: goes off, frame 2	8 9c07dace: #0=o4:1 in -0.12651727/5.991198/1.0596845 0.99972534/-0.00020309434/0.000116929165/0.023434183 x1 impact
+air	blasts of stones: orange: goes off, frame 2	1 gusts: 0/6/1 r6 0.46875/0.5 x1, 1 waves 4f321c9e 0/6/1/2.2357936, 0 wakes
+handed	blasts of stones: orange: goes off, frame 2	p4 2 of 16 tex rows 16@0, look 1 | p5 2 of 16 tex rows 16@16, look 1
+drawn	blasts of stones: orange: goes off, frame 2	4 in 1 groups, eye 0/-19.999998/5.999999, fb713bf2: p4 class 2 2 from 0 | p5 class 2 2 from 16
+births	blasts of stones: orange: goes off, frame 3	emitters 2 particles 4 peak 11 chunks 2
+slots	blasts of stones: orange: goes off, frame 3	4 of 4, arena 4096, top 64, free spans 0: 4 8ed154c7: 0 p2.1 m2/0 chunks+ 6/16@0 o1048577/0, 5ee052b3 +0
+state	blasts of stones: orange: goes off, frame 3	4 94d4de0b: p2 a9c26ced 0/6/1
+particles	blasts of stones: orange: goes off, frame 3	4 1483fc8c: p2 6 379bb994 #5 0.050122995/6.008876/1.1035153 v-0.044432048/-0.1283837/1.5412818 age 0.0625
+chunks	blasts of stones: orange: goes off, frame 3	8 78e6f13c: #0=o4:1 in -0.12703453/5.991496/1.116974 0.99890155/-0.00040607716/0.00023379411/0.046855494 x1 impact
+air	blasts of stones: orange: goes off, frame 3	1 gusts: 0/6/1 r6 0.4375/0.5 x1, 1 waves 0ff959ba 0/6/1/2.8179734, 0 wakes
+drawn	blasts of stones: orange: goes off, frame 3	4 in 1 groups, eye 0/-19.999998/5.999999, e4874f55: p4 class 2 2 from 0 | p5 class 2 2 from 16
+state	blasts of stones: orange: goes off, frame 4	4 2f5cd311: p2 a9c26ced 0/6/1
+particles	blasts of stones: orange: goes off, frame 4	4 99e08805: p2 6 9167b642 #5 0.048734494/6.0048637/1.1516804 v-0.044432048/-0.1283837/1.4646412 age 0.09375
+chunks	blasts of stones: orange: goes off, frame 4	8 8f45dde4: #0=o4:1 in -0.1275518/5.991794/1.1718684 0.9975291/-0.0006088369/0.0003505306/0.07025106 x1 impact
+air	blasts of stones: orange: goes off, frame 4	1 gusts: 0/6/1 r6 0.40625/0.5 x1, 1 waves 03b47524 0/6/1/3.2691236, 0 wakes
+drawn	blasts of stones: orange: goes off, frame 4	4 in 1 groups, eye 0/-19.999998/5.999999, ead2349d: p4 class 2 2 from 0 | p5 class 2 2 from 16
+births	blasts of stones: orange: again, frame 1	emitters 2 particles 6 born 9 peak 12 chunks 2 spawned 7
+slots	blasts of stones: orange: again, frame 1	4 of 4, arena 4096, top 64, free spans 0: 4 20a5dc31: 0 p2.1 m2/0 chunks+ 12/16@0 o1048577/0, eebe0aac +48
+state	blasts of stones: orange: again, frame 1	4 cce749c3: p2 2c1b8fd1 0/6/1 clock 1
+particles	blasts of stones: orange: again, frame 1	4 98b705de: p2 12 6f48af11 #11 -0.1219/6.0561/1 v0.36301088/0.50677466/2.0889716 age 0
+chunks	blasts of stones: orange: again, frame 1	15 200b697c: #0=o4:1 in -0.12806906/5.992092/1.2243679 0.9956087/-0.0008112622/0.0004670746/0.09360805 x1 impact
+air	blasts of stones: orange: again, frame 1	2 gusts: 0/6/1 r6 0.375/0.5 x1, 0/6/1 r6 0.5/0.5 x1, 1 waves 499702d7 0/6/1/3.6326978, 0 wakes
+handed	blasts of stones: orange: again, frame 1	p4 3 of 16 tex rows 16@0, look 1 | p5 3 of 16 tex rows 16@16, look 1
+drawn	blasts of stones: orange: again, frame 1	6 in 1 groups, eye 0/-19.999998/5.999999, e3a14a6d: p4 class 2 3 from 0 | p5 class 2 3 from 16
+births	blasts of stones: orange: again, frame 2	emitters 2 particles 6 peak 11 chunks 2
+slots	blasts of stones: orange: again, frame 2	4 of 4, arena 4096, top 64, free spans 0: 4 8a36efe8: 0 p2.1 m2/0 chunks+ 12/16@0 o1048577/0, eebe0aac +0
+state	blasts of stones: orange: again, frame 2	4 94d4de0b: p2 a9c26ced 0/6/1
+particles	blasts of stones: orange: again, frame 2	4 b90f61f8: p2 12 57fbc329 #11 -0.11055591/6.0719366/1.0652803 v0.36301088/0.50677466/2.012331 age 0.03125
+chunks	blasts of stones: orange: again, frame 2	15 2a0ec90b: #0=o4:1 in -0.12858632/5.99239/1.2744722 0.9931414/-0.0010132418/0.000583362/0.11691362 x1 impact
+air	blasts of stones: orange: again, frame 2	2 gusts: 0/6/1 r6 0.34375/0.5 x1, 0/6/1 r6 0.46875/0.5 x1, 1 waves 391d2a50 0/6/1/3.9321175, 0 wakes
+drawn	blasts of stones: orange: again, frame 2	6 in 1 groups, eye 0/-19.999998/5.999999, 59967eef: p4 class 2 3 from 0 | p5 class 2 3 from 16
+walk	blasts of stones: orange: under a roof	in 4 faded 1, radius 2.5821068..3.2718725
+state	blasts of stones: orange: under a roof	4 2f5cd311: p2 a9c26ced 0/6/1
+particles	blasts of stones: orange: under a roof	4 f6ceab15: p2 12 57fbc329 #11 -0.11055591/6.0719366/1.0652803 v0.36301088/0.50677466/2.012331 age 0.03125
+chunks	blasts of stones: orange: under a roof	15 a82c1b10: #0=o4:1 in -0.12858632/5.99239/1.2744722 0.9931414/-0.0010132418/0.000583362/0.11691362 x1 impact
+air	blasts of stones: orange: under a roof	2 gusts: 0/6/1 r6 0.3125/0.5 x1, 0/6/1 r6 0.4375/0.5 x1, 1 waves fc523cfb 0/6/1/4.182164, 0 wakes
+drawn	blasts of stones: orange: under a roof	6 in 1 groups, eye 0/-19.999998/5.999999, 6412ece4: p4 class 2 3 from 0 | p5 class 2 3 from 16
+walk	blasts of stones: orange: asked there, frame 1	in 4 faded 1, radius 2.5821068..3.6575408
+births	blasts of stones: orange: asked there, frame 1	emitters 2 particles 8 born 3 peak 11 chunks 2 spawned 1
+slots	blasts of stones: orange: asked there, frame 1	4 of 4, arena 4096, top 64, free spans 0: 4 6d7d02b3: 0 p2.1 m2/0 chunks+ 12/16@0 o1048577/0, eebe0aac +0
+state	blasts of stones: orange: asked there, frame 1	4 321441b0: p2 a9c26ced 0/6/1
+particles	blasts of stones: orange: asked there, frame 1	4 c163d8da: p2 12 57fbc329 #11 -0.11055591/6.0719366/1.0652803 v0.36301088/0.50677466/2.012331 age 0.03125
+chunks	blasts of stones: orange: asked there, frame 1	16 a6c796c2: #0=o4:1 in -0.12858632/5.99239/1.2744722 0.9931414/-0.0010132418/0.000583362/0.11691362 x1 impact
+asked	blasts of stones: orange: asked there, frame 1	p2=1
+air	blasts of stones: orange: asked there, frame 1	2 gusts: 0/6/1 r6 0.28125/0.5 x1, 0/6/1 r6 0.40625/0.5 x1, 1 waves ef3e4c33 0/6/1/4.393047, 0 wakes
+handed	blasts of stones: orange: asked there, frame 1	p4 4 of 16 tex rows 16@0, look 1 | p5 4 of 16 tex rows 16@16, look 1
+drawn	blasts of stones: orange: asked there, frame 1	8 in 1 groups, eye 0/-19.999998/5.999999, 1aef3e15: p4 class 2 4 from 0 | p5 class 2 4 from 16
+walk	blasts of stones: orange: asked there, frame 2	in 4 faded 1, radius 2.5821068..4.1120925
+births	blasts of stones: orange: asked there, frame 2	emitters 2 particles 8 peak 11 chunks 2
+slots	blasts of stones: orange: asked there, frame 2	4 of 4, arena 4096, top 64, free spans 0: 4 38cb092b: 0 p2.1 m2/0 chunks+ 12/16@0 o1048577/0, eebe0aac +0
+state	blasts of stones: orange: asked there, frame 2	4 94d4de0b: p2 a9c26ced 0/6/1
+particles	blasts of stones: orange: asked there, frame 2	4 b1a456f6: p2 12 57fbc329 #11 -0.11055591/6.0719366/1.0652803 v0.36301088/0.50677466/2.012331 age 0.03125
+chunks	blasts of stones: orange: asked there, frame 2	16 d367c909: #0=o4:1 in -0.12858632/5.99239/1.2744722 0.9931414/-0.0010132418/0.000583362/0.11691362 x1 impact
+air	blasts of stones: orange: asked there, frame 2	2 gusts: 0/6/1 r6 0.25/0.5 x1, 0/6/1 r6 0.375/0.5 x1, 1 waves 248a8bb7 0/6/1/4.5722313, 0 wakes
+drawn	blasts of stones: orange: asked there, frame 2	8 in 1 groups, eye 0/-19.999998/5.999999, cb4b98a7: p4 class 2 4 from 0 | p5 class 2 4 from 16
+walk	blasts of stones: orange: and out of it, frame 1	in 4, radius 2.5821068..4.4837523
+births	blasts of stones: orange: and out of it, frame 1	emitters 2 particles 8 born 6 peak 18 chunks 2 spawned 6
+slots	blasts of stones: orange: and out of it, frame 1	4 of 4, arena 4096, top 96, free spans 1: 4 593c5fd0: 0 p2.1 m2/0 chunks+ 18/32@64 o1048577/0, 69ed75ff +48
+state	blasts of stones: orange: and out of it, frame 1	4 d8473640: p2 2c1b8fd1 0/6/1 clock 1
+particles	blasts of stones: orange: and out of it, frame 1	4 b6434371: p2 18 09bde0d9 #81 -0.0587/6.0338/1 v0.1766535/0.26293015/2.2477903 age 0
+chunks	blasts of stones: orange: and out of it, frame 1	22 f884e14c: #48=o3:1 in -3.9876895/4.812195/4.3271904 0.96695006/-0.04312493/0.00096567854/0.25129056 x1 impact
+asked	blasts of stones: orange: and out of it, frame 1	-
+air	blasts of stones: orange: and out of it, frame 1	3 gusts: 0/6/1 r6 0.21875/0.5 x1, 0/6/1 r6 0.34375/0.5 x1, 0/6/1 r6 0.5/0.5 x1, 1 waves 58046c22 0/6/1/4.7253942, 0 wakes
+drawn	blasts of stones: orange: and out of it, frame 1	8 in 1 groups, eye 0/-19.999998/5.999999, 64336224: p4 class 2 4 from 0 | p5 class 2 4 from 16
+walk	blasts of stones: orange: and out of it, frame 2	in 4, radius 2.5821068..4.9630046
+births	blasts of stones: orange: and out of it, frame 2	emitters 2 particles 10 born 3 peak 11 chunks 2 spawned 1
+slots	blasts of stones: orange: and out of it, frame 2	4 of 4, arena 4096, top 96, free spans 1: 4 6daeb6ab: 0 p2.1 m2/0 chunks+ 18/32@64 o1048577/0, 69ed75ff +0
+state	blasts of stones: orange: and out of it, frame 2	4 321441b0: p2 a9c26ced 0/6/1
+particles	blasts of stones: orange: and out of it, frame 2	4 637de329: p2 18 fc9a8bef #81 -0.053179577/6.0420165/1.0702435 v0.1766535/0.26293015/2.1711497 age 0.03125
+chunks	blasts of stones: orange: and out of it, frame 2	23 0e1b6b77: #48=o3:1 in -3.9858637/4.558951/4.555259 0.9607092/-0.046945933/0.0010512407/0.2735557 x1 impact
+air	blasts of stones: orange: and out of it, frame 2	3 gusts: 0/6/1 r6 0.1875/0.5 x1, 0/6/1 r6 0.3125/0.5 x1, 0/6/1 r6 0.46875/0.5 x1, 1 waves 515998ab 0/6/1/4.8569717, 0 wakes
+handed	blasts of stones: orange: and out of it, frame 2	p4 5 of 16 tex rows 16@0, look 1 | p5 5 of 16 tex rows 16@16, look 1
+drawn	blasts of stones: orange: and out of it, frame 2	10 in 1 groups, eye 0/-19.999998/5.999999, 485d51e2: p4 class 2 5 from 0 | p5 class 2 5 from 16
+walk	blasts of stones: orange: gone, frame 1	-, radius -..0
+births	blasts of stones: orange: gone, frame 1	-
+slots	blasts of stones: orange: gone, frame 1	0 of 4, arena 4096, top 0, free spans 0: 4 e58b1ed9: 0 is free
+state	blasts of stones: orange: gone, frame 1	-
+particles	blasts of stones: orange: gone, frame 1	-
+order	blasts of stones: orange: gone, frame 1	-
+chunks	blasts of stones: orange: gone, frame 1	-
+air	blasts of stones: orange: gone, frame 1	3 gusts: 0/6/1 r6 0.15625/0.5 x1, 0/6/1 r6 0.28125/0.5 x1, 0/6/1 r6 0.4375/0.5 x1, 1 waves 516fa2be 0/6/1/4.9705033, 0 wakes
+handed	blasts of stones: orange: gone, frame 1	-
+drawn	blasts of stones: orange: gone, frame 1	0 in 0 groups, eye 0/-19.999998/5.999999, e3b0c442: -
+held	blasts of stones: orange: gone, frame 1	orp_smoke 0 orp_spark 0
+slots	blasts of stones: orange: gone, frame 2	0 of 4, arena 4096, top 0, free spans 0: -
+air	blasts of stones: orange: gone, frame 2	3 gusts: 0/6/1 r6 0.125/0.5 x1, 0/6/1 r6 0.25/0.5 x1, 0/6/1 r6 0.40625/0.5 x1, 1 waves 91234c6d 0/6/1/5.0688524, 0 wakes
+walk	blasts of stones: grey: sprites	in 1 idle 1, radius 3.2718725..3.2718725
+births	blasts of stones: grey: sprites	peak 11
+slots	blasts of stones: grey: sprites	1 of 4, arena 4096, top 16, free spans 0: 0 p2.1 m2/0 0/16@0 o1048578/0, a2004cf4 +0 tex
+state	blasts of stones: grey: sprites	p2 889cc9c7 5/6/1
+air	blasts of stones: grey: sprites	3 gusts: 0/6/1 r6 0.09375/0.5 x1, 0/6/1 r6 0.21875/0.5 x1, 0/6/1 r6 0.375/0.5 x1, 1 waves 83b17de5 0/6/1/5.154368, 0 wakes
+held	blasts of stones: grey: sprites	orp_smoke 1 orp_spark 0
+said	blasts of stones: grey: sprites	EmitterSim: [db census] orp_first/n1 part=2 obj=1048578 -> empty | EmitterSim: [db census] ...rate=6.00 life=0.75 mode=2 type=0 size=0.50 alpha=1.00->0.00 vel=2.00 faded=False loop=False chunk=False trail=False keyed=0 at=(5.0,6.0,1.0)
+walk	blasts of stones: grey: sprites go off	in 1, radius 3.2718725..3.2718725
+births	blasts of stones: grey: sprites go off	emitters 1 particles 6 born 6 peak 11
+slots	blasts of stones: grey: sprites go off	1 of 4, arena 4096, top 16, free spans 0: 0 p2.1 m2/0 6/16@0 o1048578/0, 5ee052b3 +48 tex
+state	blasts of stones: grey: sprites go off	p2 c05263de 5/6/1 clock 1
+particles	blasts of stones: grey: sprites go off	p2 6 5bfe5fec #5 5.0529/6.0169/1 v-0.044432048/-0.1283837/1.694563 age 0
+order	blasts of stones: grey: sprites go off	p2@726/0
+air	blasts of stones: grey: sprites go off	4 gusts: 0/6/1 r6 0.0625/0.5 x1, 0/6/1 r6 0.1875/0.5 x1, 0/6/1 r6 0.34375/0.5 x1, 2 waves 56dee923 0/6/1/5.2289896, 0 wakes
+handed	blasts of stones: grey: sprites go off	p2 6 of 16 tex rows 0@0, look 1
+drawn	blasts of stones: grey: sprites go off	6 in 1 groups, eye 0/-19.999998/5.999999, 304049e2: p2 class 2 6 from 0
+said	blasts of stones: grey: sprites go off	EmitterSim: [db census] orp_first/n1 part=2 obj=1048578 -> live | EmitterSim: [db census] ...rate=6.00 life=0.75 mode=2 type=0 size=0.50 alpha=1.00->0.00 vel=2.00 faded=False loop=False chunk=False trail=False keyed=0 at=(5.0,6.0,1.0)
+walk	blasts of stones: grey: sprites gone	-, radius -..0
+births	blasts of stones: grey: sprites gone	-
+slots	blasts of stones: grey: sprites gone	0 of 4, arena 4096, top 0, free spans 0: 0 is free
+state	blasts of stones: grey: sprites gone	-
+particles	blasts of stones: grey: sprites gone	-
+order	blasts of stones: grey: sprites gone	-
+air	blasts of stones: grey: sprites gone	4 gusts: 0/6/1 r6 0.03125/0.5 x1, 0/6/1 r6 0.15625/0.5 x1, 0/6/1 r6 0.3125/0.5 x1, 2 waves adbb4bc0 0/6/1/5.294332, 0 wakes
+handed	blasts of stones: grey: sprites gone	-
+drawn	blasts of stones: grey: sprites gone	0 in 0 groups, eye 0/-19.999998/5.999999, e3b0c442: -
+held	blasts of stones: grey: sprites gone	orp_smoke 0 orp_spark 0
+said	blasts of stones: grey: sprites gone	-
+walk	blasts of stones: grey: before, frame 1	in 4 idle 2, radius 2.5821068..3.2718725
+births	blasts of stones: grey: before, frame 1	peak 11 chunks 2
+slots	blasts of stones: grey: before, frame 1	4 of 4, arena 4096, top 64, free spans 0: 4 31b65dc1: 0 p2.2 m2/0 chunks 0/16@0 o2097154/0, a2046cd5 +0
+state	blasts of stones: grey: before, frame 1	4 94d4de0b: p2 a9c26ced 0/6/1
+air	blasts of stones: grey: before, frame 1	4 gusts: 0/6/1 r6 0/0.5 x1, 0/6/1 r6 0.125/0.5 x1, 0/6/1 r6 0.28125/0.5 x1, 0 waves, 0 wakes
+held	blasts of stones: grey: before, frame 1	orp_smoke 2 orp_spark 0
+walk	blasts of stones: grey: before, frame 2	in 4 idle 3, radius 2.5821068..3.2718725
+births	blasts of stones: grey: before, frame 2	peak 11 chunks 1
+slots	blasts of stones: grey: before, frame 2	4 of 4, arena 4096, top 64, free spans 0: 4 d10fd6d0: 0 p2.2 m2/0 chunks 0/16@0 unseen o2097154/0, a2046cd5 +0
+state	blasts of stones: grey: before, frame 2	4 2f5cd311: p2 a9c26ced 0/6/1
+sleep	blasts of stones: grey: before, frame 2	p2 1.0 r3.2718725 at 0/6/1 | p4 6.0 r3.2718725 at -1/6/1 | p5 6.0 r2.5821068 at -1/6/1
+air	blasts of stones: grey: before, frame 2	3 gusts: 0/6/1 r6 0.09375/0.5 x1, 0/6/1 r6 0.25/0.5 x1, 5/6/1 r3 0.40625/0.5 x1, 0 waves, 0 wakes
+said	blasts of stones: grey: before, frame 2	EmitterSim: [db census] orp_grey/n1 part=2 obj=2097154 -> empty | EmitterSim: [db census] ...rate=6.00 life=0.75 mode=2 type=0 size=0.50 alpha=1.00->0.00 vel=2.00 faded=False loop=False chunk=True trail=False keyed=0 at=(0.0,6.0,1.0)
+walk	blasts of stones: grey: before, frame 3	in 4 idle 1, radius 2.5821068..3.2718725
+births	blasts of stones: grey: before, frame 3	emitters 2 particles 2 born 3 peak 11 chunks 1 spawned 1
+slots	blasts of stones: grey: before, frame 3	4 of 4, arena 4096, top 64, free spans 0: 4 e189afbd: 0 p2.2 m2/0 chunks 0/16@0 unseen o2097154/0, a2046cd5 +0
+state	blasts of stones: grey: before, frame 3	4 321441b0: p2 a9c26ced 0/6/1
+sleep	blasts of stones: grey: before, frame 3	p2 1.0 r3.2718725 at 0/6/1
+particles	blasts of stones: grey: before, frame 3	p4 1 ae067a8a #16 -1.006/6.0814/1 v0.09736539/0.094261795/2.2559333 age 0 | p5 1 fcd84719 #32 -1.0389/6.0854/1 v0.14181726/0.13729675/2.4621003 age 0 | p6 1 fd19354e #48 -1.0529/5.9979/1 v-0.19857118/-0.085741766/1.5348347 age 0
+order	blasts of stones: grey: before, frame 3	p4@702/0 p5@702/0
+chunks	blasts of stones: grey: before, frame 3	#48=o1048594:1 in -1.0529/5.9979/1 1/0/0/0 x1 impact
+air	blasts of stones: grey: before, frame 3	3 gusts: 0/6/1 r6 0.0625/0.5 x1, 0/6/1 r6 0.21875/0.5 x1, 5/6/1 r3 0.375/0.5 x1, 0 waves, 0 wakes
+handed	blasts of stones: grey: before, frame 3	p4 1 of 16 tex rows 0@0, look 1 | p5 1 of 16 tex rows 0@0, look 1
+drawn	blasts of stones: grey: before, frame 3	2 in 1 groups, eye 0/-19.999998/5.999999, 6f7a0d66: p4 class 2 1 from 0 | p5 class 2 1 from 16
+said	blasts of stones: grey: before, frame 3	-
+births	blasts of stones: grey: before, frame 4	emitters 2 particles 2 peak 11 chunks 1
+slots	blasts of stones: grey: before, frame 4	4 of 4, arena 4096, top 64, free spans 0: 4 d42f4316: 0 p2.2 m2/0 chunks 0/16@0 unseen o2097154/0, a2046cd5 +0
+state	blasts of stones: grey: before, frame 4	4 94d4de0b: p2 a9c26ced 0/6/1
+particles	blasts of stones: grey: before, frame 4	p4 1 da70d185 #16 -2.6625457/6.0753136/1.1867417 v0.09736539/0.094261795/2.1792927 age 0.03125 | p5 1 10db1370 #32 -1.0344682/6.0896907/1.0769407 v0.14181726/0.13729675/2.4621003 age 0.03125 | p6 1 04485aec #48 -2.6746788/5.6859264/1.122456 v-0.19857118/-0.085741766/1.4581941 age 0.03125
+chunks	blasts of stones: grey: before, frame 4	#48=o1048594:1 in -2.6746788/5.6859264/1.122456 0.99972534/-0.0030023134/-0.0012963798/0.023206063 x1 impact
+air	blasts of stones: grey: before, frame 4	3 gusts: 0/6/1 r6 0.03125/0.5 x1, 0/6/1 r6 0.1875/0.5 x1, 5/6/1 r3 0.34375/0.5 x1, 0 waves, 0 wakes
+handed	blasts of stones: grey: before, frame 4	p4 1 of 16 tex rows 16@0, look 1 | p5 1 of 16 tex rows 16@16, look 1
+drawn	blasts of stones: grey: before, frame 4	2 in 1 groups, eye 0/-19.999998/5.999999, ec8a640f: p4 class 2 1 from 0 | p5 class 2 1 from 16
+walk	blasts of stones: grey: goes off, frame 1	in 4, radius 2.5821068..3.2718725
+births	blasts of stones: grey: goes off, frame 1	emitters 2 particles 2 born 6 peak 11 chunks 2 spawned 6
+slots	blasts of stones: grey: goes off, frame 1	4 of 4, arena 4096, top 64, free spans 0: 4 9a10bf6e: 0 p2.2 m2/0 chunks+ 6/16@0 o2097154/0, e8240c1e +48
+state	blasts of stones: grey: goes off, frame 1	4 d8473640: p2 2c1b8fd1 0/6/1 clock 1
+sleep	blasts of stones: grey: goes off, frame 1	-
+particles	blasts of stones: grey: goes off, frame 1	4 f97cb94a: p2 6 29326c3c #5 -0.0446/5.9826/1 v0.13528113/-0.05573395/2.4356093 age 0
+chunks	blasts of stones: grey: goes off, frame 1	7 5c15935c: #0=o1048593:1 in -0.0083/5.9222/1 1/0/0/0 x1 impact
+air	blasts of stones: grey: goes off, frame 1	4 gusts: 0/6/1 r6 0/0.5 x1, 0/6/1 r6 0.15625/0.5 x1, 5/6/1 r3 0.3125/0.5 x1, 1 waves 02bdd3d6 0/6/1/1.408314, 0 wakes
+drawn	blasts of stones: grey: goes off, frame 1	2 in 1 groups, eye 0/-19.999998/5.999999, bed11e88: p4 class 2 1 from 0 | p5 class 2 1 from 16
+births	blasts of stones: grey: goes off, frame 2	emitters 2 particles 4 born 3 peak 11 chunks 2 spawned 1
+slots	blasts of stones: grey: goes off, frame 2	4 of 4, arena 4096, top 64, free spans 0: 4 7b9d96ad: 0 p2.2 m2/0 chunks+ 6/16@0 o2097154/0, e8240c1e +0
+state	blasts of stones: grey: goes off, frame 2	4 321441b0: p2 a9c26ced 0/6/1
+particles	blasts of stones: grey: goes off, frame 2	4 0b986011: p2 6 54d8925c #5 -0.040372465/5.9808583/1.0761127 v0.13528113/-0.05573395/2.3589687 age 0.03125
+chunks	blasts of stones: grey: goes off, frame 2	8 b451e6bc: #0=o1048593:1 in -0.0066115377/5.9053717/1.0756321 0.99972534/0.00051057694/-0.005088739/0.022870503 x1 impact
+air	blasts of stones: grey: goes off, frame 2	3 gusts: 0/6/1 r6 0.125/0.5 x1, 5/6/1 r3 0.28125/0.5 x1, 0/6/1 r6 0.46875/0.5 x1, 1 waves a55259ad 0/6/1/2.2357936, 0 wakes
+handed	blasts of stones: grey: goes off, frame 2	p4 2 of 16 tex rows 16@0, look 1 | p5 2 of 16 tex rows 16@16, look 1
+drawn	blasts of stones: grey: goes off, frame 2	4 in 1 groups, eye 0/-19.999998/5.999999, f737f7e6: p4 class 2 2 from 0 | p5 class 2 2 from 16
+births	blasts of stones: grey: goes off, frame 3	emitters 2 particles 4 peak 11 chunks 2
+slots	blasts of stones: grey: goes off, frame 3	4 of 4, arena 4096, top 64, free spans 0: 4 dd992a77: 0 p2.2 m2/0 chunks+ 6/16@0 o2097154/0, e8240c1e +0
+state	blasts of stones: grey: goes off, frame 3	4 94d4de0b: p2 a9c26ced 0/6/1
+particles	blasts of stones: grey: goes off, frame 3	4 55b21990: p2 6 affd1c2a #5 -0.03614493/5.9791164/1.1498306 v0.13528113/-0.05573395/2.2823281 age 0.0625
+chunks	blasts of stones: grey: goes off, frame 3	8 63f04fa7: #0=o1048593:1 in -0.0049230754/5.888543/1.1488692 0.99890155/0.0010208734/-0.010174683/0.045728445 x1 impact
+air	blasts of stones: grey: goes off, frame 3	3 gusts: 0/6/1 r6 0.09375/0.5 x1, 5/6/1 r3 0.25/0.5 x1, 0/6/1 r6 0.4375/0.5 x1, 1 waves 69d924f8 0/6/1/2.8179734, 0 wakes
+drawn	blasts of stones: grey: goes off, frame 3	4 in 1 groups, eye 0/-19.999998/5.999999, ca55a4c2: p4 class 2 2 from 0 | p5 class 2 2 from 16
+state	blasts of stones: grey: goes off, frame 4	4 2f5cd311: p2 a9c26ced 0/6/1
+particles	blasts of stones: grey: goes off, frame 4	4 cbece9df: p2 6 bf2e28ce #5 -0.031917397/5.9773746/1.2211534 v0.13528113/-0.05573395/2.2056875 age 0.09375
+chunks	blasts of stones: grey: goes off, frame 4	8 7d9ca975: #0=o1048593:1 in -0.0032346132/5.8717146/1.2197112 0.9975291/0.0015306091/-0.015255038/0.06856127 x1 impact
+air	blasts of stones: grey: goes off, frame 4	3 gusts: 0/6/1 r6 0.0625/0.5 x1, 5/6/1 r3 0.21875/0.5 x1, 0/6/1 r6 0.40625/0.5 x1, 1 waves 375269e9 0/6/1/3.2691236, 0 wakes
+drawn	blasts of stones: grey: goes off, frame 4	4 in 1 groups, eye 0/-19.999998/5.999999, 188d6577: p4 class 2 2 from 0 | p5 class 2 2 from 16
+births	blasts of stones: grey: again, frame 1	emitters 2 particles 6 born 9 peak 12 chunks 2 spawned 7
+slots	blasts of stones: grey: again, frame 1	4 of 4, arena 4096, top 64, free spans 0: 4 99690de5: 0 p2.2 m2/0 chunks+ 12/16@0 o2097154/0, 96b97f37 +48
+state	blasts of stones: grey: again, frame 1	4 cce749c3: p2 2c1b8fd1 0/6/1 clock 1
+particles	blasts of stones: grey: again, frame 1	4 1a1e693b: p2 12 15b8ee72 #11 0.1486/6.015/1 v-0.2298933/0.14489768/2.2536757 age 0
+chunks	blasts of stones: grey: again, frame 1	15 bf979e77: #0=o1048593:1 in -0.0015461511/5.854886/1.2881582 0.9956087/0.002039504/-0.020327013/0.09135643 x1 impact
+air	blasts of stones: grey: again, frame 1	4 gusts: 0/6/1 r6 0.03125/0.5 x1, 5/6/1 r3 0.1875/0.5 x1, 0/6/1 r6 0.375/0.5 x1, 1 waves c82a4552 0/6/1/3.6326978, 0 wakes
+handed	blasts of stones: grey: again, frame 1	p4 3 of 16 tex rows 16@0, look 1 | p5 3 of 16 tex rows 16@16, look 1
+drawn	blasts of stones: grey: again, frame 1	6 in 1 groups, eye 0/-19.999998/5.999999, 68aa28ab: p4 class 2 3 from 0 | p5 class 2 3 from 16
+births	blasts of stones: grey: again, frame 2	emitters 2 particles 6 peak 11 chunks 2
+slots	blasts of stones: grey: again, frame 2	4 of 4, arena 4096, top 64, free spans 0: 4 78ddc15c: 0 p2.2 m2/0 chunks+ 12/16@0 o2097154/0, 96b97f37 +0
+state	blasts of stones: grey: again, frame 2	4 94d4de0b: p2 a9c26ced 0/6/1
+particles	blasts of stones: grey: again, frame 2	4 8b75a5e5: p2 12 67083164 #11 0.14141583/6.019528/1.0704274 v-0.2298933/0.14489768/2.177035 age 0.03125
+chunks	blasts of stones: grey: again, frame 2	15 1a86a5df: #0=o1048593:1 in 0.00014231098/5.8380575/1.3542101 0.9931414/0.0025472788/-0.025387824/0.11410141 x1 impact
+air	blasts of stones: grey: again, frame 2	4 gusts: 0/6/1 r6 0/0.5 x1, 5/6/1 r3 0.15625/0.5 x1, 0/6/1 r6 0.34375/0.5 x1, 1 waves 1513e89e 0/6/1/3.9321175, 0 wakes
+drawn	blasts of stones: grey: again, frame 2	6 in 1 groups, eye 0/-19.999998/5.999999, e30fe7a2: p4 class 2 3 from 0 | p5 class 2 3 from 16
+walk	blasts of stones: grey: under a roof	in 4 faded 1, radius 2.5821068..4.1466413
+state	blasts of stones: grey: under a roof	4 2f5cd311: p2 a9c26ced 0/6/1
+particles	blasts of stones: grey: under a roof	4 eee06546: p2 12 67083164 #11 0.14141583/6.019528/1.0704274 v-0.2298933/0.14489768/2.177035 age 0.03125
+chunks	blasts of stones: grey: under a roof	15 4196a540: #0=o1048593:1 in 0.00014231098/5.8380575/1.3542101 0.9931414/0.0025472788/-0.025387824/0.11410141 x1 impact
+air	blasts of stones: grey: under a roof	3 gusts: 5/6/1 r3 0.125/0.5 x1, 0/6/1 r6 0.3125/0.5 x1, 0/6/1 r6 0.4375/0.5 x1, 1 waves 1cb7997b 0/6/1/4.182164, 0 wakes
+drawn	blasts of stones: grey: under a roof	6 in 1 groups, eye 0/-19.999998/5.999999, 6ca945f2: p4 class 2 3 from 0 | p5 class 2 3 from 16
+walk	blasts of stones: grey: asked there, frame 1	in 4 faded 1, radius 2.5821068..4.607153
+births	blasts of stones: grey: asked there, frame 1	emitters 2 particles 8 born 3 peak 11 chunks 2 spawned 1
+slots	blasts of stones: grey: asked there, frame 1	4 of 4, arena 4096, top 64, free spans 0: 4 feacfafb: 0 p2.2 m2/0 chunks+ 12/16@0 o2097154/0, 96b97f37 +0
+state	blasts of stones: grey: asked there, frame 1	4 321441b0: p2 a9c26ced 0/6/1
+particles	blasts of stones: grey: asked there, frame 1	4 a62b5ee0: p2 12 67083164 #11 0.14141583/6.019528/1.0704274 v-0.2298933/0.14489768/2.177035 age 0.03125
+chunks	blasts of stones: grey: asked there, frame 1	16 013802f5: #0=o1048593:1 in 0.00014231098/5.8380575/1.3542101 0.9931414/0.0025472788/-0.025387824/0.11410141 x1 impact
+asked	blasts of stones: grey: asked there, frame 1	p2=1
+air	blasts of stones: grey: asked there, frame 1	3 gusts: 5/6/1 r3 0.09375/0.5 x1, 0/6/1 r6 0.28125/0.5 x1, 0/6/1 r6 0.40625/0.5 x1, 1 waves 2903d575 0/6/1/4.393047, 0 wakes
+handed	blasts of stones: grey: asked there, frame 1	p4 4 of 16 tex rows 16@0, look 1 | p5 4 of 16 tex rows 16@16, look 1
+drawn	blasts of stones: grey: asked there, frame 1	8 in 1 groups, eye 0/-19.999998/5.999999, e2d46b21: p4 class 2 4 from 0 | p5 class 2 4 from 16
+walk	blasts of stones: grey: asked there, frame 2	in 4 faded 1, radius 2.5821068..5.1152287
+births	blasts of stones: grey: asked there, frame 2	emitters 2 particles 8 peak 11 chunks 2
+slots	blasts of stones: grey: asked there, frame 2	4 of 4, arena 4096, top 64, free spans 0: 4 9c246e23: 0 p2.2 m2/0 chunks+ 12/16@0 o2097154/0, 96b97f37 +0
+state	blasts of stones: grey: asked there, frame 2	4 94d4de0b: p2 a9c26ced 0/6/1
+particles	blasts of stones: grey: asked there, frame 2	4 83704464: p2 12 67083164 #11 0.14141583/6.019528/1.0704274 v-0.2298933/0.14489768/2.177035 age 0.03125
+chunks	blasts of stones: grey: asked there, frame 2	16 8d656d25: #0=o1048593:1 in 0.00014231098/5.8380575/1.3542101 0.9931414/0.0025472788/-0.025387824/0.11410141 x1 impact
+air	blasts of stones: grey: asked there, frame 2	3 gusts: 5/6/1 r3 0.0625/0.5 x1, 0/6/1 r6 0.25/0.5 x1, 0/6/1 r6 0.375/0.5 x1, 1 waves 9bd6d597 0/6/1/4.5722313, 0 wakes
+drawn	blasts of stones: grey: asked there, frame 2	8 in 1 groups, eye 0/-19.999998/5.999999, 2b04e7e1: p4 class 2 4 from 0 | p5 class 2 4 from 16
+walk	blasts of stones: grey: and out of it, frame 1	in 4, radius 2.5821068..5.361859
+births	blasts of stones: grey: and out of it, frame 1	emitters 2 particles 8 born 6 peak 18 chunks 2 spawned 6
+slots	blasts of stones: grey: and out of it, frame 1	4 of 4, arena 4096, top 96, free spans 1: 4 5a614add: 0 p2.2 m2/0 chunks+ 18/32@64 o2097154/0, 61fc3949 +48
+state	blasts of stones: grey: and out of it, frame 1	4 d8473640: p2 2c1b8fd1 0/6/1 clock 1
+particles	blasts of stones: grey: and out of it, frame 1	4 af0de97a: p2 18 bcacd078 #81 -0.0655/5.9314/1 v-0.004162137/0.060748447/2.0290866 age 0
+chunks	blasts of stones: grey: and out of it, frame 1	22 6cccc14d: #48=o1048594:1 in -1.1002321/7.780122/5.811034 0.96695006/-0.0326638/-0.014104022/0.2524714 x1 impact
+asked	blasts of stones: grey: and out of it, frame 1	-
+air	blasts of stones: grey: and out of it, frame 1	4 gusts: 5/6/1 r3 0.03125/0.5 x1, 0/6/1 r6 0.21875/0.5 x1, 0/6/1 r6 0.34375/0.5 x1, 1 waves 3db486ad 0/6/1/4.7253942, 0 wakes
+drawn	blasts of stones: grey: and out of it, frame 1	8 in 1 groups, eye 0/-19.999998/5.999999, 7adebcc6: p4 class 2 4 from 0 | p5 class 2 4 from 16
+walk	blasts of stones: grey: and out of it, frame 2	in 4, radius 2.5821068..5.6765766
+births	blasts of stones: grey: and out of it, frame 2	emitters 2 particles 10 born 3 peak 11 chunks 2 spawned 1
+slots	blasts of stones: grey: and out of it, frame 2	4 of 4, arena 4096, top 96, free spans 1: 4 da7d7a0c: 0 p2.2 m2/0 chunks+ 18/32@64 o2097154/0, 61fc3949 +0
+state	blasts of stones: grey: and out of it, frame 2	4 321441b0: p2 a9c26ced 0/6/1
+particles	blasts of stones: grey: and out of it, frame 2	4 fc991e71: p2 18 18e5fe8e #81 -0.06563006/5.933298/1.063409 v-0.004162137/0.060748447/1.952446 age 0.03125
+chunks	blasts of stones: grey: and out of it, frame 2	23 8a9ef258: #48=o1048594:1 in -1.1565502/7.6405706/6.1690903 0.9607092/-0.03555792/-0.0153536815/0.27484113 x1 impact
+air	blasts of stones: grey: and out of it, frame 2	4 gusts: 5/6/1 r3 0/0.5 x1, 0/6/1 r6 0.1875/0.5 x1, 0/6/1 r6 0.3125/0.5 x1, 1 waves a4734db3 0/6/1/4.8569717, 0 wakes
+handed	blasts of stones: grey: and out of it, frame 2	p4 5 of 16 tex rows 16@0, look 1 | p5 5 of 16 tex rows 16@16, look 1
+drawn	blasts of stones: grey: and out of it, frame 2	10 in 1 groups, eye 0/-19.999998/5.999999, f1a2e65b: p4 class 2 5 from 0 | p5 class 2 5 from 16
+walk	blasts of stones: grey: gone, frame 1	-, radius -..0
+births	blasts of stones: grey: gone, frame 1	-
+slots	blasts of stones: grey: gone, frame 1	0 of 4, arena 4096, top 0, free spans 0: 4 e58b1ed9: 0 is free
+state	blasts of stones: grey: gone, frame 1	-
+particles	blasts of stones: grey: gone, frame 1	-
+order	blasts of stones: grey: gone, frame 1	-
+chunks	blasts of stones: grey: gone, frame 1	-
+air	blasts of stones: grey: gone, frame 1	3 gusts: 0/6/1 r6 0.15625/0.5 x1, 0/6/1 r6 0.28125/0.5 x1, 0/6/1 r6 0.4375/0.5 x1, 1 waves fed441eb 0/6/1/4.9705033, 0 wakes
+handed	blasts of stones: grey: gone, frame 1	-
+drawn	blasts of stones: grey: gone, frame 1	0 in 0 groups, eye 0/-19.999998/5.999999, e3b0c442: -
+held	blasts of stones: grey: gone, frame 1	orp_smoke 0 orp_spark 0
+slots	blasts of stones: grey: gone, frame 2	0 of 4, arena 4096, top 0, free spans 0: -
+air	blasts of stones: grey: gone, frame 2	3 gusts: 0/6/1 r6 0.125/0.5 x1, 0/6/1 r6 0.25/0.5 x1, 0/6/1 r6 0.40625/0.5 x1, 1 waves d1ce34b1 0/6/1/5.0688524, 0 wakes
+walk	blasts of stones: beside a coloured one: sprites	in 1 idle 1, radius 3.2718725..3.2718725
+births	blasts of stones: beside a coloured one: sprites	peak 11
+slots	blasts of stones: beside a coloured one: sprites	1 of 4, arena 4096, top 16, free spans 0: 0 p2.2 m2/0 0/16@0 o2097177/0, a2046cd5 +0 tex
+state	blasts of stones: beside a coloured one: sprites	p2 889cc9c7 5/6/1
+air	blasts of stones: beside a coloured one: sprites	3 gusts: 0/6/1 r6 0.09375/0.5 x1, 0/6/1 r6 0.21875/0.5 x1, 0/6/1 r6 0.375/0.5 x1, 1 waves 410a0acb 0/6/1/5.154368, 0 wakes
+held	blasts of stones: beside a coloured one: sprites	orp_smoke 1 orp_spark 0
+said	blasts of stones: beside a coloured one: sprites	EmitterSim: [db census] orp_first/n1 part=2 obj=2097177 -> empty | EmitterSim: [db census] ...rate=6.00 life=0.75 mode=2 type=0 size=0.50 alpha=1.00->0.00 vel=2.00 faded=False loop=False chunk=False trail=False keyed=0 at=(5.0,6.0,1.0)
+walk	blasts of stones: beside a coloured one: sprites go off	in 1, radius 3.2718725..3.2718725
+births	blasts of stones: beside a coloured one: sprites go off	emitters 1 particles 6 born 6 peak 11
+slots	blasts of stones: beside a coloured one: sprites go off	1 of 4, arena 4096, top 16, free spans 0: 0 p2.2 m2/0 6/16@0 o2097177/0, e8240c1e +48 tex
+state	blasts of stones: beside a coloured one: sprites go off	p2 c05263de 5/6/1 clock 1
+particles	blasts of stones: beside a coloured one: sprites go off	p2 6 29fb4392 #5 4.9554/5.9826/1 v0.13528113/-0.05573395/2.4356093 age 0
+order	blasts of stones: beside a coloured one: sprites go off	p2@726/0
+air	blasts of stones: beside a coloured one: sprites go off	4 gusts: 0/6/1 r6 0.0625/0.5 x1, 0/6/1 r6 0.1875/0.5 x1, 0/6/1 r6 0.34375/0.5 x1, 2 waves 41d886dc 0/6/1/5.2289896, 0 wakes
+handed	blasts of stones: beside a coloured one: sprites go off	p2 6 of 16 tex rows 0@0, look 1
+drawn	blasts of stones: beside a coloured one: sprites go off	6 in 1 groups, eye 0/-19.999998/5.999999, f20659bb: p2 class 2 6 from 0
+said	blasts of stones: beside a coloured one: sprites go off	EmitterSim: [db census] orp_first/n1 part=2 obj=2097177 -> live | EmitterSim: [db census] ...rate=6.00 life=0.75 mode=2 type=0 size=0.50 alpha=1.00->0.00 vel=2.00 faded=False loop=False chunk=False trail=False keyed=0 at=(5.0,6.0,1.0)
+walk	blasts of stones: beside a coloured one: sprites gone	-, radius -..0
+births	blasts of stones: beside a coloured one: sprites gone	-
+slots	blasts of stones: beside a coloured one: sprites gone	0 of 4, arena 4096, top 0, free spans 0: 0 is free
+state	blasts of stones: beside a coloured one: sprites gone	-
+particles	blasts of stones: beside a coloured one: sprites gone	-
+order	blasts of stones: beside a coloured one: sprites gone	-
+air	blasts of stones: beside a coloured one: sprites gone	4 gusts: 0/6/1 r6 0.03125/0.5 x1, 0/6/1 r6 0.15625/0.5 x1, 0/6/1 r6 0.3125/0.5 x1, 2 waves 73b8e1b4 0/6/1/5.294332, 0 wakes
+handed	blasts of stones: beside a coloured one: sprites gone	-
+drawn	blasts of stones: beside a coloured one: sprites gone	0 in 0 groups, eye 0/-19.999998/5.999999, e3b0c442: -
+held	blasts of stones: beside a coloured one: sprites gone	orp_smoke 0 orp_spark 0
+said	blasts of stones: beside a coloured one: sprites gone	-
+walk	blasts of stones: beside a coloured one: before, frame 1	in 5 idle 3, radius 2.5821068..3.2718725
+births	blasts of stones: beside a coloured one: before, frame 1	peak 11 chunks 2
+slots	blasts of stones: beside a coloured one: before, frame 1	5 of 5, arena 4096, top 80, free spans 0: 5 f4979a23: 0 p4.3 m2/0 chunks 0/16@0 o3145753/0, 441019e8 +0
+state	blasts of stones: beside a coloured one: before, frame 1	5 50fdf647: p4 01815669 0/6/1
+air	blasts of stones: beside a coloured one: before, frame 1	4 gusts: 0/6/1 r6 0/0.5 x1, 0/6/1 r6 0.125/0.5 x1, 0/6/1 r6 0.28125/0.5 x1, 0 waves, 0 wakes
+held	blasts of stones: beside a coloured one: before, frame 1	orp_smoke 3 orp_spark 0
+said	blasts of stones: beside a coloured one: before, frame 1	EmitterSim: [db census] orp_side/n2 part=5 obj=3145753 -> empty | EmitterSim: [db census] ...rate=12.00 life=0.75 mode=0 type=0 size=0.50 alpha=1.00->0.00 vel=2.00 faded=False loop=False chunk=False trail=False keyed=0 at=(0.0,6.0,1.0)
+walk	blasts of stones: beside a coloured one: before, frame 2	in 5 idle 4, radius 2.5821068..3.2718725
+births	blasts of stones: beside a coloured one: before, frame 2	peak 11 chunks 1
+slots	blasts of stones: beside a coloured one: before, frame 2	5 of 5, arena 4096, top 80, free spans 0: 5 9810be00: 0 p4.3 m2/0 chunks 0/16@0 unseen o3145753/0, 441019e8 +0
+state	blasts of stones: beside a coloured one: before, frame 2	5 574aac22: p4 01815669 0/6/1
+sleep	blasts of stones: beside a coloured one: before, frame 2	4 ac69d0ac: p4 1.0 r3.2718725 at 0/6/1
+air	blasts of stones: beside a coloured one: before, frame 2	3 gusts: 0/6/1 r6 0.09375/0.5 x1, 0/6/1 r6 0.25/0.5 x1, 5/6/1 r3 0.40625/0.5 x1, 0 waves, 0 wakes
+said	blasts of stones: beside a coloured one: before, frame 2	EmitterSim: [db census] orp_side/n1 part=4 obj=3145753 -> empty | EmitterSim: [db census] ...rate=6.00 life=0.75 mode=2 type=0 size=0.50 alpha=1.00->0.00 vel=2.00 faded=False loop=False chunk=True trail=False keyed=0 at=(0.0,6.0,1.0)
+walk	blasts of stones: beside a coloured one: before, frame 3	in 5 idle 1, radius 2.5821068..3.2718725
+births	blasts of stones: beside a coloured one: before, frame 3	emitters 3 particles 3 born 4 peak 11 chunks 1 spawned 1
+slots	blasts of stones: beside a coloured one: before, frame 3	5 of 5, arena 4096, top 80, free spans 0: 5 e0bf710e: 0 p4.3 m2/0 chunks 0/16@0 unseen o3145753/0, 441019e8 +0
+state	blasts of stones: beside a coloured one: before, frame 3	5 6eeed412: p4 01815669 0/6/1
+sleep	blasts of stones: beside a coloured one: before, frame 3	p4 1.0 r3.2718725 at 0/6/1
+particles	blasts of stones: beside a coloured one: before, frame 3	4 4dc02d5f: p5 1 0ddf3f3d #16 0.0103/5.9773/1 v0.3397832/-0.213404/1.7136528 age 0
+order	blasts of stones: beside a coloured one: before, frame 3	p5@701/0 p30@702/0 p31@702/0
+chunks	blasts of stones: beside a coloured one: before, frame 3	#64=o2097164:1 in -1.1299/5.9132/1 1/0/0/0 x1 impact
+air	blasts of stones: beside a coloured one: before, frame 3	3 gusts: 0/6/1 r6 0.0625/0.5 x1, 0/6/1 r6 0.21875/0.5 x1, 5/6/1 r3 0.375/0.5 x1, 0 waves, 0 wakes
+handed	blasts of stones: beside a coloured one: before, frame 3	p5 1 of 16 tex rows 0@0, look 1 | p30 1 of 16 tex rows 0@0, look 1 | p31 1 of 16 tex rows 0@0, look 1
+drawn	blasts of stones: beside a coloured one: before, frame 3	3 in 1 groups, eye 0/-19.999998/5.999999, 63167c38: p5 class 2 1 from 0 | p30 class 2 1 from 16 | p31 class 2 1 from 32
+said	blasts of stones: beside a coloured one: before, frame 3	EmitterSim: [db census] orp_side/n2 part=5 obj=3145753 -> live | EmitterSim: [db census] ...rate=12.00 life=0.75 mode=0 type=0 size=0.50 alpha=1.00->0.00 vel=2.00 faded=False loop=False chunk=False trail=False keyed=0 at=(0.0,6.0,1.0)
+births	blasts of stones: beside a coloured one: before, frame 4	emitters 3 particles 3 peak 11 chunks 1
+slots	blasts of stones: beside a coloured one: before, frame 4	5 of 5, arena 4096, top 80, free spans 0: 5 3d413df7: 0 p4.3 m2/0 chunks 0/16@0 unseen o3145753/0, 441019e8 +0
+state	blasts of stones: beside a coloured one: before, frame 4	5 50fdf647: p4 01815669 0/6/1
+particles	blasts of stones: beside a coloured one: before, frame 4	4 63d83073: p5 1 14d13033 #16 0.020918224/5.970631/1.0535517 v0.3397832/-0.213404/1.6370122 age 0.03125
+chunks	blasts of stones: beside a coloured one: before, frame 4	#64=o2097164:1 in 0.18797398/4.982457/1.1394213 0.99972534/-0.0020879037/0.0002780418/0.023340505 x1 impact
+air	blasts of stones: beside a coloured one: before, frame 4	3 gusts: 0/6/1 r6 0.03125/0.5 x1, 0/6/1 r6 0.1875/0.5 x1, 5/6/1 r3 0.34375/0.5 x1, 0 waves, 0 wakes
+handed	blasts of stones: beside a coloured one: before, frame 4	p5 1 of 16 tex rows 16@0, look 1 | p30 1 of 16 tex rows 16@16, look 1 | p31 1 of 16 tex rows 16@32, look 1
+drawn	blasts of stones: beside a coloured one: before, frame 4	3 in 1 groups, eye 0/-19.999998/5.999999, dac422f7: p5 class 2 1 from 0 | p30 class 2 1 from 16 | p31 class 2 1 from 32
+said	blasts of stones: beside a coloured one: before, frame 4	-
+walk	blasts of stones: beside a coloured one: goes off, frame 1	in 5, radius 2.5821068..3.2718725
+births	blasts of stones: beside a coloured one: goes off, frame 1	emitters 3 particles 3 born 6 peak 11 chunks 2 spawned 6
+slots	blasts of stones: beside a coloured one: goes off, frame 1	5 of 5, arena 4096, top 80, free spans 0: 5 648b9b92: 0 p4.3 m2/0 chunks+ 6/16@0 o3145753/0, 8dc3fabd +48
+state	blasts of stones: beside a coloured one: goes off, frame 1	5 cd74e545: p4 6646a841 0/6/1 clock 1
+sleep	blasts of stones: beside a coloured one: goes off, frame 1	-
+particles	blasts of stones: beside a coloured one: goes off, frame 1	5 740154e8: p4 6 72944a5b #5 -0.046499997/5.9794/1 v-0.39321074/-0.05445425/1.6221344 age 0
+chunks	blasts of stones: beside a coloured one: goes off, frame 1	7 1d9973ae: #0=o2097165:1 in -0.0028/6.0812/1 1/0/0/0 x1 impact
+air	blasts of stones: beside a coloured one: goes off, frame 1	4 gusts: 0/6/1 r6 0/0.5 x1, 0/6/1 r6 0.15625/0.5 x1, 5/6/1 r3 0.3125/0.5 x1, 1 waves 9daccc3a 0/6/1/0.9903361, 0 wakes
+drawn	blasts of stones: beside a coloured one: goes off, frame 1	3 in 1 groups, eye 0/-19.999998/5.999999, f2c18c20: p5 class 2 1 from 0 | p30 class 2 1 from 16 | p31 class 2 1 from 32
+walk	blasts of stones: beside a coloured one: goes off, frame 2	in 5, radius 2.5821068..3.7541516
+births	blasts of stones: beside a coloured one: goes off, frame 2	emitters 3 particles 6 born 4 peak 11 chunks 2 spawned 1
+slots	blasts of stones: beside a coloured one: goes off, frame 2	5 of 5, arena 4096, top 80, free spans 0: 5 ce9203d3: 0 p4.3 m2/0 chunks+ 6/16@0 o3145753/0, 8dc3fabd +0
+state	blasts of stones: beside a coloured one: goes off, frame 2	5 6eeed412: p4 01815669 0/6/1
+particles	blasts of stones: beside a coloured one: goes off, frame 2	5 f5e786fe: p4 6 de84b52a #5 -0.058787834/5.9776983/1.0506917 v-0.39321074/-0.05445425/1.5454938 age 0.03125
+chunks	blasts of stones: beside a coloured one: goes off, frame 2	8 cb5ae66a: #0=o2097165:1 in 0.0020865966/6.0883183/1.0612696 0.99972534/0.0018508141/0.0026961032/0.023206063 x1 impact
+air	blasts of stones: beside a coloured one: goes off, frame 2	3 gusts: 0/6/1 r6 0.125/0.5 x1, 5/6/1 r3 0.28125/0.5 x1, 0/6/1 r4 0.46875/0.5 x1, 1 waves 01379b6d 0/6/1/1.5737444, 0 wakes
+handed	blasts of stones: beside a coloured one: goes off, frame 2	p5 2 of 16 tex rows 16@0, look 1 | p30 2 of 16 tex rows 16@16, look 1 | p31 2 of 16 tex rows 16@32, look 1
+drawn	blasts of stones: beside a coloured one: goes off, frame 2	6 in 1 groups, eye 0/-19.999998/5.999999, 43d014b8: p5 class 2 2 from 0 | p30 class 2 2 from 16 | p31 class 2 2 from 32
+walk	blasts of stones: beside a coloured one: goes off, frame 3	in 5, radius 2.5821068..3.3623269
+births	blasts of stones: beside a coloured one: goes off, frame 3	emitters 3 particles 6 peak 11 chunks 2
+slots	blasts of stones: beside a coloured one: goes off, frame 3	5 of 5, arena 4096, top 80, free spans 0: 5 c9e9fbb4: 0 p4.3 m2/0 chunks+ 6/16@0 o3145753/0, 8dc3fabd +0
+state	blasts of stones: beside a coloured one: goes off, frame 3	5 50fdf647: p4 01815669 0/6/1
+particles	blasts of stones: beside a coloured one: goes off, frame 3	5 2bdac081: p4 6 dbfdca15 #5 -0.07107567/5.9759965/1.0989884 v-0.39321074/-0.05445425/1.4688532 age 0.0625
+chunks	blasts of stones: beside a coloured one: goes off, frame 3	8 06beefd2: #0=o2097165:1 in 0.006973193/6.0954366/1.1201442 0.99890155/0.0037006116/0.0053907256/0.04639938 x1 impact
+air	blasts of stones: beside a coloured one: goes off, frame 3	3 gusts: 0/6/1 r6 0.09375/0.5 x1, 5/6/1 r3 0.25/0.5 x1, 0/6/1 r4 0.4375/0.5 x1, 1 waves cd7000f7 0/6/1/1.9780389, 0 wakes
+drawn	blasts of stones: beside a coloured one: goes off, frame 3	6 in 1 groups, eye 0/-19.999998/5.999999, bb8be8b8: p5 class 2 2 from 0 | p30 class 2 2 from 16 | p31 class 2 2 from 32
+walk	blasts of stones: beside a coloured one: goes off, frame 4	in 5, radius 2.5821068..3.2718725
+state	blasts of stones: beside a coloured one: goes off, frame 4	5 574aac22: p4 01815669 0/6/1
+particles	blasts of stones: beside a coloured one: goes off, frame 4	5 38909327: p4 6 901561f1 #5 -0.0833635/5.9742947/1.1448901 v-0.39321074/-0.05445425/1.3922126 age 0.09375
+chunks	blasts of stones: beside a coloured one: goes off, frame 4	8 e51645d4: #0=o2097165:1 in 0.0118597895/6.102555/1.1766238 0.9975291/0.005548376/0.008082386/0.06956721 x1 impact
+air	blasts of stones: beside a coloured one: goes off, frame 4	3 gusts: 0/6/1 r6 0.0625/0.5 x1, 5/6/1 r3 0.21875/0.5 x1, 0/6/1 r4 0.40625/0.5 x1, 1 waves b1d7e03b 0/6/1/2.2866683, 0 wakes
+drawn	blasts of stones: beside a coloured one: goes off, frame 4	6 in 1 groups, eye 0/-19.999998/5.999999, 2ed944ec: p5 class 2 2 from 0 | p30 class 2 2 from 16 | p31 class 2 2 from 32
+births	blasts of stones: beside a coloured one: again, frame 1	emitters 3 particles 9 born 10 peak 12 chunks 2 spawned 7
+slots	blasts of stones: beside a coloured one: again, frame 1	5 of 5, arena 4096, top 80, free spans 0: 5 7f00253c: 0 p4.3 m2/0 chunks+ 12/16@0 o3145753/0, 0f3de451 +48
+state	blasts of stones: beside a coloured one: again, frame 1	5 a658d8a0: p4 6646a841 0/6/1 clock 1
+particles	blasts of stones: beside a coloured one: again, frame 1	5 d33bb6d8: p4 12 c236c94d #11 -0.0875/6.0704/1 v-0.030994691/0.45238286/1.6384106 age 0
+chunks	blasts of stones: beside a coloured one: again, frame 1	15 73d4bdeb: #0=o2097165:1 in 0.016746387/6.109673/1.2307084 0.9956087/0.0073930933/0.0107696075/0.09269682 x1 impact
+air	blasts of stones: beside a coloured one: again, frame 1	4 gusts: 0/6/1 r6 0.03125/0.5 x1, 5/6/1 r3 0.1875/0.5 x1, 0/6/1 r4 0.375/0.5 x1, 1 waves bebd4611 0/6/1/2.5316925, 0 wakes
+handed	blasts of stones: beside a coloured one: again, frame 1	p5 3 of 16 tex rows 16@0, look 1 | p30 3 of 16 tex rows 16@16, look 1 | p31 3 of 16 tex rows 16@32, look 1
+drawn	blasts of stones: beside a coloured one: again, frame 1	9 in 1 groups, eye 0/-19.999998/5.999999, 7c673ae0: p5 class 2 3 from 0 | p30 class 2 3 from 16 | p31 class 2 3 from 32
+walk	blasts of stones: beside a coloured one: again, frame 2	in 5, radius 2.5821068..3.3781435
+births	blasts of stones: beside a coloured one: again, frame 2	emitters 3 particles 9 peak 11 chunks 2
+slots	blasts of stones: beside a coloured one: again, frame 2	5 of 5, arena 4096, top 80, free spans 0: 5 296830ed: 0 p4.3 m2/0 chunks+ 12/16@0 o3145753/0, 0f3de451 +0
+state	blasts of stones: beside a coloured one: again, frame 2	5 50fdf647: p4 01815669 0/6/1
+particles	blasts of stones: beside a coloured one: again, frame 2	5 923433e7: p4 12 82abe965 #11 -0.08846858/6.084537/1.0512004 v-0.030994691/0.45238286/1.56177 age 0.03125
+chunks	blasts of stones: beside a coloured one: again, frame 2	15 a67b0f5d: #0=o2097165:1 in 0.021632984/6.1167912/1.2823979 0.9931414/0.0092337495/0.013450914/0.115775526 x1 impact
+air	blasts of stones: beside a coloured one: again, frame 2	4 gusts: 0/6/1 r6 0/0.5 x1, 5/6/1 r3 0.15625/0.5 x1, 0/6/1 r4 0.34375/0.5 x1, 1 waves 17ac9ca9 0/6/1/2.7304978, 0 wakes
+drawn	blasts of stones: beside a coloured one: again, frame 2	9 in 1 groups, eye 0/-19.999998/5.999999, 898bcf49: p5 class 2 3 from 0 | p30 class 2 3 from 16 | p31 class 2 3 from 32
+walk	blasts of stones: beside a coloured one: under a roof	in 5 faded 1, radius 2.5821068..3.7211723
+state	blasts of stones: beside a coloured one: under a roof	5 574aac22: p4 01815669 0/6/1
+particles	blasts of stones: beside a coloured one: under a roof	5 38e78012: p4 12 82abe965 #11 -0.08846858/6.084537/1.0512004 v-0.030994691/0.45238286/1.56177 age 0.03125
+chunks	blasts of stones: beside a coloured one: under a roof	15 b6855b18: #0=o2097165:1 in 0.021632984/6.1167912/1.2823979 0.9931414/0.0092337495/0.013450914/0.115775526 x1 impact
+air	blasts of stones: beside a coloured one: under a roof	3 gusts: 5/6/1 r3 0.125/0.5 x1, 0/6/1 r4 0.3125/0.5 x1, 0/6/1 r4 0.4375/0.5 x1, 1 waves b4bfb0d7 0/6/1/2.8940864, 0 wakes
+drawn	blasts of stones: beside a coloured one: under a roof	9 in 1 groups, eye 0/-19.999998/5.999999, 173c5d28: p5 class 2 3 from 0 | p30 class 2 3 from 16 | p31 class 2 3 from 32
+walk	blasts of stones: beside a coloured one: asked there, frame 1	in 5 faded 1, radius 2.5821068..3.8016324
+births	blasts of stones: beside a coloured one: asked there, frame 1	emitters 3 particles 12 born 4 peak 11 chunks 2 spawned 1
+slots	blasts of stones: beside a coloured one: asked there, frame 1	5 of 5, arena 4096, top 80, free spans 0: 5 261d1ae7: 0 p4.3 m2/0 chunks+ 12/16@0 o3145753/0, 0f3de451 +0
+state	blasts of stones: beside a coloured one: asked there, frame 1	5 6eeed412: p4 01815669 0/6/1
+particles	blasts of stones: beside a coloured one: asked there, frame 1	5 74b990e6: p4 12 82abe965 #11 -0.08846858/6.084537/1.0512004 v-0.030994691/0.45238286/1.56177 age 0.03125
+chunks	blasts of stones: beside a coloured one: asked there, frame 1	16 7e22b25f: #0=o2097165:1 in 0.021632984/6.1167912/1.2823979 0.9931414/0.0092337495/0.013450914/0.115775526 x1 impact
+asked	blasts of stones: beside a coloured one: asked there, frame 1	p4=1
+air	blasts of stones: beside a coloured one: asked there, frame 1	3 gusts: 5/6/1 r3 0.09375/0.5 x1, 0/6/1 r4 0.28125/0.5 x1, 0/6/1 r4 0.40625/0.5 x1, 1 waves 5d89dda3 0/6/1/3.0300527, 0 wakes
+handed	blasts of stones: beside a coloured one: asked there, frame 1	p5 4 of 16 tex rows 16@0, look 1 | p30 4 of 16 tex rows 16@16, look 1 | p31 4 of 16 tex rows 16@32, look 1
+drawn	blasts of stones: beside a coloured one: asked there, frame 1	12 in 1 groups, eye 0/-19.999998/5.999999, 473daaf7: p5 class 2 4 from 0 | p30 class 2 4 from 16 | p31 class 2 4 from 32
+walk	blasts of stones: beside a coloured one: asked there, frame 2	in 5 faded 1, radius 2.5821068..3.8527174
+births	blasts of stones: beside a coloured one: asked there, frame 2	emitters 3 particles 12 peak 11 chunks 2
+slots	blasts of stones: beside a coloured one: asked there, frame 2	5 of 5, arena 4096, top 80, free spans 0: 5 7c9a21ed: 0 p4.3 m2/0 chunks+ 12/16@0 o3145753/0, 0f3de451 +0
+state	blasts of stones: beside a coloured one: asked there, frame 2	5 50fdf647: p4 01815669 0/6/1
+particles	blasts of stones: beside a coloured one: asked there, frame 2	5 d95e7da4: p4 12 82abe965 #11 -0.08846858/6.084537/1.0512004 v-0.030994691/0.45238286/1.56177 age 0.03125
+chunks	blasts of stones: beside a coloured one: asked there, frame 2	16 a258b93a: #0=o2097165:1 in 0.021632984/6.1167912/1.2823979 0.9931414/0.0092337495/0.013450914/0.115775526 x1 impact
+air	blasts of stones: beside a coloured one: asked there, frame 2	3 gusts: 5/6/1 r3 0.0625/0.5 x1, 0/6/1 r4 0.25/0.5 x1, 0/6/1 r4 0.375/0.5 x1, 1 waves beac5a17 0/6/1/3.143934, 0 wakes
+drawn	blasts of stones: beside a coloured one: asked there, frame 2	12 in 1 groups, eye 0/-19.999998/5.999999, 5031d5c9: p5 class 2 4 from 0 | p30 class 2 4 from 16 | p31 class 2 4 from 32
+walk	blasts of stones: beside a coloured one: and out of it, frame 1	in 5, radius 2.5821068..3.9087186
+births	blasts of stones: beside a coloured one: and out of it, frame 1	emitters 3 particles 12 born 6 peak 18 chunks 2 spawned 6
+slots	blasts of stones: beside a coloured one: and out of it, frame 1	5 of 5, arena 4096, top 112, free spans 1: 5 6f80490e: 0 p4.3 m2/0 chunks+ 18/32@80 o3145753/0, 05431b14 +48
+state	blasts of stones: beside a coloured one: and out of it, frame 1	5 cd74e545: p4 6646a841 0/6/1 clock 1
+particles	blasts of stones: beside a coloured one: and out of it, frame 1	5 79fcd0a4: p4 18 4e0386ff #97 -0.098799996/5.9684/1 v0.001366511/0.06327575/2.1090505 age 0
+chunks	blasts of stones: beside a coloured one: and out of it, frame 1	22 ec2af9b2: #64=o2097164:1 in -0.7066528/3.805504/4.264543 0.96695006/-0.02271544/0.003024968/0.25393406 x1 impact
+asked	blasts of stones: beside a coloured one: and out of it, frame 1	-
+air	blasts of stones: beside a coloured one: and out of it, frame 1	4 gusts: 5/6/1 r3 0.03125/0.5 x1, 0/6/1 r4 0.21875/0.5 x1, 0/6/1 r4 0.34375/0.5 x1, 1 waves 1a0d625a 0/6/1/3.2399187, 0 wakes
+drawn	blasts of stones: beside a coloured one: and out of it, frame 1	12 in 1 groups, eye 0/-19.999998/5.999999, 0652ff8a: p5 class 2 4 from 0 | p30 class 2 4 from 16 | p31 class 2 4 from 32
+walk	blasts of stones: beside a coloured one: and out of it, frame 2	in 5, radius 2.5821068..3.9445033
+births	blasts of stones: beside a coloured one: and out of it, frame 2	emitters 3 particles 15 born 4 peak 11 chunks 2 spawned 1
+slots	blasts of stones: beside a coloured one: and out of it, frame 2	5 of 5, arena 4096, top 112, free spans 1: 5 561d39d5: 0 p4.3 m2/0 chunks+ 18/32@80 o3145753/0, 05431b14 +0
+state	blasts of stones: beside a coloured one: and out of it, frame 2	5 6eeed412: p4 01815669 0/6/1
+particles	blasts of stones: beside a coloured one: and out of it, frame 2	5 ef64d929: p4 18 75f6307c #97 -0.09875729/5.9703774/1.0659078 v0.001366511/0.06327575/2.03241 age 0.03125
+chunks	blasts of stones: beside a coloured one: and out of it, frame 2	23 381be426: #64=o2097164:1 in -0.71180344/3.80619/4.2957764 0.9607092/-0.024728099/0.00329299/0.2764334 x1 impact
+air	blasts of stones: beside a coloured one: and out of it, frame 2	4 gusts: 5/6/1 r3 0/0.5 x1, 0/6/1 r4 0.1875/0.5 x1, 0/6/1 r4 0.3125/0.5 x1, 1 waves 11eb88b7 0/6/1/3.321257, 0 wakes
+handed	blasts of stones: beside a coloured one: and out of it, frame 2	p5 5 of 16 tex rows 16@0, look 1 | p30 5 of 16 tex rows 16@16, look 1 | p31 5 of 16 tex rows 16@32, look 1
+drawn	blasts of stones: beside a coloured one: and out of it, frame 2	15 in 1 groups, eye 0/-19.999998/5.999999, 36668a64: p5 class 2 5 from 0 | p30 class 2 5 from 16 | p31 class 2 5 from 32
+walk	blasts of stones: beside a coloured one: gone, frame 1	-, radius -..0
+births	blasts of stones: beside a coloured one: gone, frame 1	-
+slots	blasts of stones: beside a coloured one: gone, frame 1	0 of 5, arena 4096, top 0, free spans 0: 5 b92e064c: 0 is free
+state	blasts of stones: beside a coloured one: gone, frame 1	-
+particles	blasts of stones: beside a coloured one: gone, frame 1	-
+order	blasts of stones: beside a coloured one: gone, frame 1	-
+chunks	blasts of stones: beside a coloured one: gone, frame 1	-
+air	blasts of stones: beside a coloured one: gone, frame 1	3 gusts: 0/6/1 r4 0.15625/0.5 x1, 0/6/1 r4 0.28125/0.5 x1, 0/6/1 r4 0.4375/0.5 x1, 1 waves d5e7f1f0 0/6/1/3.3905203, 0 wakes
+handed	blasts of stones: beside a coloured one: gone, frame 1	-
+drawn	blasts of stones: beside a coloured one: gone, frame 1	0 in 0 groups, eye 0/-19.999998/5.999999, e3b0c442: -
+held	blasts of stones: beside a coloured one: gone, frame 1	orp_smoke 0 orp_spark 0
+slots	blasts of stones: beside a coloured one: gone, frame 2	0 of 5, arena 4096, top 0, free spans 0: -
+air	blasts of stones: beside a coloured one: gone, frame 2	3 gusts: 0/6/1 r4 0.125/0.5 x1, 0/6/1 r4 0.25/0.5 x1, 0/6/1 r4 0.40625/0.5 x1, 1 waves e019f078 0/6/1/3.4497693, 0 wakes
+walk	blasts of stones: of a lamp: sprites	in 1 idle 1, radius 3.2718725..3.2718725
+births	blasts of stones: of a lamp: sprites	peak 11
+slots	blasts of stones: of a lamp: sprites	1 of 5, arena 4096, top 16, free spans 0: 0 p2.3 m2/0 0/16@0 o3145732/0, a2080cb6 +0 tex
+state	blasts of stones: of a lamp: sprites	p2 889cc9c7 5/6/1
+air	blasts of stones: of a lamp: sprites	3 gusts: 0/6/1 r4 0.09375/0.5 x1, 0/6/1 r4 0.21875/0.5 x1, 0/6/1 r4 0.375/0.5 x1, 1 waves cacfa2c8 0/6/1/3.5006754, 0 wakes
+held	blasts of stones: of a lamp: sprites	orp_smoke 1 orp_spark 0
+said	blasts of stones: of a lamp: sprites	EmitterSim: [db census] orp_first/n1 part=2 obj=3145732 -> empty | EmitterSim: [db census] ...rate=6.00 life=0.75 mode=2 type=0 size=0.50 alpha=1.00->0.00 vel=2.00 faded=False loop=False chunk=False trail=False keyed=0 at=(5.0,6.0,1.0)
+walk	blasts of stones: of a lamp: sprites go off	in 1, radius 3.2718725..3.2718725
+births	blasts of stones: of a lamp: sprites go off	emitters 1 particles 6 born 6 peak 11
+slots	blasts of stones: of a lamp: sprites go off	1 of 5, arena 4096, top 16, free spans 0: 0 p2.3 m2/0 6/16@0 o3145732/0, 151710ff +48 tex
+state	blasts of stones: of a lamp: sprites go off	p2 c05263de 5/6/1 clock 1
+particles	blasts of stones: of a lamp: sprites go off	p2 6 143a21d0 #5 4.8569/6.0707/1 v-0.18162341/0.07730116/2.4621003 age 0
+order	blasts of stones: of a lamp: sprites go off	p2@726/0
+air	blasts of stones: of a lamp: sprites go off	4 gusts: 0/6/1 r4 0.0625/0.5 x1, 0/6/1 r4 0.1875/0.5 x1, 0/6/1 r4 0.34375/0.5 x1, 2 waves e2fc2ec5 0/6/1/3.5446043, 0 wakes
+handed	blasts of stones: of a lamp: sprites go off	p2 6 of 16 tex rows 0@0, look 1
+drawn	blasts of stones: of a lamp: sprites go off	6 in 1 groups, eye 0/-19.999998/5.999999, f4c137e7: p2 class 2 6 from 0
+said	blasts of stones: of a lamp: sprites go off	EmitterSim: [db census] orp_first/n1 part=2 obj=3145732 -> live | EmitterSim: [db census] ...rate=6.00 life=0.75 mode=2 type=0 size=0.50 alpha=1.00->0.00 vel=2.00 faded=False loop=False chunk=False trail=False keyed=0 at=(5.0,6.0,1.0)
+walk	blasts of stones: of a lamp: sprites gone	-, radius -..0
+births	blasts of stones: of a lamp: sprites gone	-
+slots	blasts of stones: of a lamp: sprites gone	0 of 5, arena 4096, top 0, free spans 0: 0 is free
+state	blasts of stones: of a lamp: sprites gone	-
+particles	blasts of stones: of a lamp: sprites gone	-
+order	blasts of stones: of a lamp: sprites gone	-
+air	blasts of stones: of a lamp: sprites gone	4 gusts: 0/6/1 r4 0.03125/0.5 x1, 0/6/1 r4 0.15625/0.5 x1, 0/6/1 r4 0.3125/0.5 x1, 2 waves ba7f3345 0/6/1/3.5826783, 0 wakes
+handed	blasts of stones: of a lamp: sprites gone	-
+drawn	blasts of stones: of a lamp: sprites gone	0 in 0 groups, eye 0/-19.999998/5.999999, e3b0c442: -
+held	blasts of stones: of a lamp: sprites gone	orp_smoke 0 orp_spark 0
+said	blasts of stones: of a lamp: sprites gone	-
+walk	blasts of stones: of a lamp: before, frame 1	in 4 idle 2, radius 2.5821068..3.2718725
+births	blasts of stones: of a lamp: before, frame 1	peak 11 chunks 2
+slots	blasts of stones: of a lamp: before, frame 1	4 of 5, arena 4096, top 64, free spans 0: 4 96b6583b: 0 p5.4 m2/0 chunks 0/16@0 o4194308/0, db2ed962 +0
+state	blasts of stones: of a lamp: before, frame 1	4 68fea7f9: p5 9da8ed5f 0/6/1
+air	blasts of stones: of a lamp: before, frame 1	4 gusts: 0/6/1 r4 0/0.5 x1, 0/6/1 r4 0.125/0.5 x1, 0/6/1 r4 0.28125/0.5 x1, 0 waves, 0 wakes
+held	blasts of stones: of a lamp: before, frame 1	orp_smoke 2 orp_spark 0
+walk	blasts of stones: of a lamp: before, frame 2	in 4 idle 3, radius 2.5821068..3.2718725
+births	blasts of stones: of a lamp: before, frame 2	peak 11 chunks 1
+slots	blasts of stones: of a lamp: before, frame 2	4 of 5, arena 4096, top 64, free spans 0: 4 c829b0ec: 0 p5.4 m2/0 chunks 0/16@0 unseen o4194308/0, db2ed962 +0
+state	blasts of stones: of a lamp: before, frame 2	4 f9d265ea: p5 9da8ed5f 0/6/1
+sleep	blasts of stones: of a lamp: before, frame 2	p5 1.0 r3.2718725 at 0/6/1 | p30 6.0 r3.2718725 at -1/6/1 | p31 6.0 r2.5821068 at -1/6/1
+air	blasts of stones: of a lamp: before, frame 2	3 gusts: 0/6/1 r4 0.09375/0.5 x1, 0/6/1 r4 0.25/0.5 x1, 5/6/1 r3 0.40625/0.5 x1, 0 waves, 0 wakes
+said	blasts of stones: of a lamp: before, frame 2	EmitterSim: [db census] orp_lamp/n2 part=5 obj=4194308 -> empty | EmitterSim: [db census] ...rate=6.00 life=0.75 mode=2 type=0 size=0.50 alpha=1.00->0.00 vel=2.00 faded=False loop=False chunk=True trail=False keyed=0 at=(0.0,6.0,1.0)
+walk	blasts of stones: of a lamp: before, frame 3	in 4 idle 1, radius 2.5821068..3.2718725
+births	blasts of stones: of a lamp: before, frame 3	emitters 2 particles 2 born 3 peak 11 chunks 1 spawned 1
+slots	blasts of stones: of a lamp: before, frame 3	4 of 5, arena 4096, top 64, free spans 0: 4 0434ad94: 0 p5.4 m2/0 chunks 0/16@0 unseen o4194308/0, db2ed962 +0
+state	blasts of stones: of a lamp: before, frame 3	4 ecda312b: p5 9da8ed5f 0/6/1
+sleep	blasts of stones: of a lamp: before, frame 3	p5 1.0 r3.2718725 at 0/6/1
+particles	blasts of stones: of a lamp: before, frame 3	p30 1 f87be338 #16 -1.0045/5.9026/1 v-0.29391375/0.15767328/1.5648495 age 0 | p31 1 447ce7d8 #32 -1.0913/5.9837/1 v-0.1259107/0.15305278/2.4720683 age 0 | p32 1 7feda7ce #48 -1.025/5.9997/1 v-0.3967552/0.33580598/2.2199593 age 0
+order	blasts of stones: of a lamp: before, frame 3	p30@702/0 p31@702/0
+chunks	blasts of stones: of a lamp: before, frame 3	#48=o3145748:1 in -1.025/5.9997/1 1/0/0/0 x1 impact
+air	blasts of stones: of a lamp: before, frame 3	3 gusts: 0/6/1 r4 0.0625/0.5 x1, 0/6/1 r4 0.21875/0.5 x1, 5/6/1 r3 0.375/0.5 x1, 0 waves, 0 wakes
+handed	blasts of stones: of a lamp: before, frame 3	p30 1 of 16 tex rows 0@0, look 1 | p31 1 of 16 tex rows 0@0, look 1
+drawn	blasts of stones: of a lamp: before, frame 3	2 in 1 groups, eye 0/-19.999998/5.999999, d0eeded8: p30 class 2 1 from 0 | p31 class 2 1 from 16
+said	blasts of stones: of a lamp: before, frame 3	-
+births	blasts of stones: of a lamp: before, frame 4	emitters 2 particles 2 peak 11 chunks 1
+slots	blasts of stones: of a lamp: before, frame 4	4 of 5, arena 4096, top 64, free spans 0: 4 51eb31a4: 0 p5.4 m2/0 chunks 0/16@0 unseen o4194308/0, db2ed962 +0
+state	blasts of stones: of a lamp: before, frame 4	4 68fea7f9: p5 9da8ed5f 0/6/1
+particles	blasts of stones: of a lamp: before, frame 4	p30 1 4acf3dcd #16 -1.3749807/7.3517704/1.1204239 v-0.29391375/0.15767328/1.4882089 age 0.03125 | p31 1 e15a0171 #32 -1.0952348/5.9884825/1.0772521 v-0.1259107/0.15305278/2.4720683 age 0.03125 | p32 1 e98abac4 #48 -2.4329393/6.4933715/1.168128 v-0.3967552/0.33580598/2.1433187 age 0.03125
+chunks	blasts of stones: of a lamp: before, frame 4	#48=o3145748:1 in -2.4329393/6.4933715/1.168128 0.99972534/-0.0040781135/0.0034516375/0.022818217 x1 impact
+air	blasts of stones: of a lamp: before, frame 4	3 gusts: 0/6/1 r4 0.03125/0.5 x1, 0/6/1 r4 0.1875/0.5 x1, 5/6/1 r3 0.34375/0.5 x1, 0 waves, 0 wakes
+handed	blasts of stones: of a lamp: before, frame 4	p30 1 of 16 tex rows 16@0, look 1 | p31 1 of 16 tex rows 16@16, look 1
+drawn	blasts of stones: of a lamp: before, frame 4	2 in 1 groups, eye 0/-19.999998/5.999999, 16057e9a: p30 class 2 1 from 0 | p31 class 2 1 from 16
+walk	blasts of stones: of a lamp: goes off, frame 1	in 4, radius 2.5821068..3.2718725
+births	blasts of stones: of a lamp: goes off, frame 1	emitters 2 particles 2 born 6 peak 11 chunks 2 spawned 6
+slots	blasts of stones: of a lamp: goes off, frame 1	4 of 5, arena 4096, top 64, free spans 0: 4 2150362d: 0 p5.4 m2/0 chunks+ 6/16@0 o4194308/0, 5835af35 +48
+state	blasts of stones: of a lamp: goes off, frame 1	4 a3ecaf8d: p5 24637ae2 0/6/1 clock 1
+sleep	blasts of stones: of a lamp: goes off, frame 1	-
+particles	blasts of stones: of a lamp: goes off, frame 1	4 3c160371: p5 6 53613d90 #5 0.081099994/6.0115/1 v-0.34873518/-0.091879494/1.6919935 age 0
+chunks	blasts of stones: of a lamp: goes off, frame 1	7 ee79150f: #0=o3145747:1 in -0.113/6.0632/1 1/0/0/0 x1 impact
+air	blasts of stones: of a lamp: goes off, frame 1	4 gusts: 0/6/1 r4 0/0.5 x1, 0/6/1 r4 0.15625/0.5 x1, 5/6/1 r3 0.3125/0.5 x1, 1 waves 506febb0 0/6/1/1.2043566, 0 wakes
+drawn	blasts of stones: of a lamp: goes off, frame 1	2 in 1 groups, eye 0/-19.999998/5.999999, 8e25f024: p30 class 2 1 from 0 | p31 class 2 1 from 16
+births	blasts of stones: of a lamp: goes off, frame 2	emitters 2 particles 4 born 3 peak 11 chunks 2 spawned 1
+slots	blasts of stones: of a lamp: goes off, frame 2	4 of 5, arena 4096, top 64, free spans 0: 4 397e26b1: 0 p5.4 m2/0 chunks+ 6/16@0 o4194308/0, 5835af35 +0
+state	blasts of stones: of a lamp: goes off, frame 2	4 ecda312b: p5 9da8ed5f 0/6/1
+particles	blasts of stones: of a lamp: goes off, frame 2	4 d9e2d816: p5 6 3c5f7d8b #5 0.07020202/6.008629/1.0528748 v-0.34873518/-0.091879494/1.6153529 age 0.03125
+chunks	blasts of stones: of a lamp: goes off, frame 2	8 8a192c25: #0=o3145747:1 in -0.106774/6.061737/1.0637424 0.99972534/0.002277595/-0.0005351976/0.023318276 x1 impact
+air	blasts of stones: of a lamp: goes off, frame 2	3 gusts: 0/6/1 r4 0.125/0.5 x1, 5/6/1 r3 0.28125/0.5 x1, 0/6/1 r5 0.46875/0.5 x1, 1 waves 0100f2b0 0/6/1/1.9131004, 0 wakes
+handed	blasts of stones: of a lamp: goes off, frame 2	p30 2 of 16 tex rows 16@0, look 1 | p31 2 of 16 tex rows 16@16, look 1
+drawn	blasts of stones: of a lamp: goes off, frame 2	4 in 1 groups, eye 0/-19.999998/5.999999, afa7464d: p30 class 2 2 from 0 | p31 class 2 2 from 16
+births	blasts of stones: of a lamp: goes off, frame 3	emitters 2 particles 4 peak 11 chunks 2
+slots	blasts of stones: of a lamp: goes off, frame 3	4 of 5, arena 4096, top 64, free spans 0: 4 d208ff30: 0 p5.4 m2/0 chunks+ 6/16@0 o4194308/0, 5835af35 +0
+state	blasts of stones: of a lamp: goes off, frame 3	4 68fea7f9: p5 9da8ed5f 0/6/1
+particles	blasts of stones: of a lamp: goes off, frame 3	4 919a2ab4: p5 6 216f84ac #5 0.059304047/6.005758/1.1033546 v-0.34873518/-0.091879494/1.5387123 age 0.0625
+chunks	blasts of stones: of a lamp: goes off, frame 3	8 cbff2fba: #0=o3145747:1 in -0.10054801/6.060274/1.1250899 0.99890155/0.004553939/-0.0010701013/0.046623744 x1 impact
+air	blasts of stones: of a lamp: goes off, frame 3	3 gusts: 0/6/1 r4 0.09375/0.5 x1, 5/6/1 r3 0.25/0.5 x1, 0/6/1 r5 0.4375/0.5 x1, 1 waves c6fd79df 0/6/1/2.4081926, 0 wakes
+drawn	blasts of stones: of a lamp: goes off, frame 3	4 in 1 groups, eye 0/-19.999998/5.999999, df14f44d: p30 class 2 2 from 0 | p31 class 2 2 from 16
+state	blasts of stones: of a lamp: goes off, frame 4	4 f9d265ea: p5 9da8ed5f 0/6/1
+particles	blasts of stones: of a lamp: goes off, frame 4	4 d5b32002: p5 6 9938acbd #5 0.048406072/6.002887/1.1514393 v-0.34873518/-0.091879494/1.4620717 age 0.09375
+chunks	blasts of stones: of a lamp: goes off, frame 4	8 dcef5f22: #0=o3145747:1 in -0.09432201/6.058811/1.1840423 0.9975291/0.0068277814/-0.001604417/0.0699036 x1 impact
+air	blasts of stones: of a lamp: goes off, frame 4	3 gusts: 0/6/1 r4 0.0625/0.5 x1, 5/6/1 r3 0.21875/0.5 x1, 0/6/1 r5 0.40625/0.5 x1, 1 waves 297c2e75 0/6/1/2.7891455, 0 wakes
+drawn	blasts of stones: of a lamp: goes off, frame 4	4 in 1 groups, eye 0/-19.999998/5.999999, b123f76f: p30 class 2 2 from 0 | p31 class 2 2 from 16
+births	blasts of stones: of a lamp: again, frame 1	emitters 2 particles 6 born 9 peak 12 chunks 2 spawned 7
+slots	blasts of stones: of a lamp: again, frame 1	4 of 5, arena 4096, top 64, free spans 0: 4 c757defb: 0 p5.4 m2/0 chunks+ 12/16@0 o4194308/0, 4bd37dfc +48
+state	blasts of stones: of a lamp: again, frame 1	4 0ddfa7f4: p5 24637ae2 0/6/1 clock 1
+particles	blasts of stones: of a lamp: again, frame 1	4 6e6ac504: p5 12 4c389368 #11 0.0609/6.0444/1 v0.038967937/-0.24146776/2.4377604 age 0
+chunks	blasts of stones: of a lamp: again, frame 1	15 072a6fe9: #0=o3145747:1 in -0.088096015/6.0573483/1.2405998 0.9956087/0.009097873/-0.0021378514/0.09314506 x1 impact
+air	blasts of stones: of a lamp: again, frame 1	4 gusts: 0/6/1 r4 0.03125/0.5 x1, 5/6/1 r3 0.1875/0.5 x1, 0/6/1 r5 0.375/0.5 x1, 1 waves 8da8e580 0/6/1/3.093988, 0 wakes
+handed	blasts of stones: of a lamp: again, frame 1	p30 3 of 16 tex rows 16@0, look 1 | p31 3 of 16 tex rows 16@16, look 1
+drawn	blasts of stones: of a lamp: again, frame 1	6 in 1 groups, eye 0/-19.999998/5.999999, 1a49415b: p30 class 2 3 from 0 | p31 class 2 3 from 16
+walk	blasts of stones: of a lamp: again, frame 2	in 4, radius 2.5821068..3.7981944
+births	blasts of stones: of a lamp: again, frame 2	emitters 2 particles 6 peak 11 chunks 2
+slots	blasts of stones: of a lamp: again, frame 2	4 of 5, arena 4096, top 64, free spans 0: 4 b3506f5a: 0 p5.4 m2/0 chunks+ 12/16@0 o4194308/0, 4bd37dfc +0
+state	blasts of stones: of a lamp: again, frame 2	4 68fea7f9: p5 9da8ed5f 0/6/1
+particles	blasts of stones: of a lamp: again, frame 2	4 59d3625c: p5 12 0a560aac #11 0.062117748/6.0368543/1.07618 v0.038967937/-0.24146776/2.3611197 age 0.03125
+chunks	blasts of stones: of a lamp: again, frame 2	15 01319f07: #0=o3145747:1 in -0.08187002/6.0558853/1.2947621 0.9931414/0.011362968/-0.0026701118/0.116335355 x1 impact
+air	blasts of stones: of a lamp: again, frame 2	4 gusts: 0/6/1 r4 0/0.5 x1, 5/6/1 r3 0.15625/0.5 x1, 0/6/1 r5 0.34375/0.5 x1, 1 waves d1da8a06 0/6/1/3.3432808, 0 wakes
+drawn	blasts of stones: of a lamp: again, frame 2	6 in 1 groups, eye 0/-19.999998/5.999999, 8f003ee3: p30 class 2 3 from 0 | p31 class 2 3 from 16
+walk	blasts of stones: of a lamp: under a roof	in 4 faded 1, radius 2.5821068..4.144473
+state	blasts of stones: of a lamp: under a roof	4 f9d265ea: p5 9da8ed5f 0/6/1
+particles	blasts of stones: of a lamp: under a roof	4 d2168dde: p5 12 0a560aac #11 0.062117748/6.0368543/1.07618 v0.038967937/-0.24146776/2.3611197 age 0.03125
+chunks	blasts of stones: of a lamp: under a roof	15 8fbd25c0: #0=o3145747:1 in -0.08187002/6.0558853/1.2947621 0.9931414/0.011362968/-0.0026701118/0.116335355 x1 impact
+air	blasts of stones: of a lamp: under a roof	3 gusts: 5/6/1 r3 0.125/0.5 x1, 0/6/1 r5 0.3125/0.5 x1, 0/6/1 r5 0.4375/0.5 x1, 1 waves 5364b6e3 0/6/1/3.550019, 0 wakes
+drawn	blasts of stones: of a lamp: under a roof	6 in 1 groups, eye 0/-19.999998/5.999999, 1e084e0c: p30 class 2 3 from 0 | p31 class 2 3 from 16
+walk	blasts of stones: of a lamp: asked there, frame 1	in 4 faded 1, radius 2.5821068..4.474599
+births	blasts of stones: of a lamp: asked there, frame 1	emitters 2 particles 8 born 3 peak 11 chunks 2 spawned 1
+slots	blasts of stones: of a lamp: asked there, frame 1	4 of 5, arena 4096, top 64, free spans 0: 4 4ba28343: 0 p5.4 m2/0 chunks+ 12/16@0 o4194308/0, 4bd37dfc +0
+state	blasts of stones: of a lamp: asked there, frame 1	4 ecda312b: p5 9da8ed5f 0/6/1
+particles	blasts of stones: of a lamp: asked there, frame 1	4 79a4826c: p5 12 0a560aac #11 0.062117748/6.0368543/1.07618 v0.038967937/-0.24146776/2.3611197 age 0.03125
+chunks	blasts of stones: of a lamp: asked there, frame 1	16 9c8e9981: #0=o3145747:1 in -0.08187002/6.0558853/1.2947621 0.9931414/0.011362968/-0.0026701118/0.116335355 x1 impact
+asked	blasts of stones: of a lamp: asked there, frame 1	p5=1
+air	blasts of stones: of a lamp: asked there, frame 1	3 gusts: 5/6/1 r3 0.09375/0.5 x1, 0/6/1 r5 0.28125/0.5 x1, 0/6/1 r5 0.40625/0.5 x1, 1 waves cca2a807 0/6/1/3.7231777, 0 wakes
+handed	blasts of stones: of a lamp: asked there, frame 1	p30 4 of 16 tex rows 16@0, look 1 | p31 4 of 16 tex rows 16@16, look 1
+drawn	blasts of stones: of a lamp: asked there, frame 1	8 in 1 groups, eye 0/-19.999998/5.999999, 47dbffd7: p30 class 2 4 from 0 | p31 class 2 4 from 16
+walk	blasts of stones: of a lamp: asked there, frame 2	in 4 faded 1, radius 2.5821068..4.7114367
+births	blasts of stones: of a lamp: asked there, frame 2	emitters 2 particles 8 peak 11 chunks 2
+slots	blasts of stones: of a lamp: asked there, frame 2	4 of 5, arena 4096, top 64, free spans 0: 4 f808da61: 0 p5.4 m2/0 chunks+ 12/16@0 o4194308/0, 4bd37dfc +0
+state	blasts of stones: of a lamp: asked there, frame 2	4 68fea7f9: p5 9da8ed5f 0/6/1
+particles	blasts of stones: of a lamp: asked there, frame 2	4 118f894e: p5 12 0a560aac #11 0.062117748/6.0368543/1.07618 v0.038967937/-0.24146776/2.3611197 age 0.03125
+chunks	blasts of stones: of a lamp: asked there, frame 2	16 3382ffc4: #0=o3145747:1 in -0.08187002/6.0558853/1.2947621 0.9931414/0.011362968/-0.0026701118/0.116335355 x1 impact
+air	blasts of stones: of a lamp: asked there, frame 2	3 gusts: 5/6/1 r3 0.0625/0.5 x1, 0/6/1 r5 0.25/0.5 x1, 0/6/1 r5 0.375/0.5 x1, 1 waves 64083ea8 0/6/1/3.869312, 0 wakes
+drawn	blasts of stones: of a lamp: asked there, frame 2	8 in 1 groups, eye 0/-19.999998/5.999999, 4fe0eae0: p30 class 2 4 from 0 | p31 class 2 4 from 16
+walk	blasts of stones: of a lamp: and out of it, frame 1	in 4, radius 2.5821068..4.849223
+births	blasts of stones: of a lamp: and out of it, frame 1	emitters 2 particles 8 born 6 peak 18 chunks 2 spawned 6
+slots	blasts of stones: of a lamp: and out of it, frame 1	4 of 5, arena 4096, top 96, free spans 1: 4 7e4d9682: 0 p5.4 m2/0 chunks+ 18/32@64 o4194308/0, f34863c6 +48
+state	blasts of stones: of a lamp: and out of it, frame 1	4 a3ecaf8d: p5 24637ae2 0/6/1 clock 1
+particles	blasts of stones: of a lamp: and out of it, frame 1	4 6a6973e9: p5 18 c9ab9253 #81 0.0088/5.9267/1 v0.18147051/-0.06640572/2.1412985 age 0
+chunks	blasts of stones: of a lamp: and out of it, frame 1	22 db422fbd: #48=o3145748:1 in -0.47433007/3.383892/5.1619396 0.96695006/-0.044368017/0.03755224/0.2482518 x1 impact
+asked	blasts of stones: of a lamp: and out of it, frame 1	-
+air	blasts of stones: of a lamp: and out of it, frame 1	4 gusts: 5/6/1 r3 0.03125/0.5 x1, 0/6/1 r5 0.21875/0.5 x1, 0/6/1 r5 0.34375/0.5 x1, 1 waves c20e806b 0/6/1/3.9933958, 0 wakes
+drawn	blasts of stones: of a lamp: and out of it, frame 1	8 in 1 groups, eye 0/-19.999998/5.999999, f37e9786: p30 class 2 4 from 0 | p31 class 2 4 from 16
+walk	blasts of stones: of a lamp: and out of it, frame 2	in 4, radius 2.5821068..4.9438944
+births	blasts of stones: of a lamp: and out of it, frame 2	emitters 2 particles 10 born 3 peak 11 chunks 2 spawned 1
+slots	blasts of stones: of a lamp: and out of it, frame 2	4 of 5, arena 4096, top 96, free spans 1: 4 ef3a9bac: 0 p5.4 m2/0 chunks+ 18/32@64 o4194308/0, f34863c6 +0
+state	blasts of stones: of a lamp: and out of it, frame 2	4 ecda312b: p5 9da8ed5f 0/6/1
+particles	blasts of stones: of a lamp: and out of it, frame 2	4 00dadad1: p5 18 5b5d9684 #81 0.0144709535/5.924625/1.0669156 v0.18147051/-0.06640572/2.064658 age 0.03125
+chunks	blasts of stones: of a lamp: and out of it, frame 2	23 e6522e2c: #48=o3145748:1 in -0.49595645/3.3960347/5.2198386 0.9607092/-0.04829916/0.040879488/0.2702477 x1 impact
+air	blasts of stones: of a lamp: and out of it, frame 2	4 gusts: 5/6/1 r3 0/0.5 x1, 0/6/1 r5 0.1875/0.5 x1, 0/6/1 r5 0.3125/0.5 x1, 1 waves 64f32009 0/6/1/4.0993032, 0 wakes
+handed	blasts of stones: of a lamp: and out of it, frame 2	p30 5 of 16 tex rows 16@0, look 1 | p31 5 of 16 tex rows 16@16, look 1
+drawn	blasts of stones: of a lamp: and out of it, frame 2	10 in 1 groups, eye 0/-19.999998/5.999999, c4f92fd6: p30 class 2 5 from 0 | p31 class 2 5 from 16
+walk	blasts of stones: of a lamp: gone, frame 1	-, radius -..0
+births	blasts of stones: of a lamp: gone, frame 1	-
+slots	blasts of stones: of a lamp: gone, frame 1	0 of 5, arena 4096, top 0, free spans 0: 4 e58b1ed9: 0 is free
+state	blasts of stones: of a lamp: gone, frame 1	-
+particles	blasts of stones: of a lamp: gone, frame 1	-
+order	blasts of stones: of a lamp: gone, frame 1	-
+chunks	blasts of stones: of a lamp: gone, frame 1	-
+air	blasts of stones: of a lamp: gone, frame 1	3 gusts: 0/6/1 r5 0.15625/0.5 x1, 0/6/1 r5 0.28125/0.5 x1, 0/6/1 r5 0.4375/0.5 x1, 1 waves 0bd87026 0/6/1/4.190112, 0 wakes
+handed	blasts of stones: of a lamp: gone, frame 1	-
+drawn	blasts of stones: of a lamp: gone, frame 1	0 in 0 groups, eye 0/-19.999998/5.999999, e3b0c442: -
+held	blasts of stones: of a lamp: gone, frame 1	orp_smoke 0 orp_spark 0
+slots	blasts of stones: of a lamp: gone, frame 2	0 of 5, arena 4096, top 0, free spans 0: -
+air	blasts of stones: of a lamp: gone, frame 2	3 gusts: 0/6/1 r5 0.125/0.5 x1, 0/6/1 r5 0.25/0.5 x1, 0/6/1 r5 0.40625/0.5 x1, 1 waves 663b4c8f 0/6/1/4.2683067, 0 wakes
+walk	blasts of stones: without reach: sprites	in 1 idle 1, radius 3.2718725..3.2718725
+births	blasts of stones: without reach: sprites	peak 11
+slots	blasts of stones: without reach: sprites	1 of 5, arena 4096, top 16, free spans 0: 0 p2.4 m2/0 0/16@0 o4194321/0, a20c2c97 +0 tex
+state	blasts of stones: without reach: sprites	p2 889cc9c7 5/6/1
+air	blasts of stones: without reach: sprites	3 gusts: 0/6/1 r5 0.09375/0.5 x1, 0/6/1 r5 0.21875/0.5 x1, 0/6/1 r5 0.375/0.5 x1, 1 waves b65b021f 0/6/1/4.335907, 0 wakes
+held	blasts of stones: without reach: sprites	orp_smoke 1 orp_spark 0
+said	blasts of stones: without reach: sprites	EmitterSim: [db census] orp_first/n1 part=2 obj=4194321 -> empty | EmitterSim: [db census] ...rate=6.00 life=0.75 mode=2 type=0 size=0.50 alpha=1.00->0.00 vel=2.00 faded=False loop=False chunk=False trail=False keyed=0 at=(5.0,6.0,1.0)
+walk	blasts of stones: without reach: sprites go off	in 1, radius 3.2718725..3.2718725
+births	blasts of stones: without reach: sprites go off	emitters 1 particles 6 born 6 peak 11
+slots	blasts of stones: without reach: sprites go off	1 of 5, arena 4096, top 16, free spans 0: 0 p2.4 m2/0 6/16@0 o4194321/0, a3d34e52 +48 tex
+state	blasts of stones: without reach: sprites go off	p2 c05263de 5/6/1 clock 1
+particles	blasts of stones: without reach: sprites go off	p2 6 f34bf657 #5 5.0556/5.9884/1 v0.17160465/-0.42964244/1.8118663 age 0
+order	blasts of stones: without reach: sprites go off	p2@726/0
+air	blasts of stones: without reach: sprites go off	4 gusts: 0/6/1 r5 0.0625/0.5 x1, 0/6/1 r5 0.1875/0.5 x1, 0/6/1 r5 0.34375/0.5 x1, 2 waves c106a879 0/6/1/4.394579, 0 wakes
+handed	blasts of stones: without reach: sprites go off	p2 6 of 16 tex rows 0@0, look 1
+drawn	blasts of stones: without reach: sprites go off	6 in 1 groups, eye 0/-19.999998/5.999999, 0771478f: p2 class 2 6 from 0
+said	blasts of stones: without reach: sprites go off	EmitterSim: [db census] orp_first/n1 part=2 obj=4194321 -> live | EmitterSim: [db census] ...rate=6.00 life=0.75 mode=2 type=0 size=0.50 alpha=1.00->0.00 vel=2.00 faded=False loop=False chunk=False trail=False keyed=0 at=(5.0,6.0,1.0)
+walk	blasts of stones: without reach: sprites gone	-, radius -..0
+births	blasts of stones: without reach: sprites gone	-
+slots	blasts of stones: without reach: sprites gone	0 of 5, arena 4096, top 0, free spans 0: 0 is free
+state	blasts of stones: without reach: sprites gone	-
+particles	blasts of stones: without reach: sprites gone	-
+order	blasts of stones: without reach: sprites gone	-
+air	blasts of stones: without reach: sprites gone	4 gusts: 0/6/1 r5 0.03125/0.5 x1, 0/6/1 r5 0.15625/0.5 x1, 0/6/1 r5 0.3125/0.5 x1, 2 waves b04d54b7 0/6/1/4.445699, 0 wakes
+handed	blasts of stones: without reach: sprites gone	-
+drawn	blasts of stones: without reach: sprites gone	0 in 0 groups, eye 0/-19.999998/5.999999, e3b0c442: -
+held	blasts of stones: without reach: sprites gone	orp_smoke 0 orp_spark 0
+said	blasts of stones: without reach: sprites gone	-
+walk	blasts of stones: without reach: before, frame 1	in 4 idle 3, radius 2.5821068..3.2718725
+births	blasts of stones: without reach: before, frame 1	peak 11 chunks 1
+slots	blasts of stones: without reach: before, frame 1	3 of 5, arena 4096, top 48, free spans 0: 0 p4.4 m0/0 0/16@0 o4194317/0, 441439c9 +0 tex | 1 p5.4 m0/0 0/16@16 o4194317/0, db2ed962 +0 tex | 2 p6.4 m0/0 chunks 0/16@32 o4194317/0, eef20658 +0
+state	blasts of stones: without reach: before, frame 1	p4 a7ff4ac7 -1/6/1 acc 0.03125 | p5 35f4cfb2 -1/6/1 acc 0.03125 | p6 431d496b -1/6/1 acc 0.03125
+sleep	blasts of stones: without reach: before, frame 1	p2 1.0 r3.2718725 at 0/6/1
+air	blasts of stones: without reach: before, frame 1	4 gusts: 0/6/1 r5 0/0.5 x1, 0/6/1 r5 0.125/0.5 x1, 0/6/1 r5 0.28125/0.5 x1, 0 waves, 0 wakes
+held	blasts of stones: without reach: before, frame 1	orp_smoke 2 orp_spark 0
+said	blasts of stones: without reach: before, frame 1	EmitterSim: [db census] orp_none/n1 part=2 obj=5242897 -> empty | EmitterSim: [db census] ...rate=6.00 life=0.75 mode=2 type=0 size=0.50 alpha=1.00->0.00 vel=2.00 faded=False loop=False chunk=True trail=False keyed=0 at=(0.0,6.0,1.0)
+slots	blasts of stones: without reach: before, frame 2	3 of 5, arena 4096, top 48, free spans 0: 0 p4.4 m0/0 0/16@0 unseen o4194317/0, 441439c9 +0 tex | 1 p5.4 m0/0 0/16@16 unseen o4194317/0, db2ed962 +0 tex | 2 p6.4 m0/0 chunks 0/16@32 o4194317/0, eef20658 +0
+state	blasts of stones: without reach: before, frame 2	p4 1b0e7e67 -1/6/1 acc 0.0625 | p5 c5bed230 -1/6/1 acc 0.0625 | p6 057802ce -1/6/1 acc 0.0625
+sleep	blasts of stones: without reach: before, frame 2	p2 1.0 r3.2718725 at 0/6/1 | p4 6.0 r3.2718725 at -1/6/1 | p5 6.0 r2.5821068 at -1/6/1
+air	blasts of stones: without reach: before, frame 2	3 gusts: 0/6/1 r5 0.09375/0.5 x1, 0/6/1 r5 0.25/0.5 x1, 5/6/1 r3 0.40625/0.5 x1, 0 waves, 0 wakes
+said	blasts of stones: without reach: before, frame 2	-
+walk	blasts of stones: without reach: before, frame 3	in 4 idle 1, radius 2.5821068..3.2718725
+births	blasts of stones: without reach: before, frame 3	emitters 2 particles 2 born 3 peak 11 chunks 1 spawned 1
+slots	blasts of stones: without reach: before, frame 3	3 of 5, arena 4096, top 48, free spans 0: 0 p4.4 m0/0 1/16@0 o4194317/0, 68540aeb +8 tex | 1 p5.4 m0/0 1/16@16 o4194317/0, 2495ded2 +8 tex | 2 p6.4 m0/0 chunks+ 1/16@32 o4194317/0, a1296847 +8
+state	blasts of stones: without reach: before, frame 3	p4 d9399ef7 -1/6/1 | p5 c29779f1 -1/6/1 | p6 9d05fbd9 -1/6/1
+sleep	blasts of stones: without reach: before, frame 3	p2 1.0 r3.2718725 at 0/6/1
+particles	blasts of stones: without reach: before, frame 3	p4 1 12c1c5bf #0 -1.1499/6.0236998/1 v-0.251159/-0.23757489/2.1422832 age 0 | p5 1 0a2e4235 #16 -1.113/6.0632/1 v0.19923188/-0.046816234/2.0397584 age 0 | p6 1 15bdfa13 #32 -0.9224/6.0366/1 v0.4762059/0.5095422/2.254594 age 0
+order	blasts of stones: without reach: before, frame 3	p4@702/0 p5@702/0
+chunks	blasts of stones: without reach: before, frame 3	#32=o4194313:1 in -0.9224/6.0366/1 1/0/0/0 x1 impact
+air	blasts of stones: without reach: before, frame 3	3 gusts: 0/6/1 r5 0.0625/0.5 x1, 0/6/1 r5 0.21875/0.5 x1, 5/6/1 r3 0.375/0.5 x1, 0 waves, 0 wakes
+handed	blasts of stones: without reach: before, frame 3	p4 1 of 16 tex rows 0@0, look 1 | p5 1 of 16 tex rows 0@0, look 1
+drawn	blasts of stones: without reach: before, frame 3	2 in 1 groups, eye 0/-19.999998/5.999999, 0ba4320f: p4 class 2 1 from 0 | p5 class 2 1 from 16
+births	blasts of stones: without reach: before, frame 4	emitters 2 particles 2 peak 11 chunks 1
+slots	blasts of stones: without reach: before, frame 4	3 of 5, arena 4096, top 48, free spans 0: 0 p4.4 m0/0 1/16@0 o4194317/0, 68540aeb +0 tex | 1 p5.4 m0/0 1/16@16 o4194317/0, 2495ded2 +0 tex | 2 p6.4 m0/0 chunks+ 1/16@32 o4194317/0, a1296847 +0
+state	blasts of stones: without reach: before, frame 4	p4 a7ff4ac7 -1/6/1 acc 0.03125 | p5 35f4cfb2 -1/6/1 acc 0.03125 | p6 431d496b -1/6/1 acc 0.03125
+particles	blasts of stones: without reach: before, frame 4	p4 1 2fb11e85 #0 -2.1781044/4.871479/1.1556128 v-0.251159/-0.23757489/2.0656426 age 0.03125 | p5 1 d564ecf2 #16 -1.1067741/6.061737/1.0637424 v0.19923188/-0.046816234/2.0397584 age 0.03125 | p6 1 b9704074 #32 -2.3898787/5.37368/1.1968225 v0.4762059/0.5095422/2.1779535 age 0.03125
+chunks	blasts of stones: without reach: before, frame 4	#32=o4194313:1 in -2.3898787/5.37368/1.1968225 0.99972534/0.0047288365/0.005059874/0.02238865 x1 impact
+air	blasts of stones: without reach: before, frame 4	3 gusts: 0/6/1 r5 0.03125/0.5 x1, 0/6/1 r5 0.1875/0.5 x1, 5/6/1 r3 0.34375/0.5 x1, 0 waves, 0 wakes
+handed	blasts of stones: without reach: before, frame 4	p4 1 of 16 tex rows 16@0, look 1 | p5 1 of 16 tex rows 16@16, look 1
+drawn	blasts of stones: without reach: before, frame 4	2 in 1 groups, eye 0/-19.999998/5.999999, c9a1b529: p4 class 2 1 from 0 | p5 class 2 1 from 16
+walk	blasts of stones: without reach: goes off, frame 1	in 4, radius 2.5821068..3.2718725
+births	blasts of stones: without reach: goes off, frame 1	emitters 2 particles 2 born 6 peak 11 chunks 2 spawned 6
+slots	blasts of stones: without reach: goes off, frame 1	4 of 5, arena 4096, top 64, free spans 0: 4 2bd5c9a4: 0 p4.4 m0/0 1/16@0 o4194317/0, 68540aeb +0 tex
+state	blasts of stones: without reach: goes off, frame 1	4 868d5ba8: p4 1b0e7e67 -1/6/1 acc 0.0625
+sleep	blasts of stones: without reach: goes off, frame 1	-
+particles	blasts of stones: without reach: goes off, frame 1	4 b583f0a4: p4 1 3e55c0a8 #0 -3.1237175/5.2300797/1.310131 v-0.251159/-0.23757489/1.989002 age 0.0625
+chunks	blasts of stones: without reach: goes off, frame 1	7 3913a40d: #32=o4194313:1 in -3.254376/4.8977995/1.3737197 0.99890155/0.009455076/0.010116969/0.044765003 x1 impact
+air	blasts of stones: without reach: goes off, frame 1	3 gusts: 0/6/1 r5 0/0.5 x1, 0/6/1 r5 0.15625/0.5 x1, 5/6/1 r3 0.3125/0.5 x1, 0 waves, 0 wakes
+drawn	blasts of stones: without reach: goes off, frame 1	2 in 1 groups, eye 0/-19.999998/5.999999, 7be02a1c: p4 class 2 1 from 0 | p5 class 2 1 from 16
+births	blasts of stones: without reach: goes off, frame 2	emitters 2 particles 4 born 3 peak 11 chunks 2 spawned 1
+slots	blasts of stones: without reach: goes off, frame 2	4 of 5, arena 4096, top 64, free spans 0: 4 141b3b60: 0 p4.4 m0/0 2/16@0 o4194317/0, d730c026 +8 tex
+state	blasts of stones: without reach: goes off, frame 2	4 3d6fc598: p4 d9399ef7 -1/6/1
+particles	blasts of stones: without reach: goes off, frame 2	4 9fa30a76: p4 2 2ea75bed #1 -1.033/6.0843/1 v-0.13863711/0.42059317/1.7343532 age 0
+chunks	blasts of stones: without reach: goes off, frame 2	8 9c48f0b3: #32=o4194313:1 in -2.9355538/4.9664383/1.4790552 0.9975291/0.014176121/0.015168507/0.06711677 x1 impact
+air	blasts of stones: without reach: goes off, frame 2	2 gusts: 0/6/1 r5 0.125/0.5 x1, 5/6/1 r3 0.28125/0.5 x1, 0 waves, 0 wakes
+handed	blasts of stones: without reach: goes off, frame 2	p4 2 of 16 tex rows 16@0, look 1 | p5 2 of 16 tex rows 16@16, look 1
+drawn	blasts of stones: without reach: goes off, frame 2	4 in 1 groups, eye 0/-19.999998/5.999999, 802324d1: p4 class 2 2 from 0 | p5 class 2 2 from 16
+births	blasts of stones: without reach: goes off, frame 3	emitters 2 particles 4 peak 11 chunks 2
+slots	blasts of stones: without reach: goes off, frame 3	4 of 5, arena 4096, top 64, free spans 0: 4 cf658e98: 0 p4.4 m0/0 2/16@0 o4194317/0, d730c026 +0 tex
+state	blasts of stones: without reach: goes off, frame 3	4 143500db: p4 a7ff4ac7 -1/6/1 acc 0.03125
+particles	blasts of stones: without reach: goes off, frame 3	4 9b2d9408: p4 2 48c17a32 #1 -0.6020482/5.437857/1.0953075 v-0.13863711/0.42059317/1.6577126 age 0.03125
+chunks	blasts of stones: without reach: goes off, frame 3	8 c1f8cc40: #32=o4194313:1 in -3.1149004/5.2930408/1.6065725 0.9956087/0.018889379/0.020211712/0.08943166 x1 impact
+air	blasts of stones: without reach: goes off, frame 3	2 gusts: 0/6/1 r5 0.09375/0.5 x1, 5/6/1 r3 0.25/0.5 x1, 0 waves, 0 wakes
+drawn	blasts of stones: without reach: goes off, frame 3	4 in 1 groups, eye 0/-19.999998/5.999999, 28892447: p4 class 2 2 from 0 | p5 class 2 2 from 16
+state	blasts of stones: without reach: goes off, frame 4	4 cbd02210: p4 1b0e7e67 -1/6/1 acc 0.0625
+particles	blasts of stones: without reach: goes off, frame 4	4 492ea4dd: p4 2 c4f8b219 #1 -0.03525865/4.8617425/1.2946947 v-0.13863711/0.42059317/1.581072 age 0.0625
+chunks	blasts of stones: without reach: goes off, frame 4	8 40b48b25: #32=o4194313:1 in -3.0195177/4.9751296/1.7396137 0.9931414/0.023592263/0.025243815/0.111697435 x1 impact
+air	blasts of stones: without reach: goes off, frame 4	2 gusts: 0/6/1 r5 0.0625/0.5 x1, 5/6/1 r3 0.21875/0.5 x1, 0 waves, 0 wakes
+drawn	blasts of stones: without reach: goes off, frame 4	4 in 1 groups, eye 0/-19.999998/5.999999, ec4b0ca0: p4 class 2 2 from 0 | p5 class 2 2 from 16
+births	blasts of stones: without reach: again, frame 1	emitters 2 particles 6 born 9 peak 12 chunks 2 spawned 7
+slots	blasts of stones: without reach: again, frame 1	4 of 5, arena 4096, top 64, free spans 0: 4 0d44e58c: 0 p4.4 m0/0 3/16@0 o4194317/0, 009456af +8 tex
+state	blasts of stones: without reach: again, frame 1	4 449be845: p4 d9399ef7 -1/6/1
+particles	blasts of stones: without reach: again, frame 1	4 09adcdb9: p4 3 891e7ec2 #2 -1.0856/6.0097/1 v0.31624106/-0.3133438/1.9908308 age 0
+chunks	blasts of stones: without reach: again, frame 1	15 3fe8a77d: #32=o4194313:1 in -2.8648696/5.296413/1.882657 0.9901286/0.028282188/0.030262053/0.13390185 x1 impact
+air	blasts of stones: without reach: again, frame 1	2 gusts: 0/6/1 r5 0.03125/0.5 x1, 5/6/1 r3 0.1875/0.5 x1, 0 waves, 0 wakes
+handed	blasts of stones: without reach: again, frame 1	p4 3 of 16 tex rows 16@0, look 1 | p5 3 of 16 tex rows 16@16, look 1
+drawn	blasts of stones: without reach: again, frame 1	6 in 1 groups, eye 0/-19.999998/5.999999, 52f3e69b: p4 class 2 3 from 0 | p5 class 2 3 from 16
+births	blasts of stones: without reach: again, frame 2	emitters 2 particles 6 peak 11 chunks 2
+slots	blasts of stones: without reach: again, frame 2	4 of 5, arena 4096, top 64, free spans 0: 4 527a8ae1: 0 p4.4 m0/0 3/16@0 o4194317/0, 009456af +0 tex
+state	blasts of stones: without reach: again, frame 2	4 143500db: p4 a7ff4ac7 -1/6/1 acc 0.03125
+particles	blasts of stones: without reach: again, frame 2	4 4a6a3ae7: p4 3 a6839926 #2 -1.8563752/5.9370017/1.1075087 v0.31624106/-0.3133438/1.9141902 age 0.03125
+chunks	blasts of stones: without reach: again, frame 2	15 ad924bed: #32=o4194313:1 in -3.2156882/5.3275094/2.0559394 0.9865719/0.032956574/0.035263665/0.15603271 x1 impact
+air	blasts of stones: without reach: again, frame 2	2 gusts: 0/6/1 r5 0/0.5 x1, 5/6/1 r3 0.15625/0.5 x1, 0 waves, 0 wakes
+drawn	blasts of stones: without reach: again, frame 2	6 in 1 groups, eye 0/-19.999998/5.999999, 4678b034: p4 class 2 3 from 0 | p5 class 2 3 from 16
+walk	blasts of stones: without reach: under a roof	in 4 faded 1, radius 2.5821068..3.2718725
+state	blasts of stones: without reach: under a roof	4 cbd02210: p4 1b0e7e67 -1/6/1 acc 0.0625
+particles	blasts of stones: without reach: under a roof	4 e5119846: p4 3 c2df8b05 #2 -1.8464926/5.92721/1.167327 v0.31624106/-0.3133438/1.8375496 age 0.0625
+chunks	blasts of stones: without reach: under a roof	15 09575e2e: #32=o4194313:1 in -3.2008069/5.3434324/2.1096303 0.9824733/0.037612863/0.040245913/0.17807788 x1 impact
+air	blasts of stones: without reach: under a roof	1 gusts: 5/6/1 r3 0.125/0.5 x1, 0 waves, 0 wakes
+drawn	blasts of stones: without reach: under a roof	6 in 1 groups, eye 0/-19.999998/5.999999, acc48cd8: p4 class 2 3 from 0 | p5 class 2 3 from 16
+births	blasts of stones: without reach: asked there, frame 1	emitters 2 particles 8 born 3 peak 11 chunks 2 spawned 1
+slots	blasts of stones: without reach: asked there, frame 1	4 of 5, arena 4096, top 64, free spans 0: 4 0ad512ea: 0 p4.4 m0/0 4/16@0 o4194317/0, bafc217a +8 tex
+state	blasts of stones: without reach: asked there, frame 1	4 3d6fc598: p4 d9399ef7 -1/6/1
+particles	blasts of stones: without reach: asked there, frame 1	4 47d9f6fc: p4 4 45380e04 #3 -1.0287/5.9962/1 v-0.25058824/0.43928266/1.7587315 age 0
+chunks	blasts of stones: without reach: asked there, frame 1	16 d309cfe1: #32=o4194313:1 in -3.1859255/5.3593554/2.1609263 0.97783506/0.042248487/0.045206048/0.20002522 x1 impact
+asked	blasts of stones: without reach: asked there, frame 1	p2=1
+air	blasts of stones: without reach: asked there, frame 1	1 gusts: 5/6/1 r3 0.09375/0.5 x1, 0 waves, 0 wakes
+handed	blasts of stones: without reach: asked there, frame 1	p4 4 of 16 tex rows 16@0, look 1 | p5 4 of 16 tex rows 16@16, look 1
+drawn	blasts of stones: without reach: asked there, frame 1	8 in 1 groups, eye 0/-19.999998/5.999999, e1af3505: p4 class 2 4 from 0 | p5 class 2 4 from 16
+births	blasts of stones: without reach: asked there, frame 2	emitters 2 particles 8 peak 11 chunks 2
+slots	blasts of stones: without reach: asked there, frame 2	4 of 5, arena 4096, top 64, free spans 0: 4 0f0b8ed2: 0 p4.4 m0/0 4/16@0 o4194317/0, bafc217a +0 tex
+state	blasts of stones: without reach: asked there, frame 2	4 143500db: p4 a7ff4ac7 -1/6/1 acc 0.03125
+particles	blasts of stones: without reach: asked there, frame 2	4 1cf976f8: p4 4 8053c2c6 #3 -1.0365309/6.0099277/1.0549604 v-0.25058824/0.43928266/1.6820909 age 0.03125
+chunks	blasts of stones: without reach: asked there, frame 2	16 2e03152f: #32=o4194313:1 in -3.171044/5.3752785/2.2098272 0.9726597/0.046860907/0.050141357/0.22186269 x1 impact
+air	blasts of stones: without reach: asked there, frame 2	1 gusts: 5/6/1 r3 0.0625/0.5 x1, 0 waves, 0 wakes
+drawn	blasts of stones: without reach: asked there, frame 2	8 in 1 groups, eye 0/-19.999998/5.999999, 27ea2577: p4 class 2 4 from 0 | p5 class 2 4 from 16
+walk	blasts of stones: without reach: and out of it, frame 1	in 4, radius 2.5821068..3.2718725
+births	blasts of stones: without reach: and out of it, frame 1	emitters 2 particles 8 born 6 peak 18 chunks 2 spawned 6
+slots	blasts of stones: without reach: and out of it, frame 1	4 of 5, arena 4096, top 96, free spans 1: 4 4fc33bf9: 0 p4.4 m0/0 4/16@0 o4194317/0, bafc217a +0 tex
+state	blasts of stones: without reach: and out of it, frame 1	4 868d5ba8: p4 1b0e7e67 -1/6/1 acc 0.0625
+particles	blasts of stones: without reach: and out of it, frame 1	4 36b7dece: p4 4 c708983a #3 -1.0443617/6.0236554/1.1075257 v-0.25058824/0.43928266/1.6054503 age 0.0625
+chunks	blasts of stones: without reach: and out of it, frame 1	22 29f778ca: #32=o4194313:1 in -3.1561627/5.3912015/2.256333 0.96695006/0.051447585/0.05504912/0.24357828 x1 impact
+asked	blasts of stones: without reach: and out of it, frame 1	-
+air	blasts of stones: without reach: and out of it, frame 1	1 gusts: 5/6/1 r3 0.03125/0.5 x1, 0 waves, 0 wakes
+drawn	blasts of stones: without reach: and out of it, frame 1	8 in 1 groups, eye 0/-19.999998/5.999999, f073cfd9: p4 class 2 4 from 0 | p5 class 2 4 from 16
+births	blasts of stones: without reach: and out of it, frame 2	emitters 2 particles 10 born 3 peak 11 chunks 2 spawned 1
+slots	blasts of stones: without reach: and out of it, frame 2	4 of 5, arena 4096, top 96, free spans 1: 4 85a4d470: 0 p4.4 m0/0 5/16@0 o4194317/0, 0c6a95ca +8 tex
+state	blasts of stones: without reach: and out of it, frame 2	4 3d6fc598: p4 d9399ef7 -1/6/1
+particles	blasts of stones: without reach: and out of it, frame 2	4 fc7e8766: p4 5 4e57358e #4 -0.9905/5.9142/1 v-0.17542467/0.20065644/1.8913126 age 0
+chunks	blasts of stones: without reach: and out of it, frame 2	23 8af61fd8: #32=o4194313:1 in -3.1412814/5.4071245/2.300444 0.9607092/0.056006003/0.059926644/0.26516008 x1 impact
+air	blasts of stones: without reach: and out of it, frame 2	1 gusts: 5/6/1 r3 0/0.5 x1, 0 waves, 0 wakes
+handed	blasts of stones: without reach: and out of it, frame 2	p4 5 of 16 tex rows 16@0, look 1 | p5 5 of 16 tex rows 16@16, look 1
+drawn	blasts of stones: without reach: and out of it, frame 2	10 in 1 groups, eye 0/-19.999998/5.999999, 86e711b4: p4 class 2 5 from 0 | p5 class 2 5 from 16
+walk	blasts of stones: without reach: gone, frame 1	-, radius -..0
+births	blasts of stones: without reach: gone, frame 1	-
+slots	blasts of stones: without reach: gone, frame 1	0 of 5, arena 4096, top 0, free spans 0: 4 e58b1ed9: 0 is free
+state	blasts of stones: without reach: gone, frame 1	-
+particles	blasts of stones: without reach: gone, frame 1	-
+order	blasts of stones: without reach: gone, frame 1	-
+chunks	blasts of stones: without reach: gone, frame 1	-
+air	blasts of stones: without reach: gone, frame 1	0 gusts, 0 waves, 0 wakes
+handed	blasts of stones: without reach: gone, frame 1	-
+drawn	blasts of stones: without reach: gone, frame 1	0 in 0 groups, eye 0/-19.999998/5.999999, e3b0c442: -
+held	blasts of stones: without reach: gone, frame 1	orp_smoke 0 orp_spark 0
+slots	blasts of stones: without reach: gone, frame 2	0 of 5, arena 4096, top 0, free spans 0: -
+walk	blasts of stones: below nothing: sprites	in 1 idle 1, radius 3.2718725..3.2718725
+births	blasts of stones: below nothing: sprites	peak 11
+slots	blasts of stones: below nothing: sprites	1 of 5, arena 4096, top 16, free spans 0: 0 p2.5 m2/0 0/16@0 o5242893/0, a231cd78 +0 tex
+state	blasts of stones: below nothing: sprites	p2 889cc9c7 5/6/1
+held	blasts of stones: below nothing: sprites	orp_smoke 1 orp_spark 0
+said	blasts of stones: below nothing: sprites	EmitterSim: [db census] orp_first/n1 part=2 obj=5242893 -> empty | EmitterSim: [db census] ...rate=6.00 life=0.75 mode=2 type=0 size=0.50 alpha=1.00->0.00 vel=2.00 faded=False loop=False chunk=False trail=False keyed=0 at=(5.0,6.0,1.0)
+walk	blasts of stones: below nothing: sprites go off	in 1, radius 3.2718725..3.2718725
+births	blasts of stones: below nothing: sprites go off	emitters 1 particles 6 born 6 peak 11
+slots	blasts of stones: below nothing: sprites go off	1 of 5, arena 4096, top 16, free spans 0: 0 p2.5 m2/0 6/16@0 o5242893/0, b4fd52cb +48 tex
+state	blasts of stones: below nothing: sprites go off	p2 c05263de 5/6/1 clock 1
+particles	blasts of stones: below nothing: sprites go off	p2 6 fd21b1b4 #5 5.0328/6.0746/1 v0.23592909/-0.12913272/2.4351923 age 0
+order	blasts of stones: below nothing: sprites go off	p2@726/0
+air	blasts of stones: below nothing: sprites go off	1 gusts: 5/6/1 r3 0.5/0.5 x1, 1 waves fa731255 5/6/1/0.76483136, 0 wakes
+handed	blasts of stones: below nothing: sprites go off	p2 6 of 16 tex rows 0@0, look 1
+drawn	blasts of stones: below nothing: sprites go off	6 in 1 groups, eye 0/-19.999998/5.999999, 6f0c5d75: p2 class 2 6 from 0
+said	blasts of stones: below nothing: sprites go off	EmitterSim: [db census] orp_first/n1 part=2 obj=5242893 -> live | EmitterSim: [db census] ...rate=6.00 life=0.75 mode=2 type=0 size=0.50 alpha=1.00->0.00 vel=2.00 faded=False loop=False chunk=False trail=False keyed=0 at=(5.0,6.0,1.0)
+walk	blasts of stones: below nothing: sprites gone	-, radius -..0
+births	blasts of stones: below nothing: sprites gone	-
+slots	blasts of stones: below nothing: sprites gone	0 of 5, arena 4096, top 0, free spans 0: 0 is free
+state	blasts of stones: below nothing: sprites gone	-
+particles	blasts of stones: below nothing: sprites gone	-
+order	blasts of stones: below nothing: sprites gone	-
+air	blasts of stones: below nothing: sprites gone	1 gusts: 5/6/1 r3 0.46875/0.5 x1, 1 waves 2f63b320 5/6/1/1.2155851, 0 wakes
+handed	blasts of stones: below nothing: sprites gone	-
+drawn	blasts of stones: below nothing: sprites gone	0 in 0 groups, eye 0/-19.999998/5.999999, e3b0c442: -
+held	blasts of stones: below nothing: sprites gone	orp_smoke 0 orp_spark 0
+said	blasts of stones: below nothing: sprites gone	-
+walk	blasts of stones: below nothing: before, frame 1	in 4 idle 3, radius 2.5821068..3.2718725
+births	blasts of stones: below nothing: before, frame 1	peak 11 chunks 1
+slots	blasts of stones: below nothing: before, frame 1	3 of 5, arena 4096, top 48, free spans 0: 0 p4.5 m0/0 0/16@0 o5242899/0, 441859aa +0 tex | 1 p5.5 m0/0 0/16@16 o5242899/0, db2af943 +0 tex | 2 p6.5 m0/0 chunks 0/16@32 o5242899/0, eeeee6bf +0
+state	blasts of stones: below nothing: before, frame 1	p4 a7ff4ac7 -1/6/1 acc 0.03125 | p5 35f4cfb2 -1/6/1 acc 0.03125 | p6 431d496b -1/6/1 acc 0.03125
+sleep	blasts of stones: below nothing: before, frame 1	p2 1.0 r3.2718725 at 0/6/1
+air	blasts of stones: below nothing: before, frame 1	1 gusts: 5/6/1 r3 0.4375/0.5 x1, 0 waves, 0 wakes
+held	blasts of stones: below nothing: before, frame 1	orp_smoke 2 orp_spark 0
+said	blasts of stones: below nothing: before, frame 1	EmitterSim: [db census] orp_neg/n1 part=2 obj=6291469 -> empty | EmitterSim: [db census] ...rate=6.00 life=0.75 mode=2 type=0 size=0.50 alpha=1.00->0.00 vel=2.00 faded=False loop=False chunk=True trail=False keyed=0 at=(0.0,6.0,1.0)
+slots	blasts of stones: below nothing: before, frame 2	3 of 5, arena 4096, top 48, free spans 0: 0 p4.5 m0/0 0/16@0 unseen o5242899/0, 441859aa +0 tex | 1 p5.5 m0/0 0/16@16 unseen o5242899/0, db2af943 +0 tex | 2 p6.5 m0/0 chunks 0/16@32 o5242899/0, eeeee6bf +0
+state	blasts of stones: below nothing: before, frame 2	p4 1b0e7e67 -1/6/1 acc 0.0625 | p5 c5bed230 -1/6/1 acc 0.0625 | p6 057802ce -1/6/1 acc 0.0625
+sleep	blasts of stones: below nothing: before, frame 2	p2 1.0 r3.2718725 at 0/6/1 | p4 6.0 r3.2718725 at -1/6/1 | p5 6.0 r2.5821068 at -1/6/1
+air	blasts of stones: below nothing: before, frame 2	1 gusts: 5/6/1 r3 0.40625/0.5 x1, 0 waves, 0 wakes
+said	blasts of stones: below nothing: before, frame 2	-
+walk	blasts of stones: below nothing: before, frame 3	in 4 idle 1, radius 2.5821068..3.2718725
+births	blasts of stones: below nothing: before, frame 3	emitters 2 particles 2 born 3 peak 11 chunks 1 spawned 1
+slots	blasts of stones: below nothing: before, frame 3	3 of 5, arena 4096, top 48, free spans 0: 0 p4.5 m0/0 1/16@0 o5242899/0, 575548e4 +8 tex | 1 p5.5 m0/0 1/16@16 o5242899/0, 5312aff7 +8 tex | 2 p6.5 m0/0 chunks+ 1/16@32 o5242899/0, ff36f6e8 +8
+state	blasts of stones: below nothing: before, frame 3	p4 d9399ef7 -1/6/1 | p5 c29779f1 -1/6/1 | p6 9d05fbd9 -1/6/1
+sleep	blasts of stones: below nothing: before, frame 3	p2 1.0 r3.2718725 at 0/6/1
+particles	blasts of stones: below nothing: before, frame 3	p4 1 6364070e #0 -0.9302/5.909/1 v0.13187888/-0.05744358/1.7942431 age 0 | p5 1 1050a162 #16 -1.1489/6.0825/1 v0.06403652/-0.17542882/1.5487814 age 0 | p6 1 87a5e3f1 #32 -0.9323/6.0409/1 v0.0064325267/0.2978556/1.846115 age 0
+order	blasts of stones: below nothing: before, frame 3	p4@702/0 p5@702/0
+chunks	blasts of stones: below nothing: before, frame 3	#32=o5242903:1 in -0.9323/6.0409/1 1/0/0/0 x1 impact
+air	blasts of stones: below nothing: before, frame 3	1 gusts: 5/6/1 r3 0.375/0.5 x1, 0 waves, 0 wakes
+handed	blasts of stones: below nothing: before, frame 3	p4 1 of 16 tex rows 0@0, look 1 | p5 1 of 16 tex rows 0@0, look 1
+drawn	blasts of stones: below nothing: before, frame 3	2 in 1 groups, eye 0/-19.999998/5.999999, e9898314: p4 class 2 1 from 0 | p5 class 2 1 from 16
+births	blasts of stones: below nothing: before, frame 4	emitters 2 particles 2 peak 11 chunks 1
+slots	blasts of stones: below nothing: before, frame 4	3 of 5, arena 4096, top 48, free spans 0: 0 p4.5 m0/0 1/16@0 o5242899/0, 575548e4 +0 tex | 1 p5.5 m0/0 1/16@16 o5242899/0, 5312aff7 +0 tex | 2 p6.5 m0/0 chunks+ 1/16@32 o5242899/0, ff36f6e8 +0
+state	blasts of stones: below nothing: before, frame 4	p4 a7ff4ac7 -1/6/1 acc 0.03125 | p5 35f4cfb2 -1/6/1 acc 0.03125 | p6 431d496b -1/6/1 acc 0.03125
+particles	blasts of stones: below nothing: before, frame 4	p4 1 61b32c31 #0 -0.92607874/5.9072046/1.0560701 v0.13187888/-0.05744358/1.7176025 age 0.03125 | p5 1 93a1a20d #16 -1.1468989/6.077018/1.0483994 v0.06403652/-0.17542882/1.5487814 age 0.03125 | p6 1 c4526a68 #32 -0.932099/6.050208/1.0576911 v0.0064325267/0.2978556/1.7694744 age 0.03125
+chunks	blasts of stones: below nothing: before, frame 4	#32=o5242903:1 in -0.932099/6.050208/1.0576911 0.99972534/8.06142E-05/0.0037328084/0.023136022 x1 impact
+air	blasts of stones: below nothing: before, frame 4	1 gusts: 5/6/1 r3 0.34375/0.5 x1, 0 waves, 0 wakes
+handed	blasts of stones: below nothing: before, frame 4	p4 1 of 16 tex rows 16@0, look 1 | p5 1 of 16 tex rows 16@16, look 1
+drawn	blasts of stones: below nothing: before, frame 4	2 in 1 groups, eye 0/-19.999998/5.999999, 13303d0a: p4 class 2 1 from 0 | p5 class 2 1 from 16
+walk	blasts of stones: below nothing: goes off, frame 1	in 4, radius 2.5821068..3.2718725
+births	blasts of stones: below nothing: goes off, frame 1	emitters 2 particles 2 born 6 peak 11 chunks 2 spawned 6
+slots	blasts of stones: below nothing: goes off, frame 1	4 of 5, arena 4096, top 64, free spans 0: 4 bddb155b: 0 p4.5 m0/0 1/16@0 o5242899/0, 575548e4 +0 tex
+state	blasts of stones: below nothing: goes off, frame 1	4 868d5ba8: p4 1b0e7e67 -1/6/1 acc 0.0625
+sleep	blasts of stones: below nothing: goes off, frame 1	-
+particles	blasts of stones: below nothing: goes off, frame 1	4 bf309106: p4 1 2646d9cf #0 -0.9219575/5.9054093/1.1097451 v0.13187888/-0.05744358/1.6409619 age 0.0625
+chunks	blasts of stones: below nothing: goes off, frame 1	7 f8096304: #32=o5242903:1 in -0.931898/6.059516/1.1129872 0.99890155/0.00016118413/0.007463567/0.046259336 x1 impact
+air	blasts of stones: below nothing: goes off, frame 1	1 gusts: 5/6/1 r3 0.3125/0.5 x1, 0 waves, 0 wakes
+drawn	blasts of stones: below nothing: goes off, frame 1	2 in 1 groups, eye 0/-19.999998/5.999999, a2581197: p4 class 2 1 from 0 | p5 class 2 1 from 16
+births	blasts of stones: below nothing: goes off, frame 2	emitters 2 particles 4 born 3 peak 11 chunks 2 spawned 1
+slots	blasts of stones: below nothing: goes off, frame 2	4 of 5, arena 4096, top 64, free spans 0: 4 283872e0: 0 p4.5 m0/0 2/16@0 o5242899/0, 0d27fa91 +8 tex
+state	blasts of stones: below nothing: goes off, frame 2	4 3d6fc598: p4 d9399ef7 -1/6/1
+particles	blasts of stones: below nothing: goes off, frame 2	4 d4accf3d: p4 2 4d72d397 #1 -1.0912/5.9752/1 v0.12472006/-0.15111427/2.171177 age 0
+chunks	blasts of stones: below nothing: goes off, frame 2	8 ac840c05: #32=o5242903:1 in -0.931697/6.068824/1.1658882 0.9975291/0.0002416655/0.011190224/0.06935724 x1 impact
+air	blasts of stones: below nothing: goes off, frame 2	1 gusts: 5/6/1 r3 0.28125/0.5 x1, 0 waves, 0 wakes
+handed	blasts of stones: below nothing: goes off, frame 2	p4 2 of 16 tex rows 16@0, look 1 | p5 2 of 16 tex rows 16@16, look 1
+drawn	blasts of stones: below nothing: goes off, frame 2	4 in 1 groups, eye 0/-19.999998/5.999999, 20c26d95: p4 class 2 2 from 0 | p5 class 2 2 from 16
+births	blasts of stones: below nothing: goes off, frame 3	emitters 2 particles 4 peak 11 chunks 2
+slots	blasts of stones: below nothing: goes off, frame 3	4 of 5, arena 4096, top 64, free spans 0: 4 b3162ccd: 0 p4.5 m0/0 2/16@0 o5242899/0, 0d27fa91 +0 tex
+state	blasts of stones: below nothing: goes off, frame 3	4 143500db: p4 a7ff4ac7 -1/6/1 acc 0.03125
+particles	blasts of stones: below nothing: goes off, frame 3	4 d24903ac: p4 2 e45ad596 #1 -1.0873024/5.970478/1.0678493 v0.12472006/-0.15111427/2.0945363 age 0.03125
+chunks	blasts of stones: below nothing: goes off, frame 3	8 1826e923: #32=o5242903:1 in -0.931496/6.0781317/1.2163942 0.9956087/0.00032201415/0.014910736/0.09241705 x1 impact
+air	blasts of stones: below nothing: goes off, frame 3	1 gusts: 5/6/1 r3 0.25/0.5 x1, 0 waves, 0 wakes
+drawn	blasts of stones: below nothing: goes off, frame 3	4 in 1 groups, eye 0/-19.999998/5.999999, ae00491d: p4 class 2 2 from 0 | p5 class 2 2 from 16
+state	blasts of stones: below nothing: goes off, frame 4	4 cbd02210: p4 1b0e7e67 -1/6/1 acc 0.0625
+particles	blasts of stones: below nothing: goes off, frame 4	4 2759e581: p4 2 57bb52a4 #1 -1.0834049/5.965756/1.1333035 v0.12472006/-0.15111427/2.0178957 age 0.0625
+chunks	blasts of stones: below nothing: goes off, frame 4	8 5397ea1b: #32=o5242903:1 in -0.93129504/6.0874395/1.2645051 0.9931414/0.00040218592/0.018623058/0.11542609 x1 impact
+air	blasts of stones: below nothing: goes off, frame 4	1 gusts: 5/6/1 r3 0.21875/0.5 x1, 0 waves, 0 wakes
+drawn	blasts of stones: below nothing: goes off, frame 4	4 in 1 groups, eye 0/-19.999998/5.999999, eab64494: p4 class 2 2 from 0 | p5 class 2 2 from 16
+births	blasts of stones: below nothing: again, frame 1	emitters 2 particles 6 born 9 peak 12 chunks 2 spawned 7
+slots	blasts of stones: below nothing: again, frame 1	4 of 5, arena 4096, top 64, free spans 0: 4 10a8b3c1: 0 p4.5 m0/0 3/16@0 o5242899/0, 76a6e8ba +8 tex
+state	blasts of stones: below nothing: again, frame 1	4 449be845: p4 d9399ef7 -1/6/1
+particles	blasts of stones: below nothing: again, frame 1	4 dd48682c: p4 3 8c262956 #2 -0.9406/5.9926/1 v-0.39545518/-0.59941894/2.3214679 age 0
+chunks	blasts of stones: below nothing: again, frame 1	15 05093ea2: #32=o5242903:1 in -0.93109405/6.0967474/1.3102212 0.9901286/0.00048213676/0.02232515/0.13837174 x1 impact
+air	blasts of stones: below nothing: again, frame 1	1 gusts: 5/6/1 r3 0.1875/0.5 x1, 0 waves, 0 wakes
+handed	blasts of stones: below nothing: again, frame 1	p4 3 of 16 tex rows 16@0, look 1 | p5 3 of 16 tex rows 16@16, look 1
+drawn	blasts of stones: below nothing: again, frame 1	6 in 1 groups, eye 0/-19.999998/5.999999, 2a03b047: p4 class 2 3 from 0 | p5 class 2 3 from 16
+births	blasts of stones: below nothing: again, frame 2	emitters 2 particles 6 peak 11 chunks 2
+slots	blasts of stones: below nothing: again, frame 2	4 of 5, arena 4096, top 64, free spans 0: 4 1a414d1c: 0 p4.5 m0/0 3/16@0 o5242899/0, 76a6e8ba +0 tex
+state	blasts of stones: below nothing: again, frame 2	4 143500db: p4 a7ff4ac7 -1/6/1 acc 0.03125
+particles	blasts of stones: below nothing: again, frame 2	4 35eb1bec: p4 3 fa3e9e34 #2 -0.9529579/5.973868/1.0725459 v-0.39545518/-0.59941894/2.2448273 age 0.03125
+chunks	blasts of stones: below nothing: again, frame 2	15 1097ff72: #32=o5242903:1 in -0.93089306/6.1060553/1.3535422 0.9865719/0.00056182273/0.026014978/0.16124135 x1 impact
+air	blasts of stones: below nothing: again, frame 2	1 gusts: 5/6/1 r3 0.15625/0.5 x1, 0 waves, 0 wakes
+drawn	blasts of stones: below nothing: again, frame 2	6 in 1 groups, eye 0/-19.999998/5.999999, 373788b6: p4 class 2 3 from 0 | p5 class 2 3 from 16
+walk	blasts of stones: below nothing: under a roof	in 4 faded 1, radius 2.5821068..3.2718725
+state	blasts of stones: below nothing: under a roof	4 cbd02210: p4 1b0e7e67 -1/6/1 acc 0.0625
+particles	blasts of stones: below nothing: under a roof	4 505606d1: p4 3 2490b692 #2 -0.9653159/5.955136/1.1426967 v-0.39545518/-0.59941894/2.1681867 age 0.0625
+chunks	blasts of stones: below nothing: under a roof	15 a7281579: #32=o5242903:1 in -0.9306921/6.115363/1.3944682 0.9824733/0.00064120017/0.029690519/0.18402244 x1 impact
+air	blasts of stones: below nothing: under a roof	1 gusts: 5/6/1 r3 0.125/0.5 x1, 0 waves, 0 wakes
+drawn	blasts of stones: below nothing: under a roof	6 in 1 groups, eye 0/-19.999998/5.999999, 2ad3f088: p4 class 2 3 from 0 | p5 class 2 3 from 16
+births	blasts of stones: below nothing: asked there, frame 1	emitters 2 particles 8 born 3 peak 11 chunks 2 spawned 1
+slots	blasts of stones: below nothing: asked there, frame 1	4 of 5, arena 4096, top 64, free spans 0: 4 82509781: 0 p4.5 m0/0 4/16@0 o5242899/0, bf60e3aa +8 tex
+state	blasts of stones: below nothing: asked there, frame 1	4 3d6fc598: p4 d9399ef7 -1/6/1
+particles	blasts of stones: below nothing: asked there, frame 1	4 ff73f47c: p4 4 9bfbae81 #3 -0.8934/5.9291/1 v-0.3460893/0.22300066/2.1407692 age 0
+chunks	blasts of stones: below nothing: asked there, frame 1	16 367142aa: #32=o5242903:1 in -0.9304911/6.124671/1.4329991 0.97783506/0.00072022533/0.03334975/0.20670241 x1 impact
+asked	blasts of stones: below nothing: asked there, frame 1	p2=1
+air	blasts of stones: below nothing: asked there, frame 1	1 gusts: 5/6/1 r3 0.09375/0.5 x1, 0 waves, 0 wakes
+handed	blasts of stones: below nothing: asked there, frame 1	p4 4 of 16 tex rows 16@0, look 1 | p5 4 of 16 tex rows 16@16, look 1
+drawn	blasts of stones: below nothing: asked there, frame 1	8 in 1 groups, eye 0/-19.999998/5.999999, 7210bb97: p4 class 2 4 from 0 | p5 class 2 4 from 16
+births	blasts of stones: below nothing: asked there, frame 2	emitters 2 particles 8 peak 11 chunks 2
+slots	blasts of stones: below nothing: asked there, frame 2	4 of 5, arena 4096, top 64, free spans 0: 4 2c3a0e1b: 0 p4.5 m0/0 4/16@0 o5242899/0, bf60e3aa +0 tex
+state	blasts of stones: below nothing: asked there, frame 2	4 143500db: p4 a7ff4ac7 -1/6/1 acc 0.03125
+particles	blasts of stones: below nothing: asked there, frame 2	4 11178d4f: p4 4 65002b0d #3 -0.9042153/5.936069/1.0668991 v-0.3460893/0.22300066/2.0641286 age 0.03125
+chunks	blasts of stones: below nothing: asked there, frame 2	16 123a9b90: #32=o5242903:1 in -0.9302901/6.133979/1.469135 0.9726597/0.0007988549/0.03699066/0.22926885 x1 impact
+air	blasts of stones: below nothing: asked there, frame 2	1 gusts: 5/6/1 r3 0.0625/0.5 x1, 0 waves, 0 wakes
+drawn	blasts of stones: below nothing: asked there, frame 2	8 in 1 groups, eye 0/-19.999998/5.999999, 9be22837: p4 class 2 4 from 0 | p5 class 2 4 from 16
+walk	blasts of stones: below nothing: and out of it, frame 1	in 4, radius 2.5821068..3.2718725
+births	blasts of stones: below nothing: and out of it, frame 1	emitters 2 particles 8 born 6 peak 18 chunks 2 spawned 6
+slots	blasts of stones: below nothing: and out of it, frame 1	4 of 5, arena 4096, top 96, free spans 1: 4 4f2fb82e: 0 p4.5 m0/0 4/16@0 o5242899/0, bf60e3aa +0 tex
+state	blasts of stones: below nothing: and out of it, frame 1	4 868d5ba8: p4 1b0e7e67 -1/6/1 acc 0.0625
+particles	blasts of stones: below nothing: and out of it, frame 1	4 4f9bf67e: p4 4 c7dbc3a5 #3 -0.91503054/5.943038/1.1314031 v-0.3460893/0.22300066/1.987488 age 0.0625
+chunks	blasts of stones: below nothing: and out of it, frame 1	22 00dba640: #32=o5242903:1 in -0.9300891/6.1432867/1.5028759 0.96695006/0.00087704574/0.040611252/0.25170937 x1 impact
+asked	blasts of stones: below nothing: and out of it, frame 1	-
+air	blasts of stones: below nothing: and out of it, frame 1	1 gusts: 5/6/1 r3 0.03125/0.5 x1, 0 waves, 0 wakes
+drawn	blasts of stones: below nothing: and out of it, frame 1	8 in 1 groups, eye 0/-19.999998/5.999999, dd8714ae: p4 class 2 4 from 0 | p5 class 2 4 from 16
+births	blasts of stones: below nothing: and out of it, frame 2	emitters 2 particles 10 born 3 peak 11 chunks 2 spawned 1
+slots	blasts of stones: below nothing: and out of it, frame 2	4 of 5, arena 4096, top 96, free spans 1: 4 ad5f1902: 0 p4.5 m0/0 5/16@0 o5242899/0, 580bab6f +8 tex
+state	blasts of stones: below nothing: and out of it, frame 2	4 3d6fc598: p4 d9399ef7 -1/6/1
+particles	blasts of stones: below nothing: and out of it, frame 2	4 e709b328: p4 5 5a82bd86 #4 -1.0517/6.0082/1 v0.27986878/0.039212354/2.161605 age 0
+chunks	blasts of stones: below nothing: and out of it, frame 2	23 5edc5b87: #32=o5242903:1 in -0.9298881/6.1525946/1.5342218 0.9607092/0.0009547547/0.044209536/0.2740116 x1 impact
+air	blasts of stones: below nothing: and out of it, frame 2	1 gusts: 5/6/1 r3 0/0.5 x1, 0 waves, 0 wakes
+handed	blasts of stones: below nothing: and out of it, frame 2	p4 5 of 16 tex rows 16@0, look 1 | p5 5 of 16 tex rows 16@16, look 1
+drawn	blasts of stones: below nothing: and out of it, frame 2	10 in 1 groups, eye 0/-19.999998/5.999999, 55c90459: p4 class 2 5 from 0 | p5 class 2 5 from 16
+walk	blasts of stones: below nothing: gone, frame 1	-, radius -..0
+births	blasts of stones: below nothing: gone, frame 1	-
+slots	blasts of stones: below nothing: gone, frame 1	0 of 5, arena 4096, top 0, free spans 0: 4 e58b1ed9: 0 is free
+state	blasts of stones: below nothing: gone, frame 1	-
+particles	blasts of stones: below nothing: gone, frame 1	-
+order	blasts of stones: below nothing: gone, frame 1	-
+chunks	blasts of stones: below nothing: gone, frame 1	-
+air	blasts of stones: below nothing: gone, frame 1	0 gusts, 0 waves, 0 wakes
+handed	blasts of stones: below nothing: gone, frame 1	-
+drawn	blasts of stones: below nothing: gone, frame 1	0 in 0 groups, eye 0/-19.999998/5.999999, e3b0c442: -
+held	blasts of stones: below nothing: gone, frame 1	orp_smoke 0 orp_spark 0
+slots	blasts of stones: below nothing: gone, frame 2	0 of 5, arena 4096, top 0, free spans 0: -
+walk	blasts of stones: a bolt at rest: sprites	in 1 idle 1, radius 3.2718725..3.2718725
+births	blasts of stones: a bolt at rest: sprites	peak 11
+slots	blasts of stones: a bolt at rest: sprites	1 of 5, arena 4096, top 16, free spans 0: 0 p2.6 m2/0 0/16@0 o6291475/0, a235ed59 +0 tex
+state	blasts of stones: a bolt at rest: sprites	p2 889cc9c7 5/6/1
+held	blasts of stones: a bolt at rest: sprites	orp_smoke 1 orp_spark 0
+said	blasts of stones: a bolt at rest: sprites	EmitterSim: [db census] orp_first/n1 part=2 obj=6291475 -> empty | EmitterSim: [db census] ...rate=6.00 life=0.75 mode=2 type=0 size=0.50 alpha=1.00->0.00 vel=2.00 faded=False loop=False chunk=False trail=False keyed=0 at=(5.0,6.0,1.0)
+walk	blasts of stones: a bolt at rest: sprites go off	in 1, radius 3.2718725..3.2718725
+births	blasts of stones: a bolt at rest: sprites go off	emitters 1 particles 6 born 6 peak 11
+slots	blasts of stones: a bolt at rest: sprites go off	1 of 5, arena 4096, top 16, free spans 0: 0 p2.6 m2/0 6/16@0 o6291475/0, 02390c66 +48 tex
+state	blasts of stones: a bolt at rest: sprites go off	p2 c05263de 5/6/1 clock 1
+particles	blasts of stones: a bolt at rest: sprites go off	p2 6 cb73de75 #5 4.8941/5.9707/1 v0.027989998/-0.46594003/1.6865991 age 0
+order	blasts of stones: a bolt at rest: sprites go off	p2@726/0
+air	blasts of stones: a bolt at rest: sprites go off	1 gusts: 5/6/1 r3 0.5/0.5 x1, 1 waves fa731255 5/6/1/0.76483136, 0 wakes
+handed	blasts of stones: a bolt at rest: sprites go off	p2 6 of 16 tex rows 0@0, look 1
+drawn	blasts of stones: a bolt at rest: sprites go off	6 in 1 groups, eye 0/-19.999998/5.999999, 8b5c82d0: p2 class 2 6 from 0
+said	blasts of stones: a bolt at rest: sprites go off	EmitterSim: [db census] orp_first/n1 part=2 obj=6291475 -> live | EmitterSim: [db census] ...rate=6.00 life=0.75 mode=2 type=0 size=0.50 alpha=1.00->0.00 vel=2.00 faded=False loop=False chunk=False trail=False keyed=0 at=(5.0,6.0,1.0)
+walk	blasts of stones: a bolt at rest: sprites gone	-, radius -..0
+births	blasts of stones: a bolt at rest: sprites gone	-
+slots	blasts of stones: a bolt at rest: sprites gone	0 of 5, arena 4096, top 0, free spans 0: 0 is free
+state	blasts of stones: a bolt at rest: sprites gone	-
+particles	blasts of stones: a bolt at rest: sprites gone	-
+order	blasts of stones: a bolt at rest: sprites gone	-
+air	blasts of stones: a bolt at rest: sprites gone	1 gusts: 5/6/1 r3 0.46875/0.5 x1, 1 waves 2f63b320 5/6/1/1.2155851, 0 wakes
+handed	blasts of stones: a bolt at rest: sprites gone	-
+drawn	blasts of stones: a bolt at rest: sprites gone	0 in 0 groups, eye 0/-19.999998/5.999999, e3b0c442: -
+held	blasts of stones: a bolt at rest: sprites gone	orp_smoke 0 orp_spark 0
+said	blasts of stones: a bolt at rest: sprites gone	-
+walk	blasts of stones: a bolt at rest: before, frame 1	in 4 idle 2, radius 2.5821068..3.2718725
+births	blasts of stones: a bolt at rest: before, frame 1	peak 11 chunks 2
+slots	blasts of stones: a bolt at rest: before, frame 1	4 of 5, arena 4096, top 64, free spans 0: 4 171182e9: 0 p2.7 m2/0 chunks 0/16@0 o7340051/0, a2398d3a +0
+state	blasts of stones: a bolt at rest: before, frame 1	4 94d4de0b: p2 a9c26ced 0/6/1
+air	blasts of stones: a bolt at rest: before, frame 1	1 gusts: 5/6/1 r3 0.4375/0.5 x1, 0 waves, 0 wakes
+held	blasts of stones: a bolt at rest: before, frame 1	orp_smoke 2 orp_spark 0
+walk	blasts of stones: a bolt at rest: before, frame 2	in 4 idle 3, radius 2.5821068..3.2718725
+births	blasts of stones: a bolt at rest: before, frame 2	peak 11 chunks 1
+slots	blasts of stones: a bolt at rest: before, frame 2	4 of 5, arena 4096, top 64, free spans 0: 4 a580f115: 0 p2.7 m2/0 chunks 0/16@0 unseen o7340051/0, a2398d3a +0
+state	blasts of stones: a bolt at rest: before, frame 2	4 2f5cd311: p2 a9c26ced 0/6/1
+sleep	blasts of stones: a bolt at rest: before, frame 2	p2 1.0 r3.2718725 at 0/6/1 | p4 6.0 r3.2718725 at -1/6/1 | p5 6.0 r2.5821068 at -1/6/1
+air	blasts of stones: a bolt at rest: before, frame 2	1 gusts: 5/6/1 r3 0.40625/0.5 x1, 0 waves, 0 wakes
+said	blasts of stones: a bolt at rest: before, frame 2	EmitterSim: [db census] vpr_rest/n1 part=2 obj=7340051 -> empty | EmitterSim: [db census] ...rate=6.00 life=0.75 mode=2 type=0 size=0.50 alpha=1.00->0.00 vel=2.00 faded=False loop=False chunk=True trail=False keyed=0 at=(0.0,6.0,1.0)
+walk	blasts of stones: a bolt at rest: before, frame 3	in 4 idle 1, radius 2.5821068..3.2718725
+births	blasts of stones: a bolt at rest: before, frame 3	emitters 2 particles 2 born 3 peak 11 chunks 1 spawned 1
+slots	blasts of stones: a bolt at rest: before, frame 3	4 of 5, arena 4096, top 64, free spans 0: 4 fea4f9c7: 0 p2.7 m2/0 chunks 0/16@0 unseen o7340051/0, a2398d3a +0
+state	blasts of stones: a bolt at rest: before, frame 3	4 321441b0: p2 a9c26ced 0/6/1
+sleep	blasts of stones: a bolt at rest: before, frame 3	p2 1.0 r3.2718725 at 0/6/1
+particles	blasts of stones: a bolt at rest: before, frame 3	p4 1 ad1fcfa2 #16 -0.9819/5.9961/1 v0.093060896/0.21318524/2.3183596 age 0 | p5 1 c6a45d31 #32 -1.0752/6.0062/1 v-0.101208776/-0.03897725/2.167288 age 0 | p6 1 c0308ab8 #48 -0.905/6.0496/1 v-0.16897912/-0.40739116/2.1757479 age 0
+order	blasts of stones: a bolt at rest: before, frame 3	p4@702/0 p5@702/0
+chunks	blasts of stones: a bolt at rest: before, frame 3	#48=o6291462:1 in -0.905/6.0496/1 1/0/0/0 x1 impact
+air	blasts of stones: a bolt at rest: before, frame 3	1 gusts: 5/6/1 r3 0.375/0.5 x1, 0 waves, 0 wakes
+handed	blasts of stones: a bolt at rest: before, frame 3	p4 1 of 16 tex rows 0@0, look 1 | p5 1 of 16 tex rows 0@0, look 1
+drawn	blasts of stones: a bolt at rest: before, frame 3	2 in 1 groups, eye 0/-19.999998/5.999999, fd259215: p4 class 2 1 from 0 | p5 class 2 1 from 16
+said	blasts of stones: a bolt at rest: before, frame 3	-
+births	blasts of stones: a bolt at rest: before, frame 4	emitters 2 particles 2 peak 11 chunks 1
+slots	blasts of stones: a bolt at rest: before, frame 4	4 of 5, arena 4096, top 64, free spans 0: 4 ddc7dcf1: 0 p2.7 m2/0 chunks 0/16@0 unseen o7340051/0, a2398d3a +0
+state	blasts of stones: a bolt at rest: before, frame 4	4 94d4de0b: p2 a9c26ced 0/6/1
+particles	blasts of stones: a bolt at rest: before, frame 4	p4 1 507cbb4a #16 -0.9789918/6.002762/1.0724487 v0.093060896/0.21318524/2.241719 age 0.03125 | p5 1 1605e995 #32 -1.0783627/6.004982/1.0677278 v-0.101208776/-0.03897725/2.167288 age 0.03125 | p6 1 9a7e7e4f #48 -0.9102806/6.036869/1.0679921 v-0.16897912/-0.40739116/2.0991073 age 0.03125
+chunks	blasts of stones: a bolt at rest: before, frame 4	#48=o6291462:1 in -0.9102806/6.036869/1.0679921 0.99972534/-0.0017838223/-0.0043006106/0.022968208 x1 impact
+air	blasts of stones: a bolt at rest: before, frame 4	1 gusts: 5/6/1 r3 0.34375/0.5 x1, 0 waves, 0 wakes
+handed	blasts of stones: a bolt at rest: before, frame 4	p4 1 of 16 tex rows 16@0, look 1 | p5 1 of 16 tex rows 16@16, look 1
+drawn	blasts of stones: a bolt at rest: before, frame 4	2 in 1 groups, eye 0/-19.999998/5.999999, 8bafa715: p4 class 2 1 from 0 | p5 class 2 1 from 16
+walk	blasts of stones: a bolt at rest: goes off, frame 1	in 4, radius 2.5821068..3.2718725
+births	blasts of stones: a bolt at rest: goes off, frame 1	emitters 2 particles 2 born 6 peak 11 chunks 2 spawned 6
+slots	blasts of stones: a bolt at rest: goes off, frame 1	4 of 5, arena 4096, top 64, free spans 0: 4 60d06456: 0 p2.7 m2/0 chunks+ 6/16@0 o7340051/0, ff0a1087 +48
+state	blasts of stones: a bolt at rest: goes off, frame 1	4 d8473640: p2 2c1b8fd1 0/6/1 clock 1
+sleep	blasts of stones: a bolt at rest: goes off, frame 1	-
+particles	blasts of stones: a bolt at rest: goes off, frame 1	4 a4cdbcd1: p2 6 2c15be39 #5 -0.087/6.0712/1 v-0.047528245/-0.057214282/1.8585122 age 0
+chunks	blasts of stones: a bolt at rest: goes off, frame 1	7 44739a38: #0=o6291464:1 in -0.0824/5.9087/1 1/0/0/0 x1 impact
+air	blasts of stones: a bolt at rest: goes off, frame 1	2 gusts: 5/6/1 r3 0.3125/0.5 x1, 0/6/1 r6 0.5/0.5 x1, 0 waves, 0 wakes
+drawn	blasts of stones: a bolt at rest: goes off, frame 1	2 in 1 groups, eye 0/-19.999998/5.999999, 3f52fc83: p4 class 2 1 from 0 | p5 class 2 1 from 16
+births	blasts of stones: a bolt at rest: goes off, frame 2	emitters 2 particles 4 born 3 peak 11 chunks 2 spawned 1
+slots	blasts of stones: a bolt at rest: goes off, frame 2	4 of 5, arena 4096, top 64, free spans 0: 4 4eaa6b33: 0 p2.7 m2/0 chunks+ 6/16@0 o7340051/0, ff0a1087 +0
+state	blasts of stones: a bolt at rest: goes off, frame 2	4 321441b0: p2 a9c26ced 0/6/1
+particles	blasts of stones: a bolt at rest: goes off, frame 2	4 f03cba76: p2 6 32491008 #5 -0.088485256/6.0694118/1.0580785 v-0.047528245/-0.057214282/1.7818716 age 0.03125
+chunks	blasts of stones: a bolt at rest: goes off, frame 2	8 272da70a: #0=o6291464:1 in -0.08808701/5.905462/1.0725178 0.99972534/-0.0018304135/-0.0010422266/0.023340505 x1 impact
+air	blasts of stones: a bolt at rest: goes off, frame 2	2 gusts: 5/6/1 r3 0.28125/0.5 x1, 0/6/1 r6 0.46875/0.5 x1, 0 waves, 0 wakes
+handed	blasts of stones: a bolt at rest: goes off, frame 2	p4 2 of 16 tex rows 16@0, look 1 | p5 2 of 16 tex rows 16@16, look 1
+drawn	blasts of stones: a bolt at rest: goes off, frame 2	4 in 1 groups, eye 0/-19.999998/5.999999, b31bdb0e: p4 class 2 2 from 0 | p5 class 2 2 from 16
+births	blasts of stones: a bolt at rest: goes off, frame 3	emitters 2 particles 4 peak 11 chunks 2
+slots	blasts of stones: a bolt at rest: goes off, frame 3	4 of 5, arena 4096, top 64, free spans 0: 4 66d8c26b: 0 p2.7 m2/0 chunks+ 6/16@0 o7340051/0, ff0a1087 +0
+state	blasts of stones: a bolt at rest: goes off, frame 3	4 94d4de0b: p2 a9c26ced 0/6/1
+particles	blasts of stones: a bolt at rest: goes off, frame 3	4 bd4a6cd0: p2 6 db91eaed #5 -0.089970514/6.0676236/1.113762 v-0.047528245/-0.057214282/1.705231 age 0.0625
+chunks	blasts of stones: a bolt at rest: goes off, frame 3	8 57957c76: #0=o6291464:1 in -0.09377401/5.9022236/1.1426406 0.99890155/-0.0036598218/-0.0020838806/0.04666819 x1 impact
+air	blasts of stones: a bolt at rest: goes off, frame 3	2 gusts: 5/6/1 r3 0.25/0.5 x1, 0/6/1 r6 0.4375/0.5 x1, 0 waves, 0 wakes
+drawn	blasts of stones: a bolt at rest: goes off, frame 3	4 in 1 groups, eye 0/-19.999998/5.999999, 707bad84: p4 class 2 2 from 0 | p5 class 2 2 from 16
+state	blasts of stones: a bolt at rest: goes off, frame 4	4 2f5cd311: p2 a9c26ced 0/6/1
+particles	blasts of stones: a bolt at rest: goes off, frame 4	4 4ac5b588: p2 6 7d81d0d5 #5 -0.09145577/6.0658355/1.1670505 v-0.047528245/-0.057214282/1.6285903 age 0.09375
+chunks	blasts of stones: a bolt at rest: goes off, frame 4	8 6e9cea89: #0=o6291464:1 in -0.09946102/5.8989854/1.2103684 0.9975291/-0.0054872194/-0.00312439/0.06997024 x1 impact
+air	blasts of stones: a bolt at rest: goes off, frame 4	2 gusts: 5/6/1 r3 0.21875/0.5 x1, 0/6/1 r6 0.40625/0.5 x1, 0 waves, 0 wakes
+drawn	blasts of stones: a bolt at rest: goes off, frame 4	4 in 1 groups, eye 0/-19.999998/5.999999, c9e8b397: p4 class 2 2 from 0 | p5 class 2 2 from 16
+births	blasts of stones: a bolt at rest: again, frame 1	emitters 2 particles 6 born 9 peak 12 chunks 2 spawned 7
+slots	blasts of stones: a bolt at rest: again, frame 1	4 of 5, arena 4096, top 64, free spans 0: 4 3bcfe8cc: 0 p2.7 m2/0 chunks+ 12/16@0 o7340051/0, 1be87ebc +48
+state	blasts of stones: a bolt at rest: again, frame 1	4 cce749c3: p2 2c1b8fd1 0/6/1 clock 1
+particles	blasts of stones: a bolt at rest: again, frame 1	4 9829f2b1: p2 12 816e2951 #11 -0.103199996/5.9488/1 v-0.21359296/-0.13618745/1.5696914 age 0
+chunks	blasts of stones: a bolt at rest: again, frame 1	15 502d390c: #0=o6291464:1 in -0.105148025/5.895747/1.2757012 0.9956087/-0.007311603/-0.0041631833/0.09323385 x1 impact
+air	blasts of stones: a bolt at rest: again, frame 1	3 gusts: 5/6/1 r3 0.1875/0.5 x1, 0/6/1 r6 0.375/0.5 x1, 0/6/1 r6 0.5/0.5 x1, 0 waves, 0 wakes
+handed	blasts of stones: a bolt at rest: again, frame 1	p4 3 of 16 tex rows 16@0, look 1 | p5 3 of 16 tex rows 16@16, look 1
+drawn	blasts of stones: a bolt at rest: again, frame 1	6 in 1 groups, eye 0/-19.999998/5.999999, 4b0b06f5: p4 class 2 3 from 0 | p5 class 2 3 from 16
+births	blasts of stones: a bolt at rest: again, frame 2	emitters 2 particles 6 peak 11 chunks 2
+slots	blasts of stones: a bolt at rest: again, frame 2	4 of 5, arena 4096, top 64, free spans 0: 4 b60c7c8c: 0 p2.7 m2/0 chunks+ 12/16@0 o7340051/0, 1be87ebc +0
+state	blasts of stones: a bolt at rest: again, frame 2	4 94d4de0b: p2 a9c26ced 0/6/1
+particles	blasts of stones: a bolt at rest: again, frame 2	4 6fb3adde: p2 12 3e64ecec #11 -0.10987478/5.9445443/1.0490528 v-0.21359296/-0.13618745/1.4930508 age 0.03125
+chunks	blasts of stones: a bolt at rest: again, frame 2	15 5378ceb6: #0=o6291464:1 in -0.11083503/5.892509/1.3386389 0.9931414/-0.009131971/-0.00519969/0.11644626 x1 impact
+air	blasts of stones: a bolt at rest: again, frame 2	3 gusts: 5/6/1 r3 0.15625/0.5 x1, 0/6/1 r6 0.34375/0.5 x1, 0/6/1 r6 0.46875/0.5 x1, 0 waves, 0 wakes
+drawn	blasts of stones: a bolt at rest: again, frame 2	6 in 1 groups, eye 0/-19.999998/5.999999, 3d00b346: p4 class 2 3 from 0 | p5 class 2 3 from 16
+walk	blasts of stones: a bolt at rest: under a roof	in 4 faded 1, radius 2.5821068..3.6129913
+state	blasts of stones: a bolt at rest: under a roof	4 2f5cd311: p2 a9c26ced 0/6/1
+particles	blasts of stones: a bolt at rest: under a roof	4 cdca3a21: p2 12 3e64ecec #11 -0.10987478/5.9445443/1.0490528 v-0.21359296/-0.13618745/1.4930508 age 0.03125
+chunks	blasts of stones: a bolt at rest: under a roof	15 ac125bf6: #0=o6291464:1 in -0.11083503/5.892509/1.3386389 0.9931414/-0.009131971/-0.00519969/0.11644626 x1 impact
+air	blasts of stones: a bolt at rest: under a roof	3 gusts: 5/6/1 r3 0.125/0.5 x1, 0/6/1 r6 0.3125/0.5 x1, 0/6/1 r6 0.4375/0.5 x1, 0 waves, 0 wakes
+drawn	blasts of stones: a bolt at rest: under a roof	6 in 1 groups, eye 0/-19.999998/5.999999, 61999e3f: p4 class 2 3 from 0 | p5 class 2 3 from 16
+walk	blasts of stones: a bolt at rest: asked there, frame 1	in 4 faded 1, radius 2.5821068..4.277726
+births	blasts of stones: a bolt at rest: asked there, frame 1	emitters 2 particles 8 born 3 peak 11 chunks 2 spawned 1
+slots	blasts of stones: a bolt at rest: asked there, frame 1	4 of 5, arena 4096, top 64, free spans 0: 4 4d18cfdd: 0 p2.7 m2/0 chunks+ 12/16@0 o7340051/0, 1be87ebc +0
+state	blasts of stones: a bolt at rest: asked there, frame 1	4 321441b0: p2 a9c26ced 0/6/1
+particles	blasts of stones: a bolt at rest: asked there, frame 1	4 cb262ed6: p2 12 3e64ecec #11 -0.10987478/5.9445443/1.0490528 v-0.21359296/-0.13618745/1.4930508 age 0.03125
+chunks	blasts of stones: a bolt at rest: asked there, frame 1	16 64dc8aa5: #0=o6291464:1 in -0.11083503/5.892509/1.3386389 0.9931414/-0.009131971/-0.00519969/0.11644626 x1 impact
+asked	blasts of stones: a bolt at rest: asked there, frame 1	p2=1
+air	blasts of stones: a bolt at rest: asked there, frame 1	3 gusts: 5/6/1 r3 0.09375/0.5 x1, 0/6/1 r6 0.28125/0.5 x1, 0/6/1 r6 0.40625/0.5 x1, 0 waves, 0 wakes
+handed	blasts of stones: a bolt at rest: asked there, frame 1	p4 4 of 16 tex rows 16@0, look 1 | p5 4 of 16 tex rows 16@16, look 1
+drawn	blasts of stones: a bolt at rest: asked there, frame 1	8 in 1 groups, eye 0/-19.999998/5.999999, cebd0048: p4 class 2 4 from 0 | p5 class 2 4 from 16
+walk	blasts of stones: a bolt at rest: asked there, frame 2	in 4 faded 1, radius 2.5821068..4.7076197
+births	blasts of stones: a bolt at rest: asked there, frame 2	emitters 2 particles 8 peak 11 chunks 2
+slots	blasts of stones: a bolt at rest: asked there, frame 2	4 of 5, arena 4096, top 64, free spans 0: 4 ce8e6f2a: 0 p2.7 m2/0 chunks+ 12/16@0 o7340051/0, 1be87ebc +0
+state	blasts of stones: a bolt at rest: asked there, frame 2	4 94d4de0b: p2 a9c26ced 0/6/1
+particles	blasts of stones: a bolt at rest: asked there, frame 2	4 667a1c75: p2 12 3e64ecec #11 -0.10987478/5.9445443/1.0490528 v-0.21359296/-0.13618745/1.4930508 age 0.03125
+chunks	blasts of stones: a bolt at rest: asked there, frame 2	16 597c8266: #0=o6291464:1 in -0.11083503/5.892509/1.3386389 0.9931414/-0.009131971/-0.00519969/0.11644626 x1 impact
+air	blasts of stones: a bolt at rest: asked there, frame 2	3 gusts: 5/6/1 r3 0.0625/0.5 x1, 0/6/1 r6 0.25/0.5 x1, 0/6/1 r6 0.375/0.5 x1, 0 waves, 0 wakes
+drawn	blasts of stones: a bolt at rest: asked there, frame 2	8 in 1 groups, eye 0/-19.999998/5.999999, 124770a1: p4 class 2 4 from 0 | p5 class 2 4 from 16
+walk	blasts of stones: a bolt at rest: and out of it, frame 1	in 4, radius 2.5821068..5.041923
+births	blasts of stones: a bolt at rest: and out of it, frame 1	emitters 2 particles 8 born 6 peak 18 chunks 2 spawned 6
+slots	blasts of stones: a bolt at rest: and out of it, frame 1	4 of 5, arena 4096, top 96, free spans 1: 4 d7f989e0: 0 p2.7 m2/0 chunks+ 18/32@64 o7340051/0, 2b8425f1 +48
+state	blasts of stones: a bolt at rest: and out of it, frame 1	4 d8473640: p2 2c1b8fd1 0/6/1 clock 1
+particles	blasts of stones: a bolt at rest: and out of it, frame 1	4 882597cf: p2 18 79c3b287 #81 0.1157/5.9429/1 v-0.055619095/-0.2843144/2.402597 age 0
+chunks	blasts of stones: a bolt at rest: and out of it, frame 1	22 7b86d490: #48=o6291462:1 in -1.6145742/6.6771765/6.2977934 0.96695006/-0.019407172/-0.046788685/0.24988362 x1 impact
+asked	blasts of stones: a bolt at rest: and out of it, frame 1	-
+air	blasts of stones: a bolt at rest: and out of it, frame 1	4 gusts: 5/6/1 r3 0.03125/0.5 x1, 0/6/1 r6 0.21875/0.5 x1, 0/6/1 r6 0.34375/0.5 x1, 0 waves, 0 wakes
+drawn	blasts of stones: a bolt at rest: and out of it, frame 1	8 in 1 groups, eye 0/-19.999998/5.999999, 871278f8: p4 class 2 4 from 0 | p5 class 2 4 from 16
+walk	blasts of stones: a bolt at rest: and out of it, frame 2	in 4, radius 2.5821068..5.37614
+births	blasts of stones: a bolt at rest: and out of it, frame 2	emitters 2 particles 10 born 3 peak 11 chunks 2 spawned 1
+slots	blasts of stones: a bolt at rest: and out of it, frame 2	4 of 5, arena 4096, top 96, free spans 1: 4 af5cf795: 0 p2.7 m2/0 chunks+ 18/32@64 o7340051/0, 2b8425f1 +0
+state	blasts of stones: a bolt at rest: and out of it, frame 2	4 321441b0: p2 a9c26ced 0/6/1
+particles	blasts of stones: a bolt at rest: and out of it, frame 2	4 9de0cb74: p2 18 1b086da7 #81 0.113961905/5.9340153/1.0750811 v-0.055619095/-0.2843144/2.3259563 age 0.03125
+chunks	blasts of stones: a bolt at rest: and out of it, frame 2	23 84d127c2: #48=o6291462:1 in -1.6286895/6.6057763/6.5203776 0.9607092/-0.021126708/-0.050934307/0.2720241 x1 impact
+air	blasts of stones: a bolt at rest: and out of it, frame 2	4 gusts: 5/6/1 r3 0/0.5 x1, 0/6/1 r6 0.1875/0.5 x1, 0/6/1 r6 0.3125/0.5 x1, 0 waves, 0 wakes
+handed	blasts of stones: a bolt at rest: and out of it, frame 2	p4 5 of 16 tex rows 16@0, look 1 | p5 5 of 16 tex rows 16@16, look 1
+drawn	blasts of stones: a bolt at rest: and out of it, frame 2	10 in 1 groups, eye 0/-19.999998/5.999999, ce1721d7: p4 class 2 5 from 0 | p5 class 2 5 from 16
+walk	blasts of stones: a bolt at rest: gone, frame 1	-, radius -..0
+births	blasts of stones: a bolt at rest: gone, frame 1	-
+slots	blasts of stones: a bolt at rest: gone, frame 1	0 of 5, arena 4096, top 0, free spans 0: 4 e58b1ed9: 0 is free
+state	blasts of stones: a bolt at rest: gone, frame 1	-
+particles	blasts of stones: a bolt at rest: gone, frame 1	-
+order	blasts of stones: a bolt at rest: gone, frame 1	-
+chunks	blasts of stones: a bolt at rest: gone, frame 1	-
+air	blasts of stones: a bolt at rest: gone, frame 1	3 gusts: 0/6/1 r6 0.15625/0.5 x1, 0/6/1 r6 0.28125/0.5 x1, 0/6/1 r6 0.4375/0.5 x1, 0 waves, 0 wakes
+handed	blasts of stones: a bolt at rest: gone, frame 1	-
+drawn	blasts of stones: a bolt at rest: gone, frame 1	0 in 0 groups, eye 0/-19.999998/5.999999, e3b0c442: -
+held	blasts of stones: a bolt at rest: gone, frame 1	orp_smoke 0 orp_spark 0
+slots	blasts of stones: a bolt at rest: gone, frame 2	0 of 5, arena 4096, top 0, free spans 0: -
+air	blasts of stones: a bolt at rest: gone, frame 2	3 gusts: 0/6/1 r6 0.125/0.5 x1, 0/6/1 r6 0.25/0.5 x1, 0/6/1 r6 0.40625/0.5 x1, 0 waves, 0 wakes
+walk	blasts of stones: a bolt: stands	in 1, radius 3.2718725..3.2718725
+births	blasts of stones: a bolt: stands	peak 11 chunks 1
+slots	blasts of stones: a bolt: stands	1 of 5, arena 4096, top 16, free spans 0: 0 p2.7 m2/0 chunks 0/16@0 o7340043/0, a2398d3a +0
+state	blasts of stones: a bolt: stands	p2 915c6600 -3/6/1
+air	blasts of stones: a bolt: stands	3 gusts: 0/6/1 r6 0.09375/0.5 x1, 0/6/1 r6 0.21875/0.5 x1, 0/6/1 r6 0.375/0.5 x1, 0 waves, 0 wakes
+state	blasts of stones: a bolt: flies, frame 1	p2 a4c6c198 -2.5/6/1 fast 1
+air	blasts of stones: a bolt: flies, frame 1	3 gusts: 0/6/1 r6 0.0625/0.5 x1, 0/6/1 r6 0.1875/0.5 x1, 0/6/1 r6 0.34375/0.5 x1, 0 waves, 1 wakes 35009449 -3/6/1/1.35
+state	blasts of stones: a bolt: flies, frame 2	p2 7661ac9f -2/6/1 fast 2
+air	blasts of stones: a bolt: flies, frame 2	3 gusts: 0/6/1 r6 0.03125/0.5 x1, 0/6/1 r6 0.15625/0.5 x1, 0/6/1 r6 0.3125/0.5 x1, 0 waves, 1 wakes 3d9c6bb3 -3/6/1/1.35
+state	blasts of stones: a bolt: flies, frame 3	p2 089ce1a3 -1.5/6/1 fast 3
+air	blasts of stones: a bolt: flies, frame 3	3 gusts: 0/6/1 r6 0/0.5 x1, 0/6/1 r6 0.125/0.5 x1, 0/6/1 r6 0.28125/0.5 x1, 0 waves, 1 wakes 3753a167 -3/6/1/1.35
+births	blasts of stones: a bolt: flies, frame 4	born 6 peak 11 chunks 1 spawned 6
+slots	blasts of stones: a bolt: flies, frame 4	1 of 5, arena 4096, top 16, free spans 0: 0 p2.7 m2/0 chunks+ 6/16@0 o7340043/0, ff0a1087 +48
+state	blasts of stones: a bolt: flies, frame 4	p2 397412d9 -1/6/1 clock 1 fast 4
+particles	blasts of stones: a bolt: flies, frame 4	p2 6 b61ed0ca #5 -1.087/6.0712/1 v-0.047528245/-0.057214282/1.8585122 age 0
+chunks	blasts of stones: a bolt: flies, frame 4	6 e63dc358: #0=o7340053:1 in -1.0824/5.9087/1 1/0/0/0 x1 impact
+air	blasts of stones: a bolt: flies, frame 4	3 gusts: 0/6/1 r6 0.09375/0.5 x1, 0/6/1 r6 0.25/0.5 x1, -1/6/1 r5 0.5/0.5 x1, 0 waves, 1 wakes f0c5bf76 -3/6/1/1.35
+births	blasts of stones: a bolt: flies, frame 5	peak 11 chunks 1
+slots	blasts of stones: a bolt: flies, frame 5	1 of 5, arena 4096, top 16, free spans 0: 0 p2.7 m2/0 chunks+ 6/16@0 o7340043/0, ff0a1087 +0
+state	blasts of stones: a bolt: flies, frame 5	p2 0ab54fa7 -0.5/6/1 fast 5
+particles	blasts of stones: a bolt: flies, frame 5	p2 6 9e4e4968 #5 -1.0884852/6.0694118/1.0580785 v-0.047528245/-0.057214282/1.7818716 age 0.03125
+chunks	blasts of stones: a bolt: flies, frame 5	6 edbeafa0: #0=o7340053:1 in -1.088087/5.905462/1.0725178 0.99972534/-0.0018304135/-0.0010422266/0.023340505 x1 impact
+air	blasts of stones: a bolt: flies, frame 5	3 gusts: 0/6/1 r6 0.0625/0.5 x1, 0/6/1 r6 0.21875/0.5 x1, -1/6/1 r5 0.46875/0.5 x1, 0 waves, 1 wakes e70a8dfe -3/6/1/1.35
+state	blasts of stones: a bolt: flies, frame 6	p2 df6abd09 0/6/1 fast 6
+particles	blasts of stones: a bolt: flies, frame 6	p2 6 90ec9cb4 #5 -1.0899705/6.0676236/1.113762 v-0.047528245/-0.057214282/1.705231 age 0.0625
+chunks	blasts of stones: a bolt: flies, frame 6	6 5dc1f206: #0=o7340053:1 in -1.093774/5.9022236/1.1426406 0.99890155/-0.0036598218/-0.0020838806/0.04666819 x1 impact
+air	blasts of stones: a bolt: flies, frame 6	3 gusts: 0/6/1 r6 0.03125/0.5 x1, 0/6/1 r6 0.1875/0.5 x1, -1/6/1 r5 0.4375/0.5 x1, 0 waves, 1 wakes 05c549d2 -3/6/1/1.35
+state	blasts of stones: a bolt: stops, frame 1	p2 a9c26ced 0/6/1
+particles	blasts of stones: a bolt: stops, frame 1	p2 6 1f3ef4b2 #5 -1.0914557/6.0658355/1.1670505 v-0.047528245/-0.057214282/1.6285903 age 0.09375
+chunks	blasts of stones: a bolt: stops, frame 1	6 d0f6ebd5: #0=o7340053:1 in -1.099461/5.8989854/1.2103684 0.9975291/-0.0054872194/-0.00312439/0.06997024 x1 impact
+air	blasts of stones: a bolt: stops, frame 1	3 gusts: 0/6/1 r6 0/0.5 x1, 0/6/1 r6 0.15625/0.5 x1, -1/6/1 r5 0.40625/0.5 x1, 0 waves, 1 wakes 7719e1bb -3/6/1/1.35
+particles	blasts of stones: a bolt: stops, frame 2	p2 6 d5b95dd5 #5 -1.0929409/6.0640473/1.2179439 v-0.047528245/-0.057214282/1.5519497 age 0.125
+chunks	blasts of stones: a bolt: stops, frame 2	6 2f3911a7: #0=o7340053:1 in -1.105148/5.895747/1.2757012 0.9956087/-0.007311603/-0.0041631833/0.09323385 x1 impact
+air	blasts of stones: a bolt: stops, frame 2	2 gusts: 0/6/1 r6 0.125/0.5 x1, -1/6/1 r5 0.375/0.5 x1, 0 waves, 1 wakes 1e4ee884 -3/6/1/1.35
+particles	blasts of stones: a bolt: stops, frame 3	p2 6 7e57fd41 #5 -1.0944262/6.062259/1.2664423 v-0.047528245/-0.057214282/1.4753091 age 0.15625
+chunks	blasts of stones: a bolt: stops, frame 3	6 fc29e279: #0=o7340053:1 in -1.110835/5.892509/1.3386389 0.9931414/-0.009131971/-0.00519969/0.11644626 x1 impact
+air	blasts of stones: a bolt: stops, frame 3	2 gusts: 0/6/1 r6 0.09375/0.5 x1, -1/6/1 r5 0.34375/0.5 x1, 0 waves, 1 wakes b365a1d8 -3/6/1/1.35
+walk	blasts of stones: a bolt: gone	-, radius -..0
+births	blasts of stones: a bolt: gone	-
+slots	blasts of stones: a bolt: gone	0 of 5, arena 4096, top 0, free spans 0: 0 is free
+state	blasts of stones: a bolt: gone	-
+particles	blasts of stones: a bolt: gone	-
+chunks	blasts of stones: a bolt: gone	-
+air	blasts of stones: a bolt: gone	2 gusts: 0/6/1 r6 0.0625/0.5 x1, -1/6/1 r5 0.3125/0.5 x1, 0 waves, 1 wakes ff428f87 -3/6/1/1.35
+walk	blasts of stones: a fast thing: stands	in 1, radius 3.2718725..3.2718725
+births	blasts of stones: a fast thing: stands	peak 11 chunks 1
+slots	blasts of stones: a fast thing: stands	1 of 5, arena 4096, top 16, free spans 0: 0 p2.8 m2/0 chunks 0/16@0 o8388619/0, a23dad1b +0
+state	blasts of stones: a fast thing: stands	p2 915c6600 -3/6/1
+air	blasts of stones: a fast thing: stands	2 gusts: 0/6/1 r6 0.03125/0.5 x1, -1/6/1 r5 0.28125/0.5 x1, 0 waves, 0 wakes
+state	blasts of stones: a fast thing: flies, frame 1	p2 a4c6c198 -2.5/6/1 fast 1
+air	blasts of stones: a fast thing: flies, frame 1	2 gusts: 0/6/1 r6 0/0.5 x1, -1/6/1 r5 0.25/0.5 x1, 0 waves, 0 wakes
+state	blasts of stones: a fast thing: flies, frame 2	p2 7661ac9f -2/6/1 fast 2
+air	blasts of stones: a fast thing: flies, frame 2	1 gusts: -1/6/1 r5 0.21875/0.5 x1, 0 waves, 1 wakes efad8587 -2.5/6/1/1.35
+state	blasts of stones: a fast thing: flies, frame 3	p2 089ce1a3 -1.5/6/1 fast 3
+air	blasts of stones: a fast thing: flies, frame 3	1 gusts: -1/6/1 r5 0.1875/0.5 x1, 0 waves, 1 wakes e9f2ad1c -2.5/6/1/1.35
+births	blasts of stones: a fast thing: flies, frame 4	born 6 peak 11 chunks 1 spawned 6
+slots	blasts of stones: a fast thing: flies, frame 4	1 of 5, arena 4096, top 16, free spans 0: 0 p2.8 m2/0 chunks+ 6/16@0 o8388619/0, 49ce4e2a +48
+state	blasts of stones: a fast thing: flies, frame 4	p2 397412d9 -1/6/1 clock 1 fast 4
+particles	blasts of stones: a fast thing: flies, frame 4	p2 6 de6335f6 #5 -0.8651/5.9865/1 v0.22409043/-0.22652294/1.9744545 age 0
+chunks	blasts of stones: a fast thing: flies, frame 4	6 98877753: #0=o9437203:1 in -1.0727/5.9904/1 1/0/0/0 x1 impact
+air	blasts of stones: a fast thing: flies, frame 4	2 gusts: -1/6/1 r5 0.15625/0.5 x1, -1/6/1 r5 0.5/0.5 x1, 0 waves, 1 wakes 413541cb -2.5/6/1/1.35
+births	blasts of stones: a fast thing: flies, frame 5	peak 11 chunks 1
+slots	blasts of stones: a fast thing: flies, frame 5	1 of 5, arena 4096, top 16, free spans 0: 0 p2.8 m2/0 chunks+ 6/16@0 o8388619/0, 49ce4e2a +0
+state	blasts of stones: a fast thing: flies, frame 5	p2 0ab54fa7 -0.5/6/1 fast 5
+particles	blasts of stones: a fast thing: flies, frame 5	p2 6 269b2f76 #5 -0.8580972/5.979421/1.0617017 v0.22409043/-0.22652294/1.8978139 age 0.03125
+chunks	blasts of stones: a fast thing: flies, frame 5	6 60baf5cc: #0=o9437203:1 in -1.0619321/5.9874105/1.0551287 0.99972534/0.004486217/-0.0012454441/0.022968208 x1 impact
+air	blasts of stones: a fast thing: flies, frame 5	2 gusts: -1/6/1 r5 0.125/0.5 x1, -1/6/1 r5 0.46875/0.5 x1, 0 waves, 1 wakes ea03b6e5 -2.5/6/1/1.35
+state	blasts of stones: a fast thing: flies, frame 6	p2 df6abd09 0/6/1 fast 6
+particles	blasts of stones: a fast thing: flies, frame 6	p2 6 90ec54c1 #5 -0.85109437/5.9723425/1.1210084 v0.22409043/-0.22652294/1.8211733 age 0.0625
+chunks	blasts of stones: a fast thing: flies, frame 6	6 66c0544f: #0=o9437203:1 in -1.0511642/5.9844213/1.1078625 0.99890155/0.008969971/-0.0024902043/0.045923803 x1 impact
+air	blasts of stones: a fast thing: flies, frame 6	2 gusts: -1/6/1 r5 0.09375/0.5 x1, -1/6/1 r5 0.4375/0.5 x1, 0 waves, 1 wakes d5fa1a57 -2.5/6/1/1.35
+state	blasts of stones: a fast thing: stops, frame 1	p2 a9c26ced 0/6/1
+particles	blasts of stones: a fast thing: stops, frame 1	p2 6 34134786 #5 -0.84409153/5.965264/1.1779201 v0.22409043/-0.22652294/1.7445327 age 0.09375
+chunks	blasts of stones: a fast thing: stops, frame 1	6 2fc3b5be: #0=o9437203:1 in -1.0403962/5.981432/1.1582012 0.9975291/0.013448796/-0.0037335963/0.06885417 x1 impact
+air	blasts of stones: a fast thing: stops, frame 1	2 gusts: -1/6/1 r5 0.0625/0.5 x1, -1/6/1 r5 0.40625/0.5 x1, 0 waves, 1 wakes a36e6159 -2.5/6/1/1.35
+particles	blasts of stones: a fast thing: stops, frame 2	p2 6 c61dec58 #5 -0.8370887/5.958185/1.2324368 v0.22409043/-0.22652294/1.6678921 age 0.125
+chunks	blasts of stones: a fast thing: stops, frame 2	6 f3029634: #0=o9437203:1 in -1.0296283/5.9784427/1.2061449 0.9956087/0.017920235/-0.0049749375/0.09174671 x1 impact
+air	blasts of stones: a fast thing: stops, frame 2	2 gusts: -1/6/1 r5 0.03125/0.5 x1, -1/6/1 r5 0.375/0.5 x1, 0 waves, 1 wakes 79f1894b -2.5/6/1/1.35
+particles	blasts of stones: a fast thing: stops, frame 3	p2 6 fbac7aac #5 -0.8300859/5.9511065/1.2845584 v0.22409043/-0.22652294/1.5912515 age 0.15625
+chunks	blasts of stones: a fast thing: stops, frame 3	6 cf02d17a: #0=o9437203:1 in -1.0188603/5.9754534/1.2516936 0.9931414/0.022381831/-0.0062135463/0.114588864 x1 impact
+air	blasts of stones: a fast thing: stops, frame 3	2 gusts: -1/6/1 r5 0/0.5 x1, -1/6/1 r5 0.34375/0.5 x1, 0 waves, 1 wakes 893dd706 -2.5/6/1/1.35
+walk	blasts of stones: a fast thing: gone	-, radius -..0
+births	blasts of stones: a fast thing: gone	-
+slots	blasts of stones: a fast thing: gone	0 of 5, arena 4096, top 0, free spans 0: 0 is free
+state	blasts of stones: a fast thing: gone	-
+particles	blasts of stones: a fast thing: gone	-
+chunks	blasts of stones: a fast thing: gone	-
+air	blasts of stones: a fast thing: gone	1 gusts: -1/6/1 r5 0.3125/0.5 x1, 0 waves, 1 wakes 6d5ac6b1 -2.5/6/1/1.35
+walk	blasts of stones: a slow thing: stands	in 1, radius 3.2718725..3.2718725
+births	blasts of stones: a slow thing: stands	peak 11 chunks 1
+slots	blasts of stones: a slow thing: stands	1 of 5, arena 4096, top 16, free spans 0: 0 p2.9 m2/0 chunks 0/16@0 o9437195/0, a2214dfc +0
+state	blasts of stones: a slow thing: stands	p2 915c6600 -3/6/1
+air	blasts of stones: a slow thing: stands	1 gusts: -1/6/1 r5 0.28125/0.5 x1, 0 waves, 0 wakes
+walk	blasts of stones: a slow thing: flies, frame 1	in 1 idle 1, radius 3.2718725..3.2718725
+births	blasts of stones: a slow thing: flies, frame 1	-
+slots	blasts of stones: a slow thing: flies, frame 1	1 of 5, arena 4096, top 16, free spans 0: 0 p2.9 m2/0 chunks 0/16@0 unseen o9437195/0, a2214dfc +0
+state	blasts of stones: a slow thing: flies, frame 1	p2 6001f8c3 -2.875/6/1
+sleep	blasts of stones: a slow thing: flies, frame 1	p2 1.0 r3.2718725 at -2.875/6/1
+air	blasts of stones: a slow thing: flies, frame 1	1 gusts: -1/6/1 r5 0.25/0.5 x1, 0 waves, 0 wakes
+said	blasts of stones: a slow thing: flies, frame 1	EmitterSim: [db census] orp_slow/n1 part=2 obj=9437195 -> empty | EmitterSim: [db census] ...rate=6.00 life=0.75 mode=2 type=0 size=0.50 alpha=1.00->0.00 vel=2.00 faded=False loop=False chunk=True trail=False keyed=0 at=(-2.9,6.0,1.0)
+state	blasts of stones: a slow thing: flies, frame 2	p2 fd0f3843 -2.75/6/1
+sleep	blasts of stones: a slow thing: flies, frame 2	p2 1.0 r3.2718725 at -2.75/6/1
+air	blasts of stones: a slow thing: flies, frame 2	1 gusts: -1/6/1 r5 0.21875/0.5 x1, 0 waves, 0 wakes
+said	blasts of stones: a slow thing: flies, frame 2	-
+state	blasts of stones: a slow thing: flies, frame 3	p2 b0f2517f -2.625/6/1
+sleep	blasts of stones: a slow thing: flies, frame 3	p2 1.0 r3.2718725 at -2.625/6/1
+air	blasts of stones: a slow thing: flies, frame 3	1 gusts: -1/6/1 r5 0.1875/0.5 x1, 0 waves, 0 wakes
+walk	blasts of stones: a slow thing: flies, frame 4	in 1, radius 3.2718725..3.2718725
+births	blasts of stones: a slow thing: flies, frame 4	born 6 peak 11 chunks 1 spawned 6
+slots	blasts of stones: a slow thing: flies, frame 4	1 of 5, arena 4096, top 16, free spans 0: 0 p2.9 m2/0 chunks+ 6/16@0 o9437195/0, 4af239aa +48
+state	blasts of stones: a slow thing: flies, frame 4	p2 892f1731 -2.5/6/1 clock 1
+sleep	blasts of stones: a slow thing: flies, frame 4	-
+particles	blasts of stones: a slow thing: flies, frame 4	p2 6 dbfea861 #5 -2.5637/6.0208/1 v-0.009644213/-0.017520724/1.9999 age 0
+chunks	blasts of stones: a slow thing: flies, frame 4	6 eb183161: #0=o9437205:1 in -2.603/5.9249/1 1/0/0/0 x1 impact
+air	blasts of stones: a slow thing: flies, frame 4	2 gusts: -1/6/1 r5 0.15625/0.5 x1, -2.5/6/1 r5 0.5/0.5 x1, 1 waves 9947455b -2.5/6/1/1.2043566, 0 wakes
+births	blasts of stones: a slow thing: flies, frame 5	peak 11 chunks 1
+slots	blasts of stones: a slow thing: flies, frame 5	1 of 5, arena 4096, top 16, free spans 0: 0 p2.9 m2/0 chunks+ 6/16@0 o9437195/0, 4af239aa +0
+state	blasts of stones: a slow thing: flies, frame 5	p2 22b95e14 -2.375/6/1
+particles	blasts of stones: a slow thing: flies, frame 5	p2 6 498b9f7f #5 -2.5640013/6.0202527/1.0624969 v-0.009644213/-0.017520724/1.9232594 age 0.03125
+chunks	blasts of stones: a slow thing: flies, frame 5	6 1d355d41: #0=o9437205:1 in -2.594322/5.932499/1.0763208 0.99972534/0.0026347633/0.0023071566/0.0231722 x1 impact
+air	blasts of stones: a slow thing: flies, frame 5	2 gusts: -1/6/1 r5 0.125/0.5 x1, -2.5/6/1 r5 0.46875/0.5 x1, 1 waves c2baaa6e -2.5/6/1/1.9131004, 0 wakes
+state	blasts of stones: a slow thing: flies, frame 6	p2 34966814 -2.25/6/1
+particles	blasts of stones: a slow thing: flies, frame 6	p2 6 d0714175 #5 -2.5643027/6.0197053/1.1225988 v-0.009644213/-0.017520724/1.8466188 age 0.0625
+chunks	blasts of stones: a slow thing: flies, frame 6	6 05726e13: #0=o9437205:1 in -2.585644/5.940098/1.1502465 0.99890155/0.0052680797/0.004613046/0.046331674 x1 impact
+air	blasts of stones: a slow thing: flies, frame 6	2 gusts: -1/6/1 r5 0.09375/0.5 x1, -2.5/6/1 r5 0.4375/0.5 x1, 1 waves a7091fe9 -2.5/6/1/2.4081926, 0 wakes
+state	blasts of stones: a slow thing: stops, frame 1	p2 29fa9646 -2.25/6/1
+particles	blasts of stones: a slow thing: stops, frame 1	p2 6 05de3922 #5 -2.564604/6.019158/1.1803056 v-0.009644213/-0.017520724/1.7699782 age 0.09375
+chunks	blasts of stones: a slow thing: stops, frame 1	6 855ddcce: #0=o9437205:1 in -2.576966/5.9476967/1.2217772 0.9975291/0.007898502/0.0069164014/0.0694657 x1 impact
+air	blasts of stones: a slow thing: stops, frame 1	2 gusts: -1/6/1 r5 0.0625/0.5 x1, -2.5/6/1 r5 0.40625/0.5 x1, 1 waves dcb17fc9 -2.5/6/1/2.7891455, 0 wakes
+particles	blasts of stones: a slow thing: stops, frame 2	p2 6 402a8601 #5 -2.5649054/6.0186105/1.2356174 v-0.009644213/-0.017520724/1.6933376 age 0.125
+chunks	blasts of stones: a slow thing: stops, frame 2	6 3e0824ec: #0=o9437205:1 in -2.568288/5.9552956/1.2909129 0.9956087/0.010524586/0.0092159575/0.09256156 x1 impact
+air	blasts of stones: a slow thing: stops, frame 2	2 gusts: -1/6/1 r5 0.03125/0.5 x1, -2.5/6/1 r5 0.375/0.5 x1, 1 waves b98be450 -2.5/6/1/3.093988, 0 wakes
+particles	blasts of stones: a slow thing: stops, frame 3	p2 6 ea125813 #5 -2.5652068/6.018063/1.2885342 v-0.009644213/-0.017520724/1.616697 age 0.15625
+chunks	blasts of stones: a slow thing: stops, frame 3	6 9cc41937: #0=o9437205:1 in -2.5596101/5.9628944/1.3576536 0.9931414/0.013144889/0.011510452/0.11560658 x1 impact
+air	blasts of stones: a slow thing: stops, frame 3	2 gusts: -1/6/1 r5 0/0.5 x1, -2.5/6/1 r5 0.34375/0.5 x1, 1 waves 39b5f7d4 -2.5/6/1/3.3432808, 0 wakes
+walk	blasts of stones: a slow thing: gone	-, radius -..0
+births	blasts of stones: a slow thing: gone	-
+slots	blasts of stones: a slow thing: gone	0 of 5, arena 4096, top 0, free spans 0: 0 is free
+state	blasts of stones: a slow thing: gone	-
+particles	blasts of stones: a slow thing: gone	-
+chunks	blasts of stones: a slow thing: gone	-
+air	blasts of stones: a slow thing: gone	1 gusts: -2.5/6/1 r5 0.3125/0.5 x1, 1 waves f75958ec -2.5/6/1/3.550019, 0 wakes
+walk	blasts of stones: on somebody: stands	in 1, radius 3.2718725..3.2718725
+births	blasts of stones: on somebody: stands	peak 11 chunks 1
+slots	blasts of stones: on somebody: stands	1 of 5, arena 4096, top 16, free spans 0: 0 p2.10 m2/0 chunks 0/16@0 o10485771/0, a2256ddd +0
+state	blasts of stones: on somebody: stands	p2 915c6600 -3/6/1
+air	blasts of stones: on somebody: stands	1 gusts: -2.5/6/1 r5 0.28125/0.5 x1, 0 waves, 0 wakes
+state	blasts of stones: on somebody: flies, frame 1	p2 a4c6c198 -2.5/6/1 fast 1
+air	blasts of stones: on somebody: flies, frame 1	1 gusts: -2.5/6/1 r5 0.25/0.5 x1, 0 waves, 1 wakes 6e3635cf -2.25/6/1/0.9
+state	blasts of stones: on somebody: flies, frame 2	p2 7661ac9f -2/6/1 fast 2
+air	blasts of stones: on somebody: flies, frame 2	1 gusts: -2.5/6/1 r5 0.21875/0.5 x1, 0 waves, 2 wakes 21f49766 -2.25/6/1/0.9
+state	blasts of stones: on somebody: flies, frame 3	p2 089ce1a3 -1.5/6/1 fast 3
+air	blasts of stones: on somebody: flies, frame 3	1 gusts: -2.5/6/1 r5 0.1875/0.5 x1, 0 waves, 2 wakes dfdf0724 -2.25/6/1/0.9
+births	blasts of stones: on somebody: flies, frame 4	born 6 peak 11 chunks 1 spawned 6
+slots	blasts of stones: on somebody: flies, frame 4	1 of 5, arena 4096, top 16, free spans 0: 0 p2.10 m2/0 chunks+ 6/16@0 o10485771/0, fc366707 +48
+state	blasts of stones: on somebody: flies, frame 4	p2 397412d9 -1/6/1 clock 1 fast 4
+particles	blasts of stones: on somebody: flies, frame 4	p2 6 3baabf4a #5 -0.9778/5.9633/1 v-0.122325525/-0.18951337/1.7253177 age 0
+chunks	blasts of stones: on somebody: flies, frame 4	6 1826ce10: #0=o11534355:1 in -1.1301/5.9658/1 1/0/0/0 x1 impact
+air	blasts of stones: on somebody: flies, frame 4	2 gusts: -2.5/6/1 r5 0.15625/0.5 x1, -1/6/1 r5 0.5/0.5 x1, 1 waves db890073 -1/6/1/1.2043566, 2 wakes ea8a09d7 -2.25/6/1/0.9
+births	blasts of stones: on somebody: flies, frame 5	peak 11 chunks 1
+slots	blasts of stones: on somebody: flies, frame 5	1 of 5, arena 4096, top 16, free spans 0: 0 p2.10 m2/0 chunks+ 6/16@0 o10485771/0, fc366707 +0
+state	blasts of stones: on somebody: flies, frame 5	p2 0ab54fa7 -0.5/6/1 fast 5
+particles	blasts of stones: on somebody: flies, frame 5	p2 6 b3aa09e6 #5 -0.9816227/5.957378/1.0539162 v-0.122325525/-0.18951337/1.6486771 age 0.03125
+chunks	blasts of stones: on somebody: flies, frame 5	6 aa083336: #0=o11534355:1 in -1.1204526/5.974773/1.0495275 0.99972534/0.0044115297/0.004103208/0.022647692 x1 impact
+air	blasts of stones: on somebody: flies, frame 5	2 gusts: -2.5/6/1 r5 0.125/0.5 x1, -1/6/1 r5 0.46875/0.5 x1, 1 waves 761f43d8 -1/6/1/1.9131004, 3 wakes 4f767bb5 -2.25/6/1/0.9
+state	blasts of stones: on somebody: flies, frame 6	p2 df6abd09 0/6/1 fast 6
+particles	blasts of stones: on somebody: flies, frame 6	p2 6 5d684a42 #5 -0.9854454/5.9514556/1.1054374 v-0.122325525/-0.18951337/1.5720365 age 0.0625
+chunks	blasts of stones: on somebody: flies, frame 6	6 bf081a16: #0=o11534355:1 in -1.1108053/5.983746/1.09666 0.99890155/0.008820636/0.008204162/0.045282945 x1 impact
+air	blasts of stones: on somebody: flies, frame 6	2 gusts: -2.5/6/1 r5 0.09375/0.5 x1, -1/6/1 r5 0.4375/0.5 x1, 1 waves c60f5e5f -1/6/1/2.4081926, 3 wakes 2f6c9028 -2.25/6/1/0.9
+state	blasts of stones: on somebody: stops, frame 1	p2 a9c26ced 0/6/1
+particles	blasts of stones: on somebody: stops, frame 1	p2 6 50c82ae0 #5 -0.98926806/5.9455333/1.1545635 v-0.122325525/-0.18951337/1.4953959 age 0.09375
+chunks	blasts of stones: on somebody: stops, frame 1	6 f08847ca: #0=o11534355:1 in -1.1011579/5.992719/1.1413975 0.9975291/0.013224897/0.01230061/0.06789333 x1 impact
+air	blasts of stones: on somebody: stops, frame 1	2 gusts: -2.5/6/1 r5 0.0625/0.5 x1, -1/6/1 r5 0.40625/0.5 x1, 1 waves 080950ba -1/6/1/2.7891455, 3 wakes c75bbe72 -2.25/6/1/0.9
+particles	blasts of stones: on somebody: stops, frame 2	p2 6 f8249de7 #5 -0.99309075/5.939611/1.2012947 v-0.122325525/-0.18951337/1.4187553 age 0.125
+chunks	blasts of stones: on somebody: stops, frame 2	6 487894fd: #0=o11534355:1 in -1.0915105/6.0016923/1.1837399 0.9956087/0.017621893/0.0163903/0.09046641 x1 impact
+air	blasts of stones: on somebody: stops, frame 2	2 gusts: -2.5/6/1 r5 0.03125/0.5 x1, -1/6/1 r5 0.375/0.5 x1, 1 waves ce4293ed -1/6/1/3.093988, 3 wakes d72ddc3f -2.25/6/1/0.9
+particles	blasts of stones: on somebody: stops, frame 3	p2 6 c1b671ef #5 -0.99691343/5.9336886/1.2456307 v-0.122325525/-0.18951337/1.3421147 age 0.15625
+chunks	blasts of stones: on somebody: stops, frame 3	6 c76ddfd9: #0=o11534355:1 in -1.0818632/6.0106654/1.2236873 0.9931414/0.022009213/0.020470988/0.112989806 x1 impact
+air	blasts of stones: on somebody: stops, frame 3	2 gusts: -2.5/6/1 r5 0/0.5 x1, -1/6/1 r5 0.34375/0.5 x1, 1 waves 9433a22c -1/6/1/3.3432808, 3 wakes d8d3e959 -2.25/6/1/0.9
+walk	blasts of stones: on somebody: gone	-, radius -..0
+births	blasts of stones: on somebody: gone	-
+slots	blasts of stones: on somebody: gone	0 of 5, arena 4096, top 0, free spans 0: 0 is free
+state	blasts of stones: on somebody: gone	-
+particles	blasts of stones: on somebody: gone	-
+chunks	blasts of stones: on somebody: gone	-
+air	blasts of stones: on somebody: gone	1 gusts: -1/6/1 r5 0.3125/0.5 x1, 1 waves 67e3ff73 -1/6/1/3.550019, 3 wakes 3da7fab4 -2.25/6/1/0.9
+walk	blasts of stones: a bolt on somebody: stands	in 1, radius 3.2718725..3.2718725
+births	blasts of stones: a bolt on somebody: stands	peak 11 chunks 1
+slots	blasts of stones: a bolt on somebody: stands	1 of 5, arena 4096, top 16, free spans 0: 0 p2.11 m2/0 chunks 0/16@0 o11534347/0, a2290dbe +0
+state	blasts of stones: a bolt on somebody: stands	p2 915c6600 -3/6/1
+air	blasts of stones: a bolt on somebody: stands	1 gusts: -1/6/1 r5 0.28125/0.5 x1, 0 waves, 0 wakes
+state	blasts of stones: a bolt on somebody: flies, frame 1	p2 a4c6c198 -2.5/6/1 fast 1
+air	blasts of stones: a bolt on somebody: flies, frame 1	1 gusts: -1/6/1 r5 0.25/0.5 x1, 0 waves, 1 wakes 0b5fa0c5 0/6/1/0.9
+state	blasts of stones: a bolt on somebody: flies, frame 2	p2 7661ac9f -2/6/1 fast 2
+air	blasts of stones: a bolt on somebody: flies, frame 2	1 gusts: -1/6/1 r5 0.21875/0.5 x1, 0 waves, 2 wakes 79df7fab 0/6/1/0.9
+state	blasts of stones: a bolt on somebody: flies, frame 3	p2 089ce1a3 -1.5/6/1 fast 3
+air	blasts of stones: a bolt on somebody: flies, frame 3	1 gusts: -1/6/1 r5 0.1875/0.5 x1, 0 waves, 2 wakes 8c996f85 0/6/1/0.9
+births	blasts of stones: a bolt on somebody: flies, frame 4	born 6 peak 11 chunks 1 spawned 6
+slots	blasts of stones: a bolt on somebody: flies, frame 4	1 of 5, arena 4096, top 16, free spans 0: 0 p2.11 m2/0 chunks+ 6/16@0 o11534347/0, 01057be6 +48
+state	blasts of stones: a bolt on somebody: flies, frame 4	p2 397412d9 -1/6/1 clock 1 fast 4
+particles	blasts of stones: a bolt on somebody: flies, frame 4	p2 6 d478a493 #5 -0.93770003/6.0586/1 v-0.124949865/0.16837989/1.8984561 age 0
+chunks	blasts of stones: a bolt on somebody: flies, frame 4	6 028192fd: #0=o11534357:1 in -0.9156/6.0589/1 1/0/0/0 x1 impact
+air	blasts of stones: a bolt on somebody: flies, frame 4	2 gusts: -1/6/1 r5 0.15625/0.5 x1, -1/6/1 r5 0.5/0.5 x1, 1 waves db890073 -1/6/1/1.2043566, 2 wakes 8109529c 0/6/1/0.9
+births	blasts of stones: a bolt on somebody: flies, frame 5	peak 11 chunks 1
+slots	blasts of stones: a bolt on somebody: flies, frame 5	1 of 5, arena 4096, top 16, free spans 0: 0 p2.11 m2/0 chunks+ 6/16@0 o11534347/0, 01057be6 +0
+state	blasts of stones: a bolt on somebody: flies, frame 5	p2 0ab54fa7 -0.5/6/1 fast 5
+particles	blasts of stones: a bolt on somebody: flies, frame 5	p2 6 462c817b #5 -0.94160473/6.063862/1.0593268 v-0.124949865/0.16837989/1.8218155 age 0.03125
+chunks	blasts of stones: a bolt on somebody: flies, frame 5	6 bb55ea12: #0=o11534357:1 in -0.925612/6.0641427/1.0700314 0.99972534/-0.0033076257/0.0017320418/0.023136022 x1 impact
+air	blasts of stones: a bolt on somebody: flies, frame 5	2 gusts: -1/6/1 r5 0.125/0.5 x1, -1/6/1 r5 0.46875/0.5 x1, 1 waves 761f43d8 -1/6/1/1.9131004, 3 wakes be451b4e 0/6/1/0.9
+state	blasts of stones: a bolt on somebody: flies, frame 6	p2 df6abd09 0/6/1 fast 6
+particles	blasts of stones: a bolt on somebody: flies, frame 6	p2 6 c2c7c01e #5 -0.94550943/6.0691237/1.1162585 v-0.124949865/0.16837989/1.7451749 age 0.0625
+chunks	blasts of stones: a bolt on somebody: flies, frame 6	6 c4006f8d: #0=o11534357:1 in -0.93562394/6.0693855/1.1376678 0.99890155/-0.0066134348/0.0034631325/0.046259336 x1 impact
+air	blasts of stones: a bolt on somebody: flies, frame 6	2 gusts: -1/6/1 r5 0.09375/0.5 x1, -1/6/1 r5 0.4375/0.5 x1, 1 waves c60f5e5f -1/6/1/2.4081926, 3 wakes a7e98406 0/6/1/0.9
+state	blasts of stones: a bolt on somebody: stops, frame 1	p2 a9c26ced 0/6/1
+particles	blasts of stones: a bolt on somebody: stops, frame 1	p2 6 69297677 #5 -0.94941413/6.0743856/1.1707952 v-0.124949865/0.16837989/1.6685343 age 0.09375
+chunks	blasts of stones: a bolt on somebody: stops, frame 1	6 b69db94f: #0=o11534357:1 in -0.9456359/6.0746284/1.2029092 0.9975291/-0.009915611/0.0051923203/0.06935724 x1 impact
+air	blasts of stones: a bolt on somebody: stops, frame 1	2 gusts: -1/6/1 r5 0.0625/0.5 x1, -1/6/1 r5 0.40625/0.5 x1, 1 waves 080950ba -1/6/1/2.7891455, 3 wakes 3936146c 0/6/1/0.9
+particles	blasts of stones: a bolt on somebody: stops, frame 2	p2 6 83b9a688 #5 -0.95331883/6.0796475/1.2229369 v-0.124949865/0.16837989/1.5918937 age 0.125
+chunks	blasts of stones: a bolt on somebody: stops, frame 2	6 c3701237: #0=o11534357:1 in -0.9556479/6.079871/1.2657557 0.9956087/-0.01321234/0.0069186566/0.09241705 x1 impact
+air	blasts of stones: a bolt on somebody: stops, frame 2	2 gusts: -1/6/1 r5 0.03125/0.5 x1, -1/6/1 r5 0.375/0.5 x1, 1 waves ce4293ed -1/6/1/3.093988, 3 wakes 2bc50fd9 0/6/1/0.9
+particles	blasts of stones: a bolt on somebody: stops, frame 3	p2 6 f1735023 #5 -0.95722353/6.0849094/1.2726835 v-0.124949865/0.16837989/1.5152531 age 0.15625
+chunks	blasts of stones: a bolt on somebody: stops, frame 3	6 10d32c1d: #0=o11534357:1 in -0.96565986/6.085114/1.326207 0.9931414/-0.016501812/0.008641193/0.11542609 x1 impact
+air	blasts of stones: a bolt on somebody: stops, frame 3	2 gusts: -1/6/1 r5 0/0.5 x1, -1/6/1 r5 0.34375/0.5 x1, 1 waves 9433a22c -1/6/1/3.3432808, 3 wakes 005f1ead 0/6/1/0.9
+walk	blasts of stones: a bolt on somebody: gone	-, radius -..0
+births	blasts of stones: a bolt on somebody: gone	-
+slots	blasts of stones: a bolt on somebody: gone	0 of 5, arena 4096, top 0, free spans 0: 0 is free
+state	blasts of stones: a bolt on somebody: gone	-
+particles	blasts of stones: a bolt on somebody: gone	-
+chunks	blasts of stones: a bolt on somebody: gone	-
+air	blasts of stones: a bolt on somebody: gone	1 gusts: -1/6/1 r5 0.3125/0.5 x1, 1 waves 67e3ff73 -1/6/1/3.550019, 3 wakes babca5b7 0/6/1/0.9
+walk	blasts of stones: a hat	in 1, radius 3.2718725..3.2718725
+births	blasts of stones: a hat	peak 11 chunks 1
+slots	blasts of stones: a hat	1 of 5, arena 4096, top 16, free spans 0: 0 p2.13 m2/0 chunks 0/16@0 o13631507/0, a1ced36f +0
+state	blasts of stones: a hat	p2 985507d5 0/6/2
+air	blasts of stones: a hat	1 gusts: -1/6/1 r5 0.28125/0.5 x1, 0 waves, 0 wakes
+births	blasts of stones: a hat goes off, frame 1	born 6 peak 11 chunks 1 spawned 6
+slots	blasts of stones: a hat goes off, frame 1	1 of 5, arena 4096, top 16, free spans 0: 0 p2.13 m2/0 chunks+ 6/16@0 o13631507/0, 9c2a47e7 +48
+state	blasts of stones: a hat goes off, frame 1	p2 dc32a944 0/6/2 clock 1
+particles	blasts of stones: a hat goes off, frame 1	p2 6 85c93d15 #5 0.0686/6.0784/2 v-0.02536513/-0.18932262/1.7294836 age 0
+chunks	blasts of stones: a hat goes off, frame 1	6 66ed11e9: #0=o12582918:1 in 0.12969999/6.0874/2 1/0/0/0 x1 impact
+air	blasts of stones: a hat goes off, frame 1	2 gusts: -1/6/1 r5 0.25/0.5 x1, 0/6/2 r5 0.5/0.5 x1, 1 waves b6093c46 0/6/2/1.2043566, 0 wakes
+births	blasts of stones: a hat goes off, frame 2	peak 11 chunks 1
+slots	blasts of stones: a hat goes off, frame 2	1 of 5, arena 4096, top 16, free spans 0: 0 p2.13 m2/0 chunks+ 6/16@0 o13631507/0, 9c2a47e7 +0
+state	blasts of stones: a hat goes off, frame 2	p2 985507d5 0/6/2
+particles	blasts of stones: a hat goes off, frame 2	p2 6 5bedb5c5 #5 0.06780734/6.072484/2.0540464 v-0.02536513/-0.18932262/1.652843 age 0.03125
+chunks	blasts of stones: a hat goes off, frame 2	6 551f4c08: #0=o12582918:1 in 0.113853395/6.0965233/2.0591114 0.99972534/-0.0060019484/0.0034555506/0.02238865 x1 impact
+air	blasts of stones: a hat goes off, frame 2	2 gusts: -1/6/1 r5 0.21875/0.5 x1, 0/6/2 r5 0.46875/0.5 x1, 1 waves a53ba6a5 0/6/2/1.9131004, 0 wakes
+walk	blasts of stones: everybody leaves, frame 1	-, radius -..0
+births	blasts of stones: everybody leaves, frame 1	-
+slots	blasts of stones: everybody leaves, frame 1	0 of 5, arena 4096, top 0, free spans 0: 0 is free
+state	blasts of stones: everybody leaves, frame 1	-
+particles	blasts of stones: everybody leaves, frame 1	-
+chunks	blasts of stones: everybody leaves, frame 1	-
+air	blasts of stones: everybody leaves, frame 1	2 gusts: -1/6/1 r5 0.1875/0.5 x1, 0/6/2 r5 0.4375/0.5 x1, 1 waves a4db709b 0/6/2/2.4081926, 0 wakes
+slots	blasts of stones: everybody leaves, frame 2	0 of 5, arena 4096, top 0, free spans 0: -
+air	blasts of stones: everybody leaves, frame 2	2 gusts: -1/6/1 r5 0.15625/0.5 x1, 0/6/2 r5 0.40625/0.5 x1, 1 waves 74f527f2 0/6/2/2.7891455, 0 wakes

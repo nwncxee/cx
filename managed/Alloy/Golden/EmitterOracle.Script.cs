@@ -64,6 +64,7 @@ internal static partial class RecipeOracle
             Emit("an area ends", EmAreaEnds);
             Emit("two changes at once", EmPairs);
             Emit("a long session", EmLong);
+            Emit("blasts of stones", EmStoneBlasts);
         }
 
         private void Emit(string name, Action play) => Seats(name, () =>
@@ -830,6 +831,41 @@ internal static partial class RecipeOracle
                     default: for (int k = 1; k < SceneDb.ObjPartCount[id.Index]; k++) Asks(id, k); break;
                 }
             }
+        }
+
+        /// <summary>What throws objects stirs the air as what throws sprites does: in the colour of the blast, as a wave or in flight as a wake, and
+        /// never on somebody as a bolt.</summary>
+        private void EmStoneBlasts()
+        {
+            _puffs!.Held(WorldImpulses.Strength, 1f); _puffs.Held(WorldImpulses.Particles, 1f);
+            Shard();
+            NodeDef Bang(float wind, Vector3 of, string throws = "orp_shard") => Puff("Explosion", 0, d => (d.BlastRadius, d.BlastLength, d.ChunkName) = (wind, 0.5f, throws), Says(Ctl.EmColorStart, of.X, of.Y, of.Z), Says(Ctl.EmBirthRate, 6f));
+            Vector3 orange = new(1f, 0.3f, 0.1f), grey = new(0.5f), dark = new(0.1f);
+            ModelDef smoke = Fx("orp_smokes", Puff("Fountain", Windy), Puff("Fountain", 0, null, Says(Ctl.EmMass, 0f)), Puff("Fountain", Windy, static d => d.ChunkName = "orp_shard"));
+            // Each after a blast of sprites with a glow of its own, so that none can pass with what the one before it left.
+            foreach ((string name, ModelDef m, int k) in ((string, ModelDef, int)[])[("orange", Fx("orp_orange", Bang(6f, orange)), 1), ("grey", Fx("orp_grey", Bang(6f, grey)), 1), ("beside a coloured one", Fx("orp_side", Bang(4f, dark), Puff()), 1), ("of a lamp", LampModel("orp_lamp", LampNode(Blue, 5f), Bang(5f, default)), 2),
+                                                                              ("without reach", Fx("orp_none", Bang(0f, orange)), 1), ("below nothing", Fx("orp_neg", Bang(-3f, orange)), 1), ("a bolt at rest", Fx("vpr_rest", Bang(6f, orange)), 1)])
+            {
+                DbId first = Puffs(Fx("orp_first", Bang(3f, name == "orange" ? grey : orange, "")), new Vector3(5, 6, 1)); Fold($"{name}: sprites"); Asks(first); Fold($"{name}: sprites go off"); Ends(first); Fold($"{name}: sprites gone");
+                WorldImpulses.Reset();
+                DbId a = Puffs(m, new Vector3(0, 6, 1)), after = Puffs(smoke, new Vector3(-1, 6, 1));
+                Folds($"{name}: before", 4);
+                Asks(a, k); Folds($"{name}: goes off", 4); Asks(a, k); Folds($"{name}: again", 2);
+                SceneDb.PartFade[PartOf(a, k)] = 0.5f; Fold($"{name}: under a roof"); Asks(a, k); Folds($"{name}: asked there", 2); SceneDb.PartFade[PartOf(a, k)] = 1f; Folds($"{name}: and out of it", 2);
+                Ends(a); Ends(after); Folds($"{name}: gone", 2);
+            }
+            foreach ((string name, string model, ObjFlag who, float step) in ((string, string, ObjFlag, float)[])[("a bolt", "vpr_orp", ObjFlag.None, 0.5f), ("a fast thing", "orp_fast", ObjFlag.None, 0.5f), ("a slow thing", "orp_slow", ObjFlag.None, 0.125f), ("on somebody", "orp_worn", ObjFlag.Creature, 0.5f), ("a bolt on somebody", "vpr_worn", ObjFlag.Creature, 0.5f)])
+            {
+                WorldImpulses.Reset();
+                DbId a = Puffs(Fx(model, Bang(5f, orange)), new Vector3(-3, 6, 1), who);
+                Fold($"{name}: stands");
+                for (int k = 1; k <= 6; k++) { Moved(a, new Vector3(-3 + k * step, 6, 1)); if (k == 4) Asks(a); Fold($"{name}: flies, frame {k}"); }
+                Folds($"{name}: stops", 3);
+                Ends(a); Fold($"{name}: gone");
+            }
+            WorldImpulses.Reset();
+            DbId man = Puffs(Fx("orp_man"), new Vector3(0, 6, 0), ObjFlag.Creature), hat = Puffs(Fx("vpr_hat", Bang(5f, orange)), new Vector3(0, 6, 2));
+            SceneDb.SetAttachTo(hat.Index, man); Fold("a hat"); Asks(hat); Folds("a hat goes off", 2);
         }
     }
 }
