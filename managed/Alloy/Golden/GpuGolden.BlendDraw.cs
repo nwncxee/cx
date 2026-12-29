@@ -33,8 +33,9 @@ internal static partial class GpuGolden
     }
 
     /// <summary>A pipeline drawing the fixture's stages into <paramref name="target"/> under <paramref name="src"/> and
-    /// <paramref name="dst"/>, for colour and alpha alike.</summary>
-    private static PipelineId BlendPipeline(VkBackend vk, ShaderId vs, ShaderId fs, string label, Format target, BlendFactor src, BlendFactor dst)
+    /// <paramref name="dst"/>, for colour and alpha alike, built here or, <paramref name="ahead"/>, by a worker.</summary>
+    private static PipelineId BlendPipeline(VkBackend vk, ShaderId vs, ShaderId fs, string label, Format target, BlendFactor src, BlendFactor dst,
+                                            bool ahead = false)
     {
         var d = new PipelineDesc
         {
@@ -43,7 +44,13 @@ internal static partial class GpuGolden
         };
         d.Targets.ColorCount = 1; d.Targets.Colors[0] = target; d.Targets.Depth = Format.Unknown; d.Targets.Samples = 1;
         d.Blend[0] = new AttachmentBlend(true, src, dst, src, dst);
-        return vk.CreatePipeline(d);
+        if (!ahead) return vk.CreatePipeline(d);
+        for (int i = 0; i < 2000 && vk.CreatePipelineAsync(d, out PipelineId made); i++)
+        {
+            if (!made.IsNull) return made;
+            BlockingWait.Sleep(5, "a golden waits for the worker's pipeline");
+        }
+        return default;
     }
 
     /// <summary>The fixture drawn through <paramref name="pipe"/> into a fresh <paramref name="target"/> image (RGBA16F or

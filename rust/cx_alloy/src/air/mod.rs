@@ -157,8 +157,8 @@ impl AirState {
 
     /// The frame's air into the shared encoder: the arena range staged for the call, the march (`dust`: its
     /// bindings and the lift's; `None` is no dust this frame), then one render pass holding the lift, the ribbons
-    /// and the particles. A list whose pipeline the device refused or whose blocks were not staged sits out; so
-    /// does the dust when the lift's pipeline was refused.
+    /// and the particles. A list whose pipeline is being built or was refused, or whose blocks were not staged, sits
+    /// out; so does the dust without the lift's.
     #[allow(clippy::too_many_arguments)]
     pub fn record(
         &mut self,
@@ -183,7 +183,7 @@ impl AirState {
             },
             None => None,
         };
-        let lift = march.and_then(|_| colours.pipeline(dev, f.up_prog, &lift_state(f), "air dust up"));
+        let lift = march.and_then(|_| colours.try_pipeline(dev, f.up_prog, &lift_state(f), "air dust up").ok());
         let dust = dust.zip(march).zip(lift).map(|((s, m), l)| (s, m, l));
         let ribbons = ready(colours, dev, f, &f.ribbons, binds, arena);
         let parts = ready(colours, dev, f, &f.parts, binds, arena);
@@ -268,7 +268,7 @@ impl AirState {
 }
 
 /// `d`'s pipeline and loose block, or `None` when it sits out: nothing to draw, no block staged, a program
-/// Rust does not hold, a pipeline the device refused, or a frame block its plan reads missing.
+/// Rust does not hold, a pipeline being built or refused, or a frame block its plan reads missing.
 fn ready(
     colours: &mut ColourState,
     dev: &impl PassDevice,
@@ -280,7 +280,7 @@ fn ready(
     if d.verts <= 0 || d.insts <= 0 || d.loose_at < 0 || d.prog == 0 {
         return None;
     }
-    let pipe = colours.pipeline(dev, d.prog, &draw_state(f, d.react != 0), "air")?;
+    let pipe = colours.try_pipeline(dev, d.prog, &draw_state(f, d.react != 0), "air").ok()?;
     plan::check(colours.prog(dev, d.prog)?.plan(), binds).ok()?;
     let loose = BufferBinding { slot: 0, buffer: arena.buffer(), offset: i64::from(d.loose_at), bytes: i64::from(d.loose_len.max(0)) };
     Some((pipe, loose))

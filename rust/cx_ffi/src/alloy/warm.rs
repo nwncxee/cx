@@ -19,6 +19,8 @@ use super::shader::text_in;
 pub const WARM_EARLY: u32 = 2;
 /// The bloom's levels are packed.
 pub const WARM_BLOOM_PACKED: u32 = 4;
+/// A flag of [`cxrs_prog_warm`]: the world's programs alone, by a thread, as the resource chain has them now; the call returns.
+pub const WARM_WORLD: u32 = 8;
 
 /// Warms up `dev`'s programs as `flags` say (`WARM_*`, [`GET_SCALAR_BLOCKS`]) on a machine of `cpus`; nothing for a null
 /// device, and off its thread.
@@ -30,11 +32,19 @@ pub unsafe extern "C" fn cxrs_prog_warm(dev: *const Device, cpus: u32, flags: u3
     let Some(dev) = (unsafe { dev_in(dev) }) else { return };
     let device = DeviceOpts { scalar_blocks: flags & GET_SCALAR_BLOCKS != 0 };
     let caps = Caps::of(dev, flags & WARM_BLOOM_PACKED != 0, device);
-    if flags & WARM_EARLY != 0 {
+    if flags & WARM_WORLD != 0 {
+        warm::world(dev, device, cpus as usize);
+    } else if flags & WARM_EARLY != 0 {
         warm::early(dev, caps, cpus as usize);
     } else {
         warm::now(dev, caps, cpus as usize);
     }
+}
+
+/// 1 while the thread is still at what [`WARM_WORLD`] asked for. Game thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_prog_warming() -> u8 {
+    u8::from(warm::world_runs())
 }
 
 /// Compiles the `n` stages at `stages` that no cache holds, on a machine of `cpus`, into the resident cache, the shim's
@@ -70,7 +80,7 @@ mod tests {
         };
         let not_utf8 = [0xffu8];
         unsafe {
-            for flags in [0, WARM_EARLY] {
+            for flags in [0, WARM_EARLY, WARM_WORLD] {
                 cxrs_prog_warm(core::ptr::null(), 4, flags);
             }
             cxrs_prog_precompile(core::ptr::null(), 0, 4);

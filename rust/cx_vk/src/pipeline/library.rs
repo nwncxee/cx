@@ -19,8 +19,8 @@ use cx_core::graphics::vk::library::{
 use cx_host::runtime::log::global_always;
 
 use crate::backend::{Backend, FxMap, Shared, fx_map};
-use crate::device::labels;
 use crate::device::sync::{Lane, free_stamp};
+use crate::device::{labels, tally};
 use crate::error::{LineBuf, Outcome};
 use crate::pipeline::jobs::{self, LinkDone, LinkJob, SeedJob};
 use crate::pipeline::pipeline::{
@@ -510,6 +510,7 @@ fn take_one(sh: &Shared, b: &mut Backend, d: LinkDone) -> bool {
     b.pipe.cache.dirty = true;
     if old == vk::Pipeline::null() {
         labels::name_object(sh, result, &job.what);
+        tally::taken_in(b, &job.what);
     } else {
         let mut name = LineBuf::new();
         let _ = write!(name, "{} (optimised)", job.what);

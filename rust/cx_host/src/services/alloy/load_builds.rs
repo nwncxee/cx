@@ -18,6 +18,12 @@ pub fn waits() {
     BUILDS.now.fetch_add(1, Relaxed);
 }
 
+/// How many sit the frame being recorded out so far: a pass whose result is kept reads it before and after, and does not
+/// keep one that something is missing from.
+pub fn so_far() -> i32 {
+    BUILDS.now.load(Relaxed)
+}
+
 /// The frame is presented: what sat it out is what [`count`] answers until the next one is.
 pub fn frame_ends() {
     BUILDS.last.store(BUILDS.now.swap(0, Relaxed), Relaxed);
@@ -36,9 +42,9 @@ mod tests {
     fn a_frame_answers_for_what_sat_the_last_one_out() {
         waits();
         waits();
-        assert_eq!(count(), 0, "the frame is not over");
+        assert_eq!((so_far(), count()), (2, 0), "the frame is not over");
         frame_ends();
-        assert_eq!(count(), 2);
+        assert_eq!((so_far(), count()), (0, 2));
         waits();
         assert_eq!(count(), 2);
         frame_ends();

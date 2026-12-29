@@ -119,7 +119,10 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_prog_warm(nint dev, uint cpus, uint flags);
 
-    private const uint ProgWarmEarly = 2, ProgWarmBloomPacked = 4;
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_prog_warming();
+
+    private const uint ProgWarmEarly = 2, ProgWarmBloomPacked = 4, ProgWarmWorldOnly = 8;
 
     /// <summary>Has every program of <paramref name="dev"/> compiled ahead of its first draw: <paramref name="early"/>, the shipped
     /// texts on a thread, once a device; else all as the resource chain has them, by the time this returns.
@@ -131,6 +134,17 @@ public static unsafe partial class RustHost
         cxrs_prog_warm(dev, (uint)Environment.ProcessorCount, flags);
         ShdRethrow();
     }
+
+    /// <summary>Has a thread compile the world's programs as the resource chain has them now, for their loads to find once
+    /// <see cref="ProgWarming"/> is over.</summary>
+    internal static void ProgWarmWorld(nint dev, bool scalarBlocks)
+    {
+        cxrs_prog_warm(dev, (uint)Environment.ProcessorCount, ProgWarmWorldOnly | (scalarBlocks ? ProgScalarBlocks : 0));
+        ShdRethrow();
+    }
+
+    /// <summary>The thread is still at what <see cref="ProgWarmWorld"/> asked for.</summary>
+    internal static bool ProgWarming => cxrs_prog_warming() != 0;
 
     /// <summary>Builds program <paramref name="id"/> on <paramref name="dev"/> as <paramref name="flags"/> ask
     /// (<c>ProgGet*</c>). <paramref name="held"/>, a program this one may stand in for, is answered itself while its text is still

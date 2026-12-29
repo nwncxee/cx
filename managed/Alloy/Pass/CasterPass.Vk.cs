@@ -183,6 +183,7 @@ public sealed unsafe partial class CasterPass
         // the grass and water roofs into the layers the flush just re-baked, while they are still depth targets
         if (ok && _vk.Dev is VkBackend vk)
         {
+            int builds = LoadProgress.BuildsSoFar;
             AlloyRenderer.VkGrassShadows(vk, cl, _vk.Cascades, _vk.GrassStatic, _vk.SunDyn, _vk.GrassDyn, _mapSize);
             if (_vk.CoverWaterPending)
             {
@@ -190,6 +191,7 @@ public sealed unsafe partial class CasterPass
                 if (Weather.WaterRoof.V && CoverVp.M44 != 0f)
                     AlloyRenderer.VkWaterCover(vk, cl, _vk.Cascades, CoverLayer, _mapSize, CoverVp);
             }
+            if (LoadProgress.BuildsSoFar != builds) _invalidate = true;   // a layer kept without its stamp bakes anew
             if (_coverNew) CoverReadQueue(vk, cl);
         }
         _vk.GrassStatic = _vk.GrassDyn = 0;
@@ -357,6 +359,8 @@ public sealed unsafe partial class CasterPass
             for (int i = 0; i < nd; i++) s.PendingContent.Remove(done[i]);
             if (nd > 0) _invalidate = true;
         }
+        // the maps are kept without the casters these draw, or with plain ones
+        if (s.Links.Count != 0 || s.DepthWaits != 0 || s.PendingContent.Count != 0) LoadProgress.BuildWaits();
         // the bounds FIRST: sizing them here keeps every dispatch below naming a live id
         AlloyRenderer.VkRecordCasterBounds(vk, s.Cmds);
         long n = CasterGatherVk.BoundsStanding ? 0L : CasterGatherVk.NoteNoBounds();
@@ -806,7 +810,7 @@ public sealed unsafe partial class CasterPass
     }
 
     /// <summary>Under the loading hold: each depth program's unclamped pipeline, a lamp cube's, for every arena format
-    /// holding a mesh, so a caster first seen past the hold builds none. The sun's maps bake under the hold and build
+    /// holding a mesh, so a caster first seen past the hold finds it built. The sun's maps bake under the hold and ask for
     /// their own clamped ones. False once the prewarm's budget since <paramref name="since"/> is spent.</summary>
     internal static bool VkPrewarm(VkBackend vk, long since)
     {
@@ -827,37 +831,25 @@ public sealed unsafe partial class CasterPass
         return true;
     }
 
-    /// <summary>Resolve a custom content caster pipeline without stalling the frame thread outside the loading hold.
-    /// Returns false while an asynchronous link is in flight so the draw uses the plain fallback until completion.</summary>
+    /// <summary>A custom content caster's pipeline. False while a worker has yet to build it: its batches take the plain
+    /// stage, and the maps bake anew once one of <see cref="CasterVkState.Links"/> is done, which asks for the rest again.</summary>
     private static bool VkTryDrawCaster(int feat, in PreparedContent pc, int fmt, bool clamp, out PipelineId id)
     {
         CasterVkState s = _vk;
-        if (!AlloyRenderer.Capturing && !s.Dev!.UnderHold)
+        var key = (feat, fmt, clamp);
+        id = default;
+        if (s.Links.TryGetValue(key, out CasterLink old))
         {
-            var key = (feat, fmt, clamp);
-            if (s.Links.TryGetValue(key, out CasterLink old))
-            {
-                if (old.Epoch == pc.Epoch) { id = default; return false; }
-                s.Links.Remove(key);
-            }
-            if (s.Links.Count < MaxPendingCasterLinks)
-            {
-                id = VkCastContentPipeline(feat, pc.Epoch, pc.Vs, pc.Fs, pc.Label, fmt, clamp, asyncOnly: true, out bool pending);
-                if (pending)
-                {
-                    s.Links.Add(key, new(pc.Epoch, pc.Vs, pc.Fs, pc.Label));
-                    return false;
-                }
-                if (!id.IsNull) return true;
-            }
+            if (old.Epoch == pc.Epoch) return false;
+            s.Links.Remove(key);
         }
-        id = VkCastContentPipeline(feat, pc.Epoch, pc.Vs, pc.Fs, pc.Label, fmt, clamp, asyncOnly: false, out bool waits);
-        if (waits && s.Links.Count < MaxPendingCasterLinks) s.Links[(feat, fmt, clamp)] = new(pc.Epoch, pc.Vs, pc.Fs, pc.Label);
-        return !waits;
+        id = VkCastContentPipeline(feat, pc.Epoch, pc.Vs, pc.Fs, pc.Label, fmt, clamp, out bool pending);
+        if (pending && s.Links.Count < MaxPendingCasterLinks) s.Links.Add(key, new(pc.Epoch, pc.Vs, pc.Fs, pc.Label));
+        return !pending;
     }
 
-    /// <summary>The depth pipelines the device tries again, asked for once a frame: the layers kept without their casters
-    /// bake anew when one is made.</summary>
+    /// <summary>The depth pipelines still being built or tried again, asked for once a frame: the layers kept without their
+    /// casters bake anew when one is made.</summary>
     private static void VkPollDepthPipes(VkBackend vk, CasterVkState s)
     {
         for (int bit = 0; bit < 2 * ClampedWaits; bit++)
@@ -882,10 +874,8 @@ public sealed unsafe partial class CasterPass
             int feat = key.Feat;
             if (ContentPrograms.Epoch(feat) == link.Epoch && ContentPrograms.ProgramOf(feat, ContentVariant.CasterLayer) != 0)
             {
-                PipelineId id = VkCastContentPipeline(feat, link.Epoch, link.Vs, link.Fs, link.Label, key.Fmt, key.Clamp, asyncOnly: true, out bool pending);
+                VkCastContentPipeline(feat, link.Epoch, link.Vs, link.Fs, link.Label, key.Fmt, key.Clamp, out bool pending);
                 if (pending) continue;
-                if (id.IsNull)
-                    VkCastContentPipeline(feat, link.Epoch, link.Vs, link.Fs, link.Label, key.Fmt, key.Clamp, asyncOnly: false, out _);
             }
             done[n++] = key;
         }
@@ -896,7 +886,7 @@ public sealed unsafe partial class CasterPass
     /// <summary>Depth-only pipeline for content pair <paramref name="feat"/>'s layered caster twin; <paramref name="pending"/>
     /// while a worker builds it, or a refused one waits to be tried again.</summary>
     private static PipelineId VkCastContentPipeline(int feat, int epoch, ShaderId vs, ShaderId fs, string label,
-                                                    int fmt, bool clamp, bool asyncOnly, out bool pending)
+                                                    int fmt, bool clamp, out bool pending)
     {
         pending = false;
         CasterVkState s = _vk;
@@ -919,12 +909,7 @@ public sealed unsafe partial class CasterPass
         };
         d.Targets.Depth = Format.D32F;
         d.Targets.Samples = 1;
-        if (asyncOnly)
-        {
-            if (!s.Dev!.CreatePipelineAsync(in d, out id)) return default;
-            if (id.IsNull) { pending = true; return default; }
-        }
-        else if (s.Dev!.TryCreatePipeline(in d, out id) && id.IsNull) { pending = true; return default; }
+        if (s.Dev!.CreatePipelineAsync(in d, out id) && id.IsNull) { pending = true; return default; }
         set.Pipes[key] = id;
         return id;
     }

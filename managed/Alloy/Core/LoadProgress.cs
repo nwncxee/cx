@@ -11,6 +11,7 @@ internal static class LoadProgress
     [DllImport("cxrs")] private static extern void cxrs_load_build_waits();
     [DllImport("cxrs")] private static extern void cxrs_load_frame_ends();
     [DllImport("cxrs")] private static extern int cxrs_load_builds();
+    [DllImport("cxrs")] private static extern int cxrs_load_builds_so_far();
 
     /// <summary>Textures asked for that have neither landed nor failed. Any thread.</summary>
     internal static int Textures => TexRegistry.InFlight;
@@ -27,6 +28,10 @@ internal static class LoadProgress
 
     /// <summary>A draw or a pass sits this frame out for a build. Rust passes call <c>load_builds::waits</c>.</summary>
     internal static void BuildWaits() => cxrs_load_build_waits();
+
+    /// <summary>Those of the frame being recorded so far. A pass whose result is kept reads it before and after, and does not
+    /// keep one that something is missing from.</summary>
+    internal static int BuildsSoFar => cxrs_load_builds_so_far();
 
     /// <summary>The frame is presented.</summary>
     internal static void FrameEnds() => cxrs_load_frame_ends();

@@ -123,9 +123,9 @@ pub unsafe extern "C" fn cxrs_alloy_world_record(
     o.status
 }
 
-/// Builds the pipeline `*batch` of program `prog` (its bind's flags `flags`) draws with under `*frame`, ahead of its
-/// first record (a prewarm step): 1 when made (or already), 0 when refused or for a bad argument; with no `wait` a worker
-/// builds it, and 2 says it still does, or that a refused one is tried again.
+/// Has a worker build the pipeline `*batch` of program `prog` (its bind's flags `flags`) draws with under `*frame`, ahead of
+/// its first record (a prewarm step): 1 when made (or already), 0 when refused or for a bad argument, 2 while the worker is at
+/// it or a refused one is to be tried again. With `wait` a check has it built here.
 ///
 /// # Safety
 /// `dev` as [`dev_in`]; `frame` and `batch` readable and aligned.

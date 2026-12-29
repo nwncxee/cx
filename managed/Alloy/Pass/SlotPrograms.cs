@@ -46,6 +46,15 @@ internal static class SlotPrograms
         VulkanToolchain.DrainCacheDamage();
     }
 
+    /// <summary>The world's programs compiled on a thread as the resource chain now has them
+    /// (<see cref="RustHost.ProgWarmWorld"/>).</summary>
+    internal static void WarmWorld(VkBackend vk)
+    {
+        VulkanToolchain.Prepare();
+        RustHost.ProgWarmWorld(vk.Handle, VulkanToolchain.ScalarBlocks);
+        VulkanToolchain.DrainCacheDamage();
+    }
+
     /// <summary>Program <paramref name="id"/> of the table on <paramref name="vk"/> (<see cref="RustHost.ProgGet"/>).</summary>
     internal static ProgGot Get(VkBackend? vk, uint id, uint flags = 0, ulong held = 0)
     {

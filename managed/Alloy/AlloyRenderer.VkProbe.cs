@@ -150,6 +150,7 @@ public sealed unsafe partial class AlloyRenderer
         // while the eye is still the main view's, as the stages' frame passes ran with it
         StageResources.VkRunProbe(cl, viewport, face);
         long draws = Counters._draws, batches = Counters._batches;
+        int builds = LoadProgress.BuildsSoFar;
         Vector3 eye = _eyePos;
         _capturing = true;
         _eyePos = origin;
@@ -182,7 +183,8 @@ public sealed unsafe partial class AlloyRenderer
             _eyePos = eye;
             Counters._draws = draws; Counters._batches = batches;
         }
-        return ok;
+        // the cube is kept, so a face that lacks what waits for its pipeline is taken again
+        return ok && LoadProgress.BuildsSoFar == builds;
     }
 
     /// <summary>Rust's filter over the faces just drawn into <paramref name="cl"/>: the box chain, the GGX levels into the

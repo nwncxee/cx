@@ -353,9 +353,9 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>The pipeline a plain batch (<see cref="VkWorldPlain"/>, <see cref="VkWorldDirect"/>) of program
-    /// <paramref name="p"/> draws with, made ahead of its first record (a prewarm step). False when Rust refused the
-    /// program, or the pipeline for good (logged); true for one the device tries again, whose batches sit out until it is
-    /// made. Cold.</summary>
+    /// <paramref name="p"/> draws with, asked for ahead of its first record (a prewarm step). False when Rust refused the
+    /// program, or the pipeline for good (logged); true for one being built or tried again, whose batches sit out until it
+    /// is made. Cold.</summary>
     private static bool VkWorldPlainPipeline(VkBackend vk, VkProg p, bool strip, VkTargets targets, int blend = 0,
                                              Format screen = default)
         => VkWorldPipeline(vk, p, strip, targets, blend, default, screen) != WorldPipe.Refused;
@@ -369,8 +369,8 @@ public sealed unsafe partial class AlloyRenderer
     private static bool VkWorldIndexedPipeline(VkBackend vk, VkProg p, int fmt, VkTargets targets, int blend)
         => VkWorldPipeline(vk, p, false, targets, blend, _vkc.Layouts[fmt]) != WorldPipe.Refused;
 
-    /// <summary>Every prewarm: a batch's pipeline under its <paramref name="layout"/> (none for a plain batch), made here, or
-    /// by the link worker without <paramref name="wait"/>.</summary>
+    /// <summary>Every prewarm: a batch's pipeline under its <paramref name="layout"/> (none for a plain batch), made by the link
+    /// worker, but here in a check that asks with <paramref name="wait"/>.</summary>
     private static WorldPipe VkWorldPipeline(VkBackend vk, VkProg p, bool strip, VkTargets targets, int blend, VertexLayoutId layout,
                                              Format screen = default, bool wait = true)
     {

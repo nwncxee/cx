@@ -4,7 +4,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use cx_host::services::alloy::owned_textures;
+use cx_host::services::alloy::{load_builds, owned_textures};
 use cx_vk::error::Refusal;
 use cx_vk::execute::encode::Encoder;
 use cx_vk::execute::stream::{Cmd, Reader};
@@ -164,6 +164,49 @@ fn a_pipeline_the_device_tries_again_is_asked_for_until_it_is_made() {
     assert!(c.remove(&dev, h));
     let h = c.add(&dev, ShaderId(3), ShaderId(4), &[], "dome");
     assert!(c.pipeline(&dev, h, &late, "sky").is_some());
+}
+
+#[test]
+fn a_seen_frame_waits_for_a_bare_draw_alone_and_a_covered_one_for_none() {
+    let dev = FakeDevice::new(1);
+    dev.s.borrow_mut().busy = true;
+    // what each way to ask finds while the worker is busy, of a program that has no pipeline yet
+    let asks = |waits| {
+        let mut c = ColourState::fresh(0);
+        let mut h = || c.add(&dev, ShaderId(1), ShaderId(2), &[], "dome");
+        let (bare, sits, warm, ahead) = (h(), h(), h(), h());
+        c.set_waits(waits);
+        let st = PipeState::default();
+        (
+            c.pipeline(&dev, bare, &st, "sky").is_some(),
+            c.try_pipeline(&dev, sits, &st, "sky").is_ok(),
+            c.prewarm(&dev, warm, &st, "sky"),
+            c.pipeline_ahead(&dev, ahead, &st, "sky"),
+        )
+    };
+    let before = load_builds::so_far();
+    assert_eq!(asks(Waits::All), (true, true, Ahead::Made, Ahead::Building));
+    assert_eq!(asks(Waits::Bare), (true, false, Ahead::Building, Ahead::Building));
+    assert_eq!(asks(Waits::None), (false, false, Ahead::Building, Ahead::Building));
+    assert!(load_builds::so_far() - before >= 3, "each draw left out counts");
+}
+
+#[test]
+fn a_draw_left_out_finds_its_pipeline_once_the_worker_is_done() {
+    let dev = FakeDevice::new(1);
+    let mut c = ColourState::fresh(0);
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &[], "dome");
+    let st = PipeState::default();
+    c.set_waits(Waits::None);
+    dev.s.borrow_mut().busy = true;
+    assert_eq!((c.pipeline(&dev, h, &st, "sky"), dev.live("pipeline")), (None, 0));
+    dev.s.borrow_mut().busy = false;
+    assert!(c.pipeline(&dev, h, &st, "sky").is_some());
+    // the switch is the frame's, not the device's
+    let b = FakeDevice::new(2);
+    b.s.borrow_mut().busy = true;
+    let h = c.add(&b, ShaderId(1), ShaderId(2), &[], "dome");
+    assert_eq!(c.pipeline(&b, h, &st, "sky"), None);
 }
 
 #[test]

@@ -8,6 +8,12 @@ pub extern "C" fn cxrs_load_build_waits() {
     load_builds::waits();
 }
 
+/// How many sit this frame out so far.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_load_builds_so_far() -> i32 {
+    load_builds::so_far()
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_load_frame_ends() {
     load_builds::frame_ends();

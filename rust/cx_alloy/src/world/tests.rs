@@ -9,7 +9,7 @@ use cx_vk::types::{CompareOp, ImageId, LoadOp, SamplerId, ShaderId, StoreOp};
 
 use super::*;
 use crate::colour::plan::{class, sampled, ssbo, ubo};
-use crate::colour::{FrameBinds, PlanEntry, Stages};
+use crate::colour::{FrameBinds, PlanEntry, Stages, Waits};
 use crate::fake::FakeDevice;
 use crate::{TEST_SERIAL, status};
 
@@ -322,6 +322,22 @@ fn a_batch_whose_pipeline_is_tried_again_draws_once_it_is_made() {
     dev.s.borrow_mut().refuse.clear();
     let r = run(&mut s, &mut c, &dev, &frame(), &mut batches, &[bind(h)]);
     assert_eq!((r.out.drawn, r.out.sat_out, batches[0].drawn), (1, 0, 1));
+}
+
+#[test]
+fn a_seen_frame_waits_for_the_opaque_world_and_not_for_its_water() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    c.set_waits(Waits::Bare);
+    dev.s.borrow_mut().busy = true;
+    let mut drawn = |kind| {
+        let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "lit");
+        let r = run(&mut s, &mut c, &dev, &WorldFrame { kind, ..frame() }, &mut [batch(0, 0, 1, targets::FORWARD)], &[bind(h)]);
+        r.out.drawn
+    };
+    assert_eq!([kind::GBUF, kind::PREPASS, kind::COVER].map(&mut drawn), [1; 3]);
+    assert_eq!([kind::WATER, kind::GLASS, kind::PARTICLES, kind::PROBE].map(&mut drawn), [0; 4]);
 }
 
 #[test]

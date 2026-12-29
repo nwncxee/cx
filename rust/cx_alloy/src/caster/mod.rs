@@ -340,12 +340,12 @@ impl CasterState {
 }
 
 /// The prewarm's build of program `prog`'s depth pipeline for arena format `fmt` (C# `VkPrewarm`): the one a record
-/// asks for, so the record finds it made. [`Ahead::Building`] for one the device tries again.
+/// asks for, so the record finds it made. [`Ahead::Building`] for one being built or tried again.
 pub fn prewarm(colours: &mut ColourState, dev: &impl PassDevice, prog: ProgHandle, layout: VertexLayoutId, fmt: usize, clamp: u8) -> Ahead {
     if fmt >= FORMATS || layout.is_null() {
         return Ahead::Refused;
     }
-    colours.try_pipeline(dev, prog, &pipe_state(layout, clamp), label(fmt, clamp != 0)).map_or_else(|a| a, |_| Ahead::Made)
+    colours.prewarm(dev, prog, &pipe_state(layout, clamp), label(fmt, clamp != 0))
 }
 
 /// Batch `g`'s indirect-count draw over the chunk's commands: its run for every view, its group's count. `None`

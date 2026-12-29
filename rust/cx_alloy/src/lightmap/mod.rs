@@ -616,23 +616,23 @@ impl LightmapState {
     }
 
     /// The bake program's pipelines for the `Static` format made ahead of a page: a program the device refuses
-    /// stands the bake down before it opens one, one it tries again holds its steps ([`Self::bake`]). [`status::READY`] or
-    /// [`status::FAILED`].
+    /// stands the bake down before it opens one, one being built or tried again holds its steps ([`Self::bake`]).
+    /// [`status::READY`] or [`status::FAILED`].
     pub fn ready(&mut self, colours: &mut ColourState, dev: &impl PassDevice, prog: ProgHandle, layout: VertexLayoutId, out: &mut LightmapOut) {
         *out = LightmapOut::default();
         self.adopt(dev.key());
         let ok = !layout.is_null()
             && [false, true]
                 .into_iter()
-                .all(|light| colours.try_pipeline(dev, prog, &pipe_state(layout, light), what(0, light)) != Err(Ahead::Refused));
+                .all(|light| colours.prewarm(dev, prog, &pipe_state(layout, light), what(0, light)) != Ahead::Refused);
         out.status = if ok { status::READY } else { status::FAILED };
     }
 
     /// One step of a page into the scratch: coverage (`step` 0: the planes and depth cleared, every rect drawn
     /// unshadowed) or a light (loaded, depth tested, the cube read). One render pass, the whole page's viewport
     /// shifted left by the band so the stages keep their page-space positions, each rect scissored to its texels.
-    /// [`status::IDLE`], and nothing recorded, while the device tries a refused pipeline of it again: a page baked
-    /// without that format's rects would be kept.
+    /// [`status::IDLE`], and nothing recorded, while a pipeline of it is being built or tried again: a page baked without
+    /// that format's rects would be kept.
     pub fn bake(
         &mut self,
         colours: &mut ColourState,
@@ -664,12 +664,12 @@ impl LightmapState {
             };
         }
         let first = if f.layouts[0].is_null() {
-            None
+            Err(Ahead::Refused)
         } else {
-            colours.pipeline(dev, f.prog, &pipe_state(f.layouts[0], light), what(0, light))
+            colours.try_pipeline(dev, f.prog, &pipe_state(f.layouts[0], light), what(0, light))
         };
-        let Some(first) = first else {
-            out.status = status::FAILED;
+        let Ok(first) = first else {
+            out.status = if first == Err(Ahead::Building) { status::IDLE } else { status::FAILED };
             return;
         };
         let Some(p) = colours.prog(dev, f.prog) else {

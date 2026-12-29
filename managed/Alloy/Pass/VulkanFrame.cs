@@ -80,6 +80,8 @@ internal static class VulkanFrame
         vk.TimeFrame = true;
         vk.TimeOps = (_s.Frames & 63) == 0;
         vk.UnderHold = LightmapBake.Held;
+        // the workers build what is missing; only a frame that is seen stands still, for what nothing stands in for
+        RustHost.cxrs_alloy_colour_waits(vk.UnderHold ? DrawWaits.None : DrawWaits.Bare);
         vk.ShaderViz = AlloyRenderer.VizAsked;
         cl.BeginLabel("cull"u8);
         if (!CullPassVk.Record(vk, cl, log, AlloyRenderer._dSrcVersion, AlloyRenderer._dSrcDirtyStart))
@@ -96,6 +98,7 @@ internal static class VulkanFrame
             AlloyGate.Fail("the Vulkan colour bracket did not record (logged above)");
             return;
         }
+        vk.WakeLinkerIfQueued();   // what the frame's draws left to the workers
         long tSubmit0 = Stopwatch.GetTimestamp();
         bool submitted = FrameTap.Armed ? vk.Submit(cl) : vk.HoldForPresent(cl);
         frameSent = submitted;
@@ -174,6 +177,7 @@ internal static class VulkanFrame
         }
         finally
         {
+            RustHost.cxrs_alloy_colour_waits(DrawWaits.All);
             // a frame that returned before its submit: the hold must not outlive the recording
             if (!frameSent) vk.EndFrameRecording(false);
             RustHost.TracyZoneEnd(tracyFrame);

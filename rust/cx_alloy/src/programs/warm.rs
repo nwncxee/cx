@@ -6,6 +6,9 @@
 //! resource chain nor the device. [`now`], as the world's renderer is made, ends that, takes the texts as the chain has them
 //! and returns once all are compiled and the compute pipelines are made.
 //!
+//! Another chain, a server's with shaders of its own, changes the world's programs while the game runs: [`world`] has the
+//! worker compile them, and their old ones draw until [`world_runs`] says that it is done.
+//!
 //! Both go by the modules, never by whether the device's pipeline cache came off the disk: that file is the driver's and
 //! outlives an update of CX, whose changed shaders it has never seen. Beside such a cache only the stages compiled this
 //! session have a pipeline to make.
@@ -306,9 +309,11 @@ struct WarmState {
     early: usize,
     /// What the early step found nobody held, for [`now`] to make the pipelines of.
     fresh: Marks,
+    /// The [`World`]s that are.
+    worlds: u32,
 }
 
-static WARM: SpinMutex<WarmState> = SpinMutex::new(WarmState { early: 0, fresh: Marks::new() });
+static WARM: SpinMutex<WarmState> = SpinMutex::new(WarmState { early: 0, fresh: Marks::new(), worlds: 0 });
 
 struct Early {
     caps: Caps,
@@ -374,6 +379,56 @@ fn over_chain(on: usize, caps: &Caps, cpus: usize, modules: &dyn Modules, tell: 
     let early = core::mem::take(&mut WARM.lock().fresh);
     fresh.extend(early);
     pipelines(&stages, &fresh, cpus, modules, pipes);
+}
+
+/// The world's programs, compiled as the resource chain had them when it was made.
+struct World {
+    pieces: Vec<Piece>,
+    device: DeviceOpts,
+    cpus: usize,
+    sizes: Sizes,
+}
+
+impl World {
+    fn read(device: DeviceOpts, cpus: usize) -> Self {
+        let sizes = chain::sizes();
+        let ids = &IDS[..=Id::Glass as usize];
+        let of = |c: &mut dyn Source, id: &Id| read(Entry::Program(*id), false, &sizes, c, &mut Mute);
+        let pieces = chain::ahead(|c| ids.iter().filter_map(|id| of(c, id)).collect());
+        WARM.lock().worlds += 1;
+        Self { pieces, device, cpus, sizes }
+    }
+
+    fn over(&self, modules: &dyn Modules, tell: &dyn Fn()) {
+        let run = Run { cpus: self.cpus, device: self.device, sizes: self.sizes, modules, going: &worker::going };
+        run.compile(&self.pieces, tell);
+    }
+}
+
+impl Job for World {
+    fn run(self: Box<Self>, _: &dyn Compiler) {
+        self.over(&Resident, &api::tc_owe_notice);
+    }
+}
+
+/// It has run, or was dropped with its queue.
+impl Drop for World {
+    fn drop(&mut self) {
+        WARM.lock().worlds -= 1;
+    }
+}
+
+/// Has the worker compile the world's programs as the resource chain has them now, for their loads to find.
+pub fn world(dev: &Device, device: DeviceOpts, cpus: usize) {
+    if api::pipe_cache_seeded(dev).is_ok() && chain::on_game_thread() {
+        worker::push(Box::new(World::read(device, cpus)), Rank::First);
+    }
+}
+
+/// Whether the worker is still at [`world`]'s programs. Game thread.
+pub fn world_runs() -> bool {
+    worker::help();
+    WARM.lock().worlds != 0
 }
 
 /// The device is about to go: the next one starts anew. What the early step compiled stays marked, since its modules are

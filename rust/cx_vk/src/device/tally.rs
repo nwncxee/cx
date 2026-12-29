@@ -164,6 +164,13 @@ pub(crate) fn tallied(b: &mut Backend, since: i64, material: bool, what: &str) {
     }
 }
 
+/// One pipeline a worker built, taken in as `what`: the hold's work while it is up, and at no time a frame's.
+pub(crate) fn taken_in(b: &mut Backend, what: &str) {
+    if b.dev.tally.under_hold {
+        tallied(b, 0, false, what);
+    }
+}
+
 fn write_feature_line(t: &Tally, out: &mut dyn Write) {
     let _ = write!(out, "[vkpipe] by feature, from the hold to {AFTER_LIFT_SECONDS:.0} s after it: ");
     for (i, name) in FEATURE_NAMES.iter().enumerate() {

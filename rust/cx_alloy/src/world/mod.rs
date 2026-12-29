@@ -426,6 +426,8 @@ impl WorldState {
         *out = WorldOut::default();
         self.pipes.clear();
         let mut memo: Option<(ProgHandle, PipeState, PipelineId)> = None;
+        // the opaque world has nothing to stand in for it; every other pass can go a frame without a batch
+        let bare = matches!(f.kind, kind::GBUF | kind::PREPASS | kind::COVER);
         for b in input.batches.iter_mut() {
             b.drawn = 0;
             let pipe = input
@@ -443,7 +445,8 @@ impl WorldState {
                 .and_then(|(prog, st)| match memo {
                     Some((p, s, id)) if p == prog && s == st => Some(id),
                     _ => {
-                        let id = colours.pipeline(dev, prog, &st, "world").unwrap_or(PipelineId::NULL);
+                        let id = if bare { colours.pipeline(dev, prog, &st, "world") } else { colours.try_pipeline(dev, prog, &st, "world").ok() };
+                        let id = id.unwrap_or(PipelineId::NULL);
                         memo = Some((prog, st, id));
                         Some(id)
                     }
@@ -656,7 +659,7 @@ const fn masked(masked: ColorMask) -> AttachmentBlend {
     }
 }
 
-/// The pipeline a batch draws with (C# `VkTryPipeline`'s description): its format, its targets' shape and
+/// The pipeline a batch draws with (C# `VkPipeline`'s description): its format, its targets' shape and
 /// blend, with the depth and raster state each batch sets after it. `None` for targets no world pass draws.
 pub fn pipe_state(f: &WorldFrame, b: &WorldBatch, prog_flags: u8) -> Option<PipeState> {
     let mut t = AttachmentFormats { depth: Format::D32F as u8, samples: 1, ..AttachmentFormats::default() };
@@ -809,7 +812,7 @@ pub fn pipe_state(f: &WorldFrame, b: &WorldBatch, prog_flags: u8) -> Option<Pipe
 }
 
 /// Builds the pipeline batch `b` of program `prog` (its bind's [`flags`] `prog_flags`) draws with under frame `f`,
-/// ahead of its first record (a prewarm step), here when `wait` and by a worker otherwise. [`Ahead::Building`] also for
+/// ahead of its first record (a prewarm step), by a worker unless `wait` in a check. [`Ahead::Building`] also for
 /// one refused that is tried again: a record finds it once it is made, and sits its batches out till then. Cold.
 pub fn prewarm(
     colours: &mut ColourState,
@@ -822,7 +825,7 @@ pub fn prewarm(
 ) -> Ahead {
     match pipe_state(f, b, prog_flags) {
         Some(st) if !wait => colours.pipeline_ahead(dev, prog, &st, "world"),
-        Some(st) => colours.try_pipeline(dev, prog, &st, "world").map_or_else(|a| a, |_| Ahead::Made),
+        Some(st) => colours.prewarm(dev, prog, &st, "world"),
         None => Ahead::Refused,
     }
 }

@@ -56,7 +56,6 @@ public sealed unsafe partial class AlloyRenderer
         long tUp0 = System.Diagnostics.Stopwatch.GetTimestamp();
         int w = viewport[2], h = viewport[3];
         if (!VkEnsure(vk, w, h, log)) return false;
-        VkPrewarm(vk, log);
         VkColourState s = _vkc;
         s.FrameNow = TexStream.Clock;
         VkArenaRewind();
@@ -139,15 +138,16 @@ public sealed unsafe partial class AlloyRenderer
                     || (Weather.Enabled.V && Weather.CurrentKind == Weather.Kind.Snow && Weather.Density > 0f);
         bool sunDeferred = gbuf && !_capturing && viz == 0 && hasCascades && hasSunDiffuse
                         && !hasSnow && Weather.Viz.V == 0
-                        && VkDefSunReady(vk, s, log);
+                        && VkDefSunReady(vk, s, colour, log);
         bool noSunGbuf = !sunDeferred && gbuf && !_capturing && viz == 0 && !hasSunDiffuse
                       && Weather.Viz.V == 0
-                      && VkDefNoSunGbufReady(vk, s);
+                      && VkDefNoSunGbufReady(vk, s, colour);
         bool noSoftGbuf = !sunDeferred && !noSunGbuf && gbuf && !_capturing && viz == 0 && !hasCascades
-                       && VkDefNoSoftGbufReady(vk, s);
+                       && VkDefNoSoftGbufReady(vk, s, colour);
         _vkdef.SunActive = sunDeferred;
         _vkdef.SunGbufActive = sunDeferred || noSunGbuf;
         _vkdef.NoSoftGbufActive = noSoftGbuf;
+        VkPrewarm(vk, colour, log);
 
         ref readonly Matrix4x4 surf = ref VkSurfaceCamera(vk, in vp, in vpClean);
         VkIdBegin(vk, w, h, log);
@@ -880,15 +880,8 @@ public sealed unsafe partial class AlloyRenderer
             {
                 bool solid = SolidPrepassable(g);
                 if (!(solid || FeatPrepassable(g)) || (_batch[g].Dis && !_prepassKey) || !_batch[g].Lit) continue;
-                VkProg? p = ShaderFeatures.OutOfPrepass(_batch[g].Feat) ? VkContent(_batch[g].Feat, ContentVariant.Depth) : plain;
+                VkProg? p = ShaderFeatures.OutOfPrepass(_batch[g].Feat) ? VkContentReady(_batch[g].Feat, ContentVariant.Depth, g, VkTargets.Prepass, 0) : plain;
                 if (p == null) continue;
-                if (p.Feat != 0 && !s.Dev!.UnderHold)
-                {
-                    int fmt = _batch[g].Vao & ~DbArenaVaoBit;
-                    if ((uint)fmt >= MeshArena.Formats || MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull
-                        || !VkTryPipeline(p, fmt, VkTargets.Prepass, 0, out _, asyncOnly: true))
-                        continue;
-                }
                 push.Solid = solid ? 1 : 0;
                 push.AlphaCut = solid ? AlloyClasses.SolidCut : AlloyClasses.Discard(_batch[g].Cls);
                 if (!VkWorldBatch(ref b, p, g, VkTargets.Prepass, 0, depth, VkRaster(g), slots, 0, in push, in vp,
@@ -915,14 +908,20 @@ public sealed unsafe partial class AlloyRenderer
              & VkIssue(ref b, tail, to, r, vp, viewport, near, far, indirect);
     }
 
-    /// <summary>Content pair <paramref name="feat"/>'s <paramref name="v"/> program for batch <paramref name="g"/>, or null
-    /// while it or its pipeline is still being built off the frame. Under the loading hold only the program is awaited.</summary>
-    private static VkProg? VkContentReady(int feat, ContentVariant v, int g, VkTargets targets, int blendKey, bool underHold)
+    /// <summary>Content pair <paramref name="feat"/>'s <paramref name="v"/> program for a draw of batch <paramref name="g"/>, or null
+    /// without it or its pipeline: refused, or still being built, which the frame then owes the screen.</summary>
+    private static VkProg? VkContentReady(int feat, ContentVariant v, int g, VkTargets targets, int blendKey)
     {
-        VkProg? p = VkContent(feat, v);
+        VkProg? p = VkContent(feat, v, out bool waits);
         int fmt = _batch[g].Vao & ~DbArenaVaoBit;
-        return p != null && !underHold && (uint)fmt < MeshArena.Formats && !MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull
-               && !VkTryPipeline(p, fmt, targets, blendKey, out _, asyncOnly: true) ? null : p;
+        if (p != null && (uint)fmt < MeshArena.Formats && !MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull)
+        {
+            WorldPipe pipe = VkPipeline(p, fmt, targets, blendKey);
+            waits = pipe == WorldPipe.Building;
+            if (pipe != WorldPipe.Made) p = null;
+        }
+        if (waits) LoadProgress.BuildWaits();
+        return p;
     }
 
     /// <summary>One range of batches, deciding per batch: the program, the
@@ -940,7 +939,6 @@ public sealed unsafe partial class AlloyRenderer
         bool washTest = Renderer.WashTest.V;
         bool ssaoLive = SsaoPassVk.Live && !_capturing && !s.Oit;
         float aoDirect = ssaoLive ? SsaoPass.Direct : 0f;
-        bool underHold = s.Dev!.UnderHold;
         for (int g = from; g < to; g++)
         {
             byte cls = _batch[g].Cls;
@@ -979,8 +977,8 @@ public sealed unsafe partial class AlloyRenderer
             // the pair's own G-buffer program follows the stock one: no sun of its own while cx_defsun_cs adds it, or
             // while there is none. Its inline-sun twin draws until that one is built.
             VkProg? contentProg = variant == ContentVariant.Deferred && r.Targets != VkTargets.Glow && _vkdef.SunGbufActive
-                                ? VkContentReady(feat, ContentVariant.DeferredNoSun, g, r.Targets, blendKey, underHold) : null;
-            contentProg ??= variant is { } v ? VkContentReady(feat, v, g, r.Targets, blendKey, underHold) : null;
+                                ? VkContentReady(feat, ContentVariant.DeferredNoSun, g, r.Targets, blendKey) : null;
+            contentProg ??= variant is { } v ? VkContentReady(feat, v, g, r.Targets, blendKey) : null;
             if (!r.Gbuf && !r.Interior && contentProg == null
                 && Issue.SkipPlainBlendedFallback(content, altersAlpha, ContentPrograms.MayMove(feat), split && r.SplitRan))
                 continue;

@@ -5,7 +5,7 @@
 
 use cx_alloy::colour::declared::Reads;
 use cx_alloy::colour::plan::{SetScratch, class, own_sampled, resolve};
-use cx_alloy::colour::program::register;
+use cx_alloy::colour::program::{Waits, register};
 use cx_alloy::colour::{COLOUR, FrameBinds, Names, Own, PlanEntry};
 use cx_alloy::frame::arena::ArenaHead;
 use cx_alloy::programs::source::on_game_thread;
@@ -26,6 +26,13 @@ use super::pass_fog::{FogBindSet, set_in};
 pub unsafe extern "C" fn cxrs_alloy_colour_prog_add(dev: *const Device, handle: u64) -> u64 {
     let Some(d) = (unsafe { dev_in(dev) }) else { return 0 };
     if on_game_thread() { register(d, handle) } else { 0 }
+}
+
+/// Which draws have a missing pipeline built on the spot from here on: a `cx_alloy::colour::program::Waits`. The frame says so
+/// for its own length; a check, which wants every draw, finds `All`.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_alloy_colour_waits(which: u8) {
+    COLOUR.lock().set_waits(Waits::of(which));
 }
 
 /// The sampled bindings of a draw that are its own (`cx_alloy::colour::plan::own_sampled`, which every record resolves

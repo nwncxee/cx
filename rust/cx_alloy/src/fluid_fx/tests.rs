@@ -10,7 +10,7 @@ use cx_vk::types::{BufferId, CompareOp, ShaderId};
 
 use super::*;
 use crate::TEST_SERIAL;
-use crate::colour::PlanEntry;
+use crate::colour::{PlanEntry, Waits};
 use crate::colour::plan::{class, ubo};
 use crate::fake::FakeDevice;
 
@@ -243,20 +243,24 @@ fn a_prewarm_makes_the_pipeline_and_records_nothing() {
 }
 
 #[test]
-fn a_splash_after_the_upscale_waits_for_the_worker_that_builds_it() {
+fn a_step_shows_once_the_worker_that_builds_it_is_done() {
     let _serial = TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);
     let (mut s, mut c) = (FluidFxState::fresh(0), ColourState::fresh(0));
-    let p = c.add(&dev, ShaderId(1), ShaderId(2), &plan(false), "fluid splash");
-    let label = "vk fluid splash fluid splash after the upscale";
-    dev.refuse(label, Refusal::NotYet);
-    let mut f = frame(STEP_LATE, p);
-    f.warm = WARM_AHEAD;
-    assert_eq!(run(&mut s, &mut c, &dev, &f, false).status, status::IDLE);
-    f.warm = 0;
-    assert_eq!(run(&mut s, &mut c, &dev, &f, true).status, status::IDLE);
-    let built = c.add(&dev, ShaderId(3), ShaderId(4), &plan(false), "built");
-    assert_eq!(run(&mut s, &mut c, &dev, &frame(STEP_LATE, built), true).status, status::RECORDED);
+    c.set_waits(Waits::Bare);
+    for step in [STEP_SPLASH, STEP_LATE, STEP_MOVES, STEP_LENS] {
+        let p = c.add(&dev, ShaderId(1), ShaderId(2), &plan(false), "fluid splash");
+        dev.s.borrow_mut().busy = true;
+        let mut f = frame(step, p);
+        f.warm = WARM_AHEAD;
+        assert_eq!(run(&mut s, &mut c, &dev, &f, false).status, status::IDLE);
+        f.warm = 0;
+        assert_eq!(run(&mut s, &mut c, &dev, &f, true).status, status::IDLE, "step {step}");
+        dev.s.borrow_mut().busy = false;
+        let out = run(&mut s, &mut c, &dev, &f, true);
+        assert_eq!(out.status, status::RECORDED, "step {step}");
+        assert!(!seen(out.bytes).is_empty());
+    }
 }
 
 #[test]

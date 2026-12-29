@@ -11,6 +11,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use cx_host::platform::sync::SpinMutex;
+use cx_host::services::alloy::load_builds;
 use cx_vk::error::Refusal;
 use cx_vk::types::{
     AttachmentBlend, AttachmentFormats, DepthState, MAX_COLORS, PipelineDescFfi, PipelineId, RasterState, ShaderId,
@@ -72,6 +73,30 @@ impl Ahead {
     }
 }
 
+/// Which draws have a missing pipeline built on the spot, the game standing still for it. What the others miss a worker
+/// builds, and they sit out until it is there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Waits {
+    /// Every one: a check looks at them all.
+    #[default]
+    All = 0,
+    /// Those with nothing to stand in for them ([`ColourState::pipeline`]): the frame is seen.
+    Bare = 1,
+    /// None: the loading picture is over the frame.
+    None = 2,
+}
+
+impl Waits {
+    pub const fn of(v: u8) -> Self {
+        match v {
+            1 => Self::Bare,
+            2 => Self::None,
+            _ => Self::All,
+        }
+    }
+}
+
 /// One registered program.
 pub struct ColourProg {
     serial: u32,
@@ -94,29 +119,31 @@ pub struct ColourState {
     key: usize,
     /// The last serial handed out; carried over a device change, so no handle of the old device matches.
     serial: u32,
+    waits: Waits,
     progs: Vec<Option<ColourProg>>,
 }
 
 impl ColourState {
     pub const fn fresh(key: usize) -> Self {
-        Self { key, serial: 0, progs: Vec::new() }
+        Self { key, serial: 0, waits: Waits::All, progs: Vec::new() }
     }
 
     fn adopt(&mut self, key: usize) {
         if self.key != key {
-            let serial = self.serial;
-            *self = Self::fresh(key);
-            self.serial = serial;
+            *self = Self { key, progs: Vec::new(), ..*self };
         }
     }
 
     /// The device was destroyed: its programs and pipelines went with it.
     pub fn forget(&mut self, key: usize) {
         if self.key == key {
-            let serial = self.serial;
-            *self = Self::fresh(0);
-            self.serial = serial;
+            self.adopt(0);
         }
+    }
+
+    /// Which draws wait for a build from here on.
+    pub fn set_waits(&mut self, waits: Waits) {
+        self.waits = waits;
     }
 
     /// Registers a program built of `vs` and `fs` (their owner's modules) binding as `plan` says; its handle, or 0
@@ -182,35 +209,48 @@ impl ColourState {
         true
     }
 
-    /// The program's pipeline under `st`, made on first ask (`what` names it in the device's log). `None` for an
-    /// unknown program or a pipeline the device refused: one it tries again is asked for at the next call, any other
-    /// stays refused for this program.
+    /// The program's pipeline under `st` for a draw that nothing stands in for, made on first ask (`what` names it in the
+    /// device's log). `None` for an unknown program, a pipeline still being built ([`Waits`]), or one the device refused: one
+    /// it tries again is asked for at the next call, any other stays refused for this program.
     pub fn pipeline(&mut self, dev: &impl PassDevice, h: ProgHandle, st: &PipeState, what: &str) -> Option<PipelineId> {
-        self.ask(dev, h, st, what, true).ok()
+        self.draw(dev, h, st, what, self.waits != Waits::None).ok()
     }
 
-    /// [`Self::pipeline`], saying why there is none: [`Ahead::Building`] for one the device tries again, else
-    /// [`Ahead::Refused`].
+    /// The same for a draw that can sit out, saying why there is none: [`Ahead::Building`] for one being built or tried
+    /// again, else [`Ahead::Refused`].
     pub fn try_pipeline(&mut self, dev: &impl PassDevice, h: ProgHandle, st: &PipeState, what: &str) -> Result<PipelineId, Ahead> {
-        self.ask(dev, h, st, what, true)
+        self.draw(dev, h, st, what, self.waits == Waits::All)
     }
 
-    /// The same without waiting for the build: a worker makes it, and [`Self::pipeline`] finds it once this says
-    /// [`Ahead::Made`]. Cold.
+    /// The same for a draw to come, which this frame does not owe the screen. Cold.
+    pub fn prewarm(&mut self, dev: &impl PassDevice, h: ProgHandle, st: &PipeState, what: &str) -> Ahead {
+        self.ask(dev, h, st, what, self.waits == Waits::All).map_or_else(|a| a, |_| Ahead::Made)
+    }
+
+    /// [`Self::prewarm`] by a worker in a check too: a draw finds it once this says [`Ahead::Made`]. Cold.
     pub fn pipeline_ahead(&mut self, dev: &impl PassDevice, h: ProgHandle, st: &PipeState, what: &str) -> Ahead {
         self.ask(dev, h, st, what, false).map_or_else(|a| a, |_| Ahead::Made)
     }
 
-    /// The program's pipeline under `st`, asked of the device when it was neither made nor refused for good; never
-    /// `Err(Ahead::Made)`.
-    fn ask(&mut self, dev: &impl PassDevice, h: ProgHandle, st: &PipeState, what: &str, wait: bool) -> Result<PipelineId, Ahead> {
+    /// [`Self::ask`] for a draw of this frame, which counts among what sits it out.
+    fn draw(&mut self, dev: &impl PassDevice, h: ProgHandle, st: &PipeState, what: &str, here: bool) -> Result<PipelineId, Ahead> {
+        let got = self.ask(dev, h, st, what, here);
+        if got == Err(Ahead::Building) {
+            load_builds::waits();
+        }
+        got
+    }
+
+    /// The program's pipeline under `st`, asked of the device when it was neither made nor refused for good, and built
+    /// `here` or by a worker; never `Err(Ahead::Made)`.
+    fn ask(&mut self, dev: &impl PassDevice, h: ProgHandle, st: &PipeState, what: &str, here: bool) -> Result<PipelineId, Ahead> {
         let slot = if self.key == dev.key() { self.slot(h) } else { None };
         let Some(p) = slot.and_then(|i| self.progs[i].as_mut()) else { return Err(Ahead::Refused) };
         let id = match p.made(st) {
             Some(id) => id,
             None => {
                 let (d, label) = p.wanted(st, what);
-                let id = match if wait { dev.pipeline(&d, &label) } else { dev.pipeline_ahead(&d, &label) } {
+                let id = match if here { dev.pipeline(&d, &label) } else { dev.pipeline_ahead(&d, &label) } {
                     Err(Refusal::NotYet) => return Err(Ahead::Building),
                     got => got.unwrap_or(PipelineId::NULL),
                 };
