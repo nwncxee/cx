@@ -619,6 +619,7 @@ mod tests {
     /// every other one, and the client died of an allocation of tens of gigabytes.
     #[test]
     fn the_lists_the_results_change_hands_in_stop_growing() {
+        const FRAMES: u64 = if cfg!(miri) { 1000 } else { 4000 };
         let mut x = 0x9E37_79B9_u32;
         let mut below = |n: u32| {
             x ^= x << 13;
@@ -630,7 +631,7 @@ mod tests {
         let (mut out, mut workers) = (Vec::new(), Vec::new());
         assert!(!take_done(&jobs, &mut out));
         let (mut asked, mut came, mut owed) = (0, 0, 0);
-        for _ in 0..4000 {
+        for _ in 0..FRAMES {
             if below(8) == 0 {
                 for _ in 0..=below(4) {
                     queue(&mut jobs.lock(), job(asked));
@@ -657,7 +658,7 @@ mod tests {
             let seats = out.capacity().max(jobs.lock().done.capacity());
             assert!(seats <= 2 * (owed + 1), "{seats} seats after {came} builds, at most {owed} of them at once");
         }
-        assert!(came > 500);
+        assert!(came > FRAMES / 8);
     }
 
     #[test]
