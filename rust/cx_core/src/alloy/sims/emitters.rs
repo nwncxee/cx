@@ -387,6 +387,9 @@ fn roomy<T>(v: &mut Vec<T>, to: usize) -> bool {
     v.try_reserve_exact(to.saturating_sub(v.len())).is_ok()
 }
 
+/// The most particles an emitter is given room for before it has them. One that comes to have more is given twice the room each time.
+const AT_REST: i32 = 4096;
+
 impl Sim {
     pub fn new(max_emitters: usize, max_parts: usize) -> Self {
         Self {
@@ -499,8 +502,7 @@ impl Sim {
         slot.mode = ask.mode;
         slot.mover = emit_select_mover(ask.flags);
         slot.chunk = ask.chunk;
-        // nothing is kept yet but where it stands, so a trail has room for the way here from nowhere
-        let kept = Kept { pos: ask.world_pos, ..Kept::default() };
+        let kept = Kept { pos: ask.world_pos, prev_pos: ask.world_pos, ..Kept::default() };
         self.grow::<M>(s, ask, &kept, 0.0)
     }
 
@@ -576,6 +578,8 @@ impl Sim {
     fn want<M: Maths>(slot: &Slot, ask: &Ask, kept: &Kept, dt: f32) -> i32 {
         let rate = ask.birth_rate;
         let want = emit_want_f32(slot.mode, rate, ask.life, dt);
+        // rate times life is what there is once the first of them die, which of a life of hours is never seen
+        let want = if slot.mode == mode::LIGHTNING { want } else { want.min(AT_REST) };
         let births = if slot.mode == mode::FOUNTAIN && rate > 0.0 {
             if ask.trail != 0 {
                 1 + whole(rate * len::<M>(add(sub(kept.pos, kept.prev_pos), kept.leftover)))

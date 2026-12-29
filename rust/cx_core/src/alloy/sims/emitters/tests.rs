@@ -128,6 +128,25 @@ fn a_block_has_room_for_what_its_emitter_can_bear() {
 }
 
 #[test]
+fn a_block_is_as_large_as_what_lives_in_it() {
+    let mut s = sim();
+    let far = [3000.0, -4000.0, 0.0];
+    step(&mut s, 1, 0.1, &[Ask { birth_rate: 10.0, life: 1.0, trail: 1, world_pos: far, owner_pos: far, ..ask(1, mode::FOUNTAIN) }]);
+    assert_eq!(slot(&s, 1).cap, 16, "a trail has room for its way, and not for that from the world's origin");
+    let ages = Ask { birth_rate: 100.0, life: 1e6, ..ask(2, mode::FOUNTAIN) };
+    step(&mut s, 2, 0.1, &[ages]);
+    assert_eq!((slot(&s, 2).cap, s.tell().cap_lost), (4096, 0));
+    for n in 3..70 {
+        step(&mut s, n, 1.0, &[ages]);
+    }
+    assert_eq!((slot(&s, 2).cap, slot(&s, 2).live, s.tell().cap_lost), (8192, 6710, 0), "and yet nobody is refused");
+    for bad in [f32::INFINITY, f32::MAX] {
+        step(&mut s, 80, 0.01, &[Ask { birth_rate: 10.0, life: bad, ..ask(3, mode::FOUNTAIN) }]);
+        assert!(slot(&s, 3).cap <= 4096);
+    }
+}
+
+#[test]
 fn what_lands_is_thrown_back_or_lies() {
     let v = |[x, y, z]: V3| Vec3F { x, y, z };
     let z = v([0.0, 0.0, 1.0]);
