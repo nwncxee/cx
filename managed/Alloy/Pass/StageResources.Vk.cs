@@ -455,10 +455,12 @@ internal static unsafe partial class StageResources
         return true;
     }
 
-    /// <summary>A loading picture hides this frame, as one that fades out or lets the new area in does not. What a native stage
-    /// needs is then made off it, all at once, and the stage sits out until it is there. On a frame that is seen only a sky's is,
-    /// since something else draws until then (<see cref="MakePasses"/>); any other is built where it is asked for.</summary>
-    internal static bool Covered => LightmapBake.Covering || CX.Ui.LoadScreen.Waiting || CX.Ui.AreaSwap.Covering && CX.Ui.AreaSwap.Now.Arrive == 0f;
+    /// <summary>A loading picture hides this frame, or will by the time it is presented, as one that fades out or lets the new area
+    /// in does not. What a native stage needs is then made off it, all at once, and the stage sits out until it is there. On a
+    /// frame that is seen only a sky's is, since something else draws until then (<see cref="MakePasses"/>); any other is built
+    /// where it is asked for.</summary>
+    internal static bool Covered => LightmapBake.Covering || LightmapBake.BeforeFirst || CX.Ui.LoadScreen.Waiting
+                                 || CX.Ui.AreaSwap.Covering && CX.Ui.AreaSwap.Now.Arrive == 0f;
 
     /// <summary>Has the workers make stage <paramref name="nativeRef"/>, one of CX's own, for it to take over from what draws now:
     /// it is declared, put away, until <see cref="ContentPoll.Ready"/> says that a <see cref="Declare"/> brings it on with nothing
@@ -518,7 +520,7 @@ internal static unsafe partial class StageResources
         bool waited = s.Waited && s.LastUse < AlloyRenderer.FrameSeq - 1;
         ContentPoll at = r.Set != 0 || Covered || waited ? VkAskPasses(vk, id, s, r, log) : ContentPoll.Unasked;
         if (at == ContentPoll.Refused) return false;
-        if (at == ContentPoll.Waiting && Covered) { LoadProgress.BuildWaits(); return false; }
+        if (at == ContentPoll.Waiting && Covered) { LoadProgress.BuildWaits(s.Ref); return false; }
         if (at == ContentPoll.Waiting && waited) return false;
         bool made = at == ContentPoll.Ready;
         if (!made)

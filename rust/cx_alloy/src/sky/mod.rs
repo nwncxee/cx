@@ -293,7 +293,7 @@ fn ready(
     }
     let st = pipe_state(f, d);
     if f.ahead != 0 && colours.pipeline_ahead(dev, d.prog, &st, LABEL) == Ahead::Building {
-        load_builds::waits();
+        load_builds::waits(format_args!("a pipeline of the sky's"));
         return None;
     }
     let pipe = colours.pipeline(dev, d.prog, &st, LABEL)?;

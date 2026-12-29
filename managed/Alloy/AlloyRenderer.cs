@@ -279,7 +279,6 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
         // latch), states in which the colour bracket's own Drain never runs.
         FramePump.Deferred = static () =>
         {
-            LoadProgress.FrameEnds();
             OwnedTextures.Drain(); SampleVram();
             LightmapBake.ReleaseIdle();
             // CX-117: the registry's uploads and bindless mints, the master palette's upload and the
@@ -500,6 +499,7 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
         // GuiPass, which only installs when the GUI pass arms -- a sighting that never expires would leave
         // a freed camera readable after a module unload.
         AlloyCamera.NewFrame();
+        LoadProgress.FrameEnds();   // the shadow bracket counts before the frame's deferred work, so its end is here and not there
         bool available = FramePump.Available;
         bool inModule = GameGate.InModule;
         long nowTicks = _bench != null ? Stopwatch.GetTimestamp() : 0;

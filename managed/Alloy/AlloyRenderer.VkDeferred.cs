@@ -432,7 +432,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Ensure a lazy G-buffer variant (<see cref="ProgId.LitDeferredNoSun"/> or
     /// <see cref="ProgId.LitDeferredNoSoft"/>) matches the current <see cref="ProgId.LitDeferred"/>
     /// instance and is compiled on <paramref name="vk"/>, its pipelines into <paramref name="targets"/> with it: until the
-    /// workers have them <see cref="ProgId.LitDeferred"/> draws, sun and all.</summary>
+    /// workers have them <see cref="ProgId.LitDeferred"/> draws the same, sun and all, so the frame owes nothing.</summary>
     private static bool VkDefGbufProgReady(VkBackend vk, VkColourState s, VkTargets targets, ProgId id, ref VkProg? prog, ref VkProg? baseProg,
                                            ref bool failed)
     {
@@ -450,15 +450,10 @@ public sealed unsafe partial class AlloyRenderer
             failed = prog == null;
         }
         if (prog == null) return false;
-        bool made = true, waits = false;
+        bool made = true;
         for (int f = 0; f < MeshArena.Formats; f++)
-        {
-            if (MeshArena.VkVbo((MeshArena.Fmt)f).IsNull || s.Layouts[f].IsNull) continue;
-            WorldPipe pipe = VkPipeline(prog, f, targets, 0);
-            made &= pipe == WorldPipe.Made;
-            waits |= pipe == WorldPipe.Building;
-        }
-        if (waits) LoadProgress.BuildWaits();
+            if (!MeshArena.VkVbo((MeshArena.Fmt)f).IsNull && !s.Layouts[f].IsNull)
+                made &= VkPipeline(prog, f, targets, 0) == WorldPipe.Made;
         return made;
     }
 

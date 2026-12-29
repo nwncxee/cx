@@ -258,7 +258,8 @@ impl ColourState {
         let known = self.refused.len();
         let got = self.ask(dev, h, st, what, here);
         if got == Err(Ahead::Building) {
-            load_builds::waits();
+            let label = self.slot(h).and_then(|i| self.progs[i].as_ref()).map_or("", |p| &p.label);
+            load_builds::waits(format_args!("vk {label} {what}"));
         } else if let Some(&(id, ..)) = self.refused.get(known) {
             self.unheard |= 1 << id as u32;
         }

@@ -15,15 +15,16 @@ namespace CX.Alloy;
 /// the engine's own load screen (<c>CGuiAreaLoadscreen</c>) ends when the engine ends it: the server hears its
 /// load-screen-finished GUI event, and input comes back, on vanilla timing. While the engine's panel still shows its
 /// art the cover is a caption on it; once the engine is done the cover is CX's own backdrop and bar.
-/// <para>A cover hides the world, so it never outlives the player's first input: any key lifts it and goes on to the
-/// engine, a click or Escape lifts it and is spent on that, and a character that is being driven lifts it whatever
-/// the pump saw. Both earlier holds broke play by withholding something: the AreaLoaded send (#452), then
+/// <para>A cover hides the world, so it never outlives the player's first input: any key but a modifier lifts it and goes on
+/// to the engine, a click or Escape lifts it and is spent on that, and a character that is being driven lifts it whatever
+/// the pump saw. Nor does it hide what the player is to read and answer: a conversation or a dialog of the game's ends the
+/// wait and its picture (<see cref="StepAside"/>). Both earlier holds broke play by withholding something: the AreaLoaded send (#452), then
 /// <c>CGuiAreaLoadscreen::Update</c>, which held back the engine's input and its drive packets for the length of
 /// the hold. <c>tools/gates/hold-draw-only.sh</c> keeps this file from hooking the engine again.</para>
 /// <para>It is also the picture of the load's wait (<see cref="LoadProgress.WaitStep"/>, <c>ui.loadwait</c>), which runs from the
 /// area's first frame for as long as textures and shaders near the player are missing and keep coming. While it runs none of
-/// the bake's reasons lifts the cover, and where the bake has none up, or a silent one, the wait puts it up. With the
-/// area-change effect on, the effect is the picture and takes input as the cover does.</para></summary>
+/// the bake's reasons lifts the cover, and where the bake has none up, or a silent one, the wait puts it up, before the player
+/// sees the area or not at all. With the area-change effect on, the effect is the picture and takes input as the cover does.</para></summary>
 internal static unsafe partial class LightmapBake
 {
     /// <summary>Hard ceiling on the local hold, whatever the knob says.</summary>
@@ -64,6 +65,8 @@ internal static unsafe partial class LightmapBake
         public bool WaitRaised;
         /// <summary>The wait's picture is the area-change effect, and the load's words stand over it from the next frame on.</summary>
         public bool OverSwap, Words;
+        /// <summary>Why the picture is to go at the next present; null when nothing asks for it.</summary>
+        public volatile string? Aside;
     }
     private static readonly HoldState _hold = new();
     private static long _holdT0;
@@ -96,6 +99,22 @@ internal static unsafe partial class LightmapBake
 
     /// <summary>The present will put the load's words over the area-change effect.</summary>
     internal static bool WordsOverSwap => _hold.Words;
+
+    /// <summary>The area is loaded and no frame of it has been presented yet. The present of the first one puts a picture over it
+    /// if a draw is missing from it, so nobody sees that frame either.</summary>
+    internal static bool BeforeFirst => LoadProgress.WaitOwed && !_hold.Wait.Stays;
+
+    /// <summary>Something opened that the player is to read and answer, as a conversation: the picture goes at the next present.
+    /// Any thread.</summary>
+    internal static void StepAside(string why)
+    {
+        if (LoadProgress.WaitOwed || Covering) _hold.Aside = why;
+    }
+
+    /// <summary>A key against the cover (<see cref="CoverInput"/>). A modifier on its own is the start of a chord, often of one that
+    /// leaves the game's window, and does nothing to it.</summary>
+    private static bool CoverKey(uint key)
+        => !KeyNames.IsModifier(key) && CoverInput(key == KeyEscape ? RustHost.LmCoverEscape : RustHost.LmCoverKey, 0);
 
     /// <summary>One input event against the cover, decided in <c>cx_core</c> (<c>lm_cover_input</c>): a key lifts
     /// the cover and is the engine's; Escape and a press lift it and are spent; a release is spent only when its
@@ -164,6 +183,7 @@ internal static unsafe partial class LightmapBake
     private static void AreaLoadedSent(bool canHold, bool canWait = false)
     {
         if (LoadProgress.WaitOwed) WaitOver("another area is loaded");
+        _hold.Aside = null;
         OnAreaLoaded();
         StampsReset();
         TakeAreaKey();
@@ -350,7 +370,9 @@ internal static unsafe partial class LightmapBake
         {
             Focusable = false,
             AboveScreenFade = true,
-            OnKey = (key, _) => CoverInput(key == KeyEscape ? RustHost.LmCoverEscape : RustHost.LmCoverKey, 0),
+            // it is drawn over the server's windows too, which would else have the click meant for it
+            CapturesPointer = true,
+            OnKey = (key, _) => CoverKey(key),
             OnMouseButton = (down, button, _, _) => CoverInput(down ? RustHost.LmCoverPress : RustHost.LmCoverRelease, button),
         };
         FrameRegistry.Global.Register(FramePhase.PrePresent, 20, DrawSurface, "LightmapBake.hold", log);
@@ -391,7 +413,10 @@ internal static unsafe partial class LightmapBake
         if (RustHost.UiCutsceneMode()) { WaitOver("a cutscene is on"); return; }
         bool placed = PostChain.ResolveSeq != _hold.Painted && !LoadScreen.Waiting;
         _hold.Painted = PostChain.ResolveSeq;
-        LoadProgress.Waits w = LoadProgress.WaitStep(placed);
+        // the game's own load screen is one of its modal panels, and is still there while it fades out
+        if (placed && Native.ModalPanels() > (LoadScreen.PanelUp ? 1 : 0)) { Lift("a dialog of the game's is open"); return; }
+        bool swap = AreaSwap.Covering;
+        LoadProgress.Waits w = LoadProgress.WaitStep(placed, picture: swap || Covering);
         switch (w.Event)
         {
             case LoadProgress.WaitEvent.In:
@@ -400,11 +425,11 @@ internal static unsafe partial class LightmapBake
                 return;
             case LoadProgress.WaitEvent.Stalled: WaitOver("nothing more came", in w); return;
             case LoadProgress.WaitEvent.Cap: WaitOver($"{UiKnobs.LoadWait.V} s are up", in w); return;
+            case LoadProgress.WaitEvent.Seen: WaitOver("no picture is up, so the rest comes in view", in w); return;
         }
         if (!w.Stays) return;
         _hold.Wait = w;
         _hold.EngineWaited = true;   // the area is shown, so what is left of the engine's art is fading out
-        bool swap = AreaSwap.Covering;
         if (!Held)
         {
             if (swap || w.Cover) { StampsReset(); Raise(silent: swap); _hold.WaitRaised = true; }
@@ -413,11 +438,12 @@ internal static unsafe partial class LightmapBake
         _hold.OverSwap = swap && _silentHold;
         if (_surface != null) _surface.SuppressChords = Stands;
         if (w.Event == LoadProgress.WaitEvent.Began)
-            _log?.Info($"LoadWait: missing near the player on the area's first frame: {Missing(w)} -- waiting up to {UiKnobs.LoadWait.V} s"
-                     + (swap ? " under the area-change effect" : Covering ? " under the loading picture" : ""));
+            _log?.Info($"LoadWait: missing near the player on the area's first frame: {Missing(w)} -- "
+                     + (swap || Covering ? $"waiting up to {UiKnobs.LoadWait.V} s under the {(swap ? "area-change effect" : "loading picture")}" : "too little for a picture"));
     }
 
-    private static string Missing(in LoadProgress.Waits w) => $"{w.Textures} textures, {w.Builds} draws whose shader is not built";
+    private static string Missing(in LoadProgress.Waits w)
+        => $"{w.Textures} textures, {w.Builds} draws whose shader is not built" + (w.Builds > 0 ? $" (the first: {LoadProgress.BuildNamed})" : "");
 
     private static void WaitOver(string why) => WaitOver(why, in _hold.Wait);
 
@@ -439,6 +465,7 @@ internal static unsafe partial class LightmapBake
     /// pause shows nowhere, and a char buffer is the fix if it ever does.</summary>
     private static void DrawSurface()
     {
+        if (_hold.Aside is { } aside) { _hold.Aside = null; Lift(aside); }
         if (LoadProgress.WaitOwed) WaitTick();
         if (!Held) return;
         bool waits = _hold.Wait.Stays;

@@ -360,7 +360,7 @@ public sealed unsafe partial class CasterPass
             if (nd > 0) _invalidate = true;
         }
         // the maps are kept without the casters these draw, or with plain ones
-        if (s.Links.Count != 0 || s.DepthWaits != 0 || s.PendingContent.Count != 0) LoadProgress.BuildWaits();
+        if (s.Links.Count != 0 || s.DepthWaits != 0 || s.PendingContent.Count != 0) LoadProgress.BuildWaits("the shadow maps");
         // the bounds FIRST: sizing them here keeps every dispatch below naming a live id
         AlloyRenderer.VkRecordCasterBounds(vk, s.Cmds);
         long n = CasterGatherVk.BoundsStanding ? 0L : CasterGatherVk.NoteNoBounds();

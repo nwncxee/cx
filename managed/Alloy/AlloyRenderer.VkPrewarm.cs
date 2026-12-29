@@ -55,9 +55,10 @@ public sealed unsafe partial class AlloyRenderer
     private static void VkPrewarmSolid(VkColourState s, VkTargets colour)
     {
         ReadOnlySpan<VkTargets> solid = [colour, VkTargets.Prepass, VkTargets.Cover];
-        bool waits = false;
-        foreach (VkProg? p in s.Progs) waits |= p != null && VkPipesWait(s, p, solid);
-        if (waits) LoadProgress.BuildWaits();
+        string? waits = null;
+        foreach (VkProg? p in s.Progs)
+            if (p != null && VkPipesWait(s, p, solid)) waits ??= p.Label;
+        if (waits != null) LoadProgress.BuildWaits(waits);
     }
 
     /// <summary>Asks the workers for the pipelines <paramref name="p"/> draws with into those of <paramref name="sets"/> that are

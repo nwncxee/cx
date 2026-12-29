@@ -30,12 +30,12 @@ pub extern "C" fn cxrs_load_wait_owed() -> u8 {
 /// numbers, `out` has room for its answer, and the game thread makes the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_load_wait_step(
-    desk: *const SeatDesk, recipes: *const Recipes, placed: u8, from: *const [f32; 3], most: i32, out: *mut Waits,
+    desk: *const SeatDesk, recipes: *const Recipes, placed: u8, picture: u8, from: *const [f32; 3], most: i32, out: *mut Waits,
 ) {
     // SAFETY: as said.
     unsafe {
         let scene = desk.as_ref().zip(recipes.as_ref());
-        out.write(load_wait::step(scene, placed != 0, *from, most));
+        out.write(load_wait::step(scene, placed != 0, picture != 0, *from, most));
     }
 }
 
@@ -52,7 +52,7 @@ mod tests {
     fn step(placed: u8, most: i32) -> Waits {
         let mut out = Waits::default();
         // SAFETY: nothing is drawn from the tables, and the rest is there.
-        unsafe { cxrs_load_wait_step(core::ptr::null(), core::ptr::null(), placed, &[0.0; 3], most, &mut out) };
+        unsafe { cxrs_load_wait_step(core::ptr::null(), core::ptr::null(), placed, 1, &[0.0; 3], most, &mut out) };
         out
     }
 

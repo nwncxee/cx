@@ -29,6 +29,7 @@ internal static unsafe partial class LightmapBake
             EndsAtTheCeiling(check);
             NeedsNoBake(check);
             GivesASilentHoldItsCover(check);
+            StepsAsideForWhatThePlayerIsToRead(check);
             IsOverForAPlayerWhoWillNotWait(check);
             StaysUnderTheAreaChange(check);
         }
@@ -44,16 +45,13 @@ internal static unsafe partial class LightmapBake
         log.Info(check.Ok ? "LightmapBake.LoadWaitSelfCheck: passed" : "LightmapBake.LoadWaitSelfCheck: FAILED");
     }
 
-    /// <summary>More than are left to land without a cover.</summary>
-    private const int Many = 9;
-
-    /// <summary>One present of a frame that shows the area, in which so many draws waited for their shader.</summary>
+    /// <summary>A frame that shows the area, in which so many draws wait for their shader, and its present.</summary>
     private static void Present(int missing)
     {
-        for (int i = 0; i < missing; i++) LoadProgress.BuildWaits();
-        LoadProgress.FrameEnds();
+        for (int i = 0; i < missing; i++) LoadProgress.BuildWaits("a shader of the self-check's");
         _hold.Painted = PostChain.ResolveSeq - 1;
         DrawSurface();
+        LoadProgress.FrameEnds();
     }
 
     // Given an area whose cover is up for the bake, and one draw near the player that waits for its shader
@@ -83,53 +81,78 @@ internal static unsafe partial class LightmapBake
     }
 
     // Given a load with no hold for the bake
-    // When the area's first frame misses much
-    // Then a cover goes up on that frame, and it goes when nothing is missing
+    // When a draw is missing from the area's first frame
+    // Then that frame was drawn as one nobody sees, a cover goes up on it, and it goes when nothing is missing
     private static void NeedsNoBake(Checker check)
     {
         AreaLoadedSent(canHold: false, canWait: true);
-        check.Expect(!Held, "a cover went up before the area was shown");
-        Present(Many);
-        check.Expect(Covering, "the area is shown with much of it missing");
+        check.Expect(!Held && StageResources.Covered, "a cover went up before the area was shown, or its first frame is drawn as one that is seen");
+        Present(1);
+        check.Expect(Covering && StageResources.Covered, "the area is shown with a draw missing");
         Present(0);
-        check.Expect(!Held, "the cover outlived what it was for");
+        check.Expect(!Held && !StageResources.Covered, "the cover outlived what it was for");
 
         AreaLoadedSent(canHold: false, canWait: true);
         Present(0);
-        check.Expect(!Held && !LoadProgress.WaitOwed, "a cover went up over an area that misses nothing");
+        check.Expect(!Held && !LoadProgress.WaitOwed && !StageResources.Covered, "a cover went up over an area that misses nothing");
     }
 
     // Given a hold that draws nothing, for an area whose lighting is on file
-    // When the area's first frame misses much
+    // When a draw is missing from the area's first frame
     // Then the hold has its cover
     private static void GivesASilentHoldItsCover(Checker check)
     {
         AreaLoadedSent(canHold: true, canWait: true);
         _silentHold = true;
-        Present(Many);
-        check.Expect(Covering, "a silent hold shows the area with much of it missing");
+        Present(1);
+        check.Expect(Covering, "a silent hold shows the area with a draw missing");
+        Lift("selfcheck");
+    }
+
+    // Given a cover that something missing keeps up, or is about to
+    // When a conversation opens
+    // Then the next present shows it, and the cover does not come back; with no load under way nothing is asked for
+    private static void StepsAsideForWhatThePlayerIsToRead(Checker check)
+    {
+        foreach (bool shown in new[] { true, false })
+        {
+            AreaLoadedSent(canHold: true, canWait: true);
+            if (shown) Present(1);
+            StepAside("selfcheck");
+            Present(1);
+            check.Expect(!Held && !LoadProgress.WaitOwed, "a conversation is behind the cover" + (shown ? "" : ", opened before the area was shown"));
+            Present(1);
+            check.Expect(!Held, "the cover went up again over a conversation");
+        }
+        StepAside("selfcheck");
+        AreaLoadedSent(canHold: true, canWait: true);
+        Present(1);
+        check.Expect(Covering, "a conversation in the area before took the cover from this one");
         Lift("selfcheck");
     }
 
     // Given a cover that something missing keeps up, or is about to
     // When the player presses a key or clicks
-    // Then the cover goes and does not come back, and the input is the engine's or spent as under any cover
+    // Then the cover goes and does not come back, and the input is the engine's or spent as under any cover; a modifier on its own,
+    // which is the start of Alt+Tab, does nothing to it
     private static void IsOverForAPlayerWhoWillNotWait(Checker check)
     {
         AreaLoadedSent(canHold: false, canWait: true);
-        Present(Many);
-        check.Expect(!CoverInput(RustHost.LmCoverKey, 0) && !Held, "a key did not lift the cover, or was taken from the engine");
-        Present(Many);
+        Present(1);
+        const uint leftAlt = 0x400000E2;   // not-an-offset: SDLK_LALT
+        check.Expect(!CoverKey(leftAlt) && Covering, "Alt on its own lifted the cover, or was taken from the engine");
+        check.Expect(!CoverKey('w') && !Held, "a key did not lift the cover, or was taken from the engine");
+        Present(1);
         check.Expect(!Held, "the cover the player lifted went up again");
 
         AreaLoadedSent(canHold: true, canWait: true); _silentHold = false;
         check.Expect(CoverInput(RustHost.LmCoverPress, 1) && CoverInput(RustHost.LmCoverRelease, 1) && !Held, "a click before the area is shown did not lift the cover");
-        Present(Many);
+        Present(1);
         check.Expect(!Held, "the cover the player lifted before the area was shown went up on its first frame");
     }
 
     // Given the area-change effect in place of the load screen
-    // When the area's first frame misses much
+    // When a draw is missing from the area's first frame
     // Then the effect stays, no cover goes over it, and a click is spent on bringing the area
     private static void StaysUnderTheAreaChange(Checker check)
     {
@@ -140,9 +163,9 @@ internal static unsafe partial class LightmapBake
         check.Expect(AreaSwap.Covering, "precondition: a load screen after a world frame starts the effect");
         AreaLoadedSent(canHold: true, canWait: true);
         AreaSwap.Step(true, 7, true, null);
-        Present(Many);
+        Present(1);
         AreaSwap.Step(true, 0, true, null);
-        check.Expect(AreaSwap.Now.Arrive == 0f && Held && !Covering, "the effect let the area in with much of it missing, or a cover went over it");
+        check.Expect(AreaSwap.Now.Arrive == 0f && Held && !Covering, "the effect let the area in with a draw missing, or a cover went over it");
         check.Expect(CoverInput(RustHost.LmCoverPress, 1) && CoverInput(RustHost.LmCoverRelease, 1), "a click on the effect went on to an area nobody sees");
         AreaSwap.Step(true, 0, true, null);
         check.Expect(AreaSwap.Now.Arrive > 0f && !LoadProgress.WaitOwed && Held, "a click did not bring the area, or it ended the bake's silent hold");

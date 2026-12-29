@@ -2963,7 +2963,7 @@ public sealed unsafe partial class AlloyRenderer
             s.SurfaceMade &= pipe == WorldPipe.Made;
         }
         if (a.WaterfallRunCount > 0) VkWorldPipeline(vk, p, strip: false, VkTargets.Falls, 0, s.SubdivLayout);
-        if (waits) LoadProgress.BuildWaits();
+        if (waits) LoadProgress.BuildWaits(p.Label);
     }
 
     /// <summary>Draw frustum-visible cached subdivided fluid water tiles into <c>c.Hdr</c> + FSR reactive mask <c>c.React</c>,

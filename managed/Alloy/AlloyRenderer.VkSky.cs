@@ -76,7 +76,7 @@ public sealed unsafe partial class AlloyRenderer
             bool waits = false;
             VkProg? p = _skProg[i] != 0 ? VkSkyHosted(k, _skProg[i], ahead, log, out waits)
                                         : s.Progs[(int)ProgId.SkyDome];
-            if (waits) LoadProgress.BuildWaits();
+            if (waits) LoadProgress.BuildWaits("a program of the sky's");
             int fmt = _skFmt[i];
             bool cover = fmt == SkyCoverFmt;
             // a dome with no program or a format not on Vulkan goes over with none: Rust counts it out

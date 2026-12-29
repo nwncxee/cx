@@ -197,7 +197,7 @@ internal static unsafe class ContentPrograms
             Renew(s, "a native half stood down");
         if (s.P.Fwd != 0) return true;
         s.Wanted = true;
-        LoadProgress.BuildWaits();
+        LoadProgress.BuildWaits(s.Fs);
         return false;
     }
 

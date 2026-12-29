@@ -172,14 +172,14 @@ internal static unsafe class SkyStage
     {
         ref Entry e = ref Of(prog);
         if (e.Asked == 0) e.Asked = Environment.TickCount64;
-        bool there = !e.NatVsLive || Done(StageResources.MakePasses(e.NatVs, _log));
-        there &= !e.NatFsLive || Done(StageResources.MakePasses(e.NatFs, _log));
+        bool there = !e.NatVsLive || Done(StageResources.MakePasses(e.NatVs, _log), e.Vs);
+        there &= !e.NatFsLive || Done(StageResources.MakePasses(e.NatFs, _log), e.Fs);
         ContentPoll drawn = AlloyRenderer.VkSkyAhead(prog, fmt, src, dst);
-        there &= Done(drawn);
+        there &= Done(drawn, "a program of the sky's");
         if (e.NatVsLive && !StageResources.Live(e.NatVs) || e.NatFsLive && !StageResources.Live(e.NatFs))
         {
             // that half is hosted plainly from the next frame on (Replant), which is made as this was
-            LoadProgress.BuildWaits();
+            LoadProgress.BuildWaits("a program of the sky's");
             return false;
         }
         if (!there) return false;
@@ -193,10 +193,10 @@ internal static unsafe class SkyStage
 
     /// <summary>Is a part of a sky made or refused, rather than under way? A loading picture waits for one that is: each counts, so
     /// that the picture sees one of them come.</summary>
-    private static bool Done(ContentPoll at)
+    private static bool Done(ContentPoll at, string what)
     {
         if (at is not (ContentPoll.Waiting or ContentPoll.Unasked)) return true;
-        LoadProgress.BuildWaits();
+        LoadProgress.BuildWaits(what);
         return false;
     }
 
@@ -256,7 +256,7 @@ internal static unsafe class SkyStage
             StageResources.Fail(id, "the sky engine's program did not build (see the compile log above)", _log);
             return EngineFailed(ref e, "its program did not build");
         }
-        if (!Done(passes) | !Done(drawn)) return false;
+        if (!Done(passes, ShdEngine) | !Done(drawn, ShdEngine)) return false;
         StageResources.Declare(ShdEngine, _log, embedded: true);
         if (!StageResources.Live(id)) return EngineFailed(ref e, "its native stage stood down (see the line above)");
         _log?.Info($"SkyStage: the CX sky engine ({ShdEngine}) hosted for the sky -- native stage in linear HDR, made off the frame in "

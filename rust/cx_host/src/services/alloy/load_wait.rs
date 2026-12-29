@@ -71,9 +71,9 @@ pub fn owed() -> bool {
     WAIT.lock().wait.owed()
 }
 
-/// One frame: `placed` as [`Seen::placed`], the player at `from`, and the wait's most in seconds. `scene` is none where nothing is
-/// drawn from its tables, and no texture is missing there.
-pub fn step(scene: Option<(&SeatDesk, &Recipes)>, placed: bool, from: [f32; 3], most: i32) -> Waits {
+/// One frame: `placed` and `picture` as in [`Seen`], the player at `from`, and the wait's most in seconds. `scene` is none where
+/// nothing is drawn from its tables, and no texture is missing there.
+pub fn step(scene: Option<(&SeatDesk, &Recipes)>, placed: bool, picture: bool, from: [f32; 3], most: i32) -> Waits {
     let mut s = WAIT.lock();
     if !s.wait.going() && !(placed && s.wait.owed()) {
         return Waits::default();
@@ -83,8 +83,9 @@ pub fn step(scene: Option<(&SeatDesk, &Recipes)>, placed: bool, from: [f32; 3], 
     let seen = Seen {
         now,
         placed,
+        picture,
         textures: s.missing.len() as i32,
-        builds: load_builds::count(),
+        builds: load_builds::so_far(),
         filed: tex_workers::gate().work.filed(),
         most: u64::try_from(most).unwrap_or(0) * 1000,
     };

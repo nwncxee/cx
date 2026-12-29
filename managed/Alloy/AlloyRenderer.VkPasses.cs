@@ -913,6 +913,7 @@ public sealed unsafe partial class AlloyRenderer
     private static VkProg? VkContentReady(int feat, ContentVariant v, int g, VkTargets targets, int blendKey)
     {
         VkProg? p = VkContent(feat, v, out bool waits);
+        string what = p?.Label ?? "a program of a server's";
         int fmt = _batch[g].Vao & ~DbArenaVaoBit;
         if (p != null && (uint)fmt < MeshArena.Formats && !MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull)
         {
@@ -920,7 +921,7 @@ public sealed unsafe partial class AlloyRenderer
             waits = pipe == WorldPipe.Building;
             if (pipe != WorldPipe.Made) p = null;
         }
-        if (waits) LoadProgress.BuildWaits();
+        if (waits) LoadProgress.BuildWaits(what);
         return p;
     }
 

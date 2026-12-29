@@ -6,6 +6,9 @@
 //! in it. It is over as soon as nothing is missing, when nothing has come for [`STALL_MS`] ([`BUILD_STALL_MS`] while a program is
 //! being built), and when it has taken all the time the player gives it (`ui.loadwait`), whatever the counts say by then
 //! ([`verdict`]). The player may end it before that.
+//!
+//! Where no picture is up when it begins, one goes up if what is missing is [`worth`] it, and only before the player sees the
+//! area ([`UNSEEN_MS`]): after that there is nothing left to wait with, and the rest comes in view.
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -17,9 +20,10 @@ pub const STALL_MS: u64 = 3_000;
 /// driver's own cache off), and the count stands still until it has it.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const BUILD_STALL_MS: u64 = 15_000;
-/// Milliseconds that [`A_FEW`] missing things are given before a cover goes up for them. The game's own load screen still hides most
-/// of the area for so long, and a cover that is gone again at once is a flicker.
-pub const FLICKER_MS: u64 = 250;
+/// Milliseconds from the area's first frame in which a picture may go up: the game's own load screen, which fades out over 500,
+/// still hides most of the area. Later it would come down over an area that the player sees and may be walking in.
+pub const UNSEEN_MS: u64 = 250;
+/// So many textures come in view without a picture.
 pub const A_FEW: u32 = 8;
 /// Milliseconds a picture may stand still before it has to say what it waits for.
 pub const SILENT_MS: u64 = 1_000;
@@ -35,6 +39,14 @@ pub const IN: u8 = 2;
 pub const STALLED: u8 = 3;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const CAP: u8 = 4;
+/// It is over because no picture is up: what is missing was not worth one, or whatever was up is gone.
+pub const SEEN: u8 = 5;
+
+/// Whether so much missing is worth a picture. A build always is: a draw that waits for one is not there at all, and it may be
+/// all the ground of the area. A texture has something plain in its place.
+pub const fn worth(textures: u32, builds: u32) -> bool {
+    builds > 0 || textures > A_FEW
+}
 
 /// Whether the wait is over, and why, with so much missing. Times are milliseconds: since it began, since something last came, and
 /// the most it may take.
@@ -65,7 +77,10 @@ pub struct Seen {
     pub now: u64,
     /// The frame shows the area, and the player is in it.
     pub placed: bool,
-    /// Textures missing near the player, and draws and passes that sat the frame out for a build.
+    /// A picture is before the player: the load's cover, or the area-change effect.
+    pub picture: bool,
+    /// Textures missing near the player, and draws and passes that sat the frame out for a build. A frame that does not show the
+    /// area says nothing about its draws: the last one that did still stands.
     pub textures: i32,
     pub builds: i32,
     /// Textures landed or failed since the start, wherever they are drawn.
@@ -86,7 +101,7 @@ pub struct Waits {
     pub builds: i32,
     /// The picture that is up stays.
     pub stays: u8,
-    /// Where none is up, one is worth it.
+    /// Where none is up, one goes up.
     pub cover: u8,
     /// It has to say what it waits for.
     pub says: u8,
@@ -148,16 +163,20 @@ impl LoadWait {
         if self.phase != Phase::Going {
             return Waits::default();
         }
-        if s.filed != self.filed || s.textures < self.textures || s.builds < self.builds {
+        let builds = if s.placed { s.builds } else { self.builds };
+        if s.filed != self.filed || s.textures < self.textures || builds < self.builds {
             self.came = s.now;
         }
-        (self.textures, self.builds, self.filed) = (s.textures, s.builds, s.filed);
+        (self.textures, self.builds, self.filed) = (s.textures, builds, s.filed);
         let count = |n: i32| u32::try_from(n).unwrap_or(0);
-        let (textures, builds) = (count(s.textures), count(s.builds));
+        let (textures, builds) = (count(s.textures), count(builds));
         let left = textures.saturating_add(builds);
         self.most = self.most.max(left);
         let waited = s.now.saturating_sub(self.began);
-        let over = verdict(textures, builds, waited, s.now.saturating_sub(self.came), s.most);
+        let mut over = verdict(textures, builds, waited, s.now.saturating_sub(self.came), s.most);
+        if over == NOTHING && !s.picture && waited >= UNSEEN_MS {
+            over = SEEN;
+        }
         let stays = over == NOTHING;
         if !stays {
             self.end();
@@ -166,10 +185,10 @@ impl LoadWait {
         Waits {
             time: waited as f32 / 1000.0,
             done: 1.0 - left as f32 / self.most.max(1) as f32,
-            textures: s.textures,
-            builds: s.builds,
+            textures: self.textures,
+            builds: self.builds,
             stays: stays.into(),
-            cover: (stays && (left > A_FEW || waited >= FLICKER_MS)).into(),
+            cover: (stays && worth(textures, builds)).into(),
             says: (stays && waited >= SILENT_MS).into(),
             event,
         }
@@ -183,7 +202,7 @@ mod tests {
     const MOST: u64 = 20_000;
 
     fn seen(now: u64, textures: i32, builds: i32, filed: i64) -> Seen {
-        Seen { now: 5_000 + now, placed: true, textures, builds, filed, most: MOST }
+        Seen { now: 5_000 + now, placed: true, picture: true, textures, builds, filed, most: MOST }
     }
 
     fn armed() -> LoadWait {
@@ -206,6 +225,15 @@ mod tests {
         let last = w.step(&seen(52_016, 0, 0, 40));
         assert_eq!((last.event, last.stays, last.done, w.owed()), (IN, 0, 1.0, false), "at once");
         assert_eq!(w.step(&seen(52_032, 9, 9, 41)), Waits::default(), "what is asked for later is not this load's");
+    }
+
+    #[test]
+    fn a_frame_without_the_area_leaves_its_builds_as_they_were() {
+        let mut w = armed();
+        w.step(&seen(0, 0, 3, 0));
+        let o = w.step(&Seen { placed: false, ..seen(16, 0, 0, 0) });
+        assert_eq!((o.stays, o.builds), (1, 3));
+        assert_eq!(w.step(&seen(32, 0, 0, 0)).event, IN);
     }
 
     #[test]
@@ -255,14 +283,38 @@ mod tests {
     }
 
     #[test]
-    fn a_few_missing_things_are_no_flicker_and_a_still_picture_speaks() {
-        let at = |textures, builds, ms| {
-            let mut w = armed();
-            w.step(&seen(0, textures, builds, 0));
-            let o = w.step(&seen(ms, textures, builds, 1));
-            (o.cover, o.says)
+    fn a_picture_goes_up_for_one_build_or_for_more_than_a_few_textures() {
+        let first = |textures, builds| {
+            let o = armed().step(&Seen { picture: false, ..seen(0, textures, builds, 0) });
+            (o.stays, o.cover)
         };
-        assert_eq!([at(8, 0, 249), at(8, 0, 250), at(5, 4, 16), at(900, 0, 999), at(1, 0, 1_000)], [(0, 0), (1, 0), (1, 0), (1, 0), (1, 1)]);
+        assert_eq!([first(8, 0), first(9, 0), first(0, 1), first(0, 0)], [(1, 0), (1, 1), (1, 1), (0, 0)]);
+    }
+
+    /// The game's load screen is half gone after the quarter of a second.
+    #[test]
+    fn none_goes_up_over_an_area_that_the_player_sees() {
+        let bare = |ms, textures| Seen { picture: false, ..seen(ms, textures, 0, 0) };
+        let mut w = armed();
+        w.step(&bare(0, 3));
+        assert_eq!((w.step(&bare(249, 9)).cover, w.owed()), (1, true), "more is found missing in time");
+        let o = w.step(&bare(250, 900));
+        assert_eq!((o.event, o.stays, o.cover, w.owed()), (SEEN, 0, 0, false));
+
+        let mut w = armed();
+        w.step(&seen(0, 900, 0, 0));
+        assert_eq!(w.step(&seen(2_900, 900, 0, 0)).stays, 1, "one that is up stays");
+        assert_eq!(w.step(&bare(2_916, 900)).event, SEEN, "and nothing takes the place of one that is gone");
+    }
+
+    #[test]
+    fn a_picture_that_stands_still_says_what_it_waits_for() {
+        let says = |ms| {
+            let mut w = armed();
+            w.step(&seen(0, 1, 0, 0));
+            w.step(&seen(ms, 1, 0, 1)).says
+        };
+        assert_eq!([says(999), says(1_000)], [0, 1]);
     }
 
     /// No counts, however wrong, keep it past the time it is given, or past the last thing that came by more than they are given.
@@ -275,7 +327,7 @@ mod tests {
         };
         for _ in 0..if cfg!(miri) { 20 } else { 5_000 } {
             let (most, busy) = (roll(46) * 1_000, roll(3));
-            let (mut w, mut s, mut came) = (armed(), Seen { placed: true, most, ..Seen::default() }, 0);
+            let (mut w, mut s, mut came) = (armed(), Seen { placed: true, picture: roll(9) > 0, most, ..Seen::default() }, 0);
             loop {
                 let was = s;
                 match roll(3 + busy) {
@@ -292,6 +344,7 @@ mod tests {
                 }
                 let given = if s.builds > 0 { 15_000 } else { 3_000 };
                 assert!(s.now < most && s.now < came + given, "{s:?} stays, though the last thing came at {came}");
+                assert!(s.picture || s.now < 250, "{s:?} stays, and nothing hides the area");
                 s.now += 1 + roll(700);
             }
             assert!(!w.owed());
