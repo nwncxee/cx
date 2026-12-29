@@ -31,6 +31,9 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1, its frame generation and Fidelity
 19. ffx_frameinterpolation_inpainting.h: the UI goes back over a generated frame by the share of the world the presented
     frame's alpha says it lets through. The stock guess, from how far the colours differ, left the real frame's world
     showing behind a see-through panel wherever the panel barely changed it.
+20. ffx_types.h, ffx_vk.cpp, ffx_fsr3upscaler.cpp, ffx_opticalflow.cpp, ffx_frameinterpolation.cpp, ffx_dof.cpp: a job points at
+    its pipeline. It held a copy, 69 KB that every pass zeroed and copied several times over. The pipelines are members of
+    the effect's context, and each dispatch executes its jobs before it returns.
 1 to 4 follow the fixes JonathanOrr/xplane-fsr3 found (MIT; its notice is in LICENSES.txt).
 
 
@@ -57,6 +60,24 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1, its frame generation and Fidelity
  
  /// Maximum supported number of simultaneously bound SRVs.
  ///
+@@ -1078,7 +1080,7 @@
+ /// @ingroup SDKTypes
+ typedef struct FfxComputeJobDescription {
+ 
+-    FfxPipelineState                pipeline;                               ///< Compute pipeline for the render job.
++    const FfxPipelineState*         pipeline;                               ///< CX: Compute pipeline for the render job, by pointer: it is 69 KB, and lives until fpExecuteGpuJobs returns.
+     uint32_t                        dimensions[3];                          ///< Dispatch dimensions.
+     FfxResourceInternal             cmdArgument;                            ///< Dispatch indirect cmd argument buffer
+     uint32_t                        cmdArgumentOffset;                      ///< Dispatch indirect offset within the cmd argument buffer
+@@ -1095,7 +1097,7 @@
+ 
+ typedef struct FfxRasterJobDescription
+ {
+-    FfxPipelineState                pipeline;                               ///< Raster pipeline for the render job.
++    const FfxPipelineState*         pipeline;                               ///< CX: Raster pipeline for the render job, by pointer as above.
+     uint32_t                        numVertices;
+     FfxResourceInternal             renderTarget;
+     FfxTextureSRV                   srvTextures[FFX_MAX_NUM_SRVS];  ///< SRV texture resources to be bound in the compute job.
 --- a/sdk/src/backends/vk/ffx_vk.cpp
 +++ b/sdk/src/backends/vk/ffx_vk.cpp
 @@ -35,6 +35,19 @@
@@ -262,6 +283,192 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1, its frame generation and Fidelity
  
      //////////////////////////////////////////////////////////////////////////
      // One root signature (or pipeline layout) per pipeline
+@@ -3730,7 +3763,7 @@
+                                          VkCommandBuffer       vkCommandBuffer,
+                                          FfxUInt32             effectContextId)
+ {
+-    BackendContext_VK::PipelineLayout* pipelineLayout = reinterpret_cast<BackendContext_VK::PipelineLayout*>(job->computeJobDescriptor.pipeline.rootSignature);
++    BackendContext_VK::PipelineLayout* pipelineLayout = reinterpret_cast<BackendContext_VK::PipelineLayout*>(job->computeJobDescriptor.pipeline->rootSignature);
+ 
+     // bind texture & buffer UAVs (note the binding order here MUST match the root signature mapping order from CreatePipeline!)
+     uint32_t               descriptorWriteIndex = 0;
+@@ -3749,7 +3782,7 @@
+         bufferDescriptorInfos[i] = { VK_NULL_HANDLE, 0, VK_WHOLE_SIZE };
+ 
+     // bind texture UAVs
+-    for (uint32_t currentPipelineUavIndex = 0; currentPipelineUavIndex < job->computeJobDescriptor.pipeline.uavTextureCount; ++currentPipelineUavIndex)
++    for (uint32_t currentPipelineUavIndex = 0; currentPipelineUavIndex < job->computeJobDescriptor.pipeline->uavTextureCount; ++currentPipelineUavIndex)
+     {
+         FfxTextureUAV& textureUAV = job->computeJobDescriptor.uavTextures[currentPipelineUavIndex];
+ 
+@@ -3759,10 +3792,10 @@
+ 
+         addBarrier(backendContext, &textureUAV.resource, FFX_RESOURCE_STATE_UNORDERED_ACCESS);
+ 
+-        const FfxResourceBinding binding = job->computeJobDescriptor.pipeline.uavTextureBindings[currentPipelineUavIndex];
++        const FfxResourceBinding binding = job->computeJobDescriptor.pipeline->uavTextureBindings[currentPipelineUavIndex];
+ 
+         // where to bind it
+-        const uint32_t currentUavResourceIndex = job->computeJobDescriptor.pipeline.uavTextureBindings[currentPipelineUavIndex].slotIndex;
++        const uint32_t currentUavResourceIndex = job->computeJobDescriptor.pipeline->uavTextureBindings[currentPipelineUavIndex].slotIndex;
+ 
+         // source: UAV of resource to bind
+         const uint32_t resourceIndex = textureUAV.resource.internalIndex;
+@@ -3789,7 +3822,7 @@
+     }
+ 
+     // bind buffer UAVs
+-    for (uint32_t currentPipelineUavIndex = 0; currentPipelineUavIndex < job->computeJobDescriptor.pipeline.uavBufferCount; ++currentPipelineUavIndex) 
++    for (uint32_t currentPipelineUavIndex = 0; currentPipelineUavIndex < job->computeJobDescriptor.pipeline->uavBufferCount; ++currentPipelineUavIndex) 
+     {
+         FfxBufferUAV& bufferUAV = job->computeJobDescriptor.uavBuffers[currentPipelineUavIndex];
+ 
+@@ -3799,13 +3832,13 @@
+ 
+         addBarrier(backendContext, &bufferUAV.resource, FFX_RESOURCE_STATE_UNORDERED_ACCESS);
+ 
+-        const FfxResourceBinding binding = job->computeJobDescriptor.pipeline.uavBufferBindings[currentPipelineUavIndex];
++        const FfxResourceBinding binding = job->computeJobDescriptor.pipeline->uavBufferBindings[currentPipelineUavIndex];
+ 
+         // source: UAV of buffer to bind
+         const uint32_t resourceIndex = bufferUAV.resource.internalIndex;
+ 
+         // where to bind it
+-        const uint32_t currentUavResourceIndex = job->computeJobDescriptor.pipeline.uavBufferBindings[currentPipelineUavIndex].slotIndex;
++        const uint32_t currentUavResourceIndex = job->computeJobDescriptor.pipeline->uavBufferBindings[currentPipelineUavIndex].slotIndex;
+ 
+         writeDescriptorSets[descriptorWriteIndex] = {};
+         writeDescriptorSets[descriptorWriteIndex].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+@@ -3826,7 +3859,7 @@
+     }
+ 
+     // bind texture SRVs
+-    for (uint32_t currentPipelineSrvIndex = 0; currentPipelineSrvIndex < job->computeJobDescriptor.pipeline.srvTextureCount; ++currentPipelineSrvIndex)
++    for (uint32_t currentPipelineSrvIndex = 0; currentPipelineSrvIndex < job->computeJobDescriptor.pipeline->srvTextureCount; ++currentPipelineSrvIndex)
+     {
+         FfxTextureSRV& textureSRV = job->computeJobDescriptor.srvTextures[currentPipelineSrvIndex];
+ 
+@@ -3836,10 +3869,10 @@
+ 
+         addBarrier(backendContext, &textureSRV.resource, FFX_RESOURCE_STATE_COMPUTE_READ);
+ 
+-        const FfxResourceBinding binding = job->computeJobDescriptor.pipeline.srvTextureBindings[currentPipelineSrvIndex];
++        const FfxResourceBinding binding = job->computeJobDescriptor.pipeline->srvTextureBindings[currentPipelineSrvIndex];
+ 
+         // where to bind it
+-        const uint32_t currentSrvResourceIndex = job->computeJobDescriptor.pipeline.srvTextureBindings[currentPipelineSrvIndex].slotIndex;
++        const uint32_t currentSrvResourceIndex = job->computeJobDescriptor.pipeline->srvTextureBindings[currentPipelineSrvIndex].slotIndex;
+ 
+         writeDescriptorSets[descriptorWriteIndex]                 = {};
+         writeDescriptorSets[descriptorWriteIndex].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+@@ -3862,7 +3895,7 @@
+     }
+ 
+     // bind buffer SRVs
+-    for (uint32_t currentPipelineSrvIndex = 0; currentPipelineSrvIndex < job->computeJobDescriptor.pipeline.srvBufferCount; ++currentPipelineSrvIndex)
++    for (uint32_t currentPipelineSrvIndex = 0; currentPipelineSrvIndex < job->computeJobDescriptor.pipeline->srvBufferCount; ++currentPipelineSrvIndex)
+     {
+         FfxBufferSRV& bufferSRV = job->computeJobDescriptor.srvBuffers[currentPipelineSrvIndex];
+ 
+@@ -3872,13 +3905,13 @@
+ 
+         addBarrier(backendContext, &bufferSRV.resource, FFX_RESOURCE_STATE_COMPUTE_READ);
+ 
+-        const FfxResourceBinding binding = job->computeJobDescriptor.pipeline.srvBufferBindings[currentPipelineSrvIndex];
++        const FfxResourceBinding binding = job->computeJobDescriptor.pipeline->srvBufferBindings[currentPipelineSrvIndex];
+ 
+         // source: SRV of buffer to bind
+         const uint32_t resourceIndex = bufferSRV.resource.internalIndex;
+ 
+         // where to bind it
+-        const uint32_t currentSrvResourceIndex = job->computeJobDescriptor.pipeline.srvBufferBindings[currentPipelineSrvIndex].slotIndex;
++        const uint32_t currentSrvResourceIndex = job->computeJobDescriptor.pipeline->srvBufferBindings[currentPipelineSrvIndex].slotIndex;
+ 
+         writeDescriptorSets[descriptorWriteIndex]                 = {};
+         writeDescriptorSets[descriptorWriteIndex].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+@@ -3899,7 +3932,7 @@
+     }
+ 
+     // update uniform buffers
+-    for (uint32_t currentRootConstantIndex = 0; currentRootConstantIndex < job->computeJobDescriptor.pipeline.constCount; ++currentRootConstantIndex)
++    for (uint32_t currentRootConstantIndex = 0; currentRootConstantIndex < job->computeJobDescriptor.pipeline->constCount; ++currentRootConstantIndex)
+     {
+         uint32_t dataSize = job->computeJobDescriptor.cbs[currentRootConstantIndex].num32BitEntries * sizeof(uint32_t);
+         
+@@ -3917,7 +3950,7 @@
+         writeDescriptorSets[descriptorWriteIndex].descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+         writeDescriptorSets[descriptorWriteIndex].pBufferInfo     = &bufferDescriptorInfos[bufferDescriptorIndex];
+         writeDescriptorSets[descriptorWriteIndex].dstBinding =
+-            job->computeJobDescriptor.pipeline.constantBufferBindings[currentRootConstantIndex].slotIndex;
++            job->computeJobDescriptor.pipeline->constantBufferBindings[currentRootConstantIndex].slotIndex;
+         writeDescriptorSets[descriptorWriteIndex].dstArrayElement = 0;
+ 
+         bufferDescriptorInfos[bufferDescriptorIndex].buffer = static_cast<VkBuffer>(allocation.resource.resource);
+@@ -3929,7 +3962,7 @@
+     }
+ 
+     // If we are dispatching indirectly, transition the argument resource to indirect argument
+-    if (job->computeJobDescriptor.pipeline.cmdSignature)
++    if (job->computeJobDescriptor.pipeline->cmdSignature)
+     {
+         addBarrier(backendContext, &job->computeJobDescriptor.cmdArgument, FFX_RESOURCE_STATE_INDIRECT_ARGUMENT);
+     }
+@@ -3941,7 +3974,7 @@
+     backendContext->vkFunctionTable.vkUpdateDescriptorSets(backendContext->device, descriptorWriteIndex, writeDescriptorSets, 0, nullptr);
+ 
+     // bind pipeline
+-    backendContext->vkFunctionTable.vkCmdBindPipeline(vkCommandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, reinterpret_cast<VkPipeline>(job->computeJobDescriptor.pipeline.pipeline));
++    backendContext->vkFunctionTable.vkCmdBindPipeline(vkCommandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, reinterpret_cast<VkPipeline>(job->computeJobDescriptor.pipeline->pipeline));
+ 
+     // bind descriptor sets
+     {
+@@ -3949,21 +3982,21 @@
+ 
+         BackendContext_VK::EffectContext& effectContext = backendContext->pEffectContexts[effectContextId];
+ 
+-        if (job->computeJobDescriptor.pipeline.staticTextureSrvCount > 0)
++        if (job->computeJobDescriptor.pipeline->staticTextureSrvCount > 0)
+             backendContext->vkFunctionTable.vkCmdBindDescriptorSets(vkCommandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout->pipelineLayout, pipelineLayout->staticTextureSrvSet, 1, &effectContext.bindlessTextureSrvDescriptorSet, 0, nullptr);
+ 
+-        if (job->computeJobDescriptor.pipeline.staticBufferSrvCount > 0)
++        if (job->computeJobDescriptor.pipeline->staticBufferSrvCount > 0)
+             backendContext->vkFunctionTable.vkCmdBindDescriptorSets(vkCommandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout->pipelineLayout, pipelineLayout->staticBufferSrvSet, 1, &effectContext.bindlessBufferSrvDescriptorSet, 0, nullptr);
+ 
+-        if (job->computeJobDescriptor.pipeline.staticTextureUavCount > 0)
++        if (job->computeJobDescriptor.pipeline->staticTextureUavCount > 0)
+             backendContext->vkFunctionTable.vkCmdBindDescriptorSets(vkCommandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout->pipelineLayout, pipelineLayout->staticTextureUavSet, 1, &effectContext.bindlessTextureUavDescriptorSet, 0, nullptr);
+ 
+-        if (job->computeJobDescriptor.pipeline.staticBufferUavCount > 0)
++        if (job->computeJobDescriptor.pipeline->staticBufferUavCount > 0)
+             backendContext->vkFunctionTable.vkCmdBindDescriptorSets(vkCommandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout->pipelineLayout, pipelineLayout->staticBufferUavSet, 1, &effectContext.bindlessBufferUavDescriptorSet, 0, nullptr);
+     }
+     
+     // Dispatch (or dispatch indirect)
+-    if (job->computeJobDescriptor.pipeline.cmdSignature)
++    if (job->computeJobDescriptor.pipeline->cmdSignature)
+     {
+         const uint32_t resourceIndex = job->computeJobDescriptor.cmdArgument.internalIndex;
+         VkBuffer buffer = backendContext->pResources[resourceIndex].bufferResource;
+--- a/sdk/src/components/fsr3upscaler/ffx_fsr3upscaler.cpp
++++ b/sdk/src/components/fsr3upscaler/ffx_fsr3upscaler.cpp
+@@ -794,7 +794,7 @@
+     jobDescriptor.dimensions[0] = dispatchX;
+     jobDescriptor.dimensions[1] = dispatchY;
+     jobDescriptor.dimensions[2] = 1;
+-    jobDescriptor.pipeline = *pipeline;
++    jobDescriptor.pipeline = pipeline;
+ 
+     for (uint32_t currentRootConstantIndex = 0; currentRootConstantIndex < pipeline->constCount; ++currentRootConstantIndex) {
+ #ifdef FFX_DEBUG
+@@ -1391,7 +1391,7 @@
+     jobDescriptor.dimensions[0] = dispatchSrcX;
+     jobDescriptor.dimensions[1] = dispatchSrcY;
+     jobDescriptor.dimensions[2] = 1;
+-    jobDescriptor.pipeline = *pipeline;
++    jobDescriptor.pipeline = pipeline;
+ 
+     for (uint32_t currentShaderResourceViewIndex = 0; currentShaderResourceViewIndex < pipeline->srvTextureCount; ++currentShaderResourceViewIndex) {
+ 
 --- a/sdk/include/FidelityFX/host/ffx_dof.h
 +++ b/sdk/include/FidelityFX/host/ffx_dof.h
 @@ -58,7 +58,7 @@
@@ -381,6 +588,15 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1, its frame generation and Fidelity
  
  #define FFX_CPU
  #include <FidelityFX/host/ffx_dof.h>
+@@ -257,7 +258,7 @@
+     dispatchJob.computeJobDescriptor.dimensions[0] = dispatchX;
+     dispatchJob.computeJobDescriptor.dimensions[1] = dispatchY;
+     dispatchJob.computeJobDescriptor.dimensions[2] = 1;
+-    dispatchJob.computeJobDescriptor.pipeline      = *pipeline;
++    dispatchJob.computeJobDescriptor.pipeline      = pipeline;
+ 
+ #ifdef FFX_DEBUG
+     wcscpy_s(dispatchJob.computeJobDescriptor.cbNames[0], pipeline->constantBufferBindings[0].name);
 @@ -297,7 +298,14 @@
      // Constant buffer
      DofConstants cbuffer = {};
@@ -595,6 +811,15 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1, its frame generation and Fidelity
  FfxHalfOpt4 FfxDofFilterNF(FfxUInt32 baseIdx)
 --- a/sdk/src/components/opticalflow/ffx_opticalflow.cpp
 +++ b/sdk/src/components/opticalflow/ffx_opticalflow.cpp
+@@ -496,7 +496,7 @@
+     jobDescriptor.dimensions[0] = dispatchX;
+     jobDescriptor.dimensions[1] = dispatchY;
+     jobDescriptor.dimensions[2] = dispatchZ;
+-    jobDescriptor.pipeline = *pipeline;
++    jobDescriptor.pipeline = pipeline;
+ 
+     for (uint32_t currentRootConstantIndex = 0; currentRootConstantIndex < pipeline->constCount; ++currentRootConstantIndex) {
+ #ifdef FFX_DEBUG
 @@ -745,7 +745,8 @@
                  {
                      const FfxUInt32 inputLumaWidth = ffxMax(context->contextDescription.resolution.width >> level, 1);
@@ -644,6 +869,17 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1, its frame generation and Fidelity
                      }
  
                      {
+--- a/sdk/src/components/frameinterpolation/ffx_frameinterpolation.cpp
++++ b/sdk/src/components/frameinterpolation/ffx_frameinterpolation.cpp
+@@ -605,7 +605,7 @@
+     jobDescriptor.dimensions[0] = dispatchX;
+     jobDescriptor.dimensions[1] = dispatchY;
+     jobDescriptor.dimensions[2] = 1;
+-    jobDescriptor.pipeline = *pipeline;
++    jobDescriptor.pipeline = pipeline;
+ 
+     for (uint32_t currentRootConstantIndex = 0; currentRootConstantIndex < pipeline->constCount; ++currentRootConstantIndex) {
+ #ifdef FFX_DEBUG
 --- a/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_callbacks_glsl.h
 +++ b/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_callbacks_glsl.h
 @@ -482,7 +482,7 @@

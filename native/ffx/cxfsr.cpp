@@ -11,6 +11,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+static_assert(sizeof(FfxGpuJobDescription) < 4096, "an FFX job holds its 69 KB pipeline by value: native/ffx/sdk-1.1.4.patch, 20");
+
 // ponytail: one host device at a time; a second device would need these per context.
 static PFN_vkGetInstanceProcAddr s_gipa;
 static VkInstance s_instance;
