@@ -1,4 +1,4 @@
-# ADR-0054: First-use pipelines link from libraries on the frame; workers build the optimised link.
+# ADR-0054: First-use pipelines link from libraries on the frame; up to four workers build the optimised link, and a native stage's compute pipelines.
 
 Category: Architecture.
 
