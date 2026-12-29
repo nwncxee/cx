@@ -558,6 +558,23 @@ pub struct FsrClampedParams {
     pub reactive_scale: f32,
 }
 
+/// What a pass that dilates a frame's depth and motion reads: FSR's pass, or frame generation's own.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct DilateInputs {
+    /// The recording the pass goes into.
+    pub recording: u64,
+    pub render_w: i32,
+    pub render_h: i32,
+    /// The bits of the two factors on the motion.
+    pub mv_scale_x: u32,
+    pub mv_scale_y: u32,
+    /// The images by id, each with the writes recorded into it by then.
+    pub depth: u32,
+    pub depth_writes: u32,
+    pub motion: u32,
+    pub motion_writes: u32,
+}
+
 // ===========================================================================
 // Verus External Type Specifications & Ghost Specs
 // ===========================================================================
@@ -621,6 +638,9 @@ pub struct ExImageRegionCheck(ImageRegionCheck);
 
 #[verifier::external_type_specification]
 pub struct ExViewportFlipI32(ViewportFlipI32);
+
+#[verifier::external_type_specification]
+pub struct ExDilateInputs(DilateInputs);
 
 pub open spec fn spec_inside_i64(at: int, n: int, size: int) -> bool {
     at >= 0 && n >= 0 && at <= size && n <= size - at

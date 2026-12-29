@@ -6,6 +6,9 @@
 //! the velocity while they are still whole. [`generate`] is recorded by the present, once the UI is drawn: it makes the
 //! frame between the last shown one and this one. The present then shows both, the made one first.
 //!
+//! The interpolation wants depth and velocity dilated, as FSR does for itself. On a frame FSR drew from the same two it
+//! reads FSR's ([`upscale::dilated`]); on any other the leaf dilates them in the prepare.
+//!
 //! Depth and velocity hold their rows bottom-up and the screen top-down, so the colour images here are bottom-up and
 //! every blit between them and a screen flips. They are RGBA8 whatever order the window's format has.
 
@@ -18,7 +21,7 @@ use core::ptr;
 
 use ash::vk;
 use cx_core::graphics::vk::backend::{
-    vk_ffx_ready_decision, vk_size_settle_clear, vk_size_settle_step, SizeSettleState, FFX_READY_KEEP,
+    vk_ffx_ready_decision, vk_size_settle_clear, vk_size_settle_step, DilateInputs, SizeSettleState, FFX_READY_KEEP,
     FFX_READY_NEED_REPLACE,
 };
 use cx_host::runtime::log::global_always;
@@ -64,6 +67,8 @@ pub(crate) struct FgPrepare {
     camera_far: f32,
     fov_y: f32,
     reset: u32,
+    /// The FSR context whose dilated depth and motion are this frame's; null: the leaf dilates them itself.
+    fsr: *mut c_void,
 }
 
 /// A generate as the leaf takes it (`CxFgGenerate`).
@@ -82,6 +87,8 @@ pub(crate) struct FgGenerate {
     fov_y: f32,
     reset: u32,
     debug_view: u32,
+    /// As in its prepare.
+    fsr: *mut c_void,
 }
 
 /// A frame prepared and not presented yet: what its generate repeats.
@@ -94,6 +101,8 @@ pub(crate) struct Prepared {
     fov_y: f32,
     reset: bool,
     pub(crate) view: u8,
+    /// What FSR dilated this frame's depth and motion from; `None`: the leaf dilated them itself.
+    fsr: Option<DilateInputs>,
     /// The ring slot whose constants both halves use.
     slot: usize,
     /// The frame's list was timed, so the submit that generates is too.
@@ -341,8 +350,9 @@ fn flipped(sw: i32, sh: i32, dw: i32, dh: i32) -> vk::ImageBlit {
 }
 
 /// The frame's half of frame generation, recorded into its list: the screen as it stands kept as the image without UI,
-/// then the leaf's optical flow, dilated depth and dilated motion. The caller forgets the bound state afterwards. A
-/// screen that is not the spare one is left alone: the present could not hold it back behind a made frame.
+/// then the leaf's optical flow, and its dilated depth and motion where FSR's do not serve. The caller forgets the
+/// bound state afterwards. A screen that is not the spare one is left alone: the present could not hold it back behind
+/// a made frame.
 pub(crate) fn prepare(sh: &Shared, b: &mut Backend, cmd: vk::CommandBuffer, on_async: bool, c: &FrameGenCmd) -> Outcome<()> {
     if b.exec.state.in_render_pass {
         refuse!(b, "FrameGenPrepare inside a render pass");
@@ -397,8 +407,14 @@ pub(crate) fn prepare(sh: &Shared, b: &mut Backend, cmd: vk::CommandBuffer, on_a
     record::written(b, hud);
     let read = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
     record::transition(b, hud, read, false);
-    record::transition(b, c.depth, read, false);
-    record::transition(b, c.motion, read, false);
+    // the velocity target holds render pixels, previous minus current, as the leaf reads them
+    let mv_scale = [1.0, 1.0];
+    let own = upscale::dilate_inputs(b, c.depth, c.motion, [c.render_w, c.render_h], mv_scale);
+    let fsr = upscale::dilated(b, own);
+    if fsr.is_none() {
+        record::transition(b, c.depth, read, false);
+        record::transition(b, c.motion, read, false);
+    }
     let next = next_stamp(b);
     let slot = b.exec.frame_gen.ring.slot();
     let stamp = b.exec.frame_gen.ring.stamp(slot);
@@ -411,9 +427,8 @@ pub(crate) fn prepare(sh: &Shared, b: &mut Backend, cmd: vk::CommandBuffer, on_a
         hudless,
         depth,
         motion,
-        // the velocity target holds render pixels, previous minus current, as the leaf reads them
-        mv_scale_x: 1.0,
-        mv_scale_y: 1.0,
+        mv_scale_x: mv_scale[0],
+        mv_scale_y: mv_scale[1],
         render_w: c.render_w as u32,
         render_h: c.render_h as u32,
         frame_ms: c.frame_ms,
@@ -421,9 +436,11 @@ pub(crate) fn prepare(sh: &Shared, b: &mut Backend, cmd: vk::CommandBuffer, on_a
         camera_far: c.far,
         fov_y: c.fov_y,
         reset: u32::from(reset),
+        fsr: fsr.unwrap_or(ptr::null_mut()),
     };
-    // SAFETY: `ctx` is the live context; `p` lives across the call and names live images in the layouts the barriers just
-    // flushed into `cmd`, which is recording on the graphics queue outside any rendering.
+    // SAFETY: `ctx` is the live context; `p` lives across the call, names live images in the layouts the barriers just
+    // flushed into `cmd`, which is recording on the graphics queue outside any rendering, and FSR's current context or
+    // none.
     let e = unsafe { (api().fg_prepare)(ctx, &p) };
     let timed = b.dev.timing.timing;
     let g = &mut b.exec.frame_gen;
@@ -439,6 +456,7 @@ pub(crate) fn prepare(sh: &Shared, b: &mut Backend, cmd: vk::CommandBuffer, on_a
         fov_y: c.fov_y,
         reset,
         view: c.view,
+        fsr: fsr.is_some().then_some(own),
         slot,
         timed,
     });
@@ -486,6 +504,14 @@ pub(crate) fn generate(sh: &Shared, b: &mut Backend, cmd: vk::CommandBuffer, und
     if ctx.is_null() || (shown.width as i32, shown.height as i32) != (m[2], m[3]) {
         return false;
     }
+    let fsr = match p.fsr.map(|own| upscale::dilated(b, own)) {
+        None => ptr::null_mut(),
+        Some(Some(fsr)) => fsr,
+        Some(None) => {
+            b.faults.note(Refusal::Stale, format_args!("frame generation: FSR ran again before the present"));
+            return false;
+        }
+    };
     let ms = sh.gpu.mesh_stages;
     let read = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
     let into = [
@@ -522,10 +548,12 @@ pub(crate) fn generate(sh: &Shared, b: &mut Backend, cmd: vk::CommandBuffer, und
         fov_y: p.fov_y,
         reset: u32::from(p.reset),
         debug_view: u32::from(p.view == VIEW_DEBUG),
+        fsr,
     };
     let next = next_stamp(b);
-    // SAFETY: `ctx` is the live context the prepare used; `d` lives across the call and names live images in the layouts
-    // the barriers above put them in; `cmd` is recording on the graphics queue outside any rendering.
+    // SAFETY: `ctx` is the live context the prepare used, and `d.fsr` FSR's, not dispatched since; `d` lives across the
+    // call and names live images in the layouts the barriers above put them in; `cmd` is recording on the graphics queue
+    // outside any rendering.
     let e = unsafe { (api().fg_generate)(ctx, &d) };
     let g = &mut b.exec.frame_gen;
     g.ring.restamp(p.slot, next);
@@ -587,11 +615,13 @@ mod tests {
         assert_eq!(offset_of!(FgPrepare, hudless), 8);
         assert_eq!(offset_of!(FgPrepare, mv_scale_x), 80);
         assert_eq!(offset_of!(FgPrepare, reset), 112);
-        assert_eq!(size_of::<FgPrepare>(), 120);
+        assert_eq!(offset_of!(FgPrepare, fsr), 120);
+        assert_eq!(size_of::<FgPrepare>(), 128);
         assert_eq!(offset_of!(FgGenerate, output), 56);
         assert_eq!(offset_of!(FgGenerate, render_w), 80);
         assert_eq!(offset_of!(FgGenerate, debug_view), 108);
-        assert_eq!(size_of::<FgGenerate>(), 112);
+        assert_eq!(offset_of!(FgGenerate, fsr), 112);
+        assert_eq!(size_of::<FgGenerate>(), 120);
     }
 
     #[test]

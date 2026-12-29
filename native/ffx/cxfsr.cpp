@@ -87,7 +87,7 @@ struct CxDof
 
 // Frame generation: optical flow over the display-size frames, and the interpolation that reads it. One backend holds
 // both. shared: the flow vectors, the scene-change answer, then the dilated depth, dilated motion and reconstructed
-// depth the prepare writes for the generate.
+// depth the prepare writes for the generate on a frame the upscaler has not written them for.
 struct CxFg
 {
     FfxOpticalflowContext of;
@@ -136,7 +136,8 @@ struct CxFsrDispatch
 };
 
 // A frame with no UI on it yet, and the render-size depth and motion it was drawn from. Every image of the prepare and the
-// generate holds its rows in one order.
+// generate holds its rows in one order. fsr: the upscaler whose last dispatch read the same depth and motion at the same
+// size, for what it dilated of them; null when none did.
 struct CxFgPrepare
 {
     VkCommandBuffer cmd;
@@ -145,9 +146,11 @@ struct CxFgPrepare
     uint32_t renderW, renderH;
     float frameMs, cameraNear, cameraFar, fovY;
     uint32_t reset;
+    CxFsr* fsr;
 };
 
-// The frame as shown (UI on it), the same frame without the UI, and the frame made between the last one and it.
+// The frame as shown (UI on it), the same frame without the UI, and the frame made between the last one and it. fsr: as
+// in its prepare, and not dispatched since.
 struct CxFgGenerate
 {
     VkCommandBuffer cmd;
@@ -155,6 +158,7 @@ struct CxFgGenerate
     uint32_t renderW, renderH;
     float frameMs, cameraNear, cameraFar, fovY;
     uint32_t reset, debugView;
+    CxFsr* fsr;
 };
 
 static FfxResource Wrap(const CxFsrImage& i, const wchar_t* name)
@@ -409,7 +413,14 @@ int cxfg_create(const CxFsrDevice* dev, uint32_t maxRenderW, uint32_t maxRenderH
 
 static FfxResource FgShared(CxFg* g, int i) { return g->backend.iface.fpGetResource(&g->backend.iface, g->shared[i]); }
 
-// The optical flow of a frame and its dilated depth and motion recorded into p->cmd; an FfxErrorCode.
+// A frame's dilated depth (0), dilated motion (1) or reconstructed depth (2): the upscaler's, or our own without one.
+static FfxResource FgDilated(CxFg* g, CxFsr* f, int i)
+{
+    return f ? f->backend.iface.fpGetResource(&f->backend.iface, f->shared[i]) : FgShared(g, 2 + i);
+}
+
+// The optical flow of a frame, and its depth and motion dilated without an upscaler's, recorded into p->cmd; an
+// FfxErrorCode.
 int cxfg_prepare(CxFg* g, const CxFgPrepare* p)
 {
     FfxOpticalflowDispatchDescription o = {};
@@ -420,7 +431,7 @@ int cxfg_prepare(CxFg* g, const CxFgPrepare* p)
     o.reset = p->reset != 0;
     o.backbufferTransferFunction = FFX_BACKBUFFER_TRANSFER_FUNCTION_SRGB;
     FfxErrorCode e = ffxOpticalflowContextDispatch(&g->of, &o);
-    if (e != FFX_OK) return e;
+    if (e != FFX_OK || p->fsr) return e;
     FfxFrameInterpolationPrepareDescription x = {};
     x.commandList = o.commandList;
     x.renderSize = { p->renderW, p->renderH };
@@ -456,9 +467,9 @@ int cxfg_generate(CxFg* g, const CxFgGenerate* p)
     x.opticalFlowSceneChangeDetection = FgShared(g, 1);
     x.opticalFlowBlockSize = 8;
     x.opticalFlowScale = { 1.0f / w, 1.0f / h };
-    x.dilatedDepth = FgShared(g, 2);
-    x.dilatedMotionVectors = FgShared(g, 3);
-    x.reconstructedPrevDepth = FgShared(g, 4);
+    x.dilatedDepth = FgDilated(g, p->fsr, 0);
+    x.dilatedMotionVectors = FgDilated(g, p->fsr, 1);
+    x.reconstructedPrevDepth = FgDilated(g, p->fsr, 2);
     x.frameTimeDelta = p->frameMs;
     x.cameraNear = p->cameraNear;
     x.cameraFar = p->cameraFar;

@@ -272,6 +272,38 @@ fn transfer_copy_readback_and_ffx() {
     assert!(!vk_dof_params_valid(-1.0, 2.0, 10.0, 0.1, 100.0));
 }
 
+/// Oracle: every way the dilated images can come from something else, one at a time.
+#[test]
+fn what_fsr_dilated_serves_only_the_frame_it_was_dilated_from() {
+    let one = 1f32.to_bits();
+    let own = DilateInputs {
+        recording: 7,
+        render_w: 1920,
+        render_h: 1080,
+        mv_scale_x: one,
+        mv_scale_y: one,
+        depth: 3,
+        depth_writes: 4,
+        motion: 5,
+        motion_writes: 1,
+    };
+    assert!(vk_fsr_dilated_serves(Some(own), own));
+    assert!(!vk_fsr_dilated_serves(None, own), "FSR has not run, or not with the context it has now");
+    for (fsr, why) in [
+        (DilateInputs { recording: 6, ..own }, "the frame before, or a list that was dropped"),
+        (DilateInputs { render_w: 1280, ..own }, "another width"),
+        (DilateInputs { render_h: 720, ..own }, "another height"),
+        (DilateInputs { mv_scale_x: (-1f32).to_bits(), ..own }, "motion scaled another way across"),
+        (DilateInputs { mv_scale_y: (-1f32).to_bits(), ..own }, "motion scaled another way down"),
+        (DilateInputs { depth: 9, ..own }, "another depth image"),
+        (DilateInputs { depth_writes: 3, ..own }, "depth drawn after FSR read it"),
+        (DilateInputs { motion: 9, ..own }, "another motion image"),
+        (DilateInputs { motion_writes: 0, ..own }, "motion drawn after FSR read it"),
+    ] {
+        assert!(!vk_fsr_dilated_serves(Some(fsr), own), "{why}");
+    }
+}
+
 /// Oracle: the bytes by hand, for a device with one heap and for a card with system RAM beside it.
 #[test]
 fn a_refused_upload_evicts_textures_only_from_the_heap_it_shares_with_them() {
