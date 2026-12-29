@@ -229,7 +229,9 @@ internal static unsafe partial class LightmapBake
             CensusDynamic++;
             return false;
         }
-        ulong key = Mix(Mix(Mix(Mix(FnvOffset, Q(pos.X, 0.05f)), Q(pos.Y, 0.05f)), Q(pos.Z, 0.05f)), Q(adjR, 0.05f));
+        ulong place = Place(pos);
+        if (_drift.RemovalCloses >= SwitchedCloses && _drift.Left.Contains(place)) { CensusDynamic++; return false; }
+        ulong key = Mix(place, Q(adjR, 0.05f));
         if (_seen.ContainsKey(key)) { CensusStatic++; setIndex = SetIndexOf(id, pos, adjR); return true; }
         CensusStatic++;
         if (_stN == _stPosR.Length)
@@ -242,6 +244,9 @@ internal static unsafe partial class LightmapBake
         _stPosR[_stN] = new Vector4(pos, adjR); _stCol[_stN++] = color;
         return true;
     }
+
+    /// <summary>Where a light stands, to 0.05 u.</summary>
+    private static ulong Place(Vector3 pos) => Mix(Mix(Mix(FnvOffset, Q(pos.X, 0.05f)), Q(pos.Y, 0.05f)), Q(pos.Z, 0.05f));
 
     /// <summary>The row of a light, which the next light may have.</summary>
     private static IntPtr Row(IntPtr light) => (IntPtr)(long)(uint)(long)light;
@@ -276,7 +281,11 @@ internal static unsafe partial class LightmapBake
         if (!Produces || Array.IndexOf(_drift.Met, false, 0, _stN) < 0) return;
         bool fresh = false;
         foreach (var (_, i) in _seenPtr)
-            if (!_drift.Met[i] && _drift.EverGone.Add(_drift.Whose[i])) fresh = true;
+            if (!_drift.Met[i] && _drift.EverGone.Add(_drift.Whose[i]))
+            {
+                fresh = true;
+                _drift.Left.Add(Place(new Vector3(_stPosR[i].X, _stPosR[i].Y, _stPosR[i].Z)));
+            }
         if (!_reopen && !Reclose(fresh)) return;
         int gone = 0;
         foreach (var (id, i) in _seenPtr)
@@ -319,6 +328,9 @@ internal static unsafe partial class LightmapBake
     private const int MaxDriftCloses = 8;
     /// <summary>First-time static light removals allowed per area before refusing further re-closes.</summary>
     private const int MaxRemovalCloses = 64;
+    /// <summary>From how many removals on a light is lit live where a set light has gone before. The client switches a lamp by taking its object away
+    /// and making a new one, a script may do that all day, and past the last re-close a lamp that is off would stay lit on the floor.</summary>
+    private const int SwitchedCloses = MaxRemovalCloses / 2;
 
     /// <summary>The area's drift and removal re-closes so far, whether each cap has been said, which set entries
     /// the closed walk has met, whose they are, and which lights already left once, by their whole ids; replaced at an area edge.</summary>
@@ -330,6 +342,8 @@ internal static unsafe partial class LightmapBake
         /// <summary>Whose each entry is: the light's row, and above its 32 bits whose turn it is to have that row (<see cref="LightRig.Candidate.Id"/>).</summary>
         public IntPtr[] Whose = [];
         public readonly System.Collections.Generic.HashSet<IntPtr> EverGone = new();
+        /// <summary>The places (<see cref="Place"/>) that a set light has gone from.</summary>
+        public readonly System.Collections.Generic.HashSet<ulong> Left = new();
     }
     private static DriftState _drift = new();
 

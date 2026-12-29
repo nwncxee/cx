@@ -26,6 +26,7 @@ internal static partial class DbLights
         DbId directFx = default, pDirect = default;
         DbId charParent = default, charFx = default, pCharFx = default;
         DbId placeable = default, plcLight = default, pPlc = default;
+        DbId lamp = default, pLamp = default;
 
         try
         {
@@ -153,13 +154,35 @@ internal static partial class DbLights
                 check.Expect(held == 3 && free == 1, $"walk {pass}: the shadow pass is told which lights are carried ({held} of 3, {free} of 1 standing)");
                 Walk(scene, in noArea);
             }
+
+            // E. The lamps the client makes by itself are of the effect class, as a spell is, and are baked all the same.
+            foreach ((string name, float end, bool onCreature, bool still, string what) in ((string, float, bool, bool, string)[])[
+                         ("fx_flame01", 14f, false, true, "a tile's source light stands still"),
+                         ("fx_placeable01", 14f, false, true, "a placeable's LightColor lamp stands still"),
+                         ("fx_flame01", 11f, false, false, "...and one whose reach changes is lit live"),
+                         ("fx_flame01", 14f, true, false, "...and so is one a creature carries"),
+                         ("cx_spell_light", 14f, false, false, "a spell's light of the same making is lit live")])
+            {
+                ModelDef m = LampModel(name, end);
+                (lamp, pLamp) = SpawnLightObj(scene, m, ObjFlag.None, Vector3.Zero);
+                SceneDb.ObjModel[lamp.Index] = m;
+                if (onCreature) SceneDb.SetAttachTo(lamp.Index, creature);
+                bool carried = onCreature || name == "cx_spell_light";
+                check.Expect(TryLightForPart(pLamp.Index, out DbLight l) && l.Static == still && DbInputs.Carried(l.Obj, l.Part) == carried,
+                             $"{what} (static {l.Static}, carried {DbInputs.Carried(l.Obj, l.Part)})");
+                ClearAttach(lamp);
+                SceneDb.ObjModel[lamp.Index] = null;
+                FreeParts(pLamp);
+                FreeObjects(lamp);
+                (lamp, pLamp) = (default, default);
+            }
         }
         finally
         {
-            ClearAttach(glow, directFx, weapon, charFx, plcLight);
+            ClearAttach(glow, directFx, weapon, charFx, plcLight, lamp);
             if (!charParent.IsNull) SceneDb.ObjSeamFlags[charParent.Index] = 0;
-            FreeParts(pObj, pOther, pGlow, pDirect, pCharFx, pPlc);
-            FreeObjects(obj, objOther, creature, weapon, glow, directFx, charParent, charFx, placeable, plcLight);
+            FreeParts(pObj, pOther, pGlow, pDirect, pCharFx, pPlc, pLamp);
+            FreeObjects(obj, objOther, creature, weapon, glow, directFx, charParent, charFx, placeable, plcLight, lamp);
             SceneDb.Scenes.Free(scene);
             SceneDb.Scenes.Free(other);
             SceneDb.Parts.TakeDirty();
@@ -228,6 +251,26 @@ internal static partial class DbLights
     private static void FreeObjects(params DbId[] objs)
     {
         foreach (DbId o in objs) if (!o.IsNull) SceneDb.Objects.Free(o);
+    }
+
+    /// <summary>A lamp of the effect class as the client's two are: colour, reach and strength written at the start and at the
+    /// end of the animation it stands in.</summary>
+    private static ModelDef LampModel(string name, float endRadius)
+    {
+        ModelDef m = StaticLightModel();
+        (m.Name, m.Classification, m.Nodes[0].Children) = (name, HitTest.ClassEffect, [1]);
+        m.Anims = [new AnimDef
+        {
+            Name = "default", Length = 3.3f,
+            Nodes = [new AnimNode { Name = "root", Parent = -1 }, new AnimNode
+            {
+                Name = "lamp", Parent = 0,
+                Controllers = [new ControllerTrack { Type = Ctl.LightColor, Columns = 3, Times = [0f, 3.3f], Values = [0.7f, 0.35f, 0.1f, 0.7f, 0.35f, 0.1f] },
+                               new ControllerTrack { Type = Ctl.LightRadius, Columns = 1, Times = [0f, 3.3f], Values = [14f, endRadius] },
+                               new ControllerTrack { Type = Ctl.LightMultiplier, Columns = 1, Times = [0f, 3.3f], Values = [1f, 1f] }],
+            }],
+        }];
+        return m;
     }
 
     private static ModelDef StaticLightModel()

@@ -226,6 +226,25 @@ internal static unsafe partial class LightmapBake
         check.Expect(jumpCloses == 9 && _drift.RemovalCloses == 1 && _drift.Closes == MaxDriftCloses,
                      $"a single light repeatedly leaving and re-entering capped at {jumpCloses} re-closes (expected 9: 1 fresh + 8 drift)");
 
+        // a script switches a lamp by taking it away and having a new one made in its place, over and over: baked at first, then
+        // lit live, with no copy of an old one left on the floor when the area has spent its re-closes
+        Area();
+        int switched = 0;
+        bool baked = true;
+        for (int k = 0; k <= 4 * MaxRemovalCloses; k++)
+        {
+            ulong was = SetHash;
+            BeginWalkDb(1, 0);
+            _rekeyPending = false;
+            RecordDb(lamp2, at2, Reach, white, false, true, out _);   // its neighbour, which nobody touches
+            baked = RecordDb((IntPtr)(0x3000 + k / 2), at, Reach, k / 2 % 2 == 0 ? white : dim, false, true, out _);
+            EndWalk();
+            if (k > 0 && SetHash != was) switched++;
+        }
+        check.Expect(switched == MaxRemovalCloses / 2 && !NeedsWalk(1), $"a lamp switched {2 * MaxRemovalCloses} times re-closed the set {switched} times, not {MaxRemovalCloses / 2}");
+        check.Expect(!baked && _setN == 1 && new Vector3(_setPosR[0].X, _setPosR[0].Y, _setPosR[0].Z) == at2,
+                     $"...and is lit live now, beside a neighbour that is still baked ({_setN} set lights)");
+
         // End-to-end with DbLights.Walk: detaching a settled placeable light re-closes the static set in two walks, not 30+
         int fadeWas = Lighting.Fadeout.V;
         DbId sc = default, obj = default, hPart = default;

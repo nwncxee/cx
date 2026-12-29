@@ -162,7 +162,7 @@ public sealed class NodeDef
     /// pure function of that array, an atomic byte store, and 0 the only value meaning "ask again".</summary>
     private byte _litKeyed;
 
-    /// <summary>Does a MULTI-KEY light track drive this node (colour, radius or multiplier), i.e. does its
+    /// <summary>Does a light track that changes (colour, radius or multiplier) drive this node, i.e. does its
     /// light never settle? Asked once per light per frame by the bake's static verdict and again by the halo
     /// enrolment, so the answer -- a property of the parsed node -- is computed once and kept.</summary>
     public bool LitKeyed
@@ -172,8 +172,7 @@ public sealed class NodeDef
             if (_litKeyed != 0) return _litKeyed == 2;
             bool keyed = false;
             foreach (ControllerTrack c in Controllers)
-                if (c.Times.Length > 1
-                 && (c.Type == Ctl.LightColor || c.Type == Ctl.LightRadius || c.Type == Ctl.LightMultiplier))
+                if ((c.Type == Ctl.LightColor || c.Type == Ctl.LightRadius || c.Type == Ctl.LightMultiplier) && c.Varies)
                 { keyed = true; break; }
             _litKeyed = keyed ? (byte)2 : (byte)1;
             return keyed;
@@ -200,6 +199,39 @@ public sealed class ControllerTrack
     /// <summary>Lazy immutable cache of Hermite slopes (3-col) or SQUAD control quaternions (4-col), matching
     /// <c>cx_core::anim_curves</c>; published once constructed.</summary>
     internal PrecomputedCurve? Curves;
+
+    /// <summary>Memo for <see cref="Varies"/>: 0 not yet asked, 1 no, 2 yes. As benign a race as <see cref="NodeDef.LitKeyed"/>'s.</summary>
+    private byte _varies;
+
+    /// <summary>Does the track change from key to key? A model that holds a value still through an animation often writes
+    /// it twice, at the start and at the end: such a track has two keys and moves nothing.</summary>
+    public bool Varies
+    {
+        get
+        {
+            if (_varies == 0) _varies = Changes() ? (byte)2 : (byte)1;
+            return _varies == 2;
+        }
+    }
+
+    private bool Changes()
+    {
+        int cols = Columns, n = Times.Length;
+        if (n <= 1 || cols <= 0) return false;
+        int row = (Bezier ? 3 : 1) * cols;
+        ReadOnlySpan<float> values = Values;
+        if (values.Length < n * row) return false;   // nothing samples a track that is short of keys
+        for (int at = 0; at < n * row; at += row)
+        {
+            ReadOnlySpan<float> key = values.Slice(at, row);
+            for (int j = 0; j < row; j++)
+            {
+                float still = j < cols ? values[j] : 0f;   // past the value stand its two tangents
+                if (!(MathF.Abs(key[j] - still) <= 1e-4f)) return true;
+            }
+        }
+        return false;
+    }
 }
 
 /// <summary>Precomputed monotone cubic Hermite tangents (for 3-column non-Bezier tracks) or SQUAD inner control

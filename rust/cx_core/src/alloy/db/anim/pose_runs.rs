@@ -785,6 +785,9 @@ pub fn anim_sample_float(times: &[f32], values: &[f32], cols: usize, bezier: boo
     let k = ((key.idx as usize) - 1) * st;
     if bezier {
         anim_bezier_f32(values[k], values[k + 2 * cols], values[k + st], values[k + st + cols], key.alpha)
+    } else if values[k] == values[k + st] {
+        // Two equal keys are that key: the blend can miss it by a rounding step.
+        values[k]
     } else {
         (1.0 - key.alpha) * values[k] + key.alpha * values[k + st]
     }
@@ -821,6 +824,8 @@ pub fn anim_sample_vec3(times: &[f32], values: &[f32], cols: usize, bezier: bool
             y: anim_bezier_f32(values[k + 1], values[k + o + 1], values[j + 1], values[j + cols + 1], key.alpha),
             z: anim_bezier_f32(values[k + 2], values[k + o + 2], values[j + 2], values[j + cols + 2], key.alpha),
         }
+    } else if values[k..k + 3] == values[k + st..k + st + 3] {
+        Vec3F { x: values[k], y: values[k + 1], z: values[k + 2] }
     } else {
         let u = 1.0 - key.alpha;
         let a = key.alpha;
