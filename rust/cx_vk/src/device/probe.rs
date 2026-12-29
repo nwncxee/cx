@@ -502,9 +502,12 @@ pub(crate) fn write_caps(c: &DeviceCaps, out: &mut dyn Write) {
     );
 }
 
-/// The dot product of four unsigned bytes packed in a word is there and is one instruction, not a loop of the driver's.
+/// Does the motion search take the dot product of four unsigned bytes packed in a word? Where that is one instruction, not a
+/// loop of the driver's; and where a wave can have fewer than 32 lanes, as AMD's own search joins a group's waves only when
+/// they have 32 or 64 and finds nothing but chance otherwise.
 pub(crate) fn packed_dot(f13: &vk::PhysicalDeviceVulkan13Features<'_>, p13: &vk::PhysicalDeviceVulkan13Properties<'_>) -> bool {
-    on(f13.shader_integer_dot_product) && on(p13.integer_dot_product4x8_bit_packed_unsigned_accelerated)
+    on(f13.shader_integer_dot_product)
+        && (on(p13.integer_dot_product4x8_bit_packed_unsigned_accelerated) || p13.min_subgroup_size < 32)
 }
 
 /// Subgroup ballot and arithmetic in compute.
@@ -774,20 +777,24 @@ mod tests {
     }
 
     #[test]
-    fn a_packed_dot_product_counts_only_where_it_is_fast() {
+    fn a_packed_dot_product_counts_where_it_is_fast_or_waves_are_small() {
         let has = vk::PhysicalDeviceVulkan13Features { shader_integer_dot_product: vk::TRUE, ..Default::default() };
         let fast = vk::PhysicalDeviceVulkan13Properties {
             integer_dot_product4x8_bit_packed_unsigned_accelerated: vk::TRUE,
+            min_subgroup_size: 32,
             ..Default::default()
         };
         // fast at another kind of dot product, which the shaders do not ask for
         let other = vk::PhysicalDeviceVulkan13Properties {
             integer_dot_product4x8_bit_packed_signed_accelerated: vk::TRUE,
             integer_dot_product8_bit_unsigned_accelerated: vk::TRUE,
+            min_subgroup_size: 32,
             ..Default::default()
         };
+        let small = vk::PhysicalDeviceVulkan13Properties { min_subgroup_size: 16, ..other };
         assert!(packed_dot(&has, &fast));
         assert!(!packed_dot(&has, &other));
+        assert!(packed_dot(&has, &small));
         assert!(!packed_dot(&vk::PhysicalDeviceVulkan13Features::default(), &fast));
     }
 
