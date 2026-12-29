@@ -107,7 +107,9 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The accumulation's own pass, gathered for Rust: the pair cleared to (0, 1) — plus the aliased foliage
     /// albedo/normal pair cleared to 0 when deferred foliage lighting is active — against the scene depth tested and
-    /// not written (the accumulation range masks depth, so the snapshot stays fresh).</summary>
+    /// not written (the accumulation range masks depth, so the snapshot stays fresh). Left out of the frame when every
+    /// batch sat it out, their pipelines still being built: the composite then sits out too, and the pair's memory is
+    /// other images' as well.</summary>
     private static bool VkOitFlush(CommandList cl, VkColourState s, int arena0, int w, int h, bool foliage, bool indirect)
     {
         VkOitState o = _vkOit;
@@ -119,7 +121,10 @@ public sealed unsafe partial class AlloyRenderer
             new(o.FolNormal, 0, 0, LoadOp.Clear, StoreOp.Store, Vector4.Zero),
         ];
         var depth = new DepthAttachment(s.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear);
-        return VkWorldFlush(cl, s, arena0, foliage ? quad : quad[..2], in depth, w, h, indirect, CullPassVk.PhaseColour, writesDepth: false);
+        if (!VkWorldRecord(s, arena0, foliage ? quad : quad[..2], in depth, w, h, indirect, CullPassVk.PhaseColour, writesDepth: false)) return false;
+        if (_vkWorld.AnyDrawn || OitPass.Viz != 0) cl.AppendRust(_vkWorld.Bytes);
+        else VkWorldAbandon(arena0);
+        return true;
     }
 
     /// <summary>True when at least one eligible <see cref="WashFoliage"/> batch sits in the blended range and the
