@@ -170,7 +170,7 @@ internal static class UiKnobs
                               new[] { "Off", "Mist", "Tiles", "Sketch", "Embers", "Fade", "Just load" },
                               help: "What you see between two areas in place of the loading screen. Mist, Tiles, Sketch and Embers are animated. Fade only dims and brightens. Just load keeps the last view still until the next area is there, and no server can change that. A server can give the others a look of its own.").AllowServer().NeedsAlloy();
         LoadWait = G.Slider("loadwait", "Wait for nearby textures", 0, 45, 1, 20, "s",
-                            help: "Keeps the loading screen or the area change effect up until the textures around you are in, for this long at most. It ends early when nothing more arrives, and any key or click ends it. 0 shows the area at once.").NeedsAlloy();
+                            help: "Keeps the loading screen or the area change effect up until the textures around you are in, for this long at most. It ends early when nothing more arrives, and any key or click ends it. 0 does not wait for them.").NeedsAlloy();
         ConsoleScale = G.Slider("consolescale", "Console text size", 1f, 3f, 0.25f, 1.5f, "x", Tier.Advanced,
                                 help: "Scales text in the ~ console and on-screen game messages relative to the default size.").AllowServer().NeedsAlloy();
         ConsoleOutline = G.Dropdown("consoleoutline", "Console text outline", TextStyle.OutlineLevels, 1, TextStyle.OutlineNames, tier: Tier.Advanced,

@@ -70,11 +70,13 @@ Server owners: `ui.areaswap` can be held like other settings, by number (`0` Off
 
 ## While an area loads
 
-With Alloy on, the loading screen or your area change effect stays up until the textures around your character are in. It goes as soon as they are, or once none has arrived for three seconds. **Wait for nearby textures** (`ui.loadwait`, under **Interface → Theme & fonts**) is the longest it may stay for them: 20 seconds by default, and 0 shows the area at once. Any key, click or step ends the wait. The server hears that you have arrived before the wait starts.
+With Alloy on, the loading screen or your area change effect stays up until the textures around your character are in. It goes as soon as they are, or once none has arrived for three seconds. When only a few are missing, the loading screen does not wait for them. **Wait for nearby textures** (`ui.loadwait`, under **Graphics → Renderer & Quality → Game UI & console**) is the longest it may stay: 20 seconds by default, and 0 turns the wait off.
 
-Textures further away go on loading while you play. Until a surface has its texture it is plain grey, so leaves and railings can look like solid squares for a moment. Glows and particles stay invisible until theirs are in. A white surface means that its texture is missing from your files or could not be read.
+A key, a click or a step ends the wait at once. So does a conversation, a message box or a cutscene, so that you don't miss it. Ctrl, Shift and Alt on their own don't, and you can switch to another window meanwhile. The server hears that you have arrived before the wait starts.
 
-The first time you enter a module after an update of CX, your graphics driver or the server's shaders, the wait can take longer while the driver prepares them. If you end it early, water and a server's own materials look plain until theirs are ready. When a server turns the CX sky on, the area keeps its own sky until the new one is ready, then changes over at once. A sky that the server made itself has a plain one in its place until then.
+Textures further away go on loading while you play. Until a surface has its texture it is plain grey, so leaves and railings can look like solid squares for a moment. Particles stay invisible until theirs are in, and so do the glows that a material file sets up. A white surface means that its texture is missing from your files or could not be read.
+
+The first time you enter a module after an update of CX, your graphics driver or the server's shaders, the wait can take longer while the driver prepares them. If you end it early, water can be missing and a server's own materials look plain until theirs are ready. When a server turns the CX sky on, the area keeps its own sky until the new one is ready, then changes over at once. A sky that the server made itself has a plain one in its place until then.
 
 CX keeps the lighting it has baked on disk, so an area you come back to loads faster. `lightmap.disk` in `cx.cfg` is the space it may use: 8192 MiB by default, from 64 to 65536. When that is full, the files unused for longest are deleted, about a tenth at a time and only while nothing is loading. On a nearly full disk CX keeps less, so that 2 GiB stay free.
 
