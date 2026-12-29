@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Numerics;
 
 namespace CX.Alloy;
 
@@ -23,14 +22,4 @@ internal static class MistEmitters
     /// Static per (model, node) and safe to cache on <c>EmitterDef</c> regardless of per-frame capacity or placement.</summary>
     internal static bool Matches(string model, string node)
         => Stock.Contains(model) || node.StartsWith(Mark, StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>One frame of the emitter <paramref name="node"/> of <paramref name="model"/> at <paramref name="at"/>:
-    /// true when the fog takes it as mist (suppressing its vanilla sprites); false only when Air is off, the emitter
-    /// does not match, or the area has no laid floor at all.</summary>
-    internal static bool Take(string model, string node, Vector3 at, float reach)
-        => AirScene.On() && Matches(model, node) && GroundMist.TrySource(at, reach);
-
-    /// <summary>Feed an emitter already known to satisfy <see cref="Matches"/> into <see cref="GroundMist"/>.</summary>
-    internal static bool TakeMatched(Vector3 at, float reach)
-        => AirScene.On() && GroundMist.TrySource(at, reach);
 }

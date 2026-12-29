@@ -184,6 +184,18 @@ impl RecordTable {
         self.slots.mark_at[i]
     }
 
+    /// The clock of poses when row `i` was last marked with one of [`POSE_BITS`]; 0 in a table that keeps none.
+    #[inline]
+    pub fn posed_at(&self, i: usize) -> i64 {
+        self.pose.get(i).copied().unwrap_or(0)
+    }
+
+    /// The id row `i` has, or would have if it lived.
+    #[inline]
+    pub fn id_at(&self, i: usize) -> u32 {
+        (self.gen_word(i) & 0xfff) << 20 | i as u32
+    }
+
     /// ORs `d` into row `i`'s dirty bits, live or not; the first bit since the list was taken appends the row to it.
     /// No bits at all moves the clocks alone.
     pub fn mark(&mut self, i: usize, d: u32, is_static: impl FnOnce(usize) -> bool) {

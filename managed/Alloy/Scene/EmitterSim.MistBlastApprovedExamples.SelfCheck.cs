@@ -61,6 +61,7 @@ internal static unsafe partial class EmitterSim
         DbId obj = SeatReach(m, sub, out int first);
         if (first < 0) return;
         m.Nodes[RefKid].Emitter!.BlastRadius = radius;
+        EmitterModels.Restate(m);
         int kid = first + RefKid, s = BlastSlot(kid);
         BlastFrame(obj, kid, s, BlastAnim("detonate", "detonate"), 0f, 0.3f);
         UnseatBlast(obj, first, ReachParts);

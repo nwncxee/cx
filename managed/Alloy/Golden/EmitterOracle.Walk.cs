@@ -170,13 +170,13 @@ internal static partial class RecipeOracle
                     SceneDb.PartModel[PartOf(a)] = null; Folds($"{who}: it is of no model", 2);
                     SceneDb.PartModel[PartOf(a)] = m; Folds($"{who}: it is again", 3);
                     SceneDb.ObjModel[a.Index] = other; Folds($"{who}: its object is of another model", 3);
-                    other.Classification = HitTest.ClassEffect; Folds($"{who}: which becomes an effect", 3);
+                    other.Classification = HitTest.ClassEffect; EmitterModels.Restate(other); Folds($"{who}: which becomes an effect", 3);
                     SceneDb.ObjModel[a.Index] = m; Folds($"{who}: and of the first", 3);
                     SceneDb.ObjModel[a.Index] = other; Folds($"{who}: an effect's from now on", 3);
                     SceneDb.ObjModel[a.Index] = null; Folds($"{who}: of none", 3);
-                    other.Classification = 0; SceneDb.ObjModel[a.Index] = m;
+                    other.Classification = 0; EmitterModels.Restate(other); SceneDb.ObjModel[a.Index] = m;
                     PartTree.Build(a, m); SceneDb.Touch(a, Dirty.Tree | Dirty.Xform); Folds($"{who}: its tree is grown anew", 4);
-                    n.Emitter!.Update = n.Emitter.Update == "Single" ? "Fountain" : "Single"; Folds($"{who}: its model says something else", 3); n.Emitter.Update = name == "a burst" ? "Explosion" : "Fountain";
+                    n.Emitter!.Update = n.Emitter.Update == "Single" ? "Fountain" : "Single"; EmitterModels.Restate(m); Folds($"{who}: its model says something else", 3); n.Emitter.Update = name == "a burst" ? "Explosion" : "Fountain"; EmitterModels.Restate(m);
                     Ends(a); Fold($"{who}: gone");
                 }
         }

@@ -262,7 +262,7 @@ namespace CX.Alloy
                     SceneDb.PartModel[part] = model;
                     SceneDb.PartNode[part] = 0;
                     TexOf(ref slot, part);
-                    if (slot.Tex == 0) NoteNoTexture(ref slot);
+                    if (slot.Tex == 0) NoteNoTexture(0, part);
                 },
                 () =>
                 {

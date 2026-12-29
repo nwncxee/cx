@@ -114,9 +114,8 @@ internal static partial class MdlOracle
     /// <summary>What a parse never writes: the chain, and what readers keep beside a model.</summary>
     private static readonly HashSet<string> NotParsed =
     [
-        "ModelDef.Super", "ModelDef.GroundSheet", "ModelDef._movedNames", "ModelDef.NameBytes", "ModelDef.FileBytes", "ModelDef.ImpulseHash", "ModelDef.ImpulseOf", "ModelDef.EmitterRow", "SkinDef.SlotBind", "NodeDef.EmRest", "NodeDef._litKeyed", "ControllerTrack.Curves", "ControllerTrack._varies", "MeshDef.ArenaRefused", "MeshDef.ArenaKey",
-        "EmitterDef._modeSrc", "EmitterDef._renderSrc", "EmitterDef._blendSrc", "EmitterDef._modeCache", "EmitterDef._renderCache", "EmitterDef._blendCache", "EmitterDef._ballisticRestSrc",
-        "EmitterDef._ballisticRestCache", "EmitterDef._mistModel", "EmitterDef._mistNode", "EmitterDef._isMist",
+        "ModelDef.Super", "ModelDef.GroundSheet", "ModelDef._movedNames", "ModelDef.NameBytes", "ModelDef.FileBytes", "ModelDef.EmitterRow", "SkinDef.SlotBind", "NodeDef.EmRest", "NodeDef._litKeyed", "ControllerTrack.Curves", "ControllerTrack._varies", "MeshDef.ArenaRefused", "MeshDef.ArenaKey",
+        "EmitterDef._modeSrc", "EmitterDef._renderSrc", "EmitterDef._blendSrc", "EmitterDef._modeCache", "EmitterDef._renderCache", "EmitterDef._blendCache",
     ];
 
     /// <summary>Changes every field of a model of all kinds, one at a time, and expects the dump to say so: a field added to

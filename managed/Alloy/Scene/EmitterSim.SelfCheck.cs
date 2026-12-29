@@ -356,6 +356,25 @@ internal static unsafe partial class EmitterSim
                   && cr == e.ViewRadius,
           "a dropped animation block leaves both reading the rest keys again, still in agreement");
 
+        // How a part is turned is worked out twice, for the step and for the pass, which draws what the step has turned.
+        var dice = new Random(7);
+        float Any() => (float)(dice.NextDouble() * 2.0 - 1.0) * (dice.Next(8) == 0 ? 0f : 1f);
+        Matrix4x4 was = SceneDb.PartWorld[part];
+        int apart = 0;
+        for (int i = 0; i < 4000; i++)
+        {
+            // any three axes, and those of a true turn; the last of the four ways to a quaternion is only met with a trace below nothing
+            Matrix4x4 w = i % 2 == 0
+                ? new Matrix4x4(Any(), Any(), Any(), 0f, Any(), Any(), Any(), 0f, Any(), Any(), Any(), 0f, 1f, 2f, 3f, 1f)
+                : Matrix4x4.CreateFromQuaternion(Quaternion.Normalize(new Quaternion(Any(), Any(), Any(), Any() * 0.2f)));
+            SceneDb.PartWorld[part] = w;
+            if (!FillDb(part, ref e)) apart++;
+            Quat want = RotationOf(in w);
+            if (!MemoryMarshal.AsBytes(new ReadOnlySpan<Quat>(in want)).SequenceEqual(MemoryMarshal.AsBytes(new ReadOnlySpan<Quat>(in e.WorldRot)))) apart++;
+        }
+        SceneDb.PartWorld[part] = was;
+        check.Expect(apart == 0, $"a part is turned in the step as it is for the pass, to the last bit ({apart} of 4000 are not)");
+
         // ...and both refuse the same emitter, so the walk's no-def verdict still counts one thing.
         SceneDb.PartNode[part] = 0;
         check.Expect(!CullDb(part, out _, out _, out _) && !FillDb(part, ref e),
@@ -371,7 +390,7 @@ internal static unsafe partial class EmitterSim
 
     /// <summary>Per-scene emitter cache (<c>no-scene</c> skip + wake on join), animated dormant sleep
     /// (<c>rate0</c> / <c>Explosion</c> / breathing <c>Trail</c> / slow <c>Fountain</c> / <c>BlastRadius</c>
-    /// / culled fogged+live emitters), <see cref="FillDbForRender"/> parity, and <see cref="Grow"/> burst headroom.</summary>
+    /// / culled fogged+live emitters), what <see cref="FillDbForRender"/> reads, and <see cref="Grow"/> burst headroom.</summary>
     private static void SleepAndSceneCacheSelfCheck(Checker check)
     {
         bool armed0 = Armed, en0 = Enabled.V, hasCam0 = FrameInputs.HasCamera, hasPersp0 = FrameInputs.HasPerspective;
@@ -380,7 +399,6 @@ internal static unsafe partial class EmitterSim
               camNear0 = FrameInputs.CamNear, camFar0 = FrameInputs.CamFar;
         float* dt0 = _dt;
         ExtenderLog? log0 = _log;
-        int dump0 = _dbDumped, bolt0 = _dbBoltDumped, skip0 = _dbSkipDumped, skipSeen0 = _dbSkipSeenN, cenNoScene0 = _cenNoScene;
         float fakeDt = 1f / 60f;
 
         DbId scene = default;
@@ -396,8 +414,8 @@ internal static unsafe partial class EmitterSim
             Armed = true;
             Enabled.V = true;
             _dt = &fakeDt;
-            _dbDumped = DbDumpMax;
-            _dbBoltDumped = DbDumpMax;
+            Tells(Do.PutAside);
+            Tells(Do.TellShort);
             FrameInputs.HasCamera = false;
             FrameInputs.HasPerspective = false;
 
@@ -416,24 +434,21 @@ internal static unsafe partial class EmitterSim
             objTrail = AllocTestObj(mTrail, new Vector3(4f, 0f, 0f), out pTrailH);
             int pRate0 = pRate0H.Index, pExpl = pExplH.Index, pTrail = pTrailH.Index;
 
-            // FillDbForRender parity on all render-consumed fields (including Type == 1 orientation).
-            Emitter full = default, rend = default;
-            check.Expect(FillDb(pRate0, ref full) && FillDbForRender(pRate0, ref rend)
-                         && full.Type == rend.Type && full.Blend == rend.Blend && full.Life == rend.Life
-                         && full.Splat == rend.Splat && full.Tinted == rend.Tinted && full.NoCull == rend.NoCull
-                         && full.Scale == rend.Scale && full.Faded == rend.Faded
-                         && full.AlphaStart == rend.AlphaStart && full.AlphaEnd == rend.AlphaEnd
-                         && full.ColorStart == rend.ColorStart && full.ColorEnd == rend.ColorEnd
-                         && full.SizeStartX == rend.SizeStartX && full.SizeEndX == rend.SizeEndX
-                         && full.M.Pos == rend.M.Pos
-                         && MathF.Abs(full.M.Orient.W - rend.M.Orient.W) < 1e-5f,
-                "FillDbForRender agrees with FillDb on every render-consumed emitter field");
+            // What the pass reads of an emitter, against the model as it is written above.
+            Emitter rend = default;
+            check.Expect(FillDbForRender(pRate0, ref rend) && rend.Type == 1 && rend.Blend == 2 && rend.Life == 2f
+                         && !rend.Splat && !rend.Tinted && !rend.NoCull && rend.Scale == 1f && !rend.Faded
+                         && rend.AlphaStart == 1f && rend.AlphaEnd == 0f
+                         && rend.ColorStart == new Vector3(1f, 0.5f, 0.25f) && rend.ColorEnd == new Vector3(0.25f, 0.5f, 1f)
+                         && rend.SizeStartX == 0.5f && rend.SizeEndX == 1f
+                         && rend.M.Pos == Vector3.Zero && MathF.Abs(rend.M.Orient.W - 1f) < 1e-5f,
+                "the pass reads of an emitter what its model says, and where it is");
 
             // 1. no-scene emitters are filtered out of the scene cache, then picked up immediately on DbScene.Join.
             DbInputs.PartCreated(pRate0);
             StepDb(scene, 100);
-            check.Expect(_tables.ScenePartCount == 0 && _dbNoScene == 1,
-                $"detached emitter stays out of per-scene cache (inScene={_tables.ScenePartCount}, noScene={_dbNoScene})");
+            check.Expect(_sim.V.Seen->InScene == 0 && _sim.V.Seen->Nowhere == 1,
+                $"detached emitter stays out of per-scene cache (inScene={_sim.V.Seen->InScene}, noScene={_sim.V.Seen->Nowhere})");
 
             DbScene.Join(scene, objRate0);
             DbInputs.PartCreated(pExpl);
@@ -447,11 +462,11 @@ internal static unsafe partial class EmitterSim
 
             // Step 1: pRate0 & pExpl enroll sleep despite having animated channel blocks; pTrail seeds its slot.
             StepDb(scene, 101);
-            check.Expect(_tables.ScenePartCount == 3 && _dbNoScene == 0,
+            check.Expect(_sim.V.Seen->InScene == 3 && _sim.V.Seen->Nowhere == 0,
                 "joining scene refreshes per-scene emitter cache immediately");
-            check.Expect(_tables.SleepIdxPlus1[pRate0] > 0 && _tables.Sleep[_tables.SleepIdxPlus1[pRate0] - 1].Kind == SleepRate0,
+            check.Expect(SleepsAs(pRate0) == SleepRate0,
                 "animated rate0 Fountain emitter enrolls in SleepRate0");
-            check.Expect(_tables.SleepIdxPlus1[pExpl] > 0 && _tables.Sleep[_tables.SleepIdxPlus1[pExpl] - 1].Kind == SleepIdle,
+            check.Expect(SleepsAs(pExpl) == SleepIdle,
                 "animated Explosion emitter with Detonate=0 enrolls in SleepIdle");
 
             // Step 2: stationary Trail emitter now enrolls in SleepTrailIdle; moving rate0 & Expl stay asleep.
@@ -462,28 +477,28 @@ internal static unsafe partial class EmitterSim
             SceneDb.TouchPart(pExpl, Dirty.Xform);
             SceneDb.Touch(objExpl, Dirty.Anim);
             StepDb(scene, 102);
-            check.Expect(_tables.SleepIdxPlus1[pRate0] > 0 && _tables.SleepIdxPlus1[pExpl] > 0,
+            check.Expect(SleepsAs(pRate0) != SleepNone && SleepsAs(pExpl) != SleepNone,
                 "moving/animating objects do not spuriously wake sleeping rate0/Explosion emitters");
-            check.Expect(_tables.SleepIdxPlus1[pTrail] > 0 && _tables.Sleep[_tables.SleepIdxPlus1[pTrail] - 1].Kind == SleepTrailIdle,
+            check.Expect(SleepsAs(pTrail) == SleepTrailIdle,
                 "stationary seeded Trail emitter enrolls in SleepTrailIdle");
 
             // Step 2b: sub-threshold breathing motion on Trail stays asleep in SleepTrailIdle and accumulates P2pLeftover.
             SceneDb.PartWorld[pTrail] = Matrix4x4.CreateTranslation(4.04f, 0f, 0f);
             SceneDb.TouchPart(pTrail, Dirty.Xform);
             StepDb(scene, 103);
-            check.Expect(_tables.SleepIdxPlus1[pTrail] > 0 && _tables.Sleep[_tables.SleepIdxPlus1[pTrail] - 1].Kind == SleepTrailIdle,
+            check.Expect(SleepsAs(pTrail) == SleepTrailIdle,
                 "sub-threshold Trail motion (0.04m at rate 10) stays asleep in SleepTrailIdle while accumulating leftover");
             SceneDb.PartWorld[pTrail] = Matrix4x4.CreateTranslation(4.08f, 0f, 0f);
             SceneDb.TouchPart(pTrail, Dirty.Xform);
             StepDb(scene, 104);
-            check.Expect(_tables.SleepIdxPlus1[pTrail] > 0 && _tables.Sleep[_tables.SleepIdxPlus1[pTrail] - 1].Kind == SleepTrailIdle,
+            check.Expect(SleepsAs(pTrail) == SleepTrailIdle,
                 "...and a second 0.04m step (0.08m cumulative < 0.10m) still stays asleep");
             // Step 2c: crossing 0.10m wakes the sleeping Trail and spawns 1 particle from accumulated leftover.
             SceneDb.PartWorld[pTrail] = Matrix4x4.CreateTranslation(4.11f, 0f, 0f);
             SceneDb.TouchPart(pTrail, Dirty.Xform);
             StepDb(scene, 105);
             int sTrailBreath = _slotOfPart[pTrail] - 1;
-            check.Expect(_tables.SleepIdxPlus1[pTrail] == 0 && sTrailBreath >= 0 && _tab[sTrailBreath].Live == 1,
+            check.Expect(SleepsAs(pTrail) == SleepNone && sTrailBreath >= 0 && _tab[sTrailBreath].Live == 1,
                 "crossing trail spacing via accumulated leftover wakes SleepTrailIdle and spawns 1 particle");
 
             // Step 3: wake rate0 and Explosion via genuine state changes.
@@ -493,9 +508,9 @@ internal static unsafe partial class EmitterSim
 
             int sRate0 = _slotOfPart[pRate0] - 1;
             int sExpl = _slotOfPart[pExpl] - 1;
-            check.Expect(_tables.SleepIdxPlus1[pRate0] == 0 && sRate0 >= 0 && _tab[sRate0].Live > 0,
+            check.Expect(SleepsAs(pRate0) == SleepNone && sRate0 >= 0 && _tab[sRate0].Live > 0,
                 "animated EmBirthRate > 0 wakes sleeping rate0 emitter and spawns particles on the same frame");
-            check.Expect(_tables.SleepIdxPlus1[pExpl] == 0 && sExpl >= 0 && _tab[sExpl].Live == 5,
+            check.Expect(SleepsAs(pExpl) == SleepNone && sExpl >= 0 && _tab[sExpl].Live == 5,
                 "animated EmDetonate wakes sleeping Explosion emitter and fires its full burst");
 
             // Step 4: slow time-metered Fountain (SleepFountainWait) + non-vpr BlastRadius Explosion.
@@ -507,18 +522,18 @@ internal static unsafe partial class EmitterSim
             fakeDt = 0.125f; // spacing = 0.5s -> 4 exact binary-float steps to birth
             StepDb(scene, 107); // seeds both slots (pSlow SpawnAcc = 0.125 < 0.5)
             StepDb(scene, 108); // pSlow SpawnAcc = 0.25 -> enrolls SleepFountainWait; pBlast enrolls SleepIdle
-            check.Expect(_tables.SleepIdxPlus1[pSlow] > 0 && _tables.Sleep[_tables.SleepIdxPlus1[pSlow] - 1].Kind == SleepFountainWait,
+            check.Expect(SleepsAs(pSlow) == SleepFountainWait,
                 "empty slow time-metered Fountain enrolls in SleepFountainWait while SpawnAcc < 1/rate");
-            check.Expect(_tables.SleepIdxPlus1[pBlast] > 0 && _tables.Sleep[_tables.SleepIdxPlus1[pBlast] - 1].Kind == SleepIdle,
+            check.Expect(SleepsAs(pBlast) == SleepIdle,
                 "seeded non-vpr BlastRadius Explosion enrolls in SleepIdle");
 
             // Gentle breathing on BlastRadius Explosion (< 7.5 m/s) stays asleep; slow Fountain advances SpawnAcc asleep.
             SceneDb.PartWorld[pBlast] = Matrix4x4.CreateTranslation(0.02f, 8f, 0f);
             SceneDb.TouchPart(pBlast, Dirty.Xform);
             StepDb(scene, 109); // pSlow SpawnAcc = 0.375
-            check.Expect(_tables.SleepIdxPlus1[pBlast] > 0,
+            check.Expect(SleepsAs(pBlast) != SleepNone,
                 "non-vpr BlastRadius Explosion stays asleep across gentle creature breathing motion");
-            check.Expect(_tables.SleepIdxPlus1[pSlow] > 0 && _tables.Sleep[_tables.SleepIdxPlus1[pSlow] - 1].Kind == SleepFountainWait,
+            check.Expect(SleepsAs(pSlow) == SleepFountainWait,
                 "SleepFountainWait stays asleep while accumulated dt stays below 1/rate");
 
             // Next step crosses 0.5s -> wakes pSlow and spawns 1 particle; fast projectile jump wakes pBlast.
@@ -526,9 +541,9 @@ internal static unsafe partial class EmitterSim
             SceneDb.TouchPart(pBlast, Dirty.Xform);
             StepDb(scene, 110);
             int sSlow = _slotOfPart[pSlow] - 1;
-            check.Expect(_tables.SleepIdxPlus1[pSlow] == 0 && sSlow >= 0 && _tab[sSlow].Live == 1,
+            check.Expect(SleepsAs(pSlow) == SleepNone && sSlow >= 0 && _tab[sSlow].Live == 1,
                 "SleepFountainWait wakes on the exact step SpawnAcc + dt reaches 1/rate and spawns");
-            check.Expect(_tables.SleepIdxPlus1[pBlast] == 0,
+            check.Expect(SleepsAs(pBlast) == SleepNone,
                 "non-vpr BlastRadius Explosion wakes immediately when moving at projectile speed (> 7.5 m/s)");
 
             // Step 5: SleepCulled covers fog-of-war faded + live-slot + animated-channel culled emitters and wakes on view entry.
@@ -554,14 +569,14 @@ internal static unsafe partial class EmitterSim
             SceneDb.PartReveal[pCulled] = 0f;
             SceneDb.TouchPart(pCulled, Dirty.Xform);
             StepDb(scene, 113);
-            check.Expect(_tables.SleepIdxPlus1[pCulled] > 0 && _tables.Sleep[_tables.SleepIdxPlus1[pCulled] - 1].Kind == SleepCulled,
+            check.Expect(SleepsAs(pCulled) == SleepCulled,
                 "culled emitter with live particles, fog-of-war veil, and animated channels enrolls in SleepCulled");
 
             // Animate/move while still behind camera -> must STAY asleep in SleepCulled.
             SceneDb.PartWorld[pCulled] = Matrix4x4.CreateTranslation(0f, -41f, 0f);
             SceneDb.TouchPart(pCulled, Dirty.Xform);
             StepDb(scene, 114);
-            check.Expect(_tables.SleepIdxPlus1[pCulled] > 0 && _tables.Sleep[_tables.SleepIdxPlus1[pCulled] - 1].Kind == SleepCulled,
+            check.Expect(SleepsAs(pCulled) == SleepCulled,
                 "moving/dirty animated culled emitter stays asleep in SleepCulled while out of view");
 
             // Move back into view -> wakes immediately.
@@ -569,7 +584,7 @@ internal static unsafe partial class EmitterSim
             SceneDb.PartReveal[pCulled] = 1f;
             SceneDb.TouchPart(pCulled, Dirty.Xform);
             StepDb(scene, 115);
-            check.Expect(_tables.SleepIdxPlus1[pCulled] == 0,
+            check.Expect(SleepsAs(pCulled) == SleepNone,
                 "SleepCulled wakes immediately when emitter re-enters camera frustum");
 
             // Step 6: Grow burst headroom prevents CAP-LOST when live count + step burst exceeds Want().
@@ -618,12 +633,7 @@ internal static unsafe partial class EmitterSim
             Reset();
             ResetPeriod();
             Particles.ResetPeriod();
-            _cenSeen.Clear();
-            _cenNoScene = cenNoScene0;
-            _dbDumped = dump0;
-            _dbBoltDumped = bolt0;
-            _dbSkipDumped = skip0;
-            _dbSkipSeenN = skipSeen0;
+            Tells(Do.PutBack);
             FrameInputs.HasCamera = hasCam0;
             FrameInputs.HasPerspective = hasPersp0;
             FrameInputs.CameraPos = camPos0;
@@ -716,15 +726,10 @@ internal static unsafe partial class EmitterSim
     {
         Reset();
         // The table grows past what it holds at first, and an area's edge empties it. Lookup, eviction and a map entry that went missing are
-        // checked beside the pool (cx_core emitter_pool.rs).
-        int probe = InitialEmitters + 64;
+        // checked beside the pool and the walk (cx_core).
+        int probe = 256 + 64;
         for (int p = 1; p <= probe; p++) Seat(p, 1u);
         check.Expect(_tabN == probe && _slotOfPart[1] == 1 && _slotOfPart[probe] == probe, $"the slot table grows past what it holds at first ({_tabN}/{probe})");
-        uint mine = SceneDb.Parts.IdAt(1).Gen;
-        _tab[0].Gen = mine;
-        bool own = SlotOf(1) == 0;
-        _tab[0].Gen = mine + 1;
-        check.Expect(own && SlotOf(1) < 0, "a slot is its own part's, and not that of the next part to have the row");
         Reset();
         check.Expect(_slotOfPart[2] == 0 && _slotOfPart[probe] == 0,
           "an area edge or context loss empties the map with the table -- a surviving entry would point into "
@@ -770,7 +775,7 @@ internal static unsafe partial class EmitterSim
         // No part 12 was ever filed, which is what the slot of a part that ended unheard looks like.
         (int frameWas, int astray) = (_frame, _sim.V.Tell->Astray);
         _frame = _tabN + sc;
-        Audit();
+        Tells(Do.Audit);
         check.Expect(_slotOfPart[12] == 0 && _tab[sc].Part < 0 && _sim.V.Tell->Astray == astray + 1, "the slot of a part that is gone is let go, and counted");
         (_frame, _sim.V.Tell->Astray) = (frameWas, astray);
     }
@@ -884,39 +889,6 @@ internal static unsafe partial class EmitterSim
         return _slotOfPart[part] - 1;
     }
 
-    /// <summary>One step of the emitter <paramref name="e"/> by itself, whose state it takes and answers.</summary>
-    private static void Drive(ref Emitter e, float dt, bool steps = true, uint gen = 0)
-    {
-        AskState s = _asks;
-        int part = e.Part < 0 ? CheckPart : e.Part;
-        if (_slotOfPart[part] != 0) _tab[_slotOfPart[part] - 1].Mut = e.M;
-        Begin(dt, steps, true);
-        ref Ask a = ref s.Of[0];
-        s.With[0] = new Aside { Scene = e.Scene };
-        Fill(ref a, in e, null);
-        (a.Part, a.PartGen, a.Gen) = (part, gen, gen != 0 ? gen : e.Obj.Gen);
-        StepAsked(1, last: false);
-        Answer r = _sim.V.Answers[0];
-        if (r.Asked != Wish.AsItIs) e.Detonate = r.Asked == Wish.Kept;
-        if (r.Slot >= 0) e.M = _tab[r.Slot].Mut;
-    }
-
-    /// <summary>One step of the emitter on <paramref name="part"/> as the walk does it, whatever the view. Its living particles.</summary>
-    private static int StepPart(int part, float dt)
-    {
-        DbId obj = SceneDb.PartObj[part];
-        Emitter e = default;
-        if (!CullDbFast(part, obj, SceneDb.PartWorld[part].Translation, out EmitterPre pre)) return -1;
-        FillDbForSim(in pre, ref e);
-        Begin(dt, true, true);
-        Queue(in pre, in e, SlotOf(part));
-        _asks.N = 0;
-        StepAsked(1, last: false);
-        Answer r = _sim.V.Answers[0];
-        if (r.Asked != Wish.AsItIs) SceneDb.PartDetonate[part] = (byte)(r.Asked == Wish.Kept ? 1 : 0);
-        return r.Slot < 0 ? -1 : _tab[r.Slot].Live;
-    }
-
     /// <summary>An explosion that flies along <paramref name="way"/>, a place a frame, and goes off at its end or not: what it does to the air.</summary>
     internal static void ExplodeForCheck(ReadOnlySpan<Vector3> way, float radius, bool goesOff)
     {
@@ -940,8 +912,6 @@ internal static unsafe partial class EmitterSim
         p.InhVel = Vector3.Zero; p.InhDecay = 0f; p.SplatNormal = Vector3.Zero;
         p.Roll = 0f; p.Age = 0f; p.FrameTime = 0f; p.Frame = 0; p.Splat = 0;
     }
-
-    private static void ChunkSync(ref Slot slot, in Emitter e) => ChunkSync(ref slot, e.ChunkName, e.Scene, e.Spin, e.Scale);
 
     private static Vector3 Rotate(in Quat q, Vector3 v) => Vector3.Transform(v, new Quaternion(q.X, q.Y, q.Z, q.W));
 

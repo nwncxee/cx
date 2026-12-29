@@ -10,6 +10,7 @@ use crate::alloy::scene::types::Vec3F;
 use crate::alloy::sims::emitter_pool::round_block_size;
 
 mod churn;
+mod walk;
 
 struct Std;
 impl Maths for Std {
@@ -42,11 +43,11 @@ fn frame(n: i32, dt: f32) -> Frame<'static> {
 }
 
 fn sim() -> Sim {
-    Sim::new(64, 64)
+    Sim::new(64, 64, 64)
 }
 
 fn sim_of(emitters: usize, parts: usize) -> Sim {
-    Sim::new(emitters, parts)
+    Sim::new(emitters, parts, 64)
 }
 
 /// One frame, all of it.
@@ -128,6 +129,7 @@ fn a_block_has_room_for_what_its_emitter_can_bear() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "thousands of particles, and all of it safe code")]
 fn a_block_is_as_large_as_what_lives_in_it() {
     let mut s = sim();
     let far = [3000.0, -4000.0, 0.0];
@@ -147,6 +149,7 @@ fn a_block_is_as_large_as_what_lives_in_it() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "thousands of particles, and all of it safe code")]
 fn a_bolt_of_an_absurd_rate_has_no_more_than_the_most_links() {
     let bolt = |part, rate| Ask { birth_rate: rate, has_target: 1, target_pos: [1.0, 0.0, 0.0], bolt_delay: 9.0, ..ask(part, mode::LIGHTNING) };
     for rate in [1e7, 3e9, f32::MAX] {
@@ -216,6 +219,7 @@ fn the_nearest_is_drawn_first_and_one_objects_by_their_order() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "a sine of Miri's is another one each time")]
 fn a_walk_in_two_calls_is_one_walk() {
     let asks: Vec<Ask> = (1..9).map(|p| Ask { birth_rate: 30.0, life: 1.0, velocity: 1.0, spread: 0.5, rand_vel: 1.0, spin: 1.0, owner_pos: [p as f32, 0.0, 0.0], ..ask(p, mode::FOUNTAIN) }).collect();
     let (mut whole, mut parts) = (sim(), sim());
@@ -270,7 +274,7 @@ fn a_projectile_leaves_a_wake() {
 #[test]
 fn what_the_ground_cut_lies_where_it_was_cut() {
     let mut s = sim();
-    let a = Ask { birth_rate: 1.0, life: 9.0, velocity: 0.0, gravity: 1.0, flags: flag::BOUNCE, has_scene: 1, world_pos: [0.0, 0.0, 1.0], ..ask(1, mode::SINGLE) };
+    let a = Ask { birth_rate: 1.0, life: 9.0, velocity: 0.0, gravity: 1.0, flags: flag::BOUNCE, scene: 1, world_pos: [0.0, 0.0, 1.0], ..ask(1, mode::SINGLE) };
     step(&mut s, 1, 0.1, &[a]);
     let mut n = 2;
     let casts = loop {
@@ -292,6 +296,7 @@ fn what_the_ground_cut_lies_where_it_was_cut() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "thousands of particles, and all of it safe code")]
 fn growing_takes_everybody_along_and_a_dead_part_gives_all_back() {
     let mut s = sim();
     let bolt = |part, rate, tex| Ask { birth_rate: rate, life: 1.0, has_target: 1, target_pos: [1.0, 0.0, 0.0], bolt_delay: 9.0, tex, ..ask(part, mode::LIGHTNING) };
@@ -362,7 +367,7 @@ fn a_slot_that_says_what_cannot_be_is_counted() {
         |s| s.index[0] = 1000,
         |s| (s.slots[0].part, s.slots[0].tex) = (-1, 4),
     ];
-    for (k, f) in wrong.into_iter().enumerate() {
+    for (k, f) in wrong.into_iter().enumerate().step_by(if cfg!(miri) { 3 } else { 1 }) {
         let mut s = whole();
         f(&mut s);
         assert!(!s.sound(0), "fault {k}");
@@ -396,28 +401,24 @@ fn a_full_table_lets_the_one_go_that_nobody_saw_for_longest() {
 
 #[test]
 fn a_resting_emitter_that_is_looked_at_is_not_forgotten() {
-    // both ways to say that nobody is to be stepped
-    let ways: [fn(&mut Sim, i32); 2] = [|s, n| step(s, n, 0.1, &[]), |s, n| s.rest(n, true)];
-    for (way, rests) in ways.into_iter().enumerate() {
-        let mut s = sim();
-        let a = Ask { birth_rate: 1.0, ..ask(1, mode::SINGLE) };
-        step(&mut s, 1, 0.1, &[a]);
-        assert!(!s.drawn.is_empty() && !s.answers.is_empty());
-        for n in 2..400 {
-            if n < 200 {
-                s.slots[0].seen = n;
-            }
-            rests(&mut s, n);
-            assert!(s.drawn.is_empty() && s.answers.is_empty(), "way {way}");
-            assert_eq!(s.slots[0].part, if n <= 199 + 120 { 1 } else { -1 }, "way {way}, frame {n}");
+    let mut s = sim();
+    let a = Ask { birth_rate: 1.0, ..ask(1, mode::SINGLE) };
+    step(&mut s, 1, 0.1, &[a]);
+    assert!(!s.drawn.is_empty() && !s.answers.is_empty());
+    for n in 2..400 {
+        if n < 200 {
+            s.slots[0].seen = n;
         }
+        step(&mut s, n, 0.1, &[]);
+        assert!(s.drawn.is_empty() && s.answers.is_empty());
+        assert_eq!(s.slots[0].part, if n <= 199 + 120 { 1 } else { -1 }, "frame {n}");
     }
 }
 
 #[test]
 fn numbers_that_are_none_do_no_harm() {
     let bad = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX, -1.0, 0.0];
-    for (i, &x) in bad.iter().enumerate() {
+    for (i, &x) in bad.iter().enumerate().take(if cfg!(miri) { 1 } else { bad.len() }) {
         for m in 0..4 {
             let mut s = sim();
             let a = Ask {

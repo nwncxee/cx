@@ -212,15 +212,15 @@ impl Hand<'_> {
 
     /// Whether the ground is asked about this emitter's particles.
     fn bounces(ask: &Ask) -> bool {
-        ask.flags & flag::BOUNCE != 0 && ask.has_scene != 0
+        ask.flags & flag::BOUNCE != 0 && ask.scene != 0
     }
 
     /// The way from `was` to `end` is asked about when it is one.
-    fn ask_ground(&mut self, i: i32, k: usize, was: V3, now: V3, end: V3) {
+    fn ask_ground(&mut self, ask: &Ask, i: i32, k: usize, was: V3, now: V3, end: V3) {
         if was != now {
             let rec = self.block[i as usize] as i32 - 1;
             self.tell.casts += 1;
-            self.casts.push(Cast { ask: k as i32, rec, was, end, ..Cast::default() });
+            self.casts.push(Cast { ask: k as i32, rec, scene: ask.scene, chunk: ask.chunk, was, end, ..Cast::default() });
         }
     }
 
@@ -249,7 +249,7 @@ impl Hand<'_> {
             slowed(p, fall, dt);
             p.pos = pos;
             if bounces {
-                self.ask_ground(i, k, was, pos, pos);
+                self.ask_ground(ask, i, k, was, pos, pos);
             }
         }
     }
@@ -296,7 +296,7 @@ impl Hand<'_> {
             slowed(p, fall, dt);
             p.pos = pos;
             if bounces {
-                self.ask_ground(i, k, was, pos, Self::reach(ask, was, pos));
+                self.ask_ground(ask, i, k, was, pos, Self::reach(ask, was, pos));
             }
         }
     }
@@ -344,7 +344,7 @@ impl Hand<'_> {
             slowed(p, fall, dt);
             p.pos = pos;
             if bounces {
-                self.ask_ground(i, k, was, pos, Self::reach(ask, was, pos));
+                self.ask_ground(ask, i, k, was, pos, Self::reach(ask, was, pos));
             }
         }
     }

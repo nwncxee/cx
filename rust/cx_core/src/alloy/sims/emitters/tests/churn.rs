@@ -14,19 +14,22 @@ const PARTS: usize = if cfg!(miri) { 12 } else { 40 };
 /// Fewer than there are parts, so that the table is full now and then.
 const SLOTS: usize = if cfg!(miri) { 8 } else { 24 };
 
-struct Dice(u32);
+pub struct Dice(u32);
 impl Dice {
+    pub fn new(seed: u32) -> Self {
+        Self(seed)
+    }
     fn next(&mut self) -> u32 {
         self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         self.0 >> 8
     }
-    fn of(&mut self, n: u32) -> u32 {
+    pub fn of(&mut self, n: u32) -> u32 {
         self.next() % n
     }
-    fn one_in(&mut self, n: u32) -> bool {
+    pub fn one_in(&mut self, n: u32) -> bool {
         self.of(n) == 0
     }
-    fn pick<T: Copy>(&mut self, of: &[T]) -> T {
+    pub fn pick<T: Copy>(&mut self, of: &[T]) -> T {
         of[self.of(of.len() as u32) as usize]
     }
 }

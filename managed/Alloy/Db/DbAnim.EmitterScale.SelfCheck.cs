@@ -59,8 +59,7 @@ public static unsafe partial class DbAnim
         Vector3 hand = Translation(SceneDb.PartWorld[hilt]), centre = Translation(SceneDb.PartWorld[blade]);
         Emitter full = default, draw = default, sim = default;
         bool filled = EmitterSim.FillDb(blade, ref full) && EmitterSim.FillDbForRender(blade, ref draw)
-                      && EmitterSim.CullDbFast(blade, saber, centre, out EmitterSim.EmitterPre pre)
-                      && EmitterSim.FillDbForSim(in pre, ref sim);
+                      && EmitterSim.FillDbForSim(blade, ref sim);
         check.Expect(filled, "the blade's emitter fills");
         float reach = Vector3.Distance(centre, hand);
         float a = reach - 1.21f * full.Scale / 2f, b = reach - 1.21f * draw.Scale / 2f, c = reach - 1.21f * sim.Scale / 2f;

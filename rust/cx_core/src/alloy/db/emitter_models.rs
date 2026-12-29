@@ -238,7 +238,7 @@ impl Models {
             if let (Some(at), Ok(k)) = (usize::try_from(n.node).ok().and_then(|n| place.get_mut(n)), u16::try_from(k + 1)) {
                 *at = k;
             }
-            n.reach = n.reaches(&n.rest, 0.0);
+            n.reach = n.reaches(|c| n.rest[c], 0.0);
         }
         let asked = emitters.iter().map(|n| AtomicBool::new(self.knows_mist(id, n.node))).collect();
         let r = &mut self.rows[index(id)];
@@ -274,10 +274,11 @@ impl Row {
 
 impl Node {
     /// How far its particles come in their life, by the numbers they have now, in a wind of `wind`.
-    pub fn reaches(&self, now: &[f32; ch::COUNT], wind: f32) -> f32 {
+    #[inline]
+    pub fn reaches(&self, now: impl Fn(usize) -> f32, wind: f32) -> f32 {
         emit_view_radius_of(
-            now[ch::MASS], now[ch::LIFE_EXP], now[ch::VELOCITY], now[ch::RAND_VEL], wind,
-            now[ch::SIZE_START], now[ch::SIZE_END], now[ch::SIZE_START_Y], now[ch::SIZE_END_Y], self.size_mid, self.size_mid_y,
+            now(ch::MASS), now(ch::LIFE_EXP), now(ch::VELOCITY), now(ch::RAND_VEL), wind,
+            now(ch::SIZE_START), now(ch::SIZE_END), now(ch::SIZE_START_Y), now(ch::SIZE_END_Y), self.size_mid, self.size_mid_y,
         )
     }
 }
@@ -326,7 +327,7 @@ mod tests {
         let mut m = Models::new();
         let id = m.intern(Facts::default(), 2, &[n]);
         assert_eq!(m.emitter(id, 1).map(|n| n.reach), Some(6.0), "three metres a second for two seconds");
-        assert_eq!(n.reaches(&n.rest, 1.0), 8.0, "and a metre more a second with the wind");
+        assert_eq!(n.reaches(|c| n.rest[c], 1.0), 8.0, "and a metre more a second with the wind");
     }
 
     /// Models come, are named, let go and come again; nobody ever reads another's by an id it kept.

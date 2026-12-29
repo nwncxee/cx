@@ -218,39 +218,6 @@ pub fn emit_view_radius_of(
     }
 }
 
-/// `EmitterSim.RadiusArm`: selects fixed effect radius, p2p target distance, or `max(ballistic, chunk_reach)`.
-#[inline]
-#[cfg_attr(verus_keep_ghost, verifier::external)]
-pub fn emit_radius_arm(
-    effect: bool,
-    aimed: bool,
-    target_dist: f32,
-    ballistic: f32,
-    chunk_reach: f32,
-) -> f32 {
-    if effect {
-        EMIT_EFFECT_RADIUS
-    } else if aimed {
-        if target_dist.is_finite() && target_dist >= 0.0 {
-            target_dist
-        } else {
-            0.0
-        }
-    } else {
-        let b = if ballistic.is_finite() && ballistic >= 0.0 {
-            ballistic
-        } else {
-            0.0
-        };
-        let c = if chunk_reach.is_finite() && chunk_reach >= 0.0 {
-            chunk_reach
-        } else {
-            0.0
-        };
-        max_f32(b, c)
-    }
-}
-
 /// NaN-safe `EmitterSim.ShouldDeferExplosionBurst`.
 /// Fixes `EmitterSim.Step.cs:243` where `NaN` `dt` poisoned `tex_wait`.
 #[inline]

@@ -17,8 +17,7 @@ internal static unsafe partial class EmitterSim
     /// a frame of it says. Put back at <see cref="Dispose"/>, empty.</summary>
     internal sealed class ForCheck : IDisposable
     {
-        private readonly (bool, bool, ExtenderLog?, int, int, int, int, int, bool) _was = (Armed, Enabled.V, _log, _dbDumped, _dbBoltDumped, _dbSkipDumped, _dbSkipSeenN, _cenNoScene, _saidHeld);
-        private readonly CensusKey[] _seen = [.. _cenSeen];
+        private readonly (bool, bool, ExtenderLog?, bool) _was = (Armed, Enabled.V, _log, _saidHeld);
         private readonly (bool Cam, bool Persp, Vector3 At, Quaternion Rot, Vector3 Fwd) _cam = (FrameInputs.HasCamera, FrameInputs.HasPerspective, FrameInputs.CameraPos, FrameInputs.CameraRot, FrameInputs.SceneCamFwd);
         private readonly (float, float, float, float) _lens = (FrameInputs.CamFovy, FrameInputs.CamAspect, FrameInputs.CamNear, FrameInputs.CamFar);
         private readonly (Func<DbId, string, Matrix4x4, DbId>?, Action<DbId, DbId, float>?, Action<DbId, Vector3, Quaternion, bool>?, Action<DbId, DbId>?, Action<DbId>?) _chunkWas
@@ -39,15 +38,12 @@ internal static unsafe partial class EmitterSim
         {
             EmitterSim.Reset();
             ResetPeriod();
-            _cenSeen.Clear();
-            _cenNoScene = 0;
-            Array.Clear(_tables.CenMask);
+            Tells(Do.PutAside);
             _frame = 1000;   // which slot is looked at for being forgotten hangs on it
             Tells(Do.BeginAnew);   // an arena that no scene before has made larger
             _log = new ExtenderLog { Tap = say };
             _noTexSaid = new NoTexSaidState();
             _dt = _clock;
-            _asks.Told = _told;
             (Armed, _saidHeld) = (true, false);
             Enabled.SetTransient(true);
             Dumps(false);
@@ -62,15 +58,12 @@ internal static unsafe partial class EmitterSim
         {
             EmitterSim.Reset();
             ResetPeriod();
-            _asks.Told = null;
             foreach (DbId o in _floors) if (SceneDb.Objects.Valid(o)) HitGrid.Remove(o.Index);
             foreach (ModelDef m in _walks) MeshBvh.Evict(m);
-            (bool armed, bool on, _log, _dbDumped, _dbBoltDumped, _dbSkipDumped, _dbSkipSeenN, _cenNoScene, _saidHeld) = _was;
+            (bool armed, bool on, _log, _saidHeld) = _was;
             Armed = armed;
             Enabled.SetTransient(on);
-            _cenSeen.Clear();
-            foreach (CensusKey k in _seen) _cenSeen.Add(k);
-            Array.Clear(_tables.CenMask);
+            Tells(Do.PutBack);
             (FrameInputs.HasCamera, FrameInputs.HasPerspective, FrameInputs.CameraPos, FrameInputs.CameraRot, FrameInputs.SceneCamFwd) = _cam;
             (FrameInputs.CamFovy, FrameInputs.CamAspect, FrameInputs.CamNear, FrameInputs.CamFar) = _lens;
             (DbInputs.ChunkSpawn, DbInputs.ChunkInit, DbInputs.ChunkPlace, DbInputs.ChunkScene, DbInputs.ChunkDestroy) = _chunkWas;
@@ -81,13 +74,14 @@ internal static unsafe partial class EmitterSim
         }
 
         /// <summary>The first few emitters of a session are told of in the log, which takes another way through the walk.</summary>
-        internal static void Dumps(bool on) => (_dbDumped, _dbBoltDumped, _dbSkipDumped, _dbSkipSeenN) = on ? (0, 0, 0, 0) : (DbDumpMax, DbDumpMax, DbDumpMax, 0);
+        internal static void Dumps(bool on) => Tells(on ? Do.TellWhole : Do.TellShort);
 
         /// <summary>A step of the walk: another frame, or the same one seen again.</summary>
         internal void Step(DbId scene, float dt, bool again = false)
         {
             *_clock = dt;
             StepDb(scene, again ? _seq : ++_seq);
+            for (int i = 0; Enabled.V && i < _sim.V.AsksN; i++) _told.Add(_sim.V.Asks[i]);
         }
 
         /// <summary>A model the chunk emitters may ask for by its name.</summary>
@@ -114,10 +108,8 @@ internal static unsafe partial class EmitterSim
 
         internal IEnumerable<(string Kind, string What)> Rows(Action<string>? all)
         {
-            yield return ("walk", $"{Told([("in", _inView), ("out", _outOfView), ("held", _held), ("idle", _idle), ("faded", _fadeExit), ("rate0", _rate0), ("no target", _p2pNoTarget), ("aimed", DbTargets), ("ungated", _ungated),
-                ("dead", _dbDead), ("hidden", _dbDisabled), ("nowhere", _dbNoScene), ("elsewhere", _dbOtherScene), ("no def", _dbNoDef)])}, radius {(_dbRMin == float.MaxValue ? "-" : F(_dbRMin))}..{F(_dbRMax)}");
-            yield return ("births", Told([("emitters", _emitters), ("particles", _particles), ("born", _spawned), ("died", _died), ("peak", _capPeak), ("capped", _capped), ("lost", _capLost), ("reclaimed", _reclaimed), ("full", _full), ("resets", _resets),
-                ("chunks", _chunk), ("spawned", _chunkSpawned), ("refused", _chunkRefused), ("casts", Bounced.Casts), ("hits", Bounced.Hits), ("landed", Bounced.Landed), ("no wind", _windRefused), ("no gust", _gustRefused)]));
+            yield return ("walk", Walked());
+            yield return ("births", Births());
             yield return ("slots", $"{Count()} of {_tabN}, arena {_sim.V.Arena}, top {_sim.V.Top}, free spans {_sim.V.FreeN}: {List(Slots(), all, " | ")}");
             yield return ("state", List(States(all), all, " | "));
             yield return ("sleep", List(Sleepers(), all, " | "));
@@ -128,6 +120,18 @@ internal static unsafe partial class EmitterSim
             _told.Clear();
             yield return ("asked", List([.. Enumerable.Range(0, SceneDb.Parts.High).Where(static p => SceneDb.PartDetonate[p] != 0).Select(static p => $"p{p}={SceneDb.PartDetonate[p]}")], all, " "));
         }
+
+        private static string Walked()
+        {
+            Seen met = *_sim.V.Seen;
+            Tell told = *_sim.V.Tell;
+            return $"{Told([("in", met.InView), ("out", met.OutOfView), ("held", _held), ("idle", told.Idle), ("faded", _fadeExit), ("rate0", _rate0), ("no target", _p2pNoTarget), ("aimed", told.Aimed), ("ungated", _ungated),
+                ("dead", met.Dead), ("hidden", met.Hidden), ("nowhere", met.Nowhere), ("elsewhere", met.Elsewhere), ("no def", met.NoDef)])}, radius {(met.Least == float.MaxValue ? "-" : F(met.Least))}..{F(met.Most)}";
+        }
+
+        private static string Births()
+            => Told([("emitters", _emitters), ("particles", _particles), ("born", _spawned), ("died", _died), ("peak", _capPeak), ("capped", _capped), ("lost", _capLost), ("reclaimed", _reclaimed), ("full", _full), ("resets", _resets),
+                ("chunks", _sim.V.Tell->Chunks), ("spawned", _chunkSpawned), ("refused", _chunkRefused), ("casts", Bounced.Casts), ("hits", Bounced.Hits), ("landed", Bounced.Landed), ("no wind", _windRefused), ("no gust", _gustRefused)]);
 
         /// <summary>The counts that are not nothing.</summary>
         private static string Told((string Name, int N)[] of) => of.All(static c => c.N == 0) ? "-" : string.Join(' ', of.Where(static c => c.N != 0).Select(static c => Text($"{c.Name} {c.N}")));
@@ -178,12 +182,8 @@ internal static unsafe partial class EmitterSim
         private static string[] Sleepers()
         {
             var said = new List<string>();
-            for (int p = 0; p < _tables.SleepIdxPlus1.Length; p++)
-            {
-                if (_tables.SleepIdxPlus1[p] <= 0) continue;
-                ref SleepEntry s = ref _tables.Sleep[_tables.SleepIdxPlus1[p] - 1];
-                said.Add(Text($"p{p} {s.Kind}.{s.OutPlane} r{F(s.Radius)} at {V(s.Pos)}{(s.HadBlock != 0 ? " driven" : "")}{(s.WasInView != 0 ? "" : " out")}"));
-            }
+            for (int p = 0; p < SceneDb.MaxParts; p++)
+                if (Asleep(p, out Sleeper s)) said.Add(Text($"p{p} {s.Kind}.{s.OutPlane} r{F(s.Radius)} at {V(s.At)}{(s.Driven ? " driven" : "")}{(s.InView ? "" : " out")}"));
             return [.. said];
         }
 
@@ -204,7 +204,7 @@ internal static unsafe partial class EmitterSim
         /// <summary>Everything an emitter is stepped by, every number to its last bit. Of the texture whether there is one.</summary>
         private static string One(Ask a)
             => Text($"p{a.Part}.{a.PartGen} o{a.Obj}.{a.Gen} m{a.Mode}/{a.Kind}/{a.Flags} order {a.Order}{(a.Tex != 0 ? " tex" : "")} of {a.Model:x8}")
-             + Said([("chunk", a.Chunk), ("looped", a.Looped), ("trail", a.Trail), ("owned", a.HasOwner), ("aimed", a.HasTarget), ("scene", a.HasScene), ("faded", a.Faded), ("asked", a.Detonate), ("pending", a.TexPending), ("taken", a.Taken), ("worn", a.OnCreature), ("flies", a.Projectile)])
+             + Said([("chunk", a.Chunk), ("looped", a.Looped), ("trail", a.Trail), ("owned", a.HasOwner), ("aimed", a.HasTarget), ("scene", a.Scene != 0), ("faded", a.Faded), ("asked", a.Detonate), ("pending", a.TexPending), ("taken", a.Taken), ("worn", a.OnCreature), ("flies", a.Projectile)])
              + Text($" cone {F(a.ConeCap)} wind {F(a.WindStrength)} rate {F(a.BirthRate)} life {F(a.Life)} speed {F(a.Velocity)}+{F(a.RandVel)} spread {F(a.Spread)} spin {F(a.Spin)} mass {F(a.Gravity)} bounce {F(a.Bounce)} ")
              + Text($"curve {F(a.CombineTime)}/{F(a.Bezier2)}/{F(a.Bezier3)} pull {F(a.Drag)}/{F(a.Pull)}/{F(a.DeadSpace)} from {F(a.SpawnX)}/{F(a.SpawnY)} blur {F(a.BlurLength)} bolt {F(a.BoltDelay)}/{F(a.BoltRadius)}/{F(a.ZigZag)} ")
              + Text($"cells {F(a.FrameStart)}-{F(a.FrameEnd)} size {F(a.SizeStart)} x{F(a.Scale)}/{F(a.PartScale)} at {V(a.WorldPos)} {Q(a.WorldRot)} owner {V(a.OwnerPos)} {Q(a.OwnerRot)} target {V(a.TargetPos)} {Q(a.TargetRot)} tint {V(a.Tint)}");

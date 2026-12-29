@@ -625,7 +625,7 @@ internal static partial class RecipeOracle
             foreach (DbId id in all) Moved(id, SceneDb.ObjPos[id.Index] + new Vector3(0, 200, 0)); Folds("all are far away", 3);
             DbId cone = Puffs(Fx("orp_cone", Puff(def: static d => d.DeadSpace = 0.5f, more: Says(Ctl.EmSpread, 6f)), Puff(def: static d => d.DeadSpace = 3f, more: Says(Ctl.EmSpread, 6f))), new Vector3(0, 5, 1)); Folds("one that shuns the camera", 6);
             _puffs.Look(new Vector3(0, 5, 1), Vector3.UnitY); Folds("the camera is in it", 3); FrameInputs.HasCamera = false; Folds("and there is none", 3); FrameInputs.HasCamera = true;
-            foreach (DbId id in all) SceneDb.ObjModel[id.Index]!.Classification = HitTest.ClassEffect; Folds("effects are seen from afar", 3);
+            foreach (DbId id in all) { SceneDb.ObjModel[id.Index]!.Classification = HitTest.ClassEffect; EmitterModels.Restate(SceneDb.ObjModel[id.Index]!); } Folds("effects are seen from afar", 3);
         }
 
         private void EmOrder()

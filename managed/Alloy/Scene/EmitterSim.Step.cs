@@ -8,203 +8,74 @@ using CX.Framework;
 namespace CX.Alloy;
 
 /// <summary>
-/// The step of the emitters the walk decided on. What they are asked for is queued (<see cref="Queue"/>) and stepped in one call
-/// (<see cref="Settle"/>), in the walk's order; what follows of it here -- the texture, the objects of chunks, the lines of the log -- is
-/// done after it, in the same order.
+/// What a frame of the emitters takes of C#. One call does the walk and the step (<c>cx_core::alloy::sims::emitters</c>); it comes back in the
+/// middle only where Rust cannot go on: a blast stirs the air, the ground is asked about, a texture is taken, an object is made.
 /// </summary>
 internal static unsafe partial class EmitterSim
 {
-    /// <summary>What is kept here of an emitter that was asked for.</summary>
-    private struct Aside
-    {
-        public EmitterPre Pre;
-        public DbId Scene;
-        public float Glow;
-    }
+    private static int _gustRefused;
 
-    /// <summary>The emitters of a walk that were asked for and not yet stepped.</summary>
-    private sealed class AskState
+    private static void Walk(DbId scene, float dt, bool steps, bool animates, int only = 0)
     {
-        public Ask[] Of = new Ask[InitialEmitters];
-        public Aside[] With = new Aside[InitialEmitters];
-        /// <summary>How many there are, how many of them throw objects, and up to where <see cref="With"/> holds models.</summary>
-        public int N, Chunks, High;
-        /// <summary>This frame's step, and whether time goes on in it and the scene lets its emitters move.</summary>
-        public float Dt;
-        public bool Steps, Animates;
-        /// <summary>No call was made in this walk yet; one is being made.</summary>
-        public bool First, Busy;
-        /// <summary>For <c>EmitterOracle</c> alone, who has every ask of a frame in it: the step may begin before the walk is done.</summary>
-        public System.Collections.Generic.List<Ask>? Told;
-
-        public void Clear()
+        FrameIn f = Terms(dt, steps, animates);
+        (f.Scene, f.Only) = (scene.Value, (uint)only);
+        (f.Air, f.Mist, f.Dust) = (AirScene.On(), GroundMist.Takes, Weather.SuppressesVanillaFootDust);
+        f.Culls = FrameInputs.HasCamera && FrameInputs.HasPerspective;
+        (f.Fwd, f.Fovy, f.Aspect, f.Near, f.Far) = (FrameInputs.SceneCamFwd, FrameInputs.CamFovy, FrameInputs.CamAspect, FrameInputs.CamNear, FrameInputs.CamFar);
+        for (Halt why; (why = Call(ref f, null, 0)) != Halt.Done; f.Again = true)
         {
-            Array.Clear(With, 0, High);
-            (N, Chunks, High) = (0, 0, 0);
+            if (why == Halt.Blast) Fire(_sim.V.Blast);
+            else if (why == Halt.Casts) Land();
+            else if (why == Halt.Pictures) Take();
+            else Make();
         }
-    }
-    private static readonly AskState _asks = new();
-
-    private static void Begin(float dt, bool steps, bool animates)
-    {
-        AskState a = _asks;
-        (a.N, a.Chunks, a.First, a.Busy, a.Dt, a.Steps, a.Animates) = (0, 0, true, false, dt, steps, animates);
+        if (_sim.V.DeedsN != 0) Make();
     }
 
-    /// <summary>The emitter of <paramref name="pre"/> is to be stepped, whose slot is <paramref name="had"/>, below 0 for none.</summary>
-    private static void Queue(in EmitterPre pre, in Emitter e, int had)
+    /// <summary>A frame's own terms, but for the wind and the air, which change in the middle of it.</summary>
+    private static FrameIn Terms(float dt, bool steps, bool animates) => new()
     {
-        AskState s = _asks;
-        if (s.N == s.Of.Length)
-        {
-            Array.Resize(ref s.Of, s.N * 2);
-            Array.Resize(ref s.With, s.N * 2);
-        }
-        int k = s.N++;
-        s.High = Math.Max(s.High, s.N);
-        ref Ask a = ref s.Of[k];
-        ref Aside w = ref s.With[k];
-        w = new Aside { Pre = pre, Scene = e.Scene };
-        Fill(ref a, in e, pre.Model);
-        a.PartGen = SceneDb.Parts.IdAt(pre.Part).Gen;
-        bool steps = s.Steps && s.Animates;
-        if (a.Chunk) s.Chunks++;
-        else Pictured(ref a, in pre, in e, had, steps);
-        if (!steps || e.Mode != ModeExplosion || e.WindStrength == 0f) return;
-        // What it throws makes no difference to the air: objects or sprites.
-        a.OnCreature = IsOnCreature(pre.Part);
-        a.Projectile = pre.Model.Name.StartsWith("vpr_", StringComparison.OrdinalIgnoreCase);
-        a.Tint = BlastTint(pre.Model, in e, out w.Glow);
-    }
+        Frame = _frame, Dt = dt, Steps = steps, Animates = animates, HasEye = FrameInputs.HasCamera, Eye = FrameInputs.HasCamera ? FrameInputs.CameraPos : default,
+        Stirs = WorldImpulses.Enabled.V, Strength = WorldImpulses.Strength.V, Gain = WorldImpulses.ParticleGain,
+    };
 
-    /// <summary>What only an emitter of sprites is asked with: its texture, and whether the fog or the dust of steps takes its place.</summary>
-    private static void Pictured(ref Ask a, in EmitterPre pre, in Emitter e, int had, bool steps)
+    /// <summary>One call: of the walk, or for the <paramref name="n"/> emitters of <paramref name="asks"/> alone. What it says is heard before
+    /// it is gone on with.</summary>
+    private static Halt Call(ref FrameIn f, Ask* asks, int n)
     {
-        bool opens = had < 0 || !_tab[had].Opened;
-        uint tex = had < 0 ? 0 : _tab[had].Tex;
-        if (steps) a.Taken = (AirScene.On() && Mist(pre.Part, in e)) || (Weather.SuppressesVanillaFootDust && Weather.IsVanillaFootDustModel(pre.Model.Name));
-        bool bursts = steps && !a.Taken && e.Mode == ModeExplosion && e.Detonate && (int)e.BirthRate > 0 && (opens || _tab[had].Mut.ModeClock < 1f);
-        // The decode of the picture starts as soon as the slot opens rather than after the first spawn.
-        if (tex == 0 && (opens || bursts)) tex = a.Tex = AcquireOf(pre.Part);
-        if (!bursts) return;
-        var id = new TexId(tex);
-        a.TexPending = !id.IsNull && TexRegistry.StateOf(id) == TexState.Loading && !TexRegistry.TryDrawable(id, out _, out _);
-    }
-
-    /// <summary>What <paramref name="e"/> says of an emitter, as the step reads it.</summary>
-    private static void Fill(ref Ask a, in Emitter e, ModelDef? model)
-    {
-        a = default;
-        a.Part = e.Part;
-        (a.Obj, a.Gen) = (e.Obj.Value, e.Obj.Gen);
-        a.Model = ImpulseModel(model);
-        (a.Flags, a.Mode, a.Kind, a.Order) = (e.Flags, e.Mode, e.Type, e.RenderOrder);
-        (a.Chunk, a.Looped, a.Trail) = (e.Chunk, e.Loop, e.Trail);
-        (a.HasOwner, a.HasTarget, a.HasScene) = (e.HasOwner, e.HasTarget, !e.Scene.IsNull);
-        (a.Faded, a.Detonate) = (e.Faded, e.Detonate);
-        (a.ConeCap, a.WindStrength, a.BirthRate, a.Life) = (e.ConeCap, e.WindStrength, e.BirthRate, e.Life);
-        (a.Velocity, a.RandVel, a.Spread, a.Spin) = (e.Velocity, e.RandVel, e.Spread, e.Spin);
-        (a.Gravity, a.Bounce, a.CombineTime, a.Drag) = (e.Gravity, e.Bounce, e.CombineTime, e.P2pDrag);
-        (a.Pull, a.Bezier2, a.Bezier3, a.DeadSpace) = (e.P2pGrav, e.Bezier2, e.Bezier3, e.DeadSpace);
-        (a.SpawnX, a.SpawnY, a.BlurLength, a.BoltDelay) = (e.SpawnX, e.SpawnY, e.BlurLength, e.BoltDelay);
-        (a.BoltRadius, a.ZigZag, a.FrameStart, a.FrameEnd) = (e.BoltRadius, e.ZigZag, e.FrameStart, e.FrameEnd);
-        (a.SizeStart, a.Scale, a.PartScale) = (e.SizeStartX, e.Scale, e.PartScale);
-        (a.WorldPos, a.WorldRot) = (e.WorldPos, e.WorldRot);
-        (a.OwnerPos, a.OwnerRot) = (e.OwnerPos, e.OwnerRot);
-        (a.TargetPos, a.TargetRot) = (e.TargetPos, e.TargetRot);
-    }
-
-    /// <summary>The number of a model's name by which a blast spares the smoke it came with, asked for once a name.</summary>
-    private static uint ImpulseModel(ModelDef? m)
-    {
-        if (m == null) return 0;
-        if (!ReferenceEquals(m.ImpulseOf, m.Name)) (m.ImpulseHash, m.ImpulseOf) = (WorldImpulses.ModelHash(m.Name), m.Name);
-        return m.ImpulseHash;
-    }
-
-    /// <summary>Steps what is queued. The walk does so once at its end (<paramref name="last"/>); before it only where what comes next hangs
-    /// on it: an emitter on an object that one of them throws, and a line of the log.</summary>
-    private static void Settle(bool last = false)
-    {
-        AskState a = _asks;
-        if (a.Busy || (a.N == 0 && !last)) return;
-        if (a.N == 0 && a.First)
-        {
-            fixed (View* v = &_sim.V) cxrs_emitter_sim_rest(_sim.Handle, _frame, (byte)(a.Steps ? 1 : 0), v);
-            Hear();
-            return;
-        }
-        a.Busy = true;
-        try
-        {
-            int n = a.N;
-            (a.N, a.Chunks) = (0, 0);
-            a.Told?.AddRange(a.Of.AsSpan(0, n));
-            StepAsked(n, last);
-            for (int i = 0; i < n; i++) After(i);
-        }
-        finally { a.Busy = false; }
-    }
-
-    /// <summary>The first <paramref name="n"/> asks are stepped. Rust comes back in the middle where only C# can go on: for a blast, and for
-    /// what the particles that bounce have hit.</summary>
-    private static void StepAsked(int n, bool last)
-    {
-        for (bool again = false; ; again = true)
-        {
-            switch (Call(n, last, again))
-            {
-                case Halt.Blast: Fire(_sim.V.Blast); break;
-                case Halt.Casts: Land(); break;
-                default: return;
-            }
-        }
-    }
-
-    private static Halt Call(int n, bool last, bool again)
-    {
-        AskState a = _asks;
         var wind = new AlloyWind.Blowing();
-        FrameIn f = new()
-        {
-            Frame = _frame, Dt = a.Dt, Steps = a.Steps, Animates = a.Animates, First = a.First, Last = last, Again = again, HasEye = _hasEye, Eye = _eye,
-            Wind = AlloyWind.Owned, FieldN = wind.A.Length, SourcesN = wind.Sources.Length, T = wind.T, MaxYaw = wind.MaxYaw, MaxPitch = wind.MaxPitch, Base = wind.Base,
-            Stirs = WorldImpulses.Enabled.V, Strength = WorldImpulses.Strength.V, Gain = WorldImpulses.ParticleGain,
-        };
-        a.First = false;
+        (f.Wind, f.FieldN, f.SourcesN, f.T, f.MaxYaw, f.MaxPitch, f.Base) = (AlloyWind.Owned, wind.A.Length, wind.Sources.Length, wind.T, wind.MaxYaw, wind.MaxPitch, wind.Base);
         Halt why;
         fixed (float* fieldA = wind.A, fieldB = wind.B)
         fixed (RustP18WindSourceRec* sources = wind.Sources)
         fixed (RustP17AcImpCore* air = &WorldImpulses.Field)
-        fixed (Ask* asks = a.Of)
+        fixed (FrameIn* at = &f)
         fixed (View* v = &_sim.V)
         {
             f.FieldA = fieldA;
             f.FieldB = fieldB;
             f.Sources = sources;
-            why = cxrs_emitter_sim_run(_sim.Handle, &f, air, asks, n, v);
+            why = asks == null ? cxrs_emitter_sim_walk(_sim.Handle, at, air, v) : cxrs_emitter_sim_run(_sim.Handle, at, air, asks, n, v);
         }
         Hear();
+        for (int i = 0; i < _sim.V.SourcesN; i++) GroundMist.TrySource(_sim.V.Sources[i].At, _sim.V.Sources[i].Reach);
         for (int i = 0; i < _sim.V.WakesN; i++) AirScene.OnProjectileWake(_sim.V.Wakes[i].Was, _sim.V.Wakes[i].Now);
+        for (int i = 0; i < _sim.V.LinesN; i++) Say(in _sim.V.Lines[i]);
         return why;
     }
 
     /// <summary>A detonation moves the air before its own particles are born. What flies stirs no more than a gust.</summary>
     private static void Fire(in Blast b)
     {
-        ref Ask a = ref _asks.Of[b.Ask];
-        ref Aside w = ref _asks.With[b.Ask];
         // There is no engine Scene to reach the WindManager through, so the gust goes into CX's own list, with the strength
         // ExplosionEmitter::Update @0x4b259e pins at 1.0.
-        if (AlloyWind.Owned) AlloyWind.AddGust(b.At, a.WindStrength, w.Pre.Def?.BlastLength ?? 0f, 1f);
+        if (AlloyWind.Owned) AlloyWind.AddGust(b.At, b.Strength, b.Length, 1f);
         else _gustRefused++;
         if (b.Projectile) return;
-        GroundMist.Blast(b.At, a.WindStrength);
-        WorldImpulses.Blast(b.At, a.WindStrength, a.Tint, w.Glow, strength: 1f, sourceObj: a.Obj, sourceModel: a.Model);
-        AirScene.OnBlast(b.At, a.WindStrength);
+        GroundMist.Blast(b.At, b.Strength);
+        WorldImpulses.Blast(b.At, b.Strength, b.Tint, b.Glow, strength: 1f, sourceObj: b.Obj, sourceModel: b.Model);
+        AirScene.OnBlast(b.At, b.Strength);
     }
-
-    private static int _gustRefused;
 
     /// <summary>Where the ground cuts the ways of the particles that bounce: static walkmesh geometry alone, as
     /// <c>PartEmitter::moveParticleStandard</c> asks (Linux @0x5afa90, Windows RVA 0x68010).</summary>
@@ -213,136 +84,111 @@ internal static unsafe partial class EmitterSim
         for (int i = 0; i < _sim.V.CastsN; i++)
         {
             ref Cast c = ref _sim.V.Casts[i];
-            c.Hit = HitTest.CastBounce(_asks.With[c.Ask].Scene, c.Was, c.End, HitTest.GroundPlane && !_asks.Of[c.Ask].Chunk, out HitResult hit);
+            c.Hit = HitTest.CastBounce(new DbId(c.Scene), c.Was, c.End, HitTest.GroundPlane && !c.Chunk, out HitResult hit);
             if (c.Hit) (c.Point, c.Normal) = (hit.Point, hit.Normal);
         }
     }
 
-    /// <summary>What follows of the step of ask <paramref name="i"/>.</summary>
-    private static void After(int i)
+    /// <summary>The textures of the emitters that open, burst or draw in this frame and have none yet.</summary>
+    private static void Take()
     {
-        AskState s = _asks;
-        ref Ask a = ref s.Of[i];
-        ref Aside w = ref s.With[i];
-        Answer r = _sim.V.Answers[i];
-        int part = a.Part;
-        // A wish that waits for the texture is kept, which also keeps the emitter awake.
-        if (r.Asked != Wish.AsItIs) SceneDb.PartDetonate[part] = (byte)(r.Asked == Wish.Kept ? 1 : 0);
-        if (r.Slot < 0) return;
-        ref Slot slot = ref _tab[r.Slot];
-        if (slot.Chunk)
-        {
-            ChunkSync(ref slot, w.Pre.Def.ChunkName, w.Scene, a.Spin, a.Scale);
-            _chunk++;
-            return;
-        }
-        if (slot.Live <= 0)
-        {
-            if (Census(part, r.Faded ? "faded" : r.Rate0 ? "rate0" : "empty")) Params(in w.Pre);
-            if (s.Steps && s.Animates && !r.Faded && !r.Rate0) _idle++;
-            return;
-        }
-        // The pass declines an emitter whose texture is not drawable, so "live" is only said once it is.
-        bool drawable = TexNameOf(ref slot) != 0;
-        if (Census(part, drawable ? "live" : "no-texture")) Params(in w.Pre);
-        if (!drawable) NoteNoTexture(ref slot);
+        for (int i = 0; i < _sim.V.PicturesN; i++) _sim.V.Pictures[i].Tex = AcquireOf(_sim.V.Pictures[i].Part);
+    }
 
-        static void Params(in EmitterPre pre)
+    /// <summary>The objects chunk emitters throw are made, moved, and taken out of the scene again.</summary>
+    /// <param name="named">For checks: the model of the objects, whatever the part's says.</param>
+    private static void Make(string? named = null)
+    {
+        // Rust's lists stay where they are: nothing below calls the simulation but to forget a part, which moves none of them
+        View v = _sim.V;
+        for (int i = 0; i < v.DeedsN; i++)
         {
-            int aimed = DbTargets;
-            Emitter e = default;
-            FillDbFromPre(in pre, ref e);
-            DbTargets = aimed;
-            CensusParams(in e);
+            ref Deed d = ref v.Deeds[i];
+            DbId id = new(d.Obj), scene = new(d.Scene);
+            switch (d.What)
+            {
+                case Doing.TakeOut: DbInputs.ChunkScene?.Invoke(id, default); break;
+                case Doing.Begin: DbInputs.InitChunk(id, scene, d.Scale); break;
+                case Doing.PutIn: DbInputs.ChunkScene?.Invoke(id, scene); break;
+                case Doing.Move: DbInputs.ChunkPlace?.Invoke(id, d.At, Turn(in d), d.Turns); break;
+                default: Spawn(in v, ref d, scene, named); break;
+            }
+        }
+
+        static void Spawn(in View v, ref Deed d, DbId scene, string? named)
+        {
+            string? name = named ?? (SceneDb.PartModel[d.Part] is { } m && (uint)SceneDb.PartNode[d.Part] < (uint)m.Nodes.Length ? m.Nodes[SceneDb.PartNode[d.Part]].Emitter?.ChunkName : null);
+            DbId id = string.IsNullOrEmpty(name) ? default : DbInputs.SpawnChunk(scene, name, Matrix4x4.CreateFromQuaternion(Turn(in d)) * Matrix4x4.CreateTranslation(d.At));
+            if (id.IsNull) { _chunkRefused++; return; }
+            _chunkSpawned++;
+            v.Thrown[id.Index] = id.Value;
+            (v.ChunkObj[d.Rec], v.ChunkFlags[d.Rec]) = (id.Value, ChunkInScene);
+            if (v.Slots[d.Slot].Part == d.Part) v.Slots[d.Slot].ChunkActive = true;
+            // ChunkyParticle::initialize (Linux @0x5abed0, Windows RVA 0x663d0): Fountain and Explosion
+            // initialize every born chunk with ScaleObject(scale, 0) and PlayAnimation("impact", 1.0f,
+            // FadeOut, 0.0f); SingleEmitter constructs ChunkyParticle without calling initialize.
+            // ExplosionEmitter::Update passes 1.0f on its recycle branch in vanilla, while
+            // FountainEmitter::Update passes the owner's adjusted scale on both fresh and recycled births.
+            // Applying scale uniformly avoids shrinking later bursts on scaled explosion emitters.
+            if (d.Begins) DbInputs.InitChunk(id, scene, d.Scale);
+        }
+
+        // RenderNothing's spin: axis Particle+0x4c, half-angle roll/2 -- CreateFromAxisAngle's own form.
+        static Quaternion Turn(in Deed d)
+            => d.Turns && d.Axis.LengthSquared() > 1e-12f ? Quaternion.CreateFromAxisAngle(Vector3.Normalize(d.Axis), d.Roll) : Quaternion.Identity;
+    }
+
+    // ---- what the walk says ----
+
+    /// <summary>What became of an emitter, by <c>emitters::verdict</c>.</summary>
+    private static readonly string[] _verdicts = ["disabled", "no-scene", "other-scene", "no-def", "culled", "faded", "rate0", "empty", "live", "no-texture"];
+
+    /// <summary>One line of the walk. The census names each (model node, verdict) once, so that an emitter that appears LATER -- a torch equipped
+    /// into a hand, a VFX played on a creature -- still leaves a line after the first few emitters of the session were told of whole: "no
+    /// flames" has a different fix for each of mode, birth rate, lifespan and texture, and no counter can tell them apart.</summary>
+    private static void Say(in Line l)
+    {
+        if (l.What == Told.Plain) { NoteNoTexture(l.Tex, l.Part); return; }
+        if (_log == null) return;
+        ModelDef? m = SceneDb.PartModel[l.Part];
+        int n = SceneDb.PartNode[l.Part];
+        NodeDef? node = m != null && (uint)n < (uint)m.Nodes.Length ? m.Nodes[n] : null;
+        switch (l.What)
+        {
+            case Told.Census:
+                _log.Info($"EmitterSim: [db census] {m?.Name ?? "?"}/{node?.Name ?? "?"} part={l.Part} obj={l.Obj} -> {_verdicts[l.Verdict]}");
+                if (l.Numbers)
+                    _log.Info($"EmitterSim: [db census] ...rate={l.Rate:F2} life={l.Life:F2} mode={l.Mode} "
+                            + $"type={l.Kind} size={l.Size:F2} alpha={l.AlphaStart:F2}->{l.AlphaEnd:F2} "
+                            + $"vel={l.Velocity:F2} faded={l.Faded} loop={l.Looped} chunk={l.Chunk} trail={l.Trail} "
+                            + $"keyed={(l.Driven ? 1 : 0)} at=({l.At.X:F1},{l.At.Y:F1},{l.At.Z:F1})");
+                break;
+            case Told.Whole:
+                _log.Info($"EmitterSim: [db] {m?.Name ?? "?"}/{node?.Name ?? "?"} part={l.Part} obj={l.Obj} "
+                        + $"mode={l.Mode} type={l.Kind} blend={node?.Emitter?.BlendType ?? 0} rate={l.Rate:F2} life={l.Life:F2} "
+                        + $"vel={l.Velocity:F2} size={l.Size:F2} tex=\"{node?.Emitter?.Texture ?? ""}\" r={l.Radius:F2} "
+                        + $"at=({l.At.X:F1},{l.At.Y:F1},{l.At.Z:F1}) d={l.Away:F1} inview={l.InView} "
+                        + $"target={(l.Aims ? $"({l.Target.X:F1},{l.Target.Y:F1},{l.Target.Z:F1})" : "NONE")}");
+                break;
+            default: SaySkipped(in l, m); break;
         }
     }
 
-    /// <summary>Does the fog take this emitter as ground mist this frame? Static model/node matching is cached on
-    /// <see cref="EmitterDef"/>; per-instance floor/capacity acceptance runs each frame so overflow or sunken emitters
-    /// fall back to vanilla sprites without poisoning the shared definition cache.</summary>
-    private static bool Mist(int part, in Emitter e)
+    /// <summary>An object the per-view scene filter drops, with the attachment chain it hangs from and every hop's scene. The count alone
+    /// cannot say whether a dropped emitter is the game's unattached prototype stock or a VFX whose scene never propagated down an attach
+    /// chain; the chain says which.</summary>
+    private static void SaySkipped(in Line l, ModelDef? m)
     {
-        ModelDef m = SceneDb.PartModel[part]!;
-        NodeDef nd = m.Nodes[SceneDb.PartNode[part]];
-        EmitterDef? d = nd.Emitter;
-        if (d != null)
+        string chain = "";
+        DbId at = new(l.Obj);
+        for (int hop = 0; hop < 6 && SceneDb.Objects.Valid(at); hop++)
         {
-            if (!d.TryGetKnownMist(m, nd.Name, out bool isMist))
-            {
-                isMist = MistEmitters.Matches(m.Name, nd.Name);
-                d.RememberMist(m, nd.Name, isMist);
-            }
-            return isMist && MistEmitters.TakeMatched(e.WorldPos, e.ViewRadius);
+            chain += $" <- {SceneDb.ObjSeamModelName[at.Index] ?? "?"}#{at.Value}"
+                   + $"[scene={SceneDb.ObjScene[at.Index].Value}]";
+            DbId up = SceneDb.ObjAttachTo[at.Index];
+            if (up.IsNull || up.Value == at.Value) break;
+            at = up;
         }
-        return MistEmitters.Take(m.Name, nd.Name, e.WorldPos, e.ViewRadius);
-    }
-
-    /// <summary>True when <paramref name="part"/> belongs to a creature or an attachment riding one (such as a VFX hat or headmodel).</summary>
-    private static bool IsOnCreature(int part)
-    {
-        if ((uint)part >= (uint)SceneDb.MaxParts) return false;
-        DbId obj = SceneDb.PartObj[part];
-        if (!SceneDb.Objects.Valid(obj)) return false;
-        int o = obj.Index;
-        if ((SceneDb.ObjFlags[o] & ObjFlag.Creature) != 0) return true;
-        DbId root = SceneDb.ObjRunRoot[o];
-        if (SceneDb.Objects.Valid(root) && (SceneDb.ObjFlags[root.Index] & ObjFlag.Creature) != 0) return true;
-        DbId rider = SceneDb.RiderParent(o);
-        return SceneDb.Objects.Valid(rider) && (SceneDb.ObjFlags[rider.Index] & ObjFlag.Creature) != 0;
-    }
-
-    /// <summary>Infer an elemental scatter tint from the VFX model's light, this emitter's start colour, or a sibling
-    /// emitter node. Hot: allocates nothing.</summary>
-    private static Vector3 BlastTint(ModelDef? model, in Emitter e, out float glowScale)
-    {
-        if (model != null)
-        {
-            NodeDef[] nodes = model.Nodes;
-            for (int i = 0; i < nodes.Length; i++)
-            {
-                NodeDef nd = nodes[i];
-                if (nd.Kind != NodeKind.Light) continue;
-                ControllerTrack? lc = nd.Controller(Ctl.LightColor);
-                if (lc != null && lc.Values.Length >= 3)
-                {
-                    var col = new Vector3(lc.Values[0], lc.Values[1], lc.Values[2]);
-                    if (MathF.Max(col.X, MathF.Max(col.Y, col.Z)) > 0.12f)
-                    {
-                        glowScale = 1f;
-                        return col;
-                    }
-                }
-            }
-        }
-        float emMax = MathF.Max(e.ColorStart.X, MathF.Max(e.ColorStart.Y, e.ColorStart.Z));
-        float emMin = MathF.Min(e.ColorStart.X, MathF.Min(e.ColorStart.Y, e.ColorStart.Z));
-        if (emMax > 0.12f && emMax - emMin > 0.08f)
-        {
-            glowScale = 1f;
-            return e.ColorStart;
-        }
-        if (model != null)
-        {
-            NodeDef[] nodes = model.Nodes;
-            for (int i = 0; i < nodes.Length; i++)
-            {
-                NodeDef nd = nodes[i];
-                if (nd.Kind != NodeKind.Emitter) continue;
-                ControllerTrack? ec = nd.Controller(Ctl.EmColorStart);
-                if (ec != null && ec.Values.Length >= 3)
-                {
-                    var col = new Vector3(ec.Values[0], ec.Values[1], ec.Values[2]);
-                    float cMax = MathF.Max(col.X, MathF.Max(col.Y, col.Z));
-                    float cMin = MathF.Min(col.X, MathF.Min(col.Y, col.Z));
-                    if (cMax > 0.12f && cMax - cMin > 0.08f)
-                    {
-                        glowScale = 0.9f;
-                        return col;
-                    }
-                }
-            }
-        }
-        glowScale = 0.25f;
-        return default;
+        _log?.Info($"EmitterSim: [db skip] {m?.Name ?? "?"} part={l.Part} walkscene={l.Scene}{chain}");
     }
 }

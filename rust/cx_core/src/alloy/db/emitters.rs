@@ -102,6 +102,28 @@ impl Emitters {
         }
     }
 
+    /// The parts that are filed.
+    pub fn parts(&self) -> &[i32] {
+        &self.part[..self.head.count as usize]
+    }
+
+    pub fn rev(&self) -> u32 {
+        self.head.rev
+    }
+
+    #[inline]
+    pub fn has(&self, part: usize) -> bool {
+        self.index_of.get(part).is_some_and(|k| *k != 0)
+    }
+
+    /// What an animation makes of `part`, when one drives it.
+    #[inline]
+    pub fn block_of(&self, part: usize) -> Option<&Block> {
+        let b = (*self.block_of.get(part)? as usize).checked_sub(1)?;
+        // SAFETY: as in `block`: a part's block is one of `of`.
+        Some(unsafe { &*self.chunks[b / CHUNK].add(b % CHUNK) })
+    }
+
     fn row(&self, part: i32) -> Option<usize> {
         usize::try_from(part).ok().filter(|p| *p < self.index_of.len())
     }
