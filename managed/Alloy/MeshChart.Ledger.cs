@@ -58,16 +58,29 @@ internal static partial class MeshChart
         /// <summary>The folder, and the bytes written to it since the thread last took them to the tally.</summary>
         public string Dir = "";
         public long Charts, Bakes;
+        /// <summary>A write failed, which the thread has yet to look into, and when it was last told of one.</summary>
+        public bool Failed;
+        public long? FailedAt;
         public bool Busy;
         /// <summary>The tally last saved, for a session that cannot keep the file.</summary>
         public byte[]? Tally;
-        /// <summary>How long writes gather before they are saved, and how long nothing may have loaded before a count goes on.</summary>
-        public int GatherMs = 10_000, QuietMs = 10_000;
+        /// <summary>How long writes gather before they are saved, how long nothing may have loaded before a count goes on, and how long
+        /// after a failed write the thread is told of no other: on a full disk they all fail.</summary>
+        public int GatherMs = 10_000, QuietMs = 10_000, FailedMs = 600_000;
         /// <summary>When this count began, and the time it spent waiting for what was loading.</summary>
         public DateTime Since;
         public long AsideMs;
+        /// <summary>The size of the folder's disk and what it has left. A self-check has a disk of its own here.</summary>
+        public Func<string, (long Size, long Free)> Disk = static dir =>
+        {
+            var disk = new DriveInfo(dir);
+            return (disk.TotalSize, disk.AvailableFreeSpace);
+        };
         /// <summary>Self-check only: called between two steps, on the thread.</summary>
         public Action? OnStep;
+
+        /// <summary>Is there anything for the thread to look at?</summary>
+        public bool Told => Charts != 0 || Bakes != 0 || Failed;
 
         public (string Dir, long Charts, long Bakes) Take()
         {
@@ -75,6 +88,7 @@ internal static partial class MeshChart
             {
                 var taken = (Dir, Charts, Bakes);
                 Charts = Bakes = 0;
+                Failed = false;
                 return taken;
             }
         }
@@ -185,12 +199,15 @@ internal static partial class MeshChart
     }
 
     /// <summary>Write one file of the cache folder and count it, for the difference where it replaces one.</summary>
-    internal static bool LedgerPut(string file, ReadOnlySpan<byte> payload, bool bake)
+    internal static bool LedgerPut(string file, ReadOnlySpan<byte> payload, bool bake) => LedgerPut(_prune, file, payload, bake);
+
+    private static bool LedgerPut(LedgerPruneState p, string file, ReadOnlySpan<byte> payload, bool bake)
     {
         var old = new FileInfo(file);
         long more = payload.Length + RustHost.CacheHeaderBytes - (old.Exists ? old.Length : 0);
-        if (!CacheFile.Write(file, payload)) return false;
-        LedgerWrote(Path.GetDirectoryName(file)!, bake ? 0 : more, bake ? more : 0);
+        string dir = Path.GetDirectoryName(file)!;
+        if (!CacheFile.Write(file, payload)) { LedgerFailed(p, dir); return false; }
+        LedgerWrote(p, dir, bake ? 0 : more, bake ? more : 0);
         return true;
     }
 
@@ -202,16 +219,37 @@ internal static partial class MeshChart
     {
         lock (p.Gate)
         {
-            p.Dir = dir;
             p.Charts += charts;
             p.Bakes += bakes;
-            if (p.Worker == null)
-            {
-                p.Worker = new Thread(() => PruneWorker(p)) { IsBackground = true, Name = "cx-chart-prune", Priority = ThreadPriority.BelowNormal };
-                p.Worker.Start();
-            }
-            Monitor.PulseAll(p.Gate);
+            WakePrune(p, dir);
         }
+    }
+
+    /// <summary>A write to the cache folder that failed. On a full disk every one does, so nothing is counted there and nothing else
+    /// would ever wake the cleanup. It goes by the tally and the disk as always: a write that failed for another reason deletes
+    /// nothing.</summary>
+    private static void LedgerFailed(LedgerPruneState p, string dir)
+    {
+        lock (p.Gate)
+        {
+            long now = Environment.TickCount64;
+            if (now - p.FailedAt < p.FailedMs) return;
+            p.FailedAt = now;
+            p.Failed = true;
+            WakePrune(p, dir);
+        }
+    }
+
+    /// <summary>Under the gate: have the thread look at <paramref name="dir"/>.</summary>
+    private static void WakePrune(LedgerPruneState p, string dir)
+    {
+        p.Dir = dir;
+        if (p.Worker == null)
+        {
+            p.Worker = new Thread(() => PruneWorker(p)) { IsBackground = true, Name = "cx-chart-prune", Priority = ThreadPriority.BelowNormal };
+            p.Worker.Start();
+        }
+        Monitor.PulseAll(p.Gate);
     }
 
     private static void PruneWorker(LedgerPruneState p)
@@ -222,7 +260,7 @@ internal static partial class MeshChart
             {
                 p.Busy = false;
                 Monitor.PulseAll(p.Gate);
-                while (p.Charts == 0 && p.Bakes == 0) Monitor.Wait(p.Gate);
+                while (!p.Told) Monitor.Wait(p.Gate);
                 p.Busy = true;
             }
             BlockingWait.Sleep(p.GatherMs, "the cleanup's own thread: the writes of an area are saved as one");
@@ -239,7 +277,7 @@ internal static partial class MeshChart
         if (!Directory.Exists(dir)) return;
         string file = dir + ".tally";
         long limit = (long)Lightmap.Disk.V << 20;
-        p.Tally = RustHost.P19AsyncChartTallyAdd(CacheFile.Read(file) ?? p.Tally, charts, bakes, limit, FreeBytes(dir), UnixNow())
+        p.Tally = RustHost.P19AsyncChartTallyAdd(CacheFile.Read(file) ?? p.Tally, charts, bakes, limit, FreeBytes(p, dir), UnixNow())
                   ?? CountAndPrune(p, dir, limit);
         CacheFile.Write(file, p.Tally);
     }
@@ -262,7 +300,7 @@ internal static partial class MeshChart
             if (f.Ext == LedgerExt) { charts.Add(f); chartBytes += f.Length; }
             else { bakes.Add(f); bakeBytes += f.Length; }
         }
-        long found = chartBytes + bakeBytes, free = FreeBytes(dir);
+        long found = chartBytes + bakeBytes, free = FreeBytes(p, dir);
         (long mayCharts, long mayBakes) = RustHost.P19AsyncChartShares(limit, found, free);
         chartBytes = PruneShare(p, dir, charts, chartBytes, mayCharts, ref gone);
         bakeBytes = PruneShare(p, dir, bakes, bakeBytes, mayBakes, ref gone);
@@ -324,10 +362,11 @@ internal static partial class MeshChart
 
     private static long UnixNow() => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
-    /// <summary>What the folder's disk has left, or all there is when it does not say.</summary>
-    private static long FreeBytes(string dir)
+    /// <summary>What the folder's disk has left, or all there is when it does not say. 0 is a full disk, except from some FUSE and
+    /// network mounts, which know neither that nor their size and report 0 for both.</summary>
+    private static long FreeBytes(LedgerPruneState p, string dir)
     {
-        try { return new DriveInfo(dir).AvailableFreeSpace is > 0 and long free ? free : long.MaxValue; }
+        try { return p.Disk(dir) is { Size: > 0, Free: var free } ? free : long.MaxValue; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return long.MaxValue; }
     }
 
@@ -337,7 +376,7 @@ internal static partial class MeshChart
         long deadline = Environment.TickCount64 + timeoutMs;
         lock (p.Gate)
         {
-            while (p.Busy || p.Charts != 0 || p.Bakes != 0)
+            while (p.Busy || p.Told)
             {
                 int left = (int)(deadline - Environment.TickCount64);
                 if (left <= 0) return false;

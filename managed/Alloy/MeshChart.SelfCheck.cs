@@ -127,6 +127,7 @@ internal static partial class MeshChart
         }
 
         PruneSelfCheck(check);
+        FullDiskSelfCheck(check);
 
         // what the bake and the batches read, over two real arena ranges (CX-114: the places are MeshArena's, so the fixture files
         // them there and asserts against what it hands back)
@@ -271,6 +272,68 @@ internal static partial class MeshChart
             go.Set();
             LightmapBake.Hold = hold;
             Lightmap.Disk.SetTransient(disk);
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    /// <summary>The cleanup where charts cannot be written, on a disk that says what the check has it say. The cache is far under its
+    /// limit, so nothing but that can have the cleanup delete anything.</summary>
+    private static void FullDiskSelfCheck(Checker check)
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"cx-chart-fulldisk-{Environment.ProcessId}"), dir = Path.Combine(root, "charts");
+        string taken = Path.Combine(dir, $"{0xF0:x16}.bin");   // a folder has the chart's name
+        (bool hold, int mib) = (LightmapBake.Hold, Lightmap.Disk.V);
+        (long Size, long Free) disk = (0, 0);
+        using ManualResetEventSlim deleting = new();
+        var p = new LedgerPruneState { GatherMs = 50, QuietMs = 40, Disk = _ => disk, OnStep = deleting.Set };
+        bool Fails() => !LedgerPut(p, taken, [1], bake: false);
+        try
+        {
+            Directory.CreateDirectory(taken);
+            Lightmap.Disk.SetTransient(1024);
+            LightmapBake.Hold = false;
+            string[] charts = new string[9];
+            for (int i = 0; i < charts.Length; i++)
+            {
+                charts[i] = Path.Combine(dir, $"{0xC0 - i:x16}.bin");
+                using (FileStream s = File.Create(charts[i])) s.SetLength(2L << 20);
+                File.SetLastWriteTimeUtc(charts[i], DateTime.UtcNow.AddDays(i - 20));
+            }
+
+            // Given a mount that reports 0 for its size and 0 for what it has left
+            // When a chart cannot be written
+            // Then the cleanup counts the folder and deletes nothing
+            check.Expect(Fails(), "precondition: a chart was written over a folder of its name");
+            check.Expect(WaitPruneIdleForCheck(p, 10_000) && File.Exists(dir + ".tally"), "a failed write does not wake the cleanup");
+            check.Expect(Array.TrueForAll(charts, File.Exists), "a disk that does not say what it has left is cleaned up as if it were full");
+
+            // Given a disk that has a size, and nothing left
+            // When the next chart cannot be written either
+            // Then the cleanup is not woken again so soon
+            disk = (1L << 40, 0);
+            check.Expect(Fails() && WaitPruneIdleForCheck(p, 0), "every failed write wakes the cleanup");
+
+            // Given the same disk, some time later, and a read that has the only permit
+            // When a chart cannot be written while an area loads
+            // Then the cleanup deletes the charts unused for longest, once the area has loaded, and needs no permit
+            p.FailedMs = 0;
+            LightmapBake.Hold = true;
+            _ = Fails();
+            check.Expect(!deleting.Wait(300) && Array.TrueForAll(charts, File.Exists), "a full disk is cleaned up while an area loads");
+            NwSyncReader.WaitBackgroundIo(acquirePermit: true);
+            LightmapBake.Hold = false;
+            bool done = WaitPruneIdleForCheck(p, 10_000);
+            NwSyncReader.ReleaseBackgroundIo();
+            check.Expect(done, "the cleanup of a full disk waits for a read permit");
+            // on a full disk 16 MiB of charts may stay; 18 are there, and 14 is the first sum within nine tenths of 16
+            check.Expect(!File.Exists(charts[0]) && !File.Exists(charts[1]) && Array.TrueForAll(charts[2..], File.Exists),
+              "the cleanup does not make room on a full disk");
+        }
+        catch (Exception e) { check.Expect(false, $"the full disk's check could not run ({e.Message})"); }
+        finally
+        {
+            LightmapBake.Hold = hold;
+            Lightmap.Disk.SetTransient(mib);
             try { Directory.Delete(root, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
