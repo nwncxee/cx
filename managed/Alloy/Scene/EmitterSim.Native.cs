@@ -16,8 +16,8 @@ internal static unsafe partial class EmitterSim
     [StructLayout(LayoutKind.Sequential)]
     private struct Slot
     {
-        /// <summary>The database part this slot belongs to, below 0 for a free slot, and the generation of the object that had it when the
-        /// slot was taken: a part index the database gave away again is a different emitter.</summary>
+        /// <summary>The database part this slot belongs to, below 0 for a free slot, and the part's generation: a row the
+        /// database gave away again is a different emitter.</summary>
         public int Index, Part;
         /// <inheritdoc cref="Part"/>
         public uint Gen;
@@ -50,7 +50,9 @@ internal static unsafe partial class EmitterSim
     private struct Ask
     {
         public int Part;
-        public uint Obj, Gen, Tex, Model;
+        /// <summary>The object, the generation of the part and that of the object, the texture taken for a slot that has none, and the
+        /// number of the model's name.</summary>
+        public uint Obj, PartGen, Gen, Tex, Model;
         public int Flags, Mode, Kind;
         public short Order;
         public bool Chunk, Looped, Trail, HasOwner, HasTarget, HasScene, Faded, Detonate, TexPending, Taken, OnCreature, Projectile;
@@ -181,7 +183,7 @@ internal static unsafe partial class EmitterSim
                 sizeof(Slot), Lies(&s, &s.Index), Lies(&s, &s.Part), Lies(&s, &s.Gen), Lies(&s, &s.Mut), Lies(&s, &s.Tex), Lies(&s, &s.TexWait), Lies(&s, &s.Base), Lies(&s, &s.Cap),
                 Lies(&s, &s.Live), Lies(&s, &s.Mode), Lies(&s, &s.Mover), Lies(&s, &s.Seen), Lies(&s, &s.Dist), Lies(&s, &s.Rng), Lies(&s, &s.Gob), Lies(&s, &s.Order),
                 Lies(&s, &s.Opened), Lies(&s, &s.Chunk), Lies(&s, &s.ChunkActive),
-                sizeof(Ask), Lies(&a, &a.Part), Lies(&a, &a.Obj), Lies(&a, &a.Gen), Lies(&a, &a.Tex), Lies(&a, &a.Model), Lies(&a, &a.Flags), Lies(&a, &a.Mode), Lies(&a, &a.Kind),
+                sizeof(Ask), Lies(&a, &a.Part), Lies(&a, &a.Obj), Lies(&a, &a.PartGen), Lies(&a, &a.Gen), Lies(&a, &a.Tex), Lies(&a, &a.Model), Lies(&a, &a.Flags), Lies(&a, &a.Mode), Lies(&a, &a.Kind),
                 Lies(&a, &a.Order), Lies(&a, &a.Chunk), Lies(&a, &a.Looped), Lies(&a, &a.Trail), Lies(&a, &a.HasOwner), Lies(&a, &a.HasTarget), Lies(&a, &a.HasScene),
                 Lies(&a, &a.Faded), Lies(&a, &a.Detonate), Lies(&a, &a.TexPending), Lies(&a, &a.Taken), Lies(&a, &a.OnCreature), Lies(&a, &a.Projectile), Lies(&a, &a.ConeCap),
                 Lies(&a, &a.WindStrength), Lies(&a, &a.BirthRate), Lies(&a, &a.Life), Lies(&a, &a.Velocity), Lies(&a, &a.RandVel), Lies(&a, &a.Spread), Lies(&a, &a.Spin),
@@ -229,11 +231,11 @@ internal static unsafe partial class EmitterSim
     }
     private static readonly PartMap _slotOfPart = default;
 
-    /// <summary>The slot <paramref name="part"/> of an object of generation <paramref name="gen"/> has, below 0 for none.</summary>
-    private static int SlotOf(int part, uint gen)
+    /// <summary>The slot <paramref name="part"/> has, below 0 for none: one of a part that had this row before it is none.</summary>
+    private static int SlotOf(int part)
     {
         int s = _slotOfPart[part] - 1;
-        return (uint)s < (uint)_tabN && _tab[s].Part == part && _tab[s].Gen == gen ? s : -1;
+        return (uint)s < (uint)_tabN && _tab[s].Part == part && _tab[s].Gen == SceneDb.Parts.IdAt(part).Gen ? s : -1;
     }
 
     /// <summary>The record entry <paramref name="k"/> of the index says.</summary>

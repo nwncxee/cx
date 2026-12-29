@@ -382,7 +382,7 @@ internal static unsafe partial class EmitterSim
 
             // Step 1: parent births child chunk; enroll child's emitter part into DbInputs.
             StepDb(scene, 1);
-            int pSlot = SlotOf(parentPart, parentObj.Gen);
+            int pSlot = SlotOf(parentPart);
             DbId chunkObj = pSlot >= 0 && _tab[pSlot].Live > 0 ? ChunkAt(ref _tab[pSlot], 0) : default;
             check.Expect(!chunkObj.IsNull && SceneDb.Objects.Valid(chunkObj),
                          "C7: StepDb spawns fx_rainice-like child chunk object");
@@ -392,7 +392,7 @@ internal static unsafe partial class EmitterSim
 
             // Step 2: advance both parent and child emitter in the same StepDb pass.
             StepDb(scene, 2);
-            int cSlot = SlotOf(childPart, chunkObj.Gen);
+            int cSlot = SlotOf(childPart);
             check.Expect(cSlot >= 0 && _tab[cSlot].Part == childPart && _tab[cSlot].Live >= 1,
                          "C7: child emitter attached to pooled chunk steps and births particles in StepDb");
 

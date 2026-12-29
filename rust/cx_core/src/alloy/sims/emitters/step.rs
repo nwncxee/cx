@@ -367,7 +367,7 @@ impl Sim {
 
     /// The slot of `ask`, found, opened and looked at.
     fn slot_of<M: Maths>(&mut self, ask: &Ask) -> Option<usize> {
-        let found = self.find(ask.part, ask.owner_gen);
+        let found = self.find(ask.part, ask.part_gen, ask.owner_gen);
         if ask.tex != 0 {
             match found {
                 Some(s) if self.slots[s].tex == 0 => self.slots[s].tex = ask.tex,

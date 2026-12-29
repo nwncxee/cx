@@ -33,7 +33,7 @@ internal static unsafe partial class EmitterSim
         {
             int part = first + k + 1;
             SceneDb.PartWorld[part] = Matrix4x4.CreateTranslation(at[k]);
-            slots[k] = Seat(part, obj.Gen);
+            slots[k] = Seat(part, SceneDb.Parts.IdAt(part).Gen);
             _tab[slots[k]].Rng = 12345u + (uint)k;
         }
         for (int f = 0; f < frames; f++)

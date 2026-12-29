@@ -226,7 +226,7 @@ internal static unsafe partial class EmitterSim
                         TryEnrollCulledSleep(part, in pre, airOn, stepWind);
                     continue;
                 }
-                int existSlot = SlotOf(part, obj.Gen);
+                int existSlot = SlotOf(part);
                 bool hasSlot = existSlot >= 0;
                 bool hasLive = hasSlot && (_tab[existSlot].Live > 0 || _tab[existSlot].ChunkActive);
                 if (!dump && !hasLive && (!hasSlot || (_tab[existSlot].Opened && _tab[existSlot].Chunk == pre.Def.IsChunk))
@@ -401,7 +401,7 @@ internal static unsafe partial class EmitterSim
                 { WakeSleep(part); return false; }
                 if (sl.ExpectChunk != 0)
                 {
-                    int ces = SlotOf(part, obj.Gen);
+                    int ces = SlotOf(part);
                     if (ces >= 0 && (_tab[ces].Live > 0 || _tab[ces].ChunkActive))
                     { WakeSleep(part); return false; }
                 }
@@ -511,7 +511,7 @@ internal static unsafe partial class EmitterSim
             }
         }
 
-        int existSlot = SlotOf(part, obj.Gen);
+        int existSlot = SlotOf(part);
         bool hasSlot = existSlot >= 0;
         if (hasSlot != (sl.ExpectHasSlot != 0)
             || (hasSlot && (existSlot != sl.ExpectSlot || !_tab[existSlot].Opened
@@ -678,7 +678,7 @@ internal static unsafe partial class EmitterSim
     private static void TryEnrollCulledSleep(int part, in EmitterPre pre, bool airOn, float stepWind)
     {
         if (pre.HasTarget) return;
-        int existSlot = SlotOf(part, pre.Obj.Gen);
+        int existSlot = SlotOf(part);
         bool hasSlot = existSlot >= 0;
         if (pre.Def.IsChunk && hasSlot && (_tab[existSlot].Live > 0 || _tab[existSlot].ChunkActive))
             return;

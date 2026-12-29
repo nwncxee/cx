@@ -117,9 +117,9 @@ pub struct Kept {
 #[repr(C)]
 pub struct Slot {
     pub index: i32,
-    /// The part whose emitter this is, below 0 for a free slot, and the generation of the object that had it then.
+    /// The part whose emitter this is, below 0 for a free slot, and the generation of that part.
     pub part: i32,
-    pub owner_gen: u32,
+    pub part_gen: u32,
     pub kept: Kept,
     /// The texture it holds, and how long a burst has waited for it.
     pub tex: u32,
@@ -148,6 +148,8 @@ pub struct Slot {
 pub struct Ask {
     pub part: i32,
     pub obj: u32,
+    /// The generation of the part, by which its slot is found, and that of the object, by which its chance begins.
+    pub part_gen: u32,
     pub owner_gen: u32,
     /// The texture C# took for it, for a slot that has none.
     pub tex: u32,
@@ -453,7 +455,7 @@ impl Sim {
     }
 
     /// The slot of `part`, a fresh one when it has none or a former tenant's of the part has it. None when there is no room.
-    pub fn find(&mut self, part: i32, owner_gen: u32) -> Option<usize> {
+    pub fn find(&mut self, part: i32, part_gen: u32, owner_gen: u32) -> Option<usize> {
         if part < 0 {
             return None;
         }
@@ -463,10 +465,10 @@ impl Sim {
                 self.pool.slots[s].seen = self.slots[s].seen;
             }
         }
-        let found = self.pool.find_db(part, owner_gen);
+        let found = self.pool.find_db(part, part_gen);
         let s = usize::try_from(found.slot).ok().filter(|_| found.action != FIND_FULL)?;
         if self.slots.len() <= s {
-            self.slots.resize(self.pool.slots.len().max(s + 1), Slot::default());
+            self.slots.resize(self.pool.slots.len().max(s + 1), Slot { part: -1, ..Slot::default() });
         }
         if found.action == FIND_HIT {
             return Some(s);
@@ -475,7 +477,7 @@ impl Sim {
         self.vacate(s);
         let slot = &mut self.slots[s];
         slot.part = part;
-        slot.owner_gen = owner_gen;
+        slot.part_gen = part_gen;
         slot.rng = emit_rng_mix((part as u32).wrapping_mul(0x9e37_79b9).wrapping_add(owner_gen).wrapping_add(1));
         Some(s)
     }

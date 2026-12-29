@@ -65,6 +65,7 @@ internal static unsafe partial class EmitterSim
         w.Pre = pre;
         w.Scene = e.Scene;
         Fill(ref a, in e, pre.Model);
+        a.PartGen = SceneDb.Parts.IdAt(pre.Part).Gen;
         if (a.Chunk) { s.Chunks++; return; }
         bool steps = s.Steps && s.Animates;
         bool opens = had < 0 || !_tab[had].Opened;

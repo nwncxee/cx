@@ -851,7 +851,7 @@ internal static unsafe partial class EmitterSim
         ref Ask a = ref s.Of[0];
         s.With[0] = new Aside { Scene = e.Scene };
         Fill(ref a, in e, null);
-        (a.Part, a.Gen) = (part, gen != 0 ? gen : e.Obj.Gen);
+        (a.Part, a.PartGen, a.Gen) = (part, gen, gen != 0 ? gen : e.Obj.Gen);
         StepAsked(1, last: false);
         Answer r = _sim.V.Answers[0];
         if (r.Asked != Wish.AsItIs) e.Detonate = r.Asked == Wish.Kept;
@@ -866,7 +866,7 @@ internal static unsafe partial class EmitterSim
         if (!CullDbFast(part, obj, SceneDb.PartWorld[part].Translation, out EmitterPre pre)) return -1;
         FillDbForSim(in pre, ref e);
         Begin(dt, true, true);
-        Queue(in pre, in e, SlotOf(part, obj.Gen));
+        Queue(in pre, in e, SlotOf(part));
         _asks.N = 0;
         StepAsked(1, last: false);
         Answer r = _sim.V.Answers[0];

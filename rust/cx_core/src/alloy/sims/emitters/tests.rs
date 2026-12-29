@@ -9,6 +9,8 @@ use crate::alloy::scene::emitter_sim::{emit_land_p2p, emit_land_standard, emit_s
 use crate::alloy::scene::types::Vec3F;
 use crate::alloy::sims::emitter_pool::round_block_size;
 
+mod churn;
+
 struct Std;
 impl Maths for Std {
     fn sin(x: f32) -> f32 {
@@ -41,6 +43,10 @@ fn frame(n: i32, dt: f32) -> Frame<'static> {
 
 fn sim() -> Sim {
     Sim::new(64, 64)
+}
+
+fn sim_of(emitters: usize, parts: usize) -> Sim {
+    Sim::new(emitters, parts)
 }
 
 /// One frame, all of it.
@@ -300,22 +306,22 @@ fn a_record_keeps_its_object_and_a_block_that_moves_takes_the_living_ones_along(
 #[test]
 fn a_map_entry_that_went_missing_is_found_again() {
     let mut s = sim();
-    (1..9).for_each(|p| assert_eq!(s.find(p, 1), Some(p as usize - 1)));
+    (1..9).for_each(|p| assert_eq!(s.find(p, 1, 1), Some(p as usize - 1)));
     s.pool.set_map_raw(3, 0);
     s.pool.set_map_raw(4, 1);
-    assert_eq!((s.find(3, 1), s.find(4, 1), s.pool.tab_n), (Some(2), Some(3), 8));
-    assert_eq!((s.find(4, 2), s.find(-1, 1)), (Some(3), None), "another object's part of that number is another emitter");
+    assert_eq!((s.find(3, 1, 1), s.find(4, 1, 1), s.pool.tab_n), (Some(2), Some(3), 8));
+    assert_eq!((s.find(4, 2, 1), s.find(-1, 1, 1)), (Some(3), None), "another object's part of that number is another emitter");
 }
 
 #[test]
 fn a_full_table_lets_the_one_go_that_nobody_saw_for_longest() {
-    let mut s = Sim::new(4, 32);
+    let mut s = sim_of(4, 32);
     s.begin(1);
-    (1..5).for_each(|p| assert!(s.find(p, 1).is_some()));
-    assert_eq!(s.find(9, 1), None, "all were seen just now");
+    (1..5).for_each(|p| assert!(s.find(p, 1, 1).is_some()));
+    assert_eq!(s.find(9, 1, 1), None, "all were seen just now");
     s.begin(5);
     s.slots[0].seen = 5;
-    assert_eq!(s.find(9, 1), Some(1), "C# saw the first one, which it only writes into the slot");
+    assert_eq!(s.find(9, 1, 1), Some(1), "C# saw the first one, which it only writes into the slot");
     assert_eq!((s.pool.slot_of_part[2], s.tell().reclaimed), (0, 1));
 }
 

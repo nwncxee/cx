@@ -143,12 +143,12 @@ internal static unsafe partial class EmitterSim
             {
                 ref Slot s = ref _tab[i];
                 if (s.Part < 0) { if (_drew.Remove(i)) said.Add($"{i} is free"); continue; }
-                uint from = _drew.TryGetValue(i, out var was) && was.Part == s.Part ? was.Rng : Mix((uint)s.Part * 0x9e3779b9u + s.Gen + 1u);
+                uint from = _drew.TryGetValue(i, out var was) && was.Part == s.Part ? was.Rng : Mix((uint)s.Part * 0x9e3779b9u + SceneDb.PartObj[s.Part].Gen + 1u);
                 int drawn = 0;
                 for (uint x = from; x != s.Rng && drawn < 1 << 20; drawn++) x = Mix(x);
                 if (drawn == 1 << 20) drawn = -1;   // another tenant of the same part
                 _drew[i] = (s.Part, s.Rng);
-                said.Add(Text($"{i} p{s.Part}.{s.Gen} m{s.Mode}/{s.Mover}{(s.Chunk ? " chunks" : "")}{(s.ChunkActive ? "+" : "")}{(s.Opened ? "" : " unopened")} {s.Live}/{s.Cap}@{s.Base} {(_frame - s.Seen is var ago && ago == 0 ? "" : ago < 118 ? "unseen " : $"unseen {ago} ")}o{s.Gob}/{s.Order}, ")
+                said.Add(Text($"{i} p{s.Part}.{SceneDb.PartObj[s.Part].Gen} m{s.Mode}/{s.Mover}{(s.Chunk ? " chunks" : "")}{(s.ChunkActive ? "+" : "")}{(s.Opened ? "" : " unopened")} {s.Live}/{s.Cap}@{s.Base} {(_frame - s.Seen is var ago && ago == 0 ? "" : ago < 118 ? "unseen " : $"unseen {ago} ")}o{s.Gob}/{s.Order}, ")
                     + Text($"{s.Rng:x8} +{drawn}{(s.TexWait != 0f ? $" waits {F(s.TexWait)}" : "")}{(s.Tex != 0 ? " tex" : "")}"));
             }
             return [.. said];
