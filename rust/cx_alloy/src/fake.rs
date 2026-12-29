@@ -32,6 +32,8 @@ pub struct Fake {
     pub frame: i64,
     /// The interlude's thread runs.
     pub shows_on: bool,
+    /// Graphics pipelines it was asked to build, the refused ones too.
+    pub builds: u32,
     /// Looks given to it: the pipeline, the images, and the block's four moving terms.
     pub looks: Vec<(u32, Vec<u32>, [f32; 4])>,
     /// Uploads made: (image, bytes).
@@ -103,7 +105,10 @@ impl PassDevice for FakeDevice {
         self.make("shader", label).map(ShaderId)
     }
     fn pipeline(&self, d: &PipelineDescFfi, label: &str) -> Outcome<PipelineId> {
-        self.s.borrow_mut().last_pipe = Some(*d);
+        let mut s = self.s.borrow_mut();
+        s.last_pipe = Some(*d);
+        s.builds += 1;
+        drop(s);
         self.make("pipeline", label).map(PipelineId)
     }
     fn pipeline_ahead(&self, d: &PipelineDescFfi, label: &str) -> Outcome<PipelineId> {

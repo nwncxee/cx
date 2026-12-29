@@ -310,6 +310,30 @@ public sealed unsafe partial class AlloyRenderer
         }
     }
 
+    /// <summary>A pass takes its program while a worker still builds the pipeline, so it is a draw that finds one the driver refuses
+    /// for good. The pass of that draw lets its programs go here and asks for them again, which is answered at once: an override
+    /// gives way to its shipped stages, and a pass with none left stands down.</summary>
+    private static void VkHearRefused()
+    {
+        if (_vkc.Dev is not VkBackend vk) return;
+        for (ulong late = RustHost.cxrs_alloy_colour_unheard(vk.Handle); late != 0; late &= late - 1)
+        {
+            uint id = (uint)BitOperations.TrailingZeroCount(late);
+            switch ((ProgEffect)id)
+            {
+                case ProgEffect.Halos: VkHaloDropPrograms(vk); break;
+                case ProgEffect.HighlightGlow: VkGlowDropPrograms(vk); break;
+                case ProgEffect.Beams: VkBeamDropPrograms(vk); break;
+                case ProgEffect.Particles or ProgEffect.ParticleMotion or ProgEffect.ParticleEffect: VkPartDropPrograms(vk); break;
+                case ProgEffect.Rain or ProgEffect.Snow or ProgEffect.Splashes or ProgEffect.RainMotion: VkWxDropPrograms(vk); break;
+                case ProgEffect.StormSky or ProgEffect.StormBolts: VkStormDropPrograms(vk); break;
+                default:
+                    if ((ProgId)id is >= ProgId.Grass and <= ProgId.GrassBladeMotion) VkGrassDropPrograms(vk);
+                    break;
+            }
+        }
+    }
+
     /// <summary>The programs every frame draws through, built with the colour bracket; the rest are built by the pass that
     /// draws them.</summary>
     private static readonly ProgId[] VkFramePrograms =
@@ -713,12 +737,20 @@ public sealed unsafe partial class AlloyRenderer
     /// <paramref name="ready"/> refuses is freed and its shipped stages tried in its place. Null when none was ready.</summary>
     private static VkProg? VkGet(VkBackend vk, ProgEffect id, Func<VkProg, bool>? ready = null, bool embeddedOnly = false)
     {
-        bool lit = VkReadsLit((uint)id);
-        VkProg? p = VkProgOf(vk, SlotPrograms.Get(vk, (uint)id, embeddedOnly ? RustHost.ProgGetEmbedded : 0), lit);
-        while (p != null && ready != null && !ready(p))
+        VkProg? p = VkProgOf(vk, SlotPrograms.Get(vk, (uint)id, embeddedOnly ? RustHost.ProgGetEmbedded : 0), VkReadsLit((uint)id));
+        return ready == null ? p : VkFirstReady(vk, p, ready);
+    }
+
+    /// <summary>The first of <paramref name="p"/> and its shipped stages that <paramref name="ready"/> takes; one it refuses is
+    /// freed. Null when it took none.</summary>
+    private static VkProg? VkFirstReady(VkBackend vk, VkProg? p, Func<VkProg, bool> ready)
+    {
+        while (p != null && !ready(p))
         {
-            VkProgUnlink(vk, p);
-            p = VkProgOf(vk, SlotPrograms.Next(vk, p.Handle), lit);
+            VkProg was = p;
+            VkProgUnlink(vk, was);
+            p = VkProgOf(vk, SlotPrograms.Next(vk, was.Handle), was.Lit);
+            if (p != null) p.Id = was.Id;
         }
         return p;
     }

@@ -84,6 +84,8 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern void cxrs_alloy_colour_waits(DrawWaits which);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern ulong cxrs_alloy_colour_unheard(nint dev);
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern nuint cxrs_alloy_colour_own(RustAlloyPlanEntry* plan, nuint nPlan, int* units, nuint nUnits, ImageBinding* own, nuint nOwn,
                                                        ImageBinding* output, nuint cap);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

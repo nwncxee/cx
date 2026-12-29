@@ -566,17 +566,11 @@ public sealed unsafe partial class AlloyRenderer
                     break;
                 }
                 case 1:
-                    g.Cards = VkGet(vk, ProgId.Grass);
-                    if (g.Cards != null && !VkWorldPlainPipeline(vk, g.Cards, false, VkTargets.Forward)) { VkProgFree(vk, g.Cards); g.Cards = null; }
+                    g.Cards = VkFirstReady(vk, VkGet(vk, ProgId.Grass), p => VkWorldPlainPipeline(vk, p, false, VkTargets.Forward));
                     g.Step = 2;
                     break;
                 case 2:
-                    g.Blades = VkGet(vk, ProgId.GrassBlade);
-                    if (g.Blades != null && !VkWorldPlainPipeline(vk, g.Blades, true, VkTargets.Forward))
-                    {
-                        VkProgFree(vk, g.Blades);
-                        g.Blades = null;
-                    }
+                    g.Blades = VkFirstReady(vk, VkGet(vk, ProgId.GrassBlade), p => VkWorldPlainPipeline(vk, p, true, VkTargets.Forward));
                     g.Step = 3;
                     break;
                 case 3:

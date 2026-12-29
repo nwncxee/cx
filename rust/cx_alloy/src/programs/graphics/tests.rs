@@ -11,6 +11,8 @@ use super::super::slots::tests::Picky;
 use super::run as run_on;
 use super::*;
 use crate::as_game;
+use crate::colour::COLOUR;
+use crate::colour::program::{Ahead, PipeState, ProgHandle, Waits, register};
 use crate::fake::FakeDevice;
 
 /// The texts of one program: the chain's, the chain's with its regions at their stub, the shipped.
@@ -349,7 +351,7 @@ fn every_program_has_a_name_of_its_own() {
 /// What `colour::program::register` hands the records: the program's own modules and the plan of what it declares.
 #[test]
 fn a_program_is_registered_by_its_handle_alone() {
-    use crate::colour::{COLOUR, declared, program::register};
+    use crate::colour::declared;
     let _g = as_game();
     let (dev, with, opts) = (FakeDevice::new(908), Picky::default(), DeviceOpts::default());
     let of = |id| get(Some(&dev), key(id), NOW, 0, opts, &with).handle;
@@ -373,4 +375,115 @@ fn a_program_is_registered_by_its_handle_alone() {
     assert_eq!(register(&FakeDevice::new(909), bake), 0, "another device's");
     assert!(COLOUR.lock().remove(&dev, m) && COLOUR.lock().remove(&dev, h) && free(&dev, bake) && free(&dev, mesh));
     assert_eq!(register(&dev, bake), 0, "freed");
+}
+
+/// What a pass of the shim's does about its program: it takes the first text whose pipeline is not refused as it asks, draws with
+/// that one, and takes one again when a refusal is told it has not heard.
+struct Pass {
+    id: Id,
+    texts: fn() -> Three,
+    held: Option<(Got, ProgHandle)>,
+    /// The overrides counted as lost.
+    lost: usize,
+}
+
+impl Pass {
+    /// One whose first pipeline is still being built.
+    fn new(id: Id, texts: fn() -> Three, dev: &FakeDevice) -> Self {
+        let mut p = Self { id, texts, held: None, lost: 0 };
+        dev.s.borrow_mut().busy = true;
+        p.take(dev);
+        assert!(!p.frame(dev));
+        dev.s.borrow_mut().busy = false;
+        p
+    }
+
+    fn take(&mut self, dev: &FakeDevice) {
+        let (with, opts, k) = (Picky::default(), DeviceOpts::default(), key(self.id));
+        let first = |take: &mut dyn FnMut(&Offer) -> bool| {
+            climb(k, NOW, None, &mut (self.texts)(), opts, &with, take, &mut HostLog)
+        };
+        let mut got = run_on(Some(dev), Some(k), first).0;
+        while got.made {
+            self.lost += got.lost.len();
+            let h = register(dev, got.handle);
+            if COLOUR.lock().prewarm(dev, h, &PipeState::default(), "test") != Ahead::Refused {
+                self.held = Some((got, h));
+                return;
+            }
+            COLOUR.lock().remove(dev, h);
+            got = next_of(dev, got.handle, |_| (self.texts)(), opts, &with);
+        }
+    }
+
+    fn lets_go(&mut self, dev: &FakeDevice) {
+        let Some((got, h)) = self.held.take() else { return };
+        assert!(COLOUR.lock().remove(dev, h) && free(dev, got.handle));
+        assert_eq!(dev.live("shader") + dev.live("pipeline"), 0);
+    }
+
+    /// Whether it drew in this frame.
+    fn frame(&mut self, dev: &FakeDevice) -> bool {
+        let told = COLOUR.lock().take_unheard(dev);
+        if told != 0 {
+            assert_eq!(told, 1 << self.id as u32);
+            self.lets_go(dev);
+            self.take(dev);
+        }
+        let Some((_, h)) = self.held else { return false };
+        COLOUR.lock().pipeline(dev, h, &PipeState::default(), "test").is_some()
+    }
+}
+
+#[test]
+fn an_override_refused_as_it_is_drawn_gives_way_to_the_shipped_stages_once() {
+    let _g = as_game();
+    COLOUR.lock().set_waits(Waits::None);
+    let dev = FakeDevice::new(910);
+    let mut p = Pass::new(Id::Halos, three, &dev);
+    dev.refuse("vk halos test", Refusal::NotYet);
+    assert!(!p.frame(&dev) && !p.frame(&dev));
+    assert!(p.held.as_ref().is_some_and(|(g, _)| !g.embedded), "one that is tried again is still on its way");
+    dev.s.borrow_mut().refuse[0].1 = Refusal::Driver;
+    assert!(!p.frame(&dev), "the draw that finds it refused");
+    dev.s.borrow_mut().refuse.clear();
+    let builds = dev.s.borrow().builds;
+    for _ in 0..3 {
+        assert!(p.frame(&dev));
+    }
+    assert!(p.held.as_ref().is_some_and(|(g, _)| g.embedded));
+    assert_eq!((p.lost, dev.s.borrow().builds - builds), (1, 1), "said once, and the override not built again");
+    p.lets_go(&dev);
+    COLOUR.lock().set_waits(Waits::All);
+}
+
+#[test]
+fn shipped_stages_refused_as_they_are_drawn_are_not_built_again_before_a_reload() {
+    let _g = as_game();
+    COLOUR.lock().set_waits(Waits::None);
+    // of a program nothing overrides, and of one whose override was refused before them
+    for (at, id, texts, rounds) in [(911, Id::Beams, plain as fn() -> Three, 1), (912, Id::Halos, three, 2)] {
+        let dev = FakeDevice::new(at);
+        let mut p = Pass::new(id, texts, &dev);
+        dev.refuse(&format!("vk {} test", spec(id).label), Refusal::BadArg);
+        for round in 0..rounds {
+            assert!(p.held.is_some(), "{id:?}: round {round}");
+            assert!(!p.frame(&dev), "the draw that finds it refused");
+            dev.s.borrow_mut().busy = true;
+            assert!(!p.frame(&dev), "the next text's pipeline, where there is one, is being built");
+            dev.s.borrow_mut().busy = false;
+        }
+        let builds = dev.s.borrow().builds;
+        for _ in 0..3 {
+            assert!(p.held.is_none() && !p.frame(&dev));
+            p.take(&dev);
+        }
+        assert_eq!((dev.s.borrow().builds, dev.live("shader")), (builds, 0), "{id:?}: refused without asking the driver");
+        COLOUR.lock().edge();
+        dev.s.borrow_mut().refuse.clear();
+        p.take(&dev);
+        assert!(p.frame(&dev), "{id:?}: a reload asks anew");
+        p.lets_go(&dev);
+    }
+    COLOUR.lock().set_waits(Waits::All);
 }

@@ -645,6 +645,8 @@ pub fn free(dev: &impl PassDevice, h: Handle) -> bool {
 /// What a holder reads of a program.
 pub struct View<'a> {
     pub label: &'a str,
+    /// The program of the table it is and the print of its Vulkan text; `None` for one of a text the shim gave.
+    pub of: Option<(Id, [u8; 32])>,
     /// The modules by [`KINDS`]: vertex, fragment, task, mesh, geometry; null for a stage it has none of.
     pub shaders: Shaders,
     pub declares: &'a GlslProgramOut,
@@ -661,6 +663,7 @@ pub fn with<T>(dev: &impl PassDevice, h: Handle, f: impl FnOnce(&View) -> T) -> 
     let m = &p.made;
     Some(f(&View {
         label: &m.label,
+        of: p.key.map(|k| (k.id, m.prints.vk)),
         shaders: p.shaders,
         declares: &m.declares,
         layout: &m.layout,

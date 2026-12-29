@@ -35,6 +35,17 @@ pub extern "C" fn cxrs_alloy_colour_waits(which: u8) {
     COLOUR.lock().set_waits(Waits::of(which));
 }
 
+/// The programs of the table, by the bit of their number, a pipeline of which turned out refused for good as it was drawn with,
+/// since the last call: the pass that took it as on its way is to ask for its programs again
+/// (`cx_alloy::colour::program::ColourState::take_unheard`).
+///
+/// # Safety
+/// `dev` as [`dev_in`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_alloy_colour_unheard(dev: *const Device) -> u64 {
+    unsafe { dev_in(dev) }.map_or(0, |d| COLOUR.lock().take_unheard(d))
+}
+
 /// The sampled bindings of a draw that are its own (`cx_alloy::colour::plan::own_sampled`, which every record resolves
 /// by), in the plan's order: `own` by slot, then the textures it names in `units`. How many were written to `out`, which
 /// holds `cap`. For the self-checks, whose device records nothing.
