@@ -14,7 +14,7 @@ namespace CX.Alloy;
 /// the server. <c>CNWCMessage::SendPlayerToServerArea_AreaLoaded</c> is forwarded before this file looks at it, and
 /// the engine's own load screen (<c>CGuiAreaLoadscreen</c>) ends when the engine ends it: the server hears its
 /// load-screen-finished GUI event, and input comes back, on vanilla timing. While the engine's panel still shows its
-/// art the cover is a caption on it; once the engine is done the cover is CX's own backdrop and bar.
+/// art the cover is a caption on it; once the engine is done the cover shows that art as CX kept it, with a bar of its own.
 /// <para>A cover hides the world, so it never outlives the player's first input: any key but a modifier lifts it and goes on
 /// to the engine, a click or Escape lifts it and is spent on that, and a character that is being driven lifts it whatever
 /// the pump saw. Nor does it hide what the player is to read and answer: a conversation or a dialog of the game's ends the
@@ -380,7 +380,7 @@ internal static unsafe partial class LightmapBake
 
     /// <summary>The engine's own load screen still shows its art: its panel is up and has not yet stopped waiting for
     /// the player (<c>CGuiAreaLoadscreen::Update</c> clears the flag once the player creature, its model and its
-    /// area exist, then fades the panel out). Past that the cover draws its own backdrop, so the world does not
+    /// area exist, then fades the panel out). Past that the cover draws the whole screen, so the world does not
     /// show through the engine's fade.</summary>
     private static bool EngineArtUp(CClientExoAppInternal app)
     {
@@ -525,7 +525,7 @@ internal static unsafe partial class LightmapBake
             };
         }
         LoadScreen.BakeStep(waits ? _hold.Wait.Done : phase == 2 ? 1f : BakeFraction(phase, n, m), _caption, _skipOpen);
-        LoadScreen.Draw(_hold.OverSwap || EngineArtUp(app));
+        LoadScreen.Draw(_hold.OverSwap || EngineArtUp(app), _log);
     }
 
     /// <summary>The hold's two sub-phases as one 0..1 term: charts fill the first half, pages the second. Without
@@ -557,7 +557,7 @@ internal static unsafe partial class LightmapBake
         if (!Held && _edgePresent != now || _noticeAt == now || TextRig.Atlas == null || LoadScreen.PanelUp || AreaSwap.Covering) return;
         if (TextRig.ViewportW <= 0 || TextRig.ViewportH <= 0) return;
         _noticeAt = now; _captionPhase = -1;
-        LoadScreen.Notice("Compiling shaders…", "Only once: the result is saved for next time");
+        LoadScreen.Notice("Compiling shaders…", "Only once: the result is saved for next time", _log);
         if (ScreenOwner.PresentVulkanNow())
             _log?.Info($"LightmapBake: a shader compile {(Held ? "under the hold" : "on an area's first frame")} -- \"Compiling shaders\" is on screen (Vulkan) until it finishes");
     }

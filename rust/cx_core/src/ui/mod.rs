@@ -9,6 +9,7 @@ pub mod fonts;
 pub mod gui_panels;
 pub mod host;
 pub mod knob_panel;
+pub mod load_picture;
 pub mod modifiers;
 pub mod native_panels;
 pub mod pointer_track;

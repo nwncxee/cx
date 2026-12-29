@@ -7,9 +7,14 @@ namespace CX.Ui;
 
 /// <summary>The ONE loading screen is the engine's own <c>CGuiAreaLoadscreen</c> -- whatever layout, art and bar
 /// position the module or server gives it -- drawn by Alloy through the GUI pass, from the area click to the
-/// first world frame. Bar state, clamping and hooking live in <c>LoadBarRustService</c> / <c>cx_core::load_bar</c>.</summary>
+/// first world frame. A cover that stays longer shows its art as CX kept it (<see cref="GuiPassVk.ShowLoadPicture"/>).
+/// Bar state, clamping and hooking live in <c>LoadBarRustService</c> / <c>cx_core::load_bar</c>.</summary>
 internal static class LoadScreen
 {
+    /// <summary>What the lines and the bar stand on, <c>cx_core::ui::host::LOAD_ON_*</c>: CX's own backdrop, the engine's load screen
+    /// while it shows its art, which has a bar, or that art as it was kept, without the bar.</summary>
+    internal enum Backdrop : byte { Own, Game, Kept }
+
     /// <summary>The share of the bar the engine's own load phase owns; the bake hold fills the rest.</summary>
     internal const float EngineShare = 0.65f;
     private static uint CaptionRgb => Theme.Rgb(Role.Hi);
@@ -22,7 +27,8 @@ internal static class LoadScreen
     private static float _bakedW, _bakedH, _bakedShown, _bakedScale;
     private static int _bakedEpoch = -1, _bakedTheme = -1;
     private static string? _bakedCaption;
-    private static bool _bakedSkip, _bakedPanel;
+    private static bool _bakedSkip;
+    private static Backdrop _bakedOn;
 
     /// <summary>The live load screen's status bar, or zero when no load screen is up.</summary>
     internal static IntPtr Bar() => RustHost.LoadBarLiveBar();
@@ -65,52 +71,55 @@ internal static class LoadScreen
         return RustHost.LoadBarHitSkip(x, y, skipOpen, _skipX0, _skipX1, _skipY0, _skipY1);
     }
 
-    /// <summary>The bake hold's share of the screen, at the present. With <paramref name="engineArt"/> the engine's
+    /// <summary>The cover's share of the screen, at the present. With <paramref name="engineArt"/> the engine's
     /// own load screen is still showing its art and this adds the caption to it; without, this is the whole
-    /// screen: an opaque backdrop, the bar and the caption.</summary>
-    internal static void Draw(bool engineArt)
+    /// screen: that art as it was kept, or an opaque backdrop where none was, with the bar and the caption.</summary>
+    internal static void Draw(bool engineArt, ExtenderLog? log)
     {
         float w = TextRig.ViewportW, h = TextRig.ViewportH;
         GlyphAtlas? atlas = TextRig.Atlas;
         if (w <= 0f || h <= 0f || atlas == null) return;
         RustHost.LoadBarState(out bool bake, out bool skipOpen, out float shown);
         if (!bake) return;
-        Rebake(atlas, w, h, engineArt, skipOpen, shown);
+        Rebake(atlas, w, h, engineArt ? Backdrop.Game : GuiPassVk.ShowLoadPicture(log) ? Backdrop.Kept : Backdrop.Own, skipOpen, shown);
         TextRig.DrawBatch(_fg.AsSpan(), _fg.VertexCount);
     }
 
-    /// <summary>CX's backdrop with two centred lines: what a blocking shader compile puts up when no engine load screen is on screen.</summary>
-    internal static void Notice(string caption, string sub)
+    /// <summary>Two centred lines on the kept art, or on CX's backdrop: what a blocking shader compile puts up when no engine load
+    /// screen is on screen.</summary>
+    internal static void Notice(string caption, string sub, ExtenderLog? log)
     {
         float w = TextRig.ViewportW, h = TextRig.ViewportH;
         GlyphAtlas? atlas = TextRig.Atlas;
         if (w <= 0f || h <= 0f || atlas == null) return;
+        Backdrop on = GuiPassVk.ShowLoadPicture(log) ? Backdrop.Kept : Backdrop.Own;
+        RustLoadScreenLayout lay = RustHost.UiHostLoadScreenLayout(w, h, Metrics.Scale, atlas.LineHeight, atlas.Ascent, 0f, (byte)on, true);
         _fg.Reset(atlas.SolidU, atlas.SolidV);
-        PanelChrome.Fill(_fg, 0f, 0f, w, h, BgRgb);
-        float y0 = h * 0.72f;
-        UiText.Draw(_fg, atlas, caption, (w - UiText.Measure(atlas, caption)) * 0.5f, y0 - atlas.LineHeight * 0.6f, CaptionRgb, w);
-        UiText.Draw(_fg, atlas, sub, (w - UiText.Measure(atlas, sub)) * 0.5f, y0 + atlas.LineHeight * 1.4f, SkipRgb, w);
+        if (on == Backdrop.Own) PanelChrome.Fill(_fg, 0f, 0f, w, h, BgRgb);
+        _fg.Outline = lay.Outline;
+        UiText.Draw(_fg, atlas, caption, (w - UiText.Measure(atlas, caption)) * 0.5f, lay.CaptionY, CaptionRgb, w);
+        UiText.Draw(_fg, atlas, sub, (w - UiText.Measure(atlas, sub)) * 0.5f, lay.SkipY, SkipRgb, w);
         TextRig.DrawBatch(_fg.AsSpan(), _fg.VertexCount);
         _bakedCaption = null;
     }
 
-    private static void Rebake(GlyphAtlas atlas, float w, float h, bool panel, bool skipOpen, float shown)
+    private static void Rebake(GlyphAtlas atlas, float w, float h, Backdrop on, bool skipOpen, float shown)
     {
-        if (_bakedW == w && _bakedH == h && _bakedShown == shown && _bakedScale == Metrics.Scale && _bakedPanel == panel
+        if (_bakedW == w && _bakedH == h && _bakedShown == shown && _bakedScale == Metrics.Scale && _bakedOn == on
             && ReferenceEquals(_bakedCaption, _caption) && _bakedSkip == skipOpen && _bakedEpoch == TextRig.AtlasEpoch
             && _bakedTheme == Theme.Epoch)
             return;
-        _bakedW = w; _bakedH = h; _bakedShown = shown; _bakedScale = Metrics.Scale; _bakedPanel = panel;
+        _bakedW = w; _bakedH = h; _bakedShown = shown; _bakedScale = Metrics.Scale; _bakedOn = on;
         _bakedCaption = _caption; _bakedSkip = skipOpen; _bakedEpoch = TextRig.AtlasEpoch; _bakedTheme = Theme.Epoch;
 
         _fg.Reset(atlas.SolidU, atlas.SolidV);
         const string skip = "Press any key to continue";
         float sw = skipOpen ? UiText.Measure(atlas, skip) : 0f;
         RustLoadScreenLayout lay = RustHost.UiHostLoadScreenLayout(
-            w, h, Metrics.Scale, atlas.LineHeight, atlas.Ascent, sw, panel, skipOpen);
-        if (!panel)
+            w, h, Metrics.Scale, atlas.LineHeight, atlas.Ascent, sw, (byte)on, skipOpen);
+        if (on == Backdrop.Own) PanelChrome.Fill(_fg, 0f, 0f, w, h, BgRgb);
+        if (on != Backdrop.Game)
         {
-            PanelChrome.Fill(_fg, 0f, 0f, w, h, BgRgb);
             PanelChrome.Fill(_fg, lay.BarX0, lay.BarY0, lay.BarX0 + lay.BarW, lay.BarY0 + lay.BarH, Theme.Rgb(Role.Track));
             PanelChrome.Fill(_fg, lay.BarX0, lay.BarY0, lay.BarX0 + lay.BarW * shown, lay.BarY0 + lay.BarH, Theme.Rgb(Role.Accent));
         }
@@ -152,6 +161,7 @@ internal static class LoadScreen
         }
         check.Expect(prev == 1f, "the walk ends full");
         check.Expect(EngineStatus(IntPtr.Zero, 42f, true) == 42f, "a bar that is not the load screen's is never touched");
+        check.Expect(RustHost.LoadPictureAbiMatches, "the kept loading picture's state is Rust's size");
         log.Info(check.Ok ? "LoadScreen.SelfCheck: passed" : "LoadScreen.SelfCheck: FAILED");
     }
 }

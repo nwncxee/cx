@@ -834,7 +834,7 @@ pub unsafe extern "C" fn cxrs_ui_host_load_screen_layout(
     line_height: f32,
     ascent: f32,
     skip_w: f32,
-    panel: u8,
+    on: u8,
     skip_open: u8,
     out: *mut LoadScreenLayout,
 ) -> u8 {
@@ -842,7 +842,7 @@ pub unsafe extern "C" fn cxrs_ui_host_load_screen_layout(
         return 0;
     }
     unsafe {
-        *out = load_screen_layout(w, h, scale, line_height, ascent, skip_w, panel != 0, skip_open != 0);
+        *out = load_screen_layout(w, h, scale, line_height, ascent, skip_w, on, skip_open != 0);
     }
     1
 }

@@ -205,17 +205,24 @@ internal static unsafe partial class DbGui
         _skips = default;
         bool trackBounds = redirect == 0 && CX.Ui.UiKnobs.NativeMove.V;
         SceneBoundsAcc bounds = default;
+        int bar = loadScreen ? LoadBarIn(s) : -1;
         if (members != null)
             for (int k = 0; k < members.Count; k++)
             {
                 DbId m = members[k];
+                int from = GuiCapture.DrawN;
                 if (SceneDb.Objects.Valid(m))
                     issued += DrawOne(m.Index, s, in v, in viewProj, lit, in light, nowMs, dump, syncScene, trackBounds, ref bounds, ref walked, ref hidden, ref texts);
+                if (m.Index == bar) GuiCapture.BarDrawn(from);
             }
         else
             for (int o = head; o >= 0; o = _objNext[o])
+            {
+                int from = GuiCapture.DrawN;
                 if (SceneDb.Objects.LiveAt(o))
                     issued += DrawOne(o, s, in v, in viewProj, lit, in light, nowMs, dump, syncScene, trackBounds, ref bounds, ref walked, ref hidden, ref texts);
+                if (o == bar) GuiCapture.BarDrawn(from);
+            }
         if (trackBounds && bounds.Any)
         {
             nint sf = SceneDb.SceneFacade[s];
@@ -232,6 +239,14 @@ internal static unsafe partial class DbGui
             CX.Services.Nui.NuiModelDoll.MarkRendered(slot!, issued, _lPending == pendingBefore && _skips.NoGeom == 0 && _skips.NoPalette == 0 && _skips.NoEnv == 0);
         LastWhy = clear ? 'C' : 'd'; LastIssued = issued;
         return Close(s, in v, dump, walked, hidden, texts, issued, near, far, clear, lit);
+    }
+
+    /// <summary>The engine's load screen's bar among scene <paramref name="s"/>'s objects; -1 where it is not one of them.</summary>
+    private static int LoadBarIn(int s)
+    {
+        nint bar = CX.Ui.LoadScreen.Bar(), model = bar == 0 ? 0 : new CX.Engine.CGuiObject(bar).Model;
+        DbId id = model == 0 ? default : Seam.Facade.ObjectId(model);
+        return !id.IsNull && SceneDb.Objects.Valid(id) && SceneDb.ObjScene[id.Index].Index == s ? id.Index : -1;
     }
 
     /// <summary>One member of a GUI scene, in the order <c>RenderOnlyGobs</c> would have reached it. Returns

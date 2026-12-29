@@ -322,18 +322,7 @@ internal static unsafe partial class GuiPassVk
         ImageId screen = s.Into.IsNull ? vk.Screen() : s.Into;
         if (screen.IsNull || s.Depth.IsNull) return false;
         RustAlloyGuiOut o;
-        fixed (RustAlloyGuiLayer* layers = s.Layers)
-        fixed (RustAlloyGuiDraw* draws = s.Draws)
-        fixed (RustAlloyGuiBind* maps = s.Maps)
-        fixed (byte* recs = RecBytes())
-        {
-            var a = new RustAlloyGuiArrays
-            {
-                Layers = layers, LayerN = (nuint)GuiCapture.LayerN, Draws = draws, DrawN = (nuint)GuiCapture.DrawN,
-                Maps = maps, MapN = (nuint)s.MapN, Recs = (float*)recs, RecN = (nuint)(GuiCapture.DrawN * GuiCapture.RecFloats),
-            };
-            RustHost.cxrs_alloy_gui_record(vk.Handle, &a, (uint)from, (uint)to, &o);
-        }
+        fixed (RustAlloyGuiLayer* layers = s.Layers) o = RecordList(vk, layers, GuiCapture.LayerN, from, to);
         if (!Took(cl, in o, log)) return false;
         for (int li = from; li < to; li++)
         {
@@ -348,6 +337,26 @@ internal static unsafe partial class GuiPassVk
             }
         }
         return true;
+    }
+
+    /// <summary>Layers <paramref name="from"/>..<paramref name="to"/> of a list of <paramref name="n"/>, over this flush's draws, recorded by
+    /// the Rust pass into the frame it was last begun on.</summary>
+    private static RustAlloyGuiOut RecordList(VkBackend vk, RustAlloyGuiLayer* layers, int n, int from, int to)
+    {
+        GuiVkState s = _s;
+        RustAlloyGuiOut o;
+        fixed (RustAlloyGuiDraw* draws = s.Draws)
+        fixed (RustAlloyGuiBind* maps = s.Maps)
+        fixed (byte* recs = RecBytes())
+        {
+            var a = new RustAlloyGuiArrays
+            {
+                Layers = layers, LayerN = (nuint)n, Draws = draws, DrawN = (nuint)GuiCapture.DrawN,
+                Maps = maps, MapN = (nuint)s.MapN, Recs = (float*)recs, RecN = (nuint)(GuiCapture.DrawN * GuiCapture.RecFloats),
+            };
+            RustHost.cxrs_alloy_gui_record(vk.Handle, &a, (uint)from, (uint)to, &o);
+        }
+        return o;
     }
 
     /// <summary>Each route a model-view content draw took this flush (the Rust pass's bits), said once per material,

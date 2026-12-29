@@ -52,7 +52,8 @@ public readonly record struct VertexBufferCmd(BufferId Buffer, long Offset);
 public readonly record struct DispatchCmd(int X, int Y, int Z);
 /// <summary><see cref="Op.CopyImage"/>: a W x H x D block, texel for texel.</summary>
 public readonly record struct CopyImageCmd(ImageId Src, ImageRegion From, ImageId Dst, ImageRegion To, int W, int H, int D);
-/// <summary><see cref="Op.BlitImage"/>: a scaled copy of mip 0, layer 0; also resolves a multisampled source.</summary>
+/// <summary><see cref="Op.BlitImage"/>: a scaled copy of mip 0, layer 0, the same way up whichever of the two holds its rows top first,
+/// as the window does (<see cref="Op.CopyImage"/> copies row for row); also resolves a multisampled source.</summary>
 public readonly record struct BlitImageCmd(ImageId Src, Rect From, ImageId Dst, Rect To, Filter Filter);
 /// <summary><see cref="Op.ClearDepthLayers"/>: <see cref="Layers"/> array layers from <see cref="First"/>, every mip,
 /// set to <see cref="Depth"/>.</summary>
