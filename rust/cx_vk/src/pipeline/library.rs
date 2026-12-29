@@ -1,7 +1,8 @@
 //! Graphics pipeline libraries and the shared pipeline objects (invariant 4).
 //!
 //! A first-use pipeline is linked fast from four library parts (vertex input, pre-raster, fragment, output),
-//! each shared by every pipeline whose state it bakes alike ([`PartKey`]). A worker then builds the optimised
+//! each shared by every pipeline whose state it bakes alike ([`PartKey`]). The parts a stage is compiled for are a
+//! worker's to build where the pipeline can wait (`parts_ahead`). A worker then builds the optimised
 //! link (`jobs::run_one`) and the game thread swaps it in ([`swap_optimised`]). A part's lifetime is
 //! `cx_core`'s verified [`PartCount`]: filed in the cache, held by linked pipelines, pinned by queued jobs.
 //!
@@ -22,11 +23,11 @@ use crate::backend::{Backend, FxMap, Shared, fx_map};
 use crate::device::sync::{Lane, free_stamp};
 use crate::device::{labels, tally};
 use crate::error::{LineBuf, Outcome};
-use crate::pipeline::compute_ahead;
-use crate::pipeline::jobs::{self, ComputeJob, Job, LinkDone, LinkJob, SeedJob};
+use crate::pipeline::jobs::{self, Compiles, ComputeJob, Job, LinkDone, LinkJob, PartJob, SeedJob};
 use crate::pipeline::pipeline::{
     self as pipe, BuildInput, PART_FO, PART_FS, PART_NONE, PART_PR, PART_VI, PART_WHOLE, PartsName, build_graphics,
 };
+use crate::pipeline::{compute_ahead, parts_ahead};
 use crate::resources::retire::{self, Dead};
 use crate::types::{AttachmentBlend, MAX_COLORS, PipelineDescFfi, PipelineId};
 use crate::Refusal;
@@ -42,6 +43,17 @@ pub enum PartKey {
     Fs { fs: u32, samples: i32, a2c: u8 },
     /// Output: the targets, the sample state, and the blend unless blend is dynamic.
     Fo { colors: [u8; MAX_COLORS], count: i32, depth: u8, samples: i32, a2c: u8, dyn_blend: bool, blend: [AttachmentBlend; MAX_COLORS] },
+}
+
+impl PartKey {
+    /// The shaders it is compiled from, 0 for a stage it has not: none for the two parts that are state alone.
+    pub(crate) const fn stages(&self) -> [u32; 4] {
+        match *self {
+            Self::Pr { vs, gs, ts, ms, .. } => [vs, gs, ts, ms],
+            Self::Fs { fs, .. } => [fs, 0, 0, 0],
+            Self::Vi { .. } | Self::Fo { .. } => [0; 4],
+        }
+    }
 }
 
 /// A desc's four part keys; equal for two descs exactly when one pipeline serves both.
@@ -214,8 +226,20 @@ fn unpin_libs(b: &mut Backend, libs: &[vk::Pipeline; 4]) {
     }
 }
 
-/// The four parts of `base`'s desc, each from the cache or built now into the main cache and filed. PR is filed
-/// under every stage it holds, task and mesh stages included.
+/// Files part `bit`, built as `lib` for `what`, under its key and every stage it holds, task and mesh stages included.
+pub(crate) fn file_part(sh: &Shared, b: &mut Backend, key: PartKey, bit: u8, lib: vk::Pipeline, what: &str) {
+    let mut name = LineBuf::new();
+    let _ = write!(name, "{what} ({} library)", PartsName(bit));
+    labels::name_object(sh, lib, name.as_str());
+    let l = &mut b.pipe.library;
+    l.parts.insert(key, lib);
+    l.counts.insert(lib.as_raw(), part_new());
+    for s in key.stages().into_iter().filter(|s| *s != 0) {
+        l.by_shader.entry(s).or_default().push(key);
+    }
+}
+
+/// The four parts of `base`'s desc, each from the cache or built now into the main cache and filed.
 fn libraries_of(sh: &Shared, b: &mut Backend, base: &BuildInput, what: &str) -> Outcome<[vk::Pipeline; 4]> {
     let key = pipe_key(&base.desc, base.dyn_blend);
     let mut libs = [vk::Pipeline::null(); 4];
@@ -232,21 +256,7 @@ fn libraries_of(sh: &Shared, b: &mut Backend, base: &BuildInput, what: &str) -> 
         let lib = build_graphics(&sh.gpu.device, &inp).map_err(|_| {
             b.faults.note(Refusal::Driver, format_args!("{what}: vkCreateGraphicsPipelines refused ({})", PartsName(bit)))
         })?;
-        let mut name = LineBuf::new();
-        let _ = write!(name, "{what} ({} library)", PartsName(bit));
-        labels::name_object(sh, lib, name.as_str());
-        let l = &mut b.pipe.library;
-        l.parts.insert(pk, lib);
-        l.counts.insert(lib.as_raw(), part_new());
-        let d = &base.desc;
-        let filed: [u32; 4] = match bit {
-            PART_PR => [d.vs.0, d.gs.0, d.ts.0, d.ms.0],
-            PART_FS => [d.fs.0, 0, 0, 0],
-            _ => [0; 4],
-        };
-        for s in filed.into_iter().filter(|s| *s != 0) {
-            l.by_shader.entry(s).or_default().push(pk);
-        }
+        file_part(sh, b, pk, bit, lib, what);
         libs[i] = lib;
     }
     Ok(libs)
@@ -308,7 +318,7 @@ pub(crate) fn queue_optimised(sh: &Shared, b: &mut Backend, oid: u64, base: &Bui
     input.parts = PART_WHOLE;
     input.libs = Some(libs);
     input.cache = b.pipe.library.worker_cache;
-    let job = LinkJob { obj: oid, generation: b.pipe.options.spec_gen, input, what: String::from(what) };
+    let job = LinkJob { obj: oid, generation: b.pipe.options.spec_gen, input, compiles: None, what: String::from(what) };
     jobs::queue_link(sh, Job::Link(job));
     b.pipe.library.in_flight += 1;
 }
@@ -316,12 +326,26 @@ pub(crate) fn queue_optimised(sh: &Shared, b: &mut Backend, oid: u64, base: &Bui
 /// Queues object `oid`'s whole build for a worker.
 pub(crate) fn queue_whole(sh: &Shared, b: &mut Backend, oid: u64, base: BuildInput, what: &str) {
     ensure_worker_cache(sh, b);
+    let compiles = Some(Compiles { fs: base.desc.fs.0, into: Some(pipe_key(&base.desc, base.dyn_blend).fo) });
     let mut input = base;
     input.parts = PART_WHOLE;
     input.libs = None;
     input.cache = b.pipe.library.worker_cache;
-    let job = LinkJob { obj: oid, generation: b.pipe.options.spec_gen, input, what: String::from(what) };
+    let job = LinkJob { obj: oid, generation: b.pipe.options.spec_gen, input, compiles, what: String::from(what) };
     jobs::queue_link(sh, Job::Link(job));
+    b.pipe.library.in_flight += 1;
+}
+
+/// Queues part `bit` of `base`, to be filed under `key`, for a worker.
+pub(crate) fn queue_part(sh: &Shared, b: &mut Backend, key: PartKey, bit: u8, base: &BuildInput, what: &str) {
+    ensure_worker_cache(sh, b);
+    let mut input = base.clone();
+    input.parts = bit;
+    input.libs = None;
+    input.cache = b.pipe.library.worker_cache;
+    let compiles = (bit == PART_FS).then_some(Compiles { fs: base.desc.fs.0, into: None });
+    let job = PartJob { key, generation: b.pipe.options.spec_gen, input, compiles, what: String::from(what) };
+    jobs::queue_link(sh, Job::Part(job));
     b.pipe.library.in_flight += 1;
 }
 
@@ -441,8 +465,8 @@ pub(crate) fn retire_module(sh: &Shared, b: &mut Backend, shader: u32, module: v
 }
 
 /// Swaps every finished worker build in, at the head of every graphics submit: a whole build becomes its object's
-/// handle, an optimised link replaces its fast link (whose parts' holds pass to it), and a compute pipeline is filed for
-/// the create that asked for it ahead. A result for a dead or
+/// handle, an optimised link replaces its fast link (whose parts' holds pass to it), and a part or a compute pipeline is
+/// filed for the create that asked for it ahead. A result for a dead or
 /// replaced object, or one built at an older specialization, is destroyed. Then the module grave is emptied when no
 /// job remains. The count swapped in.
 pub(crate) fn swap_optimised(sh: &Shared, b: &mut Backend) -> Outcome<u32> {
@@ -465,6 +489,10 @@ fn take_one(sh: &Shared, b: &mut Backend, d: LinkDone) -> bool {
     let LinkDone { job, result, error, kind } = d;
     let job = match job {
         Job::Link(job) => job,
+        Job::Part(job) => {
+            parts_ahead::take(sh, b, &job, result, format_args!("{error}"), kind);
+            return false;
+        }
         Job::Compute(job) => {
             compute_ahead::take(sh, b, &job, result, format_args!("{error}"), kind);
             return false;

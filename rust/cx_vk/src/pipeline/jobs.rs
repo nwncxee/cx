@@ -4,9 +4,10 @@
 //! worker entry point is called inside `Shared::enter_worker` (api.rs `worker`) and reads only the job it took and
 //! `Shared`.
 //!
-//! Link jobs: the game thread queues an optimised link or a whole build (`library::queue_*`), or a compute pipeline asked
-//! for ahead (`compute_ahead`); a worker builds it ([`run_one`], which any number of them may run) and files the result, the
-//! game thread takes it in (`library::swap_optimised`).
+//! Link jobs: the game thread queues an optimised link, a library part or a whole build (`library::queue_*`), or a compute
+//! pipeline asked for ahead (`compute_ahead`); a worker builds it ([`run_one`], which any number of them may run) and files
+//! the result, the game thread takes it in (`library::swap_optimised`). What a draw or a pass waits for goes ahead of the
+//! optimised links, and no two workers have the driver compile the same at once ([`JobBook::take`]).
 //!
 //! Warm compute: [`warm_compute_begin`] on the game thread snapshots everything a worker reads (the code, the
 //! specialization, the layout), so no worker reads live game-thread state, and makes the batch's cache, checking the
@@ -22,17 +23,33 @@ use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
+use arrayvec::ArrayVec;
 use ash::vk;
+use core::fmt;
 use cx_host::platform::clock::monotonic_secs_f64;
 use cx_host::services::alloy::load_builds;
 
 use crate::backend::{Backend, FxMap, Shared, fx_map};
 use crate::device::tally;
 use crate::error::{Outcome, TextOut};
-use crate::pipeline::pipeline::{self as pipe, BuildInput, BuildRefusal, PART_WHOLE};
+use crate::pipeline::library::PartKey;
+use crate::pipeline::pipeline::{self as pipe, BuildInput, BuildRefusal, PART_WHOLE, PartsName};
 use crate::pipeline::{cache, refused, shaders};
 use crate::resources::retire::{self, Dead};
 use crate::Refusal;
+
+/// Builds that are kept from running beside one that compiles the same: as many as there may be workers.
+const COMPILING: usize = 8;
+
+/// What a build has the driver compile that another build has it compile too: a fragment stage, for a whole pipeline into the
+/// targets it is for. The driver takes seconds over a lit one and next to nothing over it again, but two workers that begin
+/// together each take the seconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Compiles {
+    pub(crate) fs: u32,
+    /// A whole pipeline's output part.
+    pub(crate) into: Option<PartKey>,
+}
 
 /// A worker build: an optimised link (`input.libs` set, its parts pinned) or a whole pipeline.
 #[derive(Clone, Debug)]
@@ -42,6 +59,19 @@ pub struct LinkJob {
     /// The specialization turn it was queued at (`Options::spec_gen`).
     pub(crate) generation: u32,
     pub(crate) input: BuildInput,
+    pub(crate) compiles: Option<Compiles>,
+    pub(crate) what: String,
+}
+
+/// A library part to build (`input.parts`), for every pipeline that needs it.
+#[derive(Clone, Debug)]
+pub struct PartJob {
+    pub(crate) key: PartKey,
+    /// The specialization turn it was queued at.
+    pub(crate) generation: u32,
+    pub(crate) input: BuildInput,
+    pub(crate) compiles: Option<Compiles>,
+    /// The pipeline that asked for it first.
     pub(crate) what: String,
 }
 
@@ -61,7 +91,34 @@ pub struct ComputeJob {
 #[derive(Clone, Debug)]
 pub enum Job {
     Link(LinkJob),
+    Part(PartJob),
     Compute(ComputeJob),
+}
+
+impl Job {
+    const fn compiles(&self) -> Option<&Compiles> {
+        match self {
+            Self::Link(j) => j.compiles.as_ref(),
+            Self::Part(j) => j.compiles.as_ref(),
+            Self::Compute(_) => None,
+        }
+    }
+
+    /// Is something drawn without it? The pipeline an optimised link replaces is there already.
+    const fn can_wait(&self) -> bool {
+        matches!(self, Self::Link(j) if j.input.libs.is_some())
+    }
+}
+
+/// What the log calls it.
+impl fmt::Display for Job {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Link(j) => write!(f, "pipeline {}", j.what),
+            Self::Part(j) => write!(f, "the {} part of {}", PartsName(j.input.parts), j.what),
+            Self::Compute(j) => write!(f, "pipeline {}", j.what),
+        }
+    }
 }
 
 /// A finished worker build: the pipeline, or null, the refusal text and what it means.
@@ -114,8 +171,9 @@ pub struct SeedJob {
 #[derive(Debug)]
 pub struct JobBook {
     pub(crate) link: VecDeque<Job>,
-    /// Jobs of `link` a worker took and has not filed yet.
+    /// Jobs of `link` a worker took and has not filed yet, and what those have the driver compile.
     pub(crate) running: u32,
+    compiling: ArrayVec<Compiles, COMPILING>,
     pub(crate) done: Vec<LinkDone>,
     pub(crate) warm: Option<WarmBatch>,
     /// A save queued for a worker.
@@ -152,11 +210,37 @@ impl JobBook {
         }
     }
 
+    /// The next job for a worker: the first that something is not drawn without, else an optimised link. One that compiles
+    /// what another worker compiles now is left for when that is done.
+    fn take(&mut self) -> Option<Job> {
+        let free = |j: &Job| j.compiles().is_none_or(|c| !self.compiling.contains(c));
+        let first = self.link.iter().position(|j| !j.can_wait() && free(j));
+        let at = first.or_else(|| self.link.iter().position(free))?;
+        let job = self.link.remove(at)?;
+        if let Some(&c) = job.compiles() {
+            // past the seats two may do the same work, which is only slower
+            let _ = self.compiling.try_push(c);
+        }
+        self.running += 1;
+        Some(job)
+    }
+
+    /// A worker is done with a job it took.
+    fn file(&mut self, d: LinkDone) {
+        if let Some(at) = d.job.compiles().and_then(|c| self.compiling.iter().position(|o| o == c)) {
+            self.compiling.swap_remove(at);
+        }
+        self.running = self.running.saturating_sub(1);
+        // `queue_link` kept a seat for this result, so the push does not allocate under the lock
+        self.done.push(d);
+    }
+
     /// Empty.
     pub const fn new() -> Self {
         Self {
             link: VecDeque::new(),
             running: 0,
+            compiling: ArrayVec::new_const(),
             done: Vec::new(),
             warm: None,
             save: None,
@@ -227,8 +311,8 @@ pub(crate) fn take_done(sh: &Shared, out: &mut Vec<LinkDone>) -> bool {
     }
 }
 
-/// Runs one queued job (worker), the worker cache's fill before any link: false when none was queued, or while another
-/// worker makes that fill.
+/// Runs one queued job (worker), the worker cache's fill before any link: false when there is none it may take, or while
+/// another worker makes that fill.
 pub(crate) fn run_one(sh: &Shared) -> Outcome<bool> {
     if sh.is_lost() {
         return Err(Refusal::DeviceLost);
@@ -248,31 +332,19 @@ pub(crate) fn run_one(sh: &Shared) -> Outcome<bool> {
         sh.jobs.lock().seeding = false;
         return Ok(true);
     }
-    let mut job = {
-        let mut book = sh.jobs.lock();
-        let Some(job) = book.link.pop_front() else { return Ok(false) };
-        book.running += 1;
-        job
-    };
+    let taken = sh.jobs.lock().take();
+    let Some(mut job) = taken else { return Ok(false) };
     let from = monotonic_secs_f64();
     let (result, error, kind) = match build(sh, &job) {
         Ok(p) => (p, String::new(), Refusal::Driver),
         Err((r, text)) => (vk::Pipeline::null(), text, refused::kind_of(r)),
     };
-    let what = match &job {
-        Job::Link(j) => &j.what,
-        Job::Compute(j) => &j.what,
-    };
-    load_builds::built_off_frame((monotonic_secs_f64() - from) * 1000.0, format_args!("pipeline {what}"));
+    load_builds::built_off_frame((monotonic_secs_f64() - from) * 1000.0, format_args!("{job}"));
     if let Job::Compute(c) = &mut job {
         // freed here, not by the game thread that takes the result
         c.words = Vec::new();
     }
-    let filed = LinkDone { job, result, error, kind };
-    let mut book = sh.jobs.lock();
-    book.running = book.running.saturating_sub(1);
-    // `queue_link` kept a seat for this result, so the push does not allocate under the lock
-    book.done.push(filed);
+    sh.jobs.lock().file(LinkDone { job, result, error, kind });
     Ok(true)
 }
 
@@ -282,6 +354,9 @@ fn build(sh: &Shared, job: &Job) -> Result<vk::Pipeline, (vk::Result, String)> {
         Job::Link(j) => pipe::build_graphics(&sh.gpu.device, &j.input).map_err(|r| {
             let why = BuildRefusal { linked: j.input.libs.is_some(), parts: PART_WHOLE };
             (r, format!("{}: vkCreateGraphicsPipelines refused ({why}): {r:?}", j.what))
+        }),
+        Job::Part(j) => pipe::build_graphics(&sh.gpu.device, &j.input).map_err(|r| {
+            (r, format!("{}: vkCreateGraphicsPipelines refused ({}): {r:?}", j.what, PartsName(j.input.parts)))
         }),
         Job::Compute(j) => build_words(sh, &j.words, j.spec, j.layout, j.cache)
             .map_err(|r| (r, format!("{}: vkCreateComputePipelines refused: {r:?}", j.what))),
@@ -440,7 +515,7 @@ mod tests {
         assert!(book.cache_busy());
     }
 
-    fn job(obj: u64) -> Job {
+    fn link(obj: u64) -> LinkJob {
         let input = BuildInput {
             desc: crate::types::PipelineDescFfi::default(),
             dyn_blend: false,
@@ -452,12 +527,17 @@ mod tests {
             libs: None,
             cache: vk::PipelineCache::null(),
         };
-        Job::Link(LinkJob { obj, generation: 0, input, what: String::new() })
+        LinkJob { obj, generation: 0, input, compiles: None, what: String::new() }
+    }
+
+    fn job(obj: u64) -> Job {
+        Job::Link(link(obj))
     }
 
     fn obj(j: &Job) -> u64 {
         match j {
             Job::Link(l) => l.obj,
+            Job::Part(p) => p.what.parse().unwrap(),
             Job::Compute(c) => c.key,
         }
     }
@@ -487,10 +567,8 @@ mod tests {
 
         // workers take and file all nine: neither list moves
         let (seats, at) = (book.done.capacity(), book.done.as_ptr());
-        while let Some(j) = book.link.pop_front() {
-            book.running += 1;
-            book.running -= 1;
-            book.done.push(LinkDone { job: j, result: vk::Pipeline::null(), error: String::new(), kind: Refusal::Driver });
+        while let Some(j) = book.take() {
+            file(&mut book, j);
         }
         assert_eq!((book.done.len(), book.done.capacity(), book.done.as_ptr()), (9, seats, at));
 
@@ -498,5 +576,99 @@ mod tests {
         queue(&mut book, job(9));
         assert!(book.done.capacity() >= book.done.len() + book.link.len());
         assert_eq!(book.done.iter().map(|d| obj(&d.job)).collect::<Vec<_>>(), (0..9u64).collect::<Vec<_>>());
+    }
+
+    fn file(book: &mut JobBook, job: Job) {
+        book.file(LinkDone { job, result: vk::Pipeline::null(), error: String::new(), kind: Refusal::Driver });
+    }
+
+    /// The number a worker that comes now takes away with it, and the job.
+    fn take(book: &mut JobBook) -> Option<(u64, Job)> {
+        book.take().map(|j| (obj(&j), j))
+    }
+
+    fn optimised(obj: u64) -> Job {
+        let mut j = link(obj);
+        j.input.libs = Some([vk::Pipeline::null(); 4]);
+        Job::Link(j)
+    }
+
+    /// A part of fragment stage `fs`, or of stages that no other build compiles.
+    fn part(obj: u64, fs: Option<u32>) -> Job {
+        let key = PartKey::Fs { fs: fs.unwrap_or(0), samples: obj as i32, a2c: 0 };
+        let compiles = fs.map(|fs| Compiles { fs, into: None });
+        Job::Part(PartJob { key, generation: 0, input: link(obj).input, compiles, what: format!("{obj}") })
+    }
+
+    fn whole(obj: u64, fs: u32, depth: u8) -> Job {
+        let into = PartKey::Fo {
+            colors: [0; crate::types::MAX_COLORS],
+            count: 0,
+            depth,
+            samples: 1,
+            a2c: 0,
+            dyn_blend: true,
+            blend: [crate::types::AttachmentBlend::default(); crate::types::MAX_COLORS],
+        };
+        Job::Link(LinkJob { compiles: Some(Compiles { fs, into: Some(into) }), ..link(obj) })
+    }
+
+    #[test]
+    fn what_something_is_not_drawn_without_goes_ahead_of_the_optimised_links() {
+        let mut book = JobBook::new();
+        for j in [optimised(1), optimised(2), part(3, Some(7)), whole(4, 8, 0), optimised(5), part(6, None)] {
+            queue(&mut book, j);
+        }
+        let mut order = Vec::new();
+        while let Some((n, j)) = take(&mut book) {
+            order.push(n);
+            file(&mut book, j);
+        }
+        assert_eq!(order, [3, 4, 6, 1, 2, 5]);
+    }
+
+    #[test]
+    fn two_workers_never_have_the_driver_compile_the_same_at_once() {
+        let mut book = JobBook::new();
+        // two parts of stage 7, one of stage 9, and one of a stage nothing else is built from
+        for j in [part(1, Some(7)), part(2, Some(7)), part(3, Some(9)), part(4, None), part(5, None)] {
+            queue(&mut book, j);
+        }
+        let (first, a) = take(&mut book).unwrap();
+        let (second, b) = take(&mut book).unwrap();
+        let (third, c) = take(&mut book).unwrap();
+        let (fourth, d) = take(&mut book).unwrap();
+        assert_eq!([first, second, third, fourth], [1, 3, 4, 5], "the other part of stage 7 is left");
+        assert!(take(&mut book).is_none(), "for this worker too, though it is queued");
+        assert_eq!((book.link.len(), book.running), (1, 4));
+        for j in [b, c, d] {
+            file(&mut book, j);
+        }
+        assert!(take(&mut book).is_none());
+        file(&mut book, a);
+        assert_eq!(take(&mut book).map(|(n, _)| n), Some(2), "the driver has it now");
+
+        // whole pipelines of one stage: into the same targets they are the same work, into others they are not
+        let mut book = JobBook::new();
+        for j in [whole(1, 7, 0), whole(2, 7, 0), whole(3, 7, 1), optimised(4)] {
+            queue(&mut book, j);
+        }
+        let taken: Vec<u64> = core::iter::from_fn(|| take(&mut book).map(|(n, _)| n)).collect();
+        assert_eq!(taken, [1, 3, 4]);
+    }
+
+    #[test]
+    fn more_workers_than_seats_still_take_every_job() {
+        let mut book = JobBook::new();
+        let all = 2 * COMPILING as u64;
+        for n in 0..all {
+            queue(&mut book, part(n, Some(n as u32 + 1)));
+        }
+        let mut taken: Vec<Job> = core::iter::from_fn(|| book.take()).collect();
+        assert_eq!(taken.len() as u64, all);
+        while let Some(j) = taken.pop() {
+            file(&mut book, j);
+        }
+        assert_eq!((book.running, book.compiling.len(), book.done.len() as u64), (0, 0, all));
     }
 }

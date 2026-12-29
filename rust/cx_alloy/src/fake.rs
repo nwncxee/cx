@@ -40,6 +40,8 @@ pub struct Fake {
     pub uploads: Vec<(u32, Vec<u8>)>,
     /// A worker has yet to finish every pipeline asked for ahead.
     pub busy: bool,
+    /// It links its pipelines.
+    pub links: bool,
 }
 
 pub struct FakeDevice {
@@ -113,6 +115,9 @@ impl PassDevice for FakeDevice {
     }
     fn pipeline_ahead(&self, d: &PipelineDescFfi, label: &str) -> Outcome<PipelineId> {
         if self.s.borrow().busy { Err(Refusal::NotYet) } else { self.pipeline(d, label) }
+    }
+    fn links(&self) -> bool {
+        self.s.borrow().links
     }
     fn compute(&self, _spirv: &[u8], label: &str) -> Outcome<PipelineId> {
         self.make("pipeline", label).map(PipelineId)

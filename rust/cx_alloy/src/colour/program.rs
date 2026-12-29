@@ -93,8 +93,9 @@ pub enum Waits {
     /// Every one: a check looks at them all.
     #[default]
     All = 0,
-    /// Those with nothing to stand in for them ([`ColourState::pipeline`]), once the driver has been through their program's
-    /// stages, which takes it seconds: the frame is seen.
+    /// Those with nothing to stand in for them ([`ColourState::pipeline`]), once their program has had one: the frame is seen.
+    /// A device that links its pipelines ([`PassDevice::links`]) makes any at once whose stages a worker has compiled, so
+    /// there it is none.
     Bare = 1,
     /// None: the loading picture is over the frame.
     None = 2,
@@ -235,32 +236,37 @@ impl ColourState {
     /// device's log). `None` for an unknown program, a pipeline still being built ([`Waits`]), or one the device refused: one
     /// it tries again is asked for at the next call, any other stays refused for every program of its text.
     pub fn pipeline(&mut self, dev: &impl PassDevice, h: ProgHandle, st: &PipeState, what: &str) -> Option<PipelineId> {
-        let here = match self.waits {
-            Waits::All => true,
-            Waits::Bare => self.slot(h).and_then(|i| self.progs[i].as_ref()).is_some_and(ColourProg::begun),
-            Waits::None => false,
-        };
-        self.draw(dev, h, st, what, here).ok()
+        let waits = self.waits;
+        self.draw(dev, h, st, what, |p| waits == Waits::All || waits == Waits::Bare && p.begun() && !dev.links()).ok()
     }
 
     /// The same for a draw that can sit out, saying why there is none; never `Err(Ahead::Made)`.
     pub fn try_pipeline(&mut self, dev: &impl PassDevice, h: ProgHandle, st: &PipeState, what: &str) -> Result<PipelineId, Ahead> {
-        self.draw(dev, h, st, what, self.waits == Waits::All)
+        let here = self.waits == Waits::All;
+        self.draw(dev, h, st, what, |_| here)
     }
 
     /// The same for a draw to come, which this frame does not owe the screen. Cold.
     pub fn prewarm(&mut self, dev: &impl PassDevice, h: ProgHandle, st: &PipeState, what: &str) -> Ahead {
-        self.ask(dev, h, st, what, self.waits == Waits::All).map_or_else(|a| a, |_| Ahead::Made)
+        let here = self.waits == Waits::All;
+        self.ask(dev, h, st, what, |_| here).map_or_else(|a| a, |_| Ahead::Made)
     }
 
     /// [`Self::prewarm`] by a worker in a check too: a draw finds it once this says [`Ahead::Made`]. Cold.
     pub fn pipeline_ahead(&mut self, dev: &impl PassDevice, h: ProgHandle, st: &PipeState, what: &str) -> Ahead {
-        self.ask(dev, h, st, what, false).map_or_else(|a| a, |_| Ahead::Made)
+        self.ask(dev, h, st, what, |_| false).map_or_else(|a| a, |_| Ahead::Made)
     }
 
     /// [`Self::ask`] for a draw of this frame: one that waits for a build is counted, and a refusal it is the first to find is
     /// kept for its pass to hear.
-    fn draw(&mut self, dev: &impl PassDevice, h: ProgHandle, st: &PipeState, what: &str, here: bool) -> Result<PipelineId, Ahead> {
+    fn draw(
+        &mut self,
+        dev: &impl PassDevice,
+        h: ProgHandle,
+        st: &PipeState,
+        what: &str,
+        here: impl FnOnce(&ColourProg) -> bool,
+    ) -> Result<PipelineId, Ahead> {
         let known = self.refused.len();
         let got = self.ask(dev, h, st, what, here);
         if got == Err(Ahead::Building) {
@@ -283,9 +289,16 @@ impl ColourState {
         self.refused.clear();
     }
 
-    /// The program's pipeline under `st`, asked of the device when it was neither made nor refused for good, and built
-    /// `here` or by a worker; never `Err(Ahead::Made)`.
-    fn ask(&mut self, dev: &impl PassDevice, h: ProgHandle, st: &PipeState, what: &str, here: bool) -> Result<PipelineId, Ahead> {
+    /// The program's pipeline under `st`, asked of the device when it was neither made nor refused for good, and then built
+    /// on the spot when `here` says so of its program, else ahead; never `Err(Ahead::Made)`.
+    fn ask(
+        &mut self,
+        dev: &impl PassDevice,
+        h: ProgHandle,
+        st: &PipeState,
+        what: &str,
+        here: impl FnOnce(&ColourProg) -> bool,
+    ) -> Result<PipelineId, Ahead> {
         let slot = if self.key == dev.key() { self.slot(h) } else { None };
         let Some(p) = slot.and_then(|i| self.progs[i].as_mut()) else { return Err(Ahead::Refused) };
         let id = match p.made(st) {
@@ -296,7 +309,7 @@ impl ColourState {
                     PipelineId::NULL
                 } else {
                     let (d, label) = p.wanted(st, what);
-                    match if here { dev.pipeline(&d, &label) } else { dev.pipeline_ahead(&d, &label) } {
+                    match if here(p) { dev.pipeline(&d, &label) } else { dev.pipeline_ahead(&d, &label) } {
                         Err(Refusal::NotYet) => return Err(Ahead::Building),
                         Err(Refusal::Later) => return Err(Ahead::Later),
                         Ok(id) => id,
@@ -325,7 +338,8 @@ impl ColourProg {
         self.pipes.iter().find(|(s, _)| s == st).map(|&(_, id)| id)
     }
 
-    /// The driver has been through its stages, for a pipeline that was made: another takes it next to no time.
+    /// One of its pipelines was made, so the driver has been through its stages. What is built whole it may take through them
+    /// again for other targets.
     fn begun(&self) -> bool {
         self.pipes.iter().any(|(_, id)| !id.is_null())
     }

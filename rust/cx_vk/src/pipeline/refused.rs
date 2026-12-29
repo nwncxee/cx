@@ -14,7 +14,7 @@ use core::hash::Hash;
 
 use crate::Refusal;
 use crate::backend::{FxMap, fx_map};
-use crate::pipeline::library::{PartKey, PipeKey};
+use crate::pipeline::library::PipeKey;
 
 /// Frames from the first refusal to the next build.
 pub const FIRST_WAIT: i64 = 30;
@@ -182,8 +182,7 @@ impl<K: Copy + Eq + Hash> Default for Refused<K> {
 
 /// Is shader `id` one of `k`'s stages?
 fn names(k: &PipeKey, id: u32) -> bool {
-    let pr = matches!(k.pr, PartKey::Pr { vs, gs, ts, ms, .. } if [vs, gs, ts, ms].contains(&id));
-    pr || matches!(k.fs, PartKey::Fs { fs, .. } if fs == id)
+    k.pr.stages().contains(&id) || k.fs.stages().contains(&id)
 }
 
 #[cfg(test)]

@@ -66,8 +66,6 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>The material parameters a content sky declares, each by the lane it reads.</summary>
         public ContentStage.Param[] SkyParams = [];
         public readonly Dictionary<long, PipelineId> Pipes = new();
-        /// <summary>What the one of them asked for first was asked for (<see cref="VkPipeline"/>), null before any.</summary>
-        public (int Fmt, VkTargets Targets, int Blend)? First;
         /// <summary>The native stages it is built from (-1: none), and its declarations that are their images
         /// (<see cref="VkStageAttach"/>).</summary>
         public int StageA = -1, StageB = -1;
@@ -1236,13 +1234,6 @@ public sealed unsafe partial class AlloyRenderer
         long key = fmt | (long)targets << 4 | (long)blend << 10 | (long)samples << 24;
         if (p.Pipes.TryGetValue(key, out PipelineId id)) return id.IsNull ? WorldPipe.Refused : WorldPipe.Made;
         VkColourState s = _vkc;
-        // the driver takes seconds over a program's first, and next to nothing over another after it: until it is there, asking for
-        // one more would only have a second worker do the same. Whoever wanted that first one may draw no more, so it is asked after
-        // here
-        var ask = (fmt, targets, blend);
-        if (p.Pipes.Count == 0 && p.First is { } first && first != ask && s.Dev!.BuildsQueued > 0
-            && VkPipeline(p, first.Fmt, first.Targets, first.Blend) == WorldPipe.Building) return WorldPipe.Building;
-        p.First = ask;
         var d = new PipelineDesc
         {
             Vs = p.Vs, Fs = p.Fs, Layout = s.Layouts[fmt], Topo = Topology.Triangles,

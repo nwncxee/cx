@@ -203,6 +203,10 @@ fn a_seen_frame_waits_for_a_bare_draw_alone_and_never_for_a_programs_first() {
         assert_eq!(asks(Waits::None, begun), (false, false, Ahead::Building, Ahead::Building));
     }
     assert_eq!(load_builds::so_far() - before, 7, "each draw left out counts, and no other ask");
+    // where pipelines are linked, one that is not there at once has a stage to compile, whatever its program had before
+    dev.s.borrow_mut().links = true;
+    assert_eq!(asks(Waits::Bare, true), (false, false, Ahead::Building, Ahead::Building));
+    assert_eq!(asks(Waits::All, true), (true, true, Ahead::Made, Ahead::Building));
 }
 
 #[test]
