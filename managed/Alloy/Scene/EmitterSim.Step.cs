@@ -62,12 +62,22 @@ internal static unsafe partial class EmitterSim
         s.High = Math.Max(s.High, s.N);
         ref Ask a = ref s.Of[k];
         ref Aside w = ref s.With[k];
-        w.Pre = pre;
-        w.Scene = e.Scene;
+        w = new Aside { Pre = pre, Scene = e.Scene };
         Fill(ref a, in e, pre.Model);
         a.PartGen = SceneDb.Parts.IdAt(pre.Part).Gen;
-        if (a.Chunk) { s.Chunks++; return; }
         bool steps = s.Steps && s.Animates;
+        if (a.Chunk) s.Chunks++;
+        else Pictured(ref a, in pre, in e, had, steps);
+        if (!steps || e.Mode != ModeExplosion || e.WindStrength == 0f) return;
+        // What it throws makes no difference to the air: objects or sprites.
+        a.OnCreature = IsOnCreature(pre.Part);
+        a.Projectile = pre.Model.Name.StartsWith("vpr_", StringComparison.OrdinalIgnoreCase);
+        a.Tint = BlastTint(pre.Model, in e, out w.Glow);
+    }
+
+    /// <summary>What only an emitter of sprites is asked with: its texture, and whether the fog or the dust of steps takes its place.</summary>
+    private static void Pictured(ref Ask a, in EmitterPre pre, in Emitter e, int had, bool steps)
+    {
         bool opens = had < 0 || !_tab[had].Opened;
         uint tex = had < 0 ? 0 : _tab[had].Tex;
         bool bursts = steps && e.Mode == ModeExplosion && e.Detonate && (int)e.BirthRate > 0 && (opens || _tab[had].Mut.ModeClock < 1f);
@@ -75,16 +85,9 @@ internal static unsafe partial class EmitterSim
         if (tex == 0 && (opens || bursts)) tex = a.Tex = AcquireOf(pre.Part);
         if (!steps) return;
         a.Taken = (AirScene.On() && Mist(pre.Part, in e)) || (Weather.SuppressesVanillaFootDust && Weather.IsVanillaFootDustModel(pre.Model.Name));
-        if (e.Mode != ModeExplosion) return;
-        if (bursts)
-        {
-            var id = new TexId(tex);
-            a.TexPending = !id.IsNull && TexRegistry.StateOf(id) == TexState.Loading && !TexRegistry.TryDrawable(id, out _, out _);
-        }
-        if (e.WindStrength == 0f) return;
-        a.OnCreature = IsOnCreature(pre.Part);
-        a.Projectile = pre.Model.Name.StartsWith("vpr_", StringComparison.OrdinalIgnoreCase);
-        a.Tint = BlastTint(pre.Model, in e, out w.Glow);
+        if (!bursts) return;
+        var id = new TexId(tex);
+        a.TexPending = !id.IsNull && TexRegistry.StateOf(id) == TexState.Loading && !TexRegistry.TryDrawable(id, out _, out _);
     }
 
     /// <summary>What <paramref name="e"/> says of an emitter, as the step reads it.</summary>
