@@ -44,7 +44,7 @@ internal static unsafe partial class EmitterSim
         SceneDb.ObjWorld[obj.Index] = SceneDb.PartWorld[part];
         m.Classification = ClassEffect;
         EmitterModels.Restate(m);
-        Emitter e = default;
+        EmitterByHand e = default;
         check.Expect(CullDb(part, out _, out float fx, out _) && fx == 1000f,
             $"the same emitter on a model classified `effect` is culled at 1000 (got {fx})");
         check.Expect(FillDb(part, ref e) && e.ViewRadius == fx, "...and the fill agrees with the cull");

@@ -57,7 +57,8 @@ public static unsafe partial class DbAnim
         ComposeObject(saber);
         int blade = hilt + 2;
         Vector3 hand = Translation(SceneDb.PartWorld[hilt]), centre = Translation(SceneDb.PartWorld[blade]);
-        Emitter full = default, draw = default, sim = default;
+        Emitter draw = default;
+        EmitterByHand full = default, sim = default;
         bool filled = EmitterSim.FillDb(blade, ref full) && EmitterSim.FillDbForRender(blade, ref draw)
                       && EmitterSim.FillDbForSim(blade, ref sim);
         check.Expect(filled, "the blade's emitter fills");

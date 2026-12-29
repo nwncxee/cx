@@ -3,8 +3,28 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Alloy.Db;
 using CX.Alloy.Mdl;
+using CX.Engine;
 
 namespace CX.Alloy;
+
+/// <summary>For checks: an emitter as they write it, and as they read what the walk makes of one on a part.</summary>
+internal struct EmitterByHand
+{
+    /// <summary>The database part index, or -1 for none.</summary>
+    internal int Part;
+    internal DbId Obj, Scene;
+    internal int Flags, Mode, Type;
+    internal short RenderOrder;
+    internal bool Chunk, Loop, Trail, HasOwner, HasTarget, Faded, Detonate;
+    internal string? ChunkName;
+    internal float ConeCap, WindStrength, WindFalloff, BirthRate, Life, Velocity, RandVel, Spread, Spin, Gravity, Bounce,
+                   CombineTime, P2pDrag, P2pGrav, Bezier2, Bezier3, DeadSpace, SpawnX, SpawnY, BlurLength, BoltDelay, BoltRadius, ZigZag,
+                   FrameStart, FrameEnd, SizeStartX, Scale, PartScale, ViewRadius;
+    internal Vector3 WorldPos, OwnerPos, TargetPos;
+    internal Quat WorldRot, OwnerRot, TargetRot;
+    /// <summary>What it keeps from one step to the next.</summary>
+    internal EmitMut M;
+}
 
 /// <summary>For checks: the simulation by hand, one emitter at a time, and what the walk reads of one.</summary>
 internal static unsafe partial class EmitterSim
@@ -41,17 +61,21 @@ internal static unsafe partial class EmitterSim
     /// <summary>As what the emitter of <paramref name="part"/> sleeps, <see cref="SleepNone"/> when it is awake.</summary>
     private static byte SleepsAs(int part) => Asleep(part, out Sleeper s) ? s.Kind : SleepNone;
 
-    /// <summary>Everything there is to know of an emitter: what the pass reads of it, and what the walk does.</summary>
-    internal static bool FillDb(int part, ref Emitter e) => FillDbForRender(part, ref e) && Fill(part, true, ref e);
+    /// <summary>Everything the walk can say of an emitter.</summary>
+    internal static bool FillDb(int part, ref EmitterByHand e)
+    {
+        e = default;
+        return Fill(part, true, ref e);
+    }
 
     /// <summary>...and only what the step of one of its kind reads.</summary>
-    internal static bool FillDbForSim(int part, ref Emitter e)
+    internal static bool FillDbForSim(int part, ref EmitterByHand e)
     {
         e = default;
         return Fill(part, false, ref e);
     }
 
-    private static bool Fill(int part, bool whole, ref Emitter e)
+    private static bool Fill(int part, bool whole, ref EmitterByHand e)
     {
         if (!AskOf(part, whole, out Ask a, out e.ViewRadius)) return false;
         (e.Part, e.Obj, e.Scene, e.Flags, e.Mode, e.Type, e.RenderOrder) = (part, new DbId(a.Obj), new DbId(a.Scene), a.Flags, a.Mode, a.Kind, a.Order);
@@ -78,7 +102,7 @@ internal static unsafe partial class EmitterSim
     }
 
     /// <summary>What <paramref name="e"/> says of an emitter, as the step reads it.</summary>
-    private static void Fill(ref Ask a, in Emitter e, ModelDef? model)
+    private static void Fill(ref Ask a, in EmitterByHand e, ModelDef? model)
     {
         a = default;
         a.Part = e.Part;
@@ -101,7 +125,7 @@ internal static unsafe partial class EmitterSim
     }
 
     /// <summary>One step of the emitter <paramref name="e"/> by itself, whose state it takes and answers.</summary>
-    private static void Drive(ref Emitter e, float dt, bool steps = true, uint gen = 0)
+    private static void Drive(ref EmitterByHand e, float dt, bool steps = true, uint gen = 0)
     {
         int part = e.Part < 0 ? CheckPart : e.Part;
         if (_slotOfPart[part] != 0) _tab[_slotOfPart[part] - 1].Mut = e.M;
@@ -131,7 +155,7 @@ internal static unsafe partial class EmitterSim
     }
 
     /// <summary>The objects of a slot's particles are made, moved and taken away as they are after the step of <paramref name="e"/>.</summary>
-    private static void ChunkSync(ref Slot slot, in Emitter e)
+    private static void ChunkSync(ref Slot slot, in EmitterByHand e)
     {
         fixed (View* v = &_sim.V) cxrs_emitter_sim_throw(_sim.Handle, slot.Index, e.Scene.Value, e.Spin != 0f ? (byte)1 : (byte)0, e.Scale, v);
         if (_sim.V.DeedsN != 0) Make(e.ChunkName);

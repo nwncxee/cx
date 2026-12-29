@@ -87,7 +87,7 @@ internal static unsafe partial class EmitterSim
     // LandLift + SizeStartX lift, and freezes chunk rotation once Splat == 1.
     private static void GibMultiBounceAndSettleOnFloor(Checker check, DbId scene)
     {
-        Emitter e = ChunkEmitter(ModeExplosion, "red_m_thigh", rate: 1f, life: 5f, scale: 1f);
+        EmitterByHand e = ChunkEmitter(ModeExplosion, "red_m_thigh", rate: 1f, life: 5f, scale: 1f);
         e.Scene = scene;
         e.Flags = FBounce;
         e.Bounce = 0.4f;
@@ -145,7 +145,7 @@ internal static unsafe partial class EmitterSim
     // B2: Zero restitution settles on first contact; chunk adds SizeStartX lift while non-chunk splat does not.
     private static void ZeroRestitutionGibVsBloodSplat(Checker check, DbId scene)
     {
-        Emitter gib = ChunkEmitter(ModeExplosion, "red_m_thigh", rate: 0f, life: 5f, scale: 1f);
+        EmitterByHand gib = ChunkEmitter(ModeExplosion, "red_m_thigh", rate: 0f, life: 5f, scale: 1f);
         gib.Scene = scene; gib.Flags = FBounce; gib.Bounce = 0f; gib.SizeStartX = 0.05f;
         int sg = Slot0(in gib, 4);
         ref Slot gSlot = ref _tab[sg];
@@ -160,9 +160,9 @@ internal static unsafe partial class EmitterSim
                      $"B2: bounceCo=0 gib zeroes velocity, sets Splat=1, lifts 0.02+0.05 (got z={gp.Pos.Z:F4})");
 
         Reset();
-        Emitter blood = Params(ModeFountain);
+        EmitterByHand blood = Params(ModeFountain);
         blood.Life = 5f;
-        blood.Scene = scene; blood.Chunk = false; blood.Splat = true;
+        blood.Scene = scene; blood.Chunk = false;
         blood.Flags = FBounce | FSplat; blood.Bounce = 0f; blood.SizeStartX = 0.5f;
         int sb = Slot0(in blood, 4);
         ref Slot bSlot = ref _tab[sb];
@@ -184,7 +184,7 @@ internal static unsafe partial class EmitterSim
         DbId sceneWall = AllocBounceScene(scenes);
         AddStaticWallWalkmesh(sceneWall, new Vector3(5f, 5f, 0f), localX: -3f, objs, models); // world x = 2
 
-        Emitter e = ChunkEmitter(ModeExplosion, "red_m_thigh", rate: 0f, life: 5f, scale: 1f);
+        EmitterByHand e = ChunkEmitter(ModeExplosion, "red_m_thigh", rate: 0f, life: 5f, scale: 1f);
         e.Scene = sceneWall; e.Flags = FBounce; e.Bounce = 0.8f; e.SizeStartX = 0.15f;
         int s = Slot0(in e, 4);
         ref Slot slot = ref _tab[s];
@@ -213,7 +213,7 @@ internal static unsafe partial class EmitterSim
     // B4: Emitters without FBounce ignore walkmesh surfaces and never cast.
     private static void NonBouncingEmitterPassesThroughFloor(Checker check, DbId scene)
     {
-        Emitter e = ChunkEmitter(ModeFountain, "red_m_thigh", rate: 0f, life: 5f, scale: 1f);
+        EmitterByHand e = ChunkEmitter(ModeFountain, "red_m_thigh", rate: 0f, life: 5f, scale: 1f);
         e.Scene = scene;
         e.Flags = 0;
         e.Bounce = 0.8f;
@@ -240,7 +240,7 @@ internal static unsafe partial class EmitterSim
         AddBoxFixture(sc, new Vector3(5f, 5f, 1.5f), 0.4f, NodeKind.Trigger, isStatic: true, objs, models);
         AddBoxFixture(sc, new Vector3(5f, 5f, 0.6f), 0.2f, NodeKind.TriMesh, isStatic: true, objs, models);
 
-        Emitter e = ChunkEmitter(ModeExplosion, "red_m_thigh", rate: 0f, life: 5f, scale: 1f);
+        EmitterByHand e = ChunkEmitter(ModeExplosion, "red_m_thigh", rate: 0f, life: 5f, scale: 1f);
         e.Scene = sc; e.Flags = FBounce; e.Bounce = 0f; e.SizeStartX = 0.08f;
         int s = Slot0(in e, 4);
         ref Slot slot = ref _tab[s];
@@ -272,7 +272,7 @@ internal static unsafe partial class EmitterSim
     // B7: MoveBezier & MoveGrav bounce with uniform co scaling, +0.005 hit lift, and chunk probe extension.
     private static void P2pBezierAndGravBounceExamples(Checker check, DbId scene)
     {
-        Emitter bez = Params(ModeFountain);
+        EmitterByHand bez = Params(ModeFountain);
         bez.Scene = scene; bez.Flags = FP2P | FP2PSel | FBounce;
         bez.HasTarget = true; bez.TargetPos = new Vector3(5f, 5f, -2f);
         bez.WorldPos = new Vector3(5f, 5f, 1f);
@@ -292,7 +292,7 @@ internal static unsafe partial class EmitterSim
                      $"B7: MoveBezier bounces on z=0 floor and splats when |v|^2 < 0.5 (z={bp.Pos.Z:F4})");
 
         Reset();
-        Emitter grav = ChunkEmitter(ModeFountain, "red_m_thigh", rate: 0f, life: 10f, scale: 1f);
+        EmitterByHand grav = ChunkEmitter(ModeFountain, "red_m_thigh", rate: 0f, life: 10f, scale: 1f);
         grav.Scene = scene; grav.Flags = FP2P | FBounce;
         grav.HasTarget = true; grav.TargetPos = new Vector3(5f, 5f, -5f);
         grav.WorldPos = new Vector3(5f, 5f, 1f);

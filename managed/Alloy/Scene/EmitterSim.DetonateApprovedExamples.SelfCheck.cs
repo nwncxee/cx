@@ -107,14 +107,14 @@ internal static unsafe partial class EmitterSim
     /// <summary>Does the snapshot of <paramref name="part"/> ask its emitter to burst?</summary>
     private static bool Asked(int part)
     {
-        Emitter e = default;
+        EmitterByHand e = default;
         return FillDb(part, ref e) && e.Detonate;
     }
 
     /// <summary>Open slot 0 for the emitter on <paramref name="part"/>, as the walk would.</summary>
     private static int BlastSlot(int part)
     {
-        Emitter e = default;
+        EmitterByHand e = default;
         FillDb(part, ref e);
         return Slot0(in e);
     }

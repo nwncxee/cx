@@ -14,7 +14,7 @@ namespace CX.Alloy;
 internal struct EmitMut
 {
     /// <summary>The emitter transform the particles are currently expressed in -- refreshed from
-    /// <see cref="Emitter.WorldPos"/> by the step, which is what the engine's three <c>Part::GetWorld</c> calls
+    /// the part's place by the step, which is what the engine's three <c>Part::GetWorld</c> calls
     /// in <c>AnimateParticles</c> @0x4ac660 wrote.</summary>
     internal Vector3 Pos;
     /// <inheritdoc cref="Pos"/>
@@ -45,69 +45,27 @@ internal struct EmitMut
     internal Vector3 BoltLastDelta, BoltLastPos;
 }
 
-/// <summary><b>One emitter, as a value.</b> Every parameter <see cref="EmitterSim"/> and
-/// <see cref="Particles"/> read, snapshotted once per emitter per frame out of the scene database's
-/// <see cref="EmitterDef"/> + <see cref="DbEmitterChannels"/> + part columns. A snapshot and not a facade
-/// because the movers read the position, the previous frame and the basis once PER PARTICLE.</summary>
+/// <summary><b>One emitter as <see cref="Particles"/> draws it</b>, once per emitter and frame out of its model, its channels
+/// (<see cref="DbEmitterChannels"/>) and its part's columns.</summary>
 internal struct Emitter
 {
-    /// <summary>The database part index, or -1 for an unfilled snapshot.</summary>
+    /// <summary>The database part index.</summary>
     internal int Part;
-    /// <summary>The owning database object, in DB mode.</summary>
     internal DbId Obj;
-    /// <summary>The database's chunk-spawn scene, in DB mode.</summary>
-    internal DbId Scene;
-
-    // ---- the node's own declarations ----
-    internal int Flags;
-    internal short RenderOrder;
-    internal bool Chunk, Loop, NoCull, Splat, Tinted;
-    /// <summary><c>spawntype</c> 1: a fountain births along the distance its emitter travelled, not by time.</summary>
-    internal bool Trail;
-    /// <summary>DB mode only: the <c>chunkName</c> resref a chunk emitter spawns objects of.</summary>
-    internal string? ChunkName;
-    internal float ConeCap, WindStrength, WindFalloff;
-    internal int GridX, GridY;
-    /// <summary>The update mode, as <c>MdlNodeEmitter::InternalCreateInstance</c> @0x4af5c0 picks it.</summary>
-    internal int Mode;
-
-    // ---- the parameters (engine fields written by the model's controllers) ----
-    internal int Type, Blend;
-    internal short LifeInterp;
-    internal float BirthRate, Life, Velocity, RandVel, Spread, Spin, Gravity, Bounce,
-                   CombineTime, P2pDrag, P2pGrav, Bezier2, Bezier3, DeadSpace,
-                   SpawnX, SpawnY, BlurLength, BoltDelay, BoltRadius, ZigZag,
-                   AlphaStart, AlphaEnd, Fps, FrameStart, FrameEnd,
-                   SizeStartX, SizeEndX, SizeStartY, SizeEndY, ViewRadius;
-    internal Vector3 ColorStart, ColorEnd;
-
-    // ---- this frame's placement and gates ----
-    /// <summary>This frame's world transform, from <c>Part::GetWorld</c> or <see cref="SceneDb.PartWorld"/>.
-    /// The step copies it into <see cref="EmitMut.Pos"/> where the engine called the vcall.</summary>
-    internal Vector3 WorldPos;
-    /// <inheritdoc cref="WorldPos"/>
-    internal Quat WorldRot;
-    /// <summary>Does this emitter have an owner (a <c>Gob</c> / a database object) at all?</summary>
-    internal bool HasOwner;
-    internal Vector3 OwnerPos;
-    internal Quat OwnerRot;
-    /// <summary>The scale sprites, spawn extents and speeds are measured in: the one that placed the emitter on its object
-    /// (<see cref="EmitterSim.PlacedScale"/>). One without an owner is unscaled.</summary>
-    internal float Scale;
-    /// <summary>The emitter part's own scale -- the lightning zigzag's amplitude is measured in it.</summary>
-    internal float PartScale;
+    internal int Type, Blend, GridX, GridY;
+    internal bool NoCull, Splat, Tinted;
     /// <summary>Is the emitter's tile mid-fade? <c>AnimateParticles</c>' and <c>RenderEmitter</c>'s shared
     /// opening exit: a fading tile's emitter neither steps nor draws.</summary>
     internal bool Faded;
-    /// <summary>Does the p2p target exist, and where is it?</summary>
-    internal bool HasTarget;
-    internal Vector3 TargetPos;
-    internal Quat TargetRot;
-    /// <summary>The detonation REQUEST, cleared by the explosion step.</summary>
-    internal bool Detonate;
-
-    /// <summary>The simulation's own state.</summary>
-    internal EmitMut M;
+    internal short LifeInterp;
+    /// <summary>The scale sprites are measured in: the one that placed the emitter on its object (<see cref="EmitterSim.PlacedScale"/>).</summary>
+    internal float Scale;
+    internal float Life, AlphaStart, AlphaEnd, Fps, FrameStart, FrameEnd, SizeStartX, SizeEndX, SizeStartY, SizeEndY;
+    internal Vector3 ColorStart, ColorEnd;
+    /// <summary>Where it is, and how it is turned, which only render type 1 is asked for.</summary>
+    internal Vector3 Pos;
+    /// <inheritdoc cref="Pos"/>
+    internal Quat Orient;
 }
 
 internal static unsafe partial class EmitterSim
@@ -137,7 +95,6 @@ internal static unsafe partial class EmitterSim
         e.Part = part;
         e.Obj = obj;
         int flags = (int)d.Flags;
-        e.Flags = flags;
         e.NoCull = d.TwoSidedTex;
         e.Splat = (flags & FSplat) != 0;
         e.Tinted = (flags & FTinted) != 0;
@@ -165,8 +122,8 @@ internal static unsafe partial class EmitterSim
         // PartEmitter::AnimateParticles @0x5ac660 exits while the owning TileData's reveal (+0xc8) is below 1;
         // PartFade (roof fade) and PartReveal (fog of war) were split into separate columns, so check both.
         e.Faded = SceneDb.PartFade[part] < 1f || SceneDb.PartReveal[part] < 1f;
-        e.M.Pos = new Vector3(w.M41, w.M42, w.M43);
-        if (type == 1) e.M.Orient = RotationOf(in w);
+        e.Pos = new Vector3(w.M41, w.M42, w.M43);
+        if (type == 1) e.Orient = RotationOf(in w);
         return true;
     }
 

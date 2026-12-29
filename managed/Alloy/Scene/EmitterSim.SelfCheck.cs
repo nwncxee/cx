@@ -21,7 +21,7 @@ internal static unsafe partial class EmitterSim
         var check = new Checker(log);
 
         // The maths, the bolt, the block's edge and the order of drawing are checked beside their code (cx_core emitters/tests.rs).
-        Emitter e;
+        EmitterByHand e;
         // ---- the spawn accumulator. A 3/s emitter at 60fps births 0.05 of a particle a frame; without the
         // carry it births none at all, forever, and the effect is simply missing.
         Reset();
@@ -229,7 +229,7 @@ internal static unsafe partial class EmitterSim
         SceneDb.ObjWorld[obj.Index] = SceneDb.PartWorld[part];
         SceneDb.ObjRot[obj.Index] = Quaternion.Identity;
 
-        Emitter d = default;
+        EmitterByHand d = default;
         check.Expect(FillDb(part, ref d), "the filler accepts the emitter");
         // The three field names that mean something else in the file. Getting any of them wrong is silent:
         // the emitter simply behaves as if the parameter were zero.
@@ -299,10 +299,11 @@ internal static unsafe partial class EmitterSim
         SceneDb.ObjWorld[obj.Index] = SceneDb.PartWorld[part];
         SceneDb.ObjRot[obj.Index] = Quaternion.Identity;
 
-        Emitter e = default;
+        EmitterByHand e = default;
         check.Expect(FillDb(part, ref e) && e.BirthRate == 11f, "the node's own rest keys fill the snapshot");
 
-        check.Expect(m.Nodes[1].EmRest != null && m.Nodes[2].EmRest == null,
+        Emitter drawn = default;
+        check.Expect(FillDbForRender(part, ref drawn) && m.Nodes[1].EmRest != null && m.Nodes[2].EmRest == null,
           "the keys are memoised on the NODE the fill read, and on no other");
 
         // The node of a part changes: a different NodeDef, so a different memo. Nothing has to be told.
@@ -330,7 +331,7 @@ internal static unsafe partial class EmitterSim
         SceneDb.PartNode[twin] = 1;
         SceneDb.PartScale[twin] = 1f;
         Vector4[]? memo = m.Nodes[1].EmRest;
-        Emitter t2 = default;
+        EmitterByHand t2 = default;
         check.Expect(FillDb(twin, ref t2) && t2.BirthRate == 11f
                   && ReferenceEquals(m.Nodes[1].EmRest, memo),
           "a second part of the same model reads the SAME memo rather than resolving a block of its own");
@@ -441,7 +442,7 @@ internal static unsafe partial class EmitterSim
                          && rend.AlphaStart == 1f && rend.AlphaEnd == 0f
                          && rend.ColorStart == new Vector3(1f, 0.5f, 0.25f) && rend.ColorEnd == new Vector3(0.25f, 0.5f, 1f)
                          && rend.SizeStartX == 0.5f && rend.SizeEndX == 1f
-                         && rend.M.Pos == Vector3.Zero && MathF.Abs(rend.M.Orient.W - 1f) < 1e-5f,
+                         && rend.Pos == Vector3.Zero && MathF.Abs(rend.Orient.W - 1f) < 1e-5f,
                 "the pass reads of an emitter what its model says, and where it is");
 
             // 1. no-scene emitters are filtered out of the scene cache, then picked up immediately on DbScene.Join.
@@ -590,7 +591,7 @@ internal static unsafe partial class EmitterSim
             // Step 6: Grow burst headroom prevents CAP-LOST when live count + step burst exceeds Want().
             Reset();
             int lostBefore = _capLost;
-            Emitter imm = Params(ModeFountain);
+            EmitterByHand imm = Params(ModeFountain);
             imm.BirthRate = 10f; imm.Life = -1f; // immortal particles: Want() alone returns 2 + dt*rate
             int sImm = Slot0(in imm);
             for (int f = 0; f < 30; f++)
@@ -737,7 +738,7 @@ internal static unsafe partial class EmitterSim
         check.Expect(AcquireOf(-1) == 0, "a part that is none has no texture");
 
         // Growth of the arena keeps what lives in every slot, and what a dead part gives back is used again.
-        Emitter ea = Params(ModeLightning), eb = Params(ModeLightning), ec = Params(ModeLightning);
+        EmitterByHand ea = Params(ModeLightning), eb = Params(ModeLightning), ec = Params(ModeLightning);
         (ea.Part, ea.BirthRate, ea.Life) = (10, 2000f, 1f);
         (eb.Part, eb.BirthRate, eb.Life) = (11, 100f, 1f);
         (ec.Part, ec.BirthRate, ec.Life) = (12, 100f, 1f);
@@ -840,9 +841,9 @@ internal static unsafe partial class EmitterSim
 
     /// <summary>A snapshot with the fixed declarations a check needs and nothing else: an owner at the origin,
     /// the identity orientation, no target and no tile fade.</summary>
-    private static Emitter Params(int mode)
+    private static EmitterByHand Params(int mode)
     {
-        Emitter e = default;
+        EmitterByHand e = default;
         e.Part = -1;
         e.Mode = mode;
         e.Scale = 1f;
@@ -858,11 +859,11 @@ internal static unsafe partial class EmitterSim
     private const int CheckPart = 1;
 
     /// <summary>A fresh slot for <paramref name="e"/>, resolved and with its block, one fixed state of chance and nothing alive.</summary>
-    private static int Slot0(in Emitter e)
+    private static int Slot0(in EmitterByHand e)
     {
         int part = e.Part < 0 ? CheckPart : e.Part;
         if (_slotOfPart[part] != 0) Tells(Do.Forget, part);
-        Emitter once = e;
+        EmitterByHand once = e;
         Drive(ref once, 0f, steps: false);
         int s = _slotOfPart[part] - 1;
         _tab[s].Rng = 0x1234567u;
@@ -870,11 +871,11 @@ internal static unsafe partial class EmitterSim
     }
 
     /// <summary>...with room for at least <paramref name="minCap"/> particles.</summary>
-    private static int Slot0(in Emitter e, int minCap)
+    private static int Slot0(in EmitterByHand e, int minCap)
     {
         int s = Slot0(in e);
         if (_tab[s].Cap >= minCap || e.Mode == ModeSingle) return s;
-        Emitter sized = e;
+        EmitterByHand sized = e;
         (sized.BirthRate, sized.Life, sized.Detonate) = (minCap, 1f, false);
         Drive(ref sized, 0f);
         return s;
@@ -883,7 +884,7 @@ internal static unsafe partial class EmitterSim
     /// <summary>The slot of a part that has nothing but its number and generation.</summary>
     private static int Seat(int part, uint gen)
     {
-        Emitter e = Params(ModeFountain);
+        EmitterByHand e = Params(ModeFountain);
         e.Part = part;
         Drive(ref e, 0f, steps: false, gen);
         return _slotOfPart[part] - 1;
@@ -893,7 +894,7 @@ internal static unsafe partial class EmitterSim
     internal static void ExplodeForCheck(ReadOnlySpan<Vector3> way, float radius, bool goesOff)
     {
         Reset();
-        Emitter e = Params(ModeExplosion);
+        EmitterByHand e = Params(ModeExplosion);
         (e.WindStrength, e.BirthRate) = (radius, 5f);
         for (int i = 0; i < way.Length; i++)
         {
@@ -920,7 +921,7 @@ internal static unsafe partial class EmitterSim
     private static float SpawnReach(int mode, float scale)
     {
         Reset();
-        Emitter e = Params(mode);
+        EmitterByHand e = Params(mode);
         e.SpawnX = e.SpawnY = 10f; e.Scale = scale; e.BirthRate = 64f; e.Life = 10f;
         Slot0(in e, 64);
         ref Slot slot = ref _tab[0];
@@ -955,7 +956,7 @@ internal static unsafe partial class EmitterSim
     private static int Rise(float scale, bool chunk, Span<Vector3> at)
     {
         Reset();
-        Emitter e = Params(ModeFountain);
+        EmitterByHand e = Params(ModeFountain);
         e.Scale = scale;
         e.BirthRate = 6f; e.Life = 10f; e.Velocity = 0.12f; e.RandVel = 0.1f; e.Spread = 0.35f; e.Gravity = 0.002f;
         Slot0(in e, 8);

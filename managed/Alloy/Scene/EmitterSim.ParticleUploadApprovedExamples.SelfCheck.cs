@@ -167,7 +167,7 @@ internal static unsafe partial class EmitterSim
         public void Fresh()
         {
             Reset();
-            Emitter room = Params(ModeLightning);
+            EmitterByHand room = Params(ModeLightning);
             room.BirthRate = ArenaRoom;
             Slot0(in room);
             Tells(Do.Forget, CheckPart);
@@ -183,7 +183,7 @@ internal static unsafe partial class EmitterSim
         public void Populate(int k, int n, float dx, float dy)
         {
             ref Slot slot = ref _tab[_slots[k]];
-            Emitter e = Params(ModeFountain);
+            EmitterByHand e = Params(ModeFountain);
             (e.Part, e.BirthRate, e.Life) = (_parts[k].Index, n, 1f);
             Drive(ref e, 0f, gen: _parts[k].Gen);
             slot.Live = n;

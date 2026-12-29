@@ -517,9 +517,6 @@ internal static unsafe partial class Particles
         IntPtr ptPtr = (IntPtr)ptBuf;
         uint first = 1;
         var ptList = new ParticleList((ParticleList.Record*)ptPtr, &first);
-        var mut = default(EmitMut);
-        mut.Pos = Vector3.Zero;
-        mut.Orient = new Quat { W = 1f };
 
         int part = 0;
         float partFadeWas = SceneDb.PartFade[part];
@@ -548,7 +545,7 @@ internal static unsafe partial class Particles
                 AlphaEnd = 0f,
                 SizeStartX = 0.35f,
                 SizeEndX = 0.30f,
-                M = mut,
+                Orient = new Quat { W = 1f },
                 Tinted = true,
             };
 

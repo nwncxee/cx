@@ -584,7 +584,7 @@ internal static unsafe partial class Particles
         // decides whether to interpolate off the DECLARED pair, before either the tint or the clamp.
         Vector3 cStart = emv.ColorStart, cEnd = emv.ColorEnd;
         bool lerpColor = cStart != cEnd;
-        if (cpuTinted) { Vector3 tint = SceneTint(emv.M.Pos); cStart *= tint; cEnd *= tint; }
+        if (cpuTinted) { Vector3 tint = SceneTint(emv.Pos); cStart *= tint; cEnd *= tint; }
         cStart = Vector3.Clamp(cStart, Vector3.Zero, Vector3.One) * ByteScale;
         cEnd = Vector3.Clamp(cEnd, Vector3.Zero, Vector3.One) * ByteScale;
 
@@ -646,7 +646,7 @@ internal static unsafe partial class Particles
         Vector3 fwd = camFwd; Vector4 q = camQ;
         if (type == 1)
         {
-            Quat o = emv.M.Orient;
+            Quat o = emv.Orient;
             q = new Vector4(o.W, o.X, o.Y, o.Z);
             fwd = AxisZ(o.W, o.X, o.Y, o.Z);
         }
