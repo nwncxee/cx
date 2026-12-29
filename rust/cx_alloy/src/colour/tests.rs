@@ -140,6 +140,7 @@ fn a_refused_pipeline_stays_refused() {
 
 #[test]
 fn a_pipeline_the_device_tries_again_is_asked_for_until_it_is_made() {
+    let _serial = crate::TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);
     let mut c = ColourState::fresh(0);
     let h = c.add(&dev, ShaderId(1), ShaderId(2), &[], "dome");
@@ -168,6 +169,7 @@ fn a_pipeline_the_device_tries_again_is_asked_for_until_it_is_made() {
 
 #[test]
 fn a_seen_frame_waits_for_a_bare_draw_alone_and_never_for_a_programs_first() {
+    let _serial = crate::TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);
     // what each way to ask finds while the worker is busy, of a program with no pipeline or, `begun`, with another one made
     let asks = |waits, begun: bool| {
@@ -195,11 +197,12 @@ fn a_seen_frame_waits_for_a_bare_draw_alone_and_never_for_a_programs_first() {
         assert_eq!(asks(Waits::Bare, begun), (begun, false, Ahead::Building, Ahead::Building));
         assert_eq!(asks(Waits::None, begun), (false, false, Ahead::Building, Ahead::Building));
     }
-    assert!(load_builds::so_far() - before >= 7, "each draw left out counts");
+    assert_eq!(load_builds::so_far() - before, 7, "each draw left out counts, and no other ask");
 }
 
 #[test]
 fn a_draw_left_out_finds_its_pipeline_once_the_worker_is_done() {
+    let _serial = crate::TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);
     let mut c = ColourState::fresh(0);
     let h = c.add(&dev, ShaderId(1), ShaderId(2), &[], "dome");

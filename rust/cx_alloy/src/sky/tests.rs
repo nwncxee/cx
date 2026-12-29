@@ -278,9 +278,10 @@ fn a_dome_nobody_sees_waits_for_its_pipeline() {
         load_builds::frame_ends();
         (r.out.drawn, r.out.sat_out, load_builds::count() > 0)
     };
-    dev.refuse("vk sky dome sky", Refusal::NotYet);
+    // a frame that nobody sees builds a pipeline itself, unless told that this one can wait
+    dev.s.borrow_mut().busy = true;
     assert_eq!(draws(&mut c), (0, 1, true), "the picture stays up for it");
-    dev.s.borrow_mut().refuse.clear();
+    dev.s.borrow_mut().busy = false;
     assert_eq!(draws(&mut c), (1, 0, false));
 }
 
