@@ -37,6 +37,8 @@ pub struct Buffer {
     pub capacity: usize,
     /// It was sent something: until then nothing of it can draw.
     pub filled: bool,
+    /// It was reserved whole and is given memory from the front: it is never made again, and what was sent stays.
+    pub grows: bool,
 }
 
 pub struct Store<T, S> {
@@ -126,14 +128,33 @@ impl<T: Copy + Default, S: Space> Store<T, S> {
         self.dirty.all(self.high as i32);
     }
 
-    /// Bytes to make a buffer of, when the one there is ends before the last record placed.
+    /// Bytes to make a buffer of, or to back a growing one to, when the one there is ends before the last record placed.
+    /// A buffer that has to be made again is made with room to spare; one that grows takes what it needs.
     pub fn wants_buffer(&self) -> Option<i64> {
-        (self.high > 0 && self.buffer.capacity < self.high).then(|| (self.mirror.reserved() * size_of::<T>()) as i64)
+        let bytes = if self.buffer.grows { self.reach() } else { (self.mirror.reserved() * size_of::<T>()) as i64 };
+        (self.high > 0 && self.buffer.capacity < self.high).then_some(bytes)
+    }
+    /// Bytes to the end of the last record placed.
+    pub fn reach(&self) -> i64 {
+        self.high as i64 * self.record_bytes()
+    }
+    /// Bytes of every record the block is made over: what a growing buffer reserves.
+    pub fn whole(&self) -> i64 {
+        self.cap as i64 * self.record_bytes()
+    }
+    /// The growing buffer `id` has memory for `bytes`. What was sent stays, and the records it now reaches are to be sent.
+    pub fn back_buffer(&mut self, id: u32, bytes: i64) {
+        let capacity = (bytes / self.record_bytes()) as usize;
+        let was = if self.buffer.id == id { self.buffer.capacity } else { 0 };
+        self.buffer = Buffer { id, capacity, filled: was > 0 && self.buffer.filled, grows: true };
+        if capacity > was && self.high > was {
+            self.touch(was, self.high - was);
+        }
     }
     /// The device's copy is `id` from here on, of `bytes`. The one before is the answer.
     pub fn give_buffer(&mut self, id: u32, bytes: i64) -> u32 {
         let was = self.buffer.id;
-        self.buffer = Buffer { id, capacity: (bytes / self.record_bytes()) as usize, filled: false };
+        self.buffer = Buffer { id, capacity: (bytes / self.record_bytes()) as usize, filled: false, grows: false };
         self.all_dirty();
         was
     }

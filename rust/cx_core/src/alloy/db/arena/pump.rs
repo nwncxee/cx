@@ -4,6 +4,10 @@
 //!
 //! A buffer is made and destroyed by the caller with the arena's lock let go, as making one may evict textures and run
 //! work that comes back here; an upload is only a copy and is made under it.
+//!
+//! Where the device has growing buffers, a store's is reserved once for every record the store may hold, and given memory
+//! as records are placed. Elsewhere a buffer that is too short is replaced by a longer one, which is sent everything, and
+//! needs room for both at once.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -99,13 +103,42 @@ impl<S: Space> Arena<S> {
         work
     }
 
+    /// The growing buffer store `n` has; 0 for none, or one that is made again to grow.
+    pub fn growing(&mut self, n: usize) -> u32 {
+        store!(self, n, s => if s.buffer.grows { s.buffer.id } else { 0 })
+    }
+    /// The bytes to reserve for store `n` before it has a buffer; 0 once it has one.
+    pub fn reserve(&mut self, n: usize) -> i64 {
+        store!(self, n, s => if s.buffer.id == 0 { s.whole() } else { 0 })
+    }
+    /// The bytes a growing buffer of store `n` has to have memory for.
+    pub fn reach(&mut self, n: usize) -> i64 {
+        store!(self, n, s => s.reach())
+    }
+    /// Growing buffer `id` of store `n` has memory for `bytes`. Short of what the store wants, it is asked again from
+    /// `retry_at` on. True for the first time that happens on this device.
+    pub fn backed(&mut self, n: usize, device: u32, id: u32, bytes: i64, retry_at: i64) -> bool {
+        if device != self.device.key {
+            return false;
+        }
+        let short = store!(self, n, s => {
+            s.back_buffer(id, bytes);
+            s.wants_buffer().is_some()
+        });
+        // with no memory at all there is nothing to draw from yet
+        self.shared.buffers[n].store(if bytes > 0 { id } else { 0 }, Release);
+        if short {
+            self.device.grow_at = retry_at;
+        }
+        short && !core::mem::replace(&mut self.device.said, true)
+    }
     /// The bytes of the buffer store `n` wants on `device` in `frame`; 0 for none.
     pub fn grow(&mut self, n: usize, device: u32, frame: i64) -> i64 {
         if device != self.device.key {
             return 0;
         }
         let at = self.device.grow_at;
-        store!(self, n, s => s.wants_buffer().filter(|_| s.buffer.id == 0 || frame >= at).unwrap_or(0))
+        store!(self, n, s => s.wants_buffer().filter(|_| s.buffer.capacity == 0 || frame >= at).unwrap_or(0))
     }
     /// Buffer `id` was made for store `n`, or refused (0): the old one draws on, and in `retry` frames it is tried again.
     pub fn grew(&mut self, n: usize, device: u32, id: u32, bytes: i64, retry_at: i64) -> Grown {
@@ -141,7 +174,7 @@ impl<S: Space> Arena<S> {
             }
             let r = &self.ranges[seat];
             let (base, verts, s) = (r.base, r.verts, &mut self.verts[r.fmt as usize]);
-            let Buffer { id, capacity, filled } = s.buffer;
+            let Buffer { id, capacity, filled, .. } = s.buffer;
             if id == 0 || !filled || capacity < base + verts {
                 continue;
             }

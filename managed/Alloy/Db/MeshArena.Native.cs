@@ -133,6 +133,10 @@ public static unsafe partial class MeshArena
     [DllImport("cxrs")] private static extern long cxrs_arena_reset();
     [DllImport("cxrs")] private static extern uint cxrs_arena_pump(uint device);
     [DllImport("cxrs")] private static extern long cxrs_arena_grow(int store, uint device, long frame);
+    [DllImport("cxrs")] private static extern uint cxrs_arena_growing(int store);
+    [DllImport("cxrs")] private static extern long cxrs_arena_reserve(int store);
+    [DllImport("cxrs")] private static extern long cxrs_arena_reach(int store);
+    [DllImport("cxrs")] private static extern int cxrs_arena_backed(int store, uint device, uint id, long bytes, long retryAt);
     [DllImport("cxrs")] private static extern void cxrs_arena_grew(int store, uint device, uint id, long bytes, long retryAt, Grown* o);
     [DllImport("cxrs")] private static extern void cxrs_arena_send(int store, uint device, delegate* unmanaged[Cdecl]<uint, long, byte*, long, int> up);
     [DllImport("cxrs")] private static extern void cxrs_arena_send_moved(uint device, delegate* unmanaged[Cdecl]<uint, long, byte*, long, int> up);

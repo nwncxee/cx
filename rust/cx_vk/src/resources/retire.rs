@@ -230,7 +230,7 @@ pub(crate) fn bury(sh: &Shared, b: &mut Backend, completed: u64) {
         // sets made for lists that named it after the destroy go with it
         crate::pipeline::set_cache::invalidate_object(b, vk::Handle::as_raw(buf.buffer));
         crate::execute::barriers::forget_buffer(b, id);
-        sh.gpu.vma.destroy_buffer(buf.buffer, buf.alloc);
+        buf.free(sh);
     }
 }
 
@@ -241,7 +241,7 @@ pub(crate) fn close_buffers(sh: &Shared, b: &mut Backend) {
     b.res.buffers.ids_into(&mut ids);
     for id in ids {
         if let Some(buf) = b.res.buffers.remove(id) {
-            sh.gpu.vma.destroy_buffer(buf.buffer, buf.alloc);
+            buf.free(sh);
         }
     }
 }

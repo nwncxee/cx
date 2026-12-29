@@ -55,6 +55,41 @@ pub const fn vk_buffer_overflow_policy(buffer_use: u8) -> u8 {
     }
 }
 
+/// The largest piece of memory a growing buffer is given at once. Well under the allocator's blocks, so it goes into
+/// room other resources left in them.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const GROWING_PIECE: i64 = 8_388_608;
+
+/// The smallest piece: what a small evicted texture leaves, wherever in a block it was. A growing buffer's sizes are
+/// multiples of it.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const GROWING_LEAST: i64 = 262_144;
+
+/// The bytes a growing buffer of `size` is backed up to when `asked` bytes of it are wanted: whole pieces, as far as
+/// it goes. 0 when nothing is asked for.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        size >= 0 ==> 0 <= r <= size,
+        0 < asked <= size ==> r >= asked,
+        r == size || r % GROWING_PIECE == 0,
+))]
+pub const fn vk_growing_aim(asked: i64, size: i64) -> i64 {
+    if asked <= 0 || size <= 0 {
+        return 0;
+    }
+    if asked >= size {
+        return size;
+    }
+    let short = asked % GROWING_PIECE;
+    let over = if short == 0 { 0 } else { GROWING_PIECE - short };
+    if over >= size - asked {
+        size
+    } else {
+        asked + over
+    }
+}
+
 /// True when `vk_result` reports heap exhaustion (`VkBackend.NoRoom`).
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>

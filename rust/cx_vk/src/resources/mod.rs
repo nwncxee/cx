@@ -12,6 +12,7 @@
 pub mod alias;
 pub mod buffers;
 pub mod copy;
+pub mod growing;
 pub mod images;
 pub mod memory;
 pub mod readback;

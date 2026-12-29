@@ -471,7 +471,7 @@ fn send_fills(sh: &Shared, b: &mut Backend, s: &ShipScratch) {
     // waits for this lane too
     for i in 0..b.exec.update.zero.len() {
         let z = b.exec.update.zero[i];
-        note_shipped(b, z, stamp);
+        note_shipped(b, z.buffer, stamp);
     }
     for p in s.sent.iter() {
         if p.buffer.0 != 0 {
@@ -505,9 +505,9 @@ fn record_fills(sh: &Shared, b: &mut Backend, cmd: vk::CommandBuffer, s: &ShipSc
     write_order(sh, cmd);
     let mut zeroed = false;
     for z in zero.iter() {
-        if let Some(buf) = bufs.get(z.0) {
+        if let Some(buf) = bufs.get(z.buffer.0) {
             // SAFETY: `cmd` is recording outside a render pass; the buffer is live and a copy destination.
-            unsafe { dev.cmd_fill_buffer(cmd, buf.buffer, 0, vk::WHOLE_SIZE, 0) };
+            unsafe { dev.cmd_fill_buffer(cmd, buf.buffer, z.offset, z.bytes, 0) };
             zeroed = true;
         }
     }

@@ -14,6 +14,11 @@ public static unsafe partial class MeshArena
         /// <summary>What the arena tells one device from another by.</summary>
         internal readonly uint Key = Interlocked.Increment(ref _device.Made);
         internal abstract BufferId Create(long bytes, BufferUse use, string label);
+        /// <summary>A buffer that may grow to <paramref name="bytes"/>, with no memory yet; null where there are none, and
+        /// the arena then makes a longer one with <see cref="Create"/> each time.</summary>
+        internal virtual BufferId Reserve(long bytes, BufferUse use, string label) => default;
+        /// <summary>Memory for the first <paramref name="bytes"/> of a reserved buffer; the bytes it has it for now.</summary>
+        internal virtual long Back(BufferId b, long bytes) => 0;
         internal abstract void Destroy(BufferId b);
         /// <summary>A copy into staging memory. Under the arena's lock: it calls nothing of the arena's.</summary>
         internal abstract bool Upload(BufferId b, long offset, ReadOnlySpan<byte> bytes);
@@ -37,6 +42,9 @@ public static unsafe partial class MeshArena
         internal readonly VkBackend Vk = vk;
         internal override BufferId Create(long bytes, BufferUse use, string label)
             => Vk.CreateBuffer(new BufferDesc(bytes, use, MemoryKind.Device, label));
+        internal override BufferId Reserve(long bytes, BufferUse use, string label)
+            => _device.Whole ? default : Vk.Reserve(new BufferDesc(bytes, use, MemoryKind.Device, label));
+        internal override long Back(BufferId b, long bytes) => Vk.Back(b, bytes);
         internal override void Destroy(BufferId b) => Vk.Destroy(b);
         internal override bool Upload(BufferId b, long offset, ReadOnlySpan<byte> bytes) => Vk.Upload(b, offset, bytes);
         internal override long Frame => Vk.Frame;
@@ -54,6 +62,8 @@ public static unsafe partial class MeshArena
         internal Device? Check;
         /// <summary>The one a pump is sending to.</summary>
         internal Device? Pumped;
+        /// <summary>A self-check plays a device without growing buffers.</summary>
+        internal bool Whole;
     }
 
     private static readonly DeviceState _device = new();
@@ -68,6 +78,9 @@ public static unsafe partial class MeshArena
         VkDevice? d = _device.Session;
         return d != null && d.Vk == vk ? d : _device.Session = new VkDevice(vk);
     }
+
+    /// <summary>From here on the arena makes whole buffers, as on a device without growing ones.</summary>
+    internal static void WholeBuffersForCheck(bool on) => _device.Whole = on;
 
     /// <summary>The device a self-check plays; null hands the arena back to the session's.</summary>
     internal static void DeviceForCheck(Device? d) => _device.Check = d;

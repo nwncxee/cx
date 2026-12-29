@@ -14,7 +14,7 @@ use crate::device::sync::{self, Lane};
 use crate::error::{Outcome, Refusal};
 use crate::execute::{barriers, update};
 use crate::pipeline::set_cache;
-use crate::resources::copy;
+use crate::resources::{copy, growing};
 use crate::resources::memory::{self, Placed, HIGH_PRIORITY, LOW_PRIORITY, NO_ROOM_TAG};
 use crate::resources::retire::Dead;
 use crate::toolchain::vma::{self, AllocInfo, Allocation, MemoryUse};
@@ -23,7 +23,8 @@ use crate::types::{BufferDescFfi, BufferId, BufferUse, ImageId, MemoryKind};
 /// A live buffer.
 pub struct VkBuf {
     pub(crate) buffer: vk::Buffer,
-    pub(crate) alloc: Allocation,
+    pub(crate) memory: Memory,
+    /// Where its memory is and how much: of a growing buffer, the bytes backed so far and no one address.
     pub(crate) info: AllocInfo,
     pub(crate) desc: BufferDescFfi,
     pub(crate) label: String,
@@ -35,6 +36,32 @@ pub struct VkBuf {
     /// Destroyed, and in the table only until its retire (`retire::bury`): a list recorded before the destroy
     /// still names it.
     pub(crate) doomed: bool,
+}
+
+/// What backs a buffer.
+pub(crate) enum Memory {
+    /// One allocation, the buffer's own.
+    Own(Allocation),
+    /// A growing buffer's pieces ([`growing`]).
+    Pieces(growing::Pieces),
+}
+
+impl VkBuf {
+    /// The bytes that may be written: all of it, or what a growing buffer has memory for.
+    pub(crate) fn reach(&self) -> i64 {
+        match &self.memory {
+            Memory::Own(_) => self.desc.bytes,
+            Memory::Pieces(p) => p.backed(),
+        }
+    }
+
+    /// Destroys the buffer and frees its memory. Precondition: nothing on the GPU can reach it.
+    pub(crate) fn free(self, sh: &Shared) {
+        match self.memory {
+            Memory::Own(a) => sh.gpu.vma.destroy_buffer(self.buffer, a),
+            Memory::Pieces(p) => p.free(sh, self.buffer),
+        }
+    }
 }
 
 /// The Vulkan usage a buffer of `use_` is made with: always a copy target (uploads and the zero fill).
@@ -81,7 +108,7 @@ pub(crate) fn host_buffer(
 }
 
 /// CONCURRENT over `fams` when more than one family may reach the buffer, else EXCLUSIVE.
-fn share<'a>(bci: vk::BufferCreateInfo<'a>, fams: &'a [u32]) -> vk::BufferCreateInfo<'a> {
+pub(crate) fn share<'a>(bci: vk::BufferCreateInfo<'a>, fams: &'a [u32]) -> vk::BufferCreateInfo<'a> {
     if fams.len() > 1 {
         bci.sharing_mode(vk::SharingMode::CONCURRENT).queue_family_indices(fams)
     } else {
@@ -168,20 +195,26 @@ pub(crate) fn create(sh: &Shared, b: &mut Backend, desc: &BufferDescFfi, label: 
     labels::name_object(sh, buffer, label);
     let mut name = [0u8; NAME_CAP];
     sh.gpu.vma.set_name(alloc, labels::cstr_in(&mut name, label));
-    let v = VkBuf { buffer, alloc, info, desc: *desc, label: String::from(label), last_use: 0, shipped_at: 0, doomed: false };
+    let id = add(sh, b, buffer, Memory::Own(alloc), info, desc, label)?;
+    if kind != MemoryKind::Readback {
+        update::queue_zero(b, id, 0, vk::WHOLE_SIZE);
+    }
+    Ok(id)
+}
+
+/// Files a buffer just made under an id; frees it when there is none left.
+pub(crate) fn add(sh: &Shared, b: &mut Backend, buffer: vk::Buffer, memory: Memory, info: AllocInfo, desc: &BufferDescFfi, label: &str) -> Outcome<BufferId> {
+    let v = VkBuf { buffer, memory, info, desc: *desc, label: String::from(label), last_use: 0, shipped_at: 0, doomed: false };
     let id = match b.res.buffers.try_add(v) {
         Ok(id) => BufferId(id),
         Err(v) => {
             // a full table: the new buffer is freed here, or its memory leaks
-            sh.gpu.vma.destroy_buffer(v.buffer, v.alloc);
+            v.free(sh);
             return Err(b.faults.note(Refusal::NoRoom, format_args!("buffer {label}: every buffer id is in use")));
         }
     };
     b.res.memory.took(info.size);
     barriers::forget_buffer(b, id);
-    if kind != MemoryKind::Readback {
-        update::queue_zero(b, id);
-    }
     Ok(id)
 }
 
@@ -234,7 +267,7 @@ pub(crate) fn upload(sh: &Shared, b: &mut Backend, id: BufferId, offset: i64, by
     let Some(buf) = b.res.buffers.get(id.0).filter(|x| !x.doomed) else {
         return Err(b.faults.note(Refusal::Stale, format_args!("Upload: stale buffer")));
     };
-    let size = buf.desc.bytes;
+    let size = buf.reach();
     let len = i64::try_from(bytes.len()).unwrap_or(i64::MAX);
     if !inside(offset, len, size) {
         let label = buf.label.as_str();

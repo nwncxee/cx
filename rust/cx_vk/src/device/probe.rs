@@ -106,6 +106,8 @@ pub struct DeviceProps {
     pub(crate) viewport_index: bool,
     /// Vulkan 1.2 `scalarBlockLayout`, enabled when offered.
     pub(crate) scalar_block_layout: bool,
+    /// The largest growing buffer ([`growing_most`]).
+    pub(crate) growing_most: u64,
     /// A memory type is lazily allocated; set by `open`.
     pub(crate) lazy_memory: bool,
     /// Why mesh shaders are off, `None` when on; set by `open`.
@@ -209,6 +211,7 @@ struct Suited {
     has: vk::PhysicalDeviceFeatures,
     viewport_index: bool,
     scalar_block_layout: bool,
+    growing_most: u64,
     extensions: Vec<vk::ExtensionProperties>,
     queue_families: Vec<vk::QueueFamilyProperties>,
 }
@@ -264,6 +267,7 @@ pub(crate) fn pick(instance: &ash::Instance, why: &mut LineBuf) -> Outcome<(vk::
         has: s.has,
         viewport_index: s.viewport_index,
         scalar_block_layout: s.scalar_block_layout,
+        growing_most: s.growing_most,
         lazy_memory: false,
         mesh_refusal: None,
         asked: OpenParams::default(),
@@ -276,8 +280,9 @@ pub(crate) fn pick(instance: &ash::Instance, why: &mut LineBuf) -> Outcome<(vk::
 fn suits(instance: &ash::Instance, phys: vk::PhysicalDevice) -> Result<Suited, (vk::PhysicalDeviceProperties, Unfit)> {
     let mut drv = vk::PhysicalDeviceDriverProperties::default();
     let mut p12 = vk::PhysicalDeviceVulkan12Properties::default();
-    let mut p2 = vk::PhysicalDeviceProperties2::default().push_next(&mut drv).push_next(&mut p12);
-    // SAFETY: a query on the live instance; `drv` and `p12`, chained into `p2`, live across the call.
+    let mut p13 = vk::PhysicalDeviceVulkan13Properties::default();
+    let mut p2 = vk::PhysicalDeviceProperties2::default().push_next(&mut drv).push_next(&mut p12).push_next(&mut p13);
+    // SAFETY: a query on the live instance; `drv`, `p12` and `p13`, chained into `p2`, live across the call.
     unsafe { instance.get_physical_device_properties2(phys, &mut p2) };
     let props = p2.properties;
     // SAFETY: a query on the live instance.
@@ -307,6 +312,7 @@ fn suits(instance: &ash::Instance, phys: vk::PhysicalDevice) -> Result<Suited, (
     let Some(family) = first_graphics_compute(&queue_families) else {
         return Err((props, Unfit::Plain("has no graphics+compute queue")));
     };
+    let growing_most = growing_most(&has, queue_families[family as usize].queue_flags, &props.limits, p13.max_buffer_size);
     let mut summary = LineBuf::new();
     fault::driver_summary(&props, &drv, &mut summary);
     Ok(Suited {
@@ -316,9 +322,20 @@ fn suits(instance: &ash::Instance, phys: vk::PhysicalDevice) -> Result<Suited, (
         has,
         viewport_index: on(f12.shader_output_viewport_index),
         scalar_block_layout: on(f12.scalar_block_layout),
+        growing_most,
         extensions,
         queue_families,
     })
+}
+
+/// The largest buffer that can be given memory a piece at a time (`resources::growing`): 0 where the device has no
+/// sparse residency for buffers, or its graphics queue does not bind it.
+fn growing_most(has: &vk::PhysicalDeviceFeatures, graphics: vk::QueueFlags, limits: &vk::PhysicalDeviceLimits, largest: u64) -> u64 {
+    if on(has.sparse_binding) && on(has.sparse_residency_buffer) && graphics.contains(vk::QueueFlags::SPARSE_BINDING) {
+        limits.sparse_address_space_size.min(largest)
+    } else {
+        0
+    }
 }
 
 /// A Vulkan boolean as a Rust one.
@@ -527,6 +544,18 @@ pub(crate) fn mesh_refusal(notes: &ProbeNotes, out: &mut TextOut<'_>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_buffer_grows_only_where_the_graphics_queue_binds_sparse_memory() {
+        let yes = vk::PhysicalDeviceFeatures { sparse_binding: vk::TRUE, sparse_residency_buffer: vk::TRUE, ..Default::default() };
+        let aliased_only = vk::PhysicalDeviceFeatures { sparse_residency_buffer: vk::FALSE, ..yes };
+        let limits = vk::PhysicalDeviceLimits { sparse_address_space_size: 1 << 40, ..Default::default() };
+        let (all, plain) = (vk::QueueFlags::GRAPHICS | vk::QueueFlags::SPARSE_BINDING, vk::QueueFlags::GRAPHICS);
+        assert_eq!(growing_most(&yes, all, &limits, 1 << 32), 1 << 32);
+        assert_eq!(growing_most(&yes, all, &limits, u64::MAX), 1 << 40);
+        assert_eq!(growing_most(&yes, plain, &limits, 1 << 32), 0);
+        assert_eq!(growing_most(&aliased_only, all, &limits, 1 << 32), 0);
+    }
     use alloc::string::ToString;
 
     fn ext(name: &str) -> vk::ExtensionProperties {

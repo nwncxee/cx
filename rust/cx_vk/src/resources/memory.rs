@@ -56,6 +56,11 @@ impl MemoryBook {
         self.bytes = self.bytes.saturating_add(i64::try_from(bytes).unwrap_or(i64::MAX));
     }
 
+    /// Counts `bytes` more behind an id already counted.
+    pub(crate) fn gained(&mut self, bytes: u64) {
+        self.bytes = self.bytes.saturating_add(i64::try_from(bytes).unwrap_or(i64::MAX));
+    }
+
     /// Counts an allocation of `bytes` given back (or handed to the retire queue).
     pub(crate) fn gave(&mut self, bytes: u64) {
         self.count = (self.count - 1).max(0);

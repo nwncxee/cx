@@ -600,6 +600,32 @@ pub unsafe extern "C" fn cxrs_vk_buf_create(
     id_or_zero(api::buf_create(d, &desc[0], label, last_try != 0), |id| id.0)
 }
 
+/// Reserves a buffer that may grow to the size `desc` names and has no memory yet; 0 when refused, without a log line
+/// where the device has no such buffers. **Thread:** game.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_vk_buf_reserve(dev: *const Device, desc: *const BufferDescFfi, label: *const u8, label_len: usize) -> u32 {
+    let d = dev_or!(dev, 0);
+    let (Some(desc), Some(label)) = (unsafe { slice_in(desc, 1) }, unsafe { str_in(label, label_len) }) else {
+        return 0;
+    };
+    id_or_zero(api::buf_reserve(d, &desc[0], label), |id| id.0)
+}
+
+/// Gives a growing buffer memory for its first `bytes`, and answers 1 once it has it, or with `last_try` when it has all
+/// there is; 0 when refused (`NoRoom`: see the no-room protocol). What was found is kept either way. **Thread:** game.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_vk_buf_back(dev: *const Device, id: u32, bytes: i64, last_try: u8) -> u8 {
+    let d = dev_or!(dev, 0);
+    u8::from(api::buf_back(d, BufferId(id), bytes, last_try != 0).is_ok())
+}
+
+/// The bytes a buffer has memory for: all of them but for a growing buffer; 0 for a stale id. **Thread:** game.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_vk_buf_backed(dev: *const Device, id: u32) -> i64 {
+    let d = dev_or!(dev, 0);
+    api::buf_backed(d, BufferId(id)).unwrap_or(0)
+}
+
 /// Creates a readback buffer of `want` bytes, or the largest of its halves down to `least` that has room, and writes
 /// its size to `out_bytes`; 0 when refused (for want of room: without a log line). It never follows the no-room
 /// protocol: an eviction is what asks for one. **Thread:** game.

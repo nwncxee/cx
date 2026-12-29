@@ -62,6 +62,30 @@ internal sealed unsafe partial class VkBackend
         return new BufferId(id);
     }
 
+    /// <summary>A buffer that may grow to the size <paramref name="d"/> names, with no memory yet: <see cref="Back"/> gives
+    /// it some. Null where the device has no such buffers.</summary>
+    internal BufferId Reserve(in BufferDesc d)
+    {
+        if (!OnThread("Reserve") || Fake != null) return default;
+        var f = new BufferDescFfi { Bytes = d.Bytes, Usage = (byte)d.Use, Memory = (byte)d.Memory };
+        byte[] label = Bytes(d.Label);
+        fixed (byte* l = label) return new BufferId(cxrs_vk_buf_reserve(_dev, &f, l, (nuint)label.Length));
+    }
+
+    /// <summary>Memory for the first <paramref name="bytes"/> of growing buffer <paramref name="b"/>, idle textures making
+    /// room; the bytes it has memory for now, fewer when there is no more to be had.</summary>
+    internal long Back(BufferId b, long bytes)
+    {
+        if (!OnThread("Back") || Fake != null) return 0;
+        int evictions = 0;
+        bool lastTry = false;
+        while (cxrs_vk_buf_back(_dev, b.Value, bytes, B(lastTry)) == 0 && TryAgain(bytes, ref evictions, ref lastTry)) { }
+        return Backed(b);
+    }
+
+    /// <summary>The bytes <paramref name="b"/> has memory for: all of them but for a growing buffer.</summary>
+    internal long Backed(BufferId b) => b.IsNull || Fake != null ? 0 : cxrs_vk_buf_backed(_dev, b.Value);
+
     /// <summary>A readback buffer of <paramref name="want"/> bytes to copy into, or the largest of its halves down to
     /// <paramref name="least"/> that has room, and the bytes it holds; null, without a log line, when none has.</summary>
     internal BufferId CreateReadback(long want, long least, string label, out long bytes)

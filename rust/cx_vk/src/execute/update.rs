@@ -64,6 +64,15 @@ pub(crate) struct RunRange {
     pub(crate) end: i64,
 }
 
+/// Bytes of a buffer no one has written yet: a new buffer, or what a growing one was just given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ZeroRange {
+    pub(crate) buffer: BufferId,
+    pub(crate) offset: u64,
+    /// `vk::WHOLE_SIZE` for all from `offset` on.
+    pub(crate) bytes: u64,
+}
+
 /// Uploads waiting for the next submit, and the in-stream update run.
 pub struct Updates {
     /// Images a flushed copy wrote; each settles into its readable layout after the copies.
@@ -71,8 +80,8 @@ pub struct Updates {
     /// Bytes the queued copies carry.
     pub(crate) pending_bytes: u64,
     pub(crate) copies: Vec<PendingCopy>,
-    /// Buffers made since the last submit, zero-filled ahead of every copy.
-    pub(crate) zero: Vec<BufferId>,
+    /// What was made since the last submit, zero-filled ahead of every copy.
+    pub(crate) zero: Vec<ZeroRange>,
     /// Images the transfer queue filled and released, acquired at the next graphics list's head.
     pub(crate) acquire: Vec<ImageId>,
     /// Buffers a copy in the current batch wrote, by slot: `seen[slot] == (id, seen_gen)`.
@@ -132,7 +141,7 @@ impl Updates {
     /// share out of the queue, so a buffer it fills is noted too.
     fn note_writes(&mut self) {
         let Self { wrote, zero, copies, .. } = self;
-        for &id in zero.iter().chain(copies.iter().filter(|p| p.buffer.0 != 0).map(|p| &p.buffer)) {
+        for &id in zero.iter().map(|z| &z.buffer).chain(copies.iter().filter(|p| p.buffer.0 != 0).map(|p| &p.buffer)) {
             if wrote.last() != Some(&id) {
                 wrote.push(id);
             }
@@ -173,9 +182,9 @@ pub(crate) fn queue_mips(b: &mut Backend, id: ImageId) {
     });
 }
 
-/// Queues the zero fill of a new buffer.
-pub(crate) fn queue_zero(b: &mut Backend, id: BufferId) {
-    b.exec.update.zero.push(id);
+/// Queues the zero fill of `bytes` of buffer `id` from `offset` on, new since the last submit.
+pub(crate) fn queue_zero(b: &mut Backend, id: BufferId, offset: u64, bytes: u64) {
+    b.exec.update.zero.push(ZeroRange { buffer: id, offset, bytes });
 }
 
 /// Queues the acquire of an image the transfer queue released (once, however often it is asked).
@@ -334,16 +343,16 @@ fn flush_zero(sh: &Shared, b: &mut Backend, cmd: vk::CommandBuffer) {
     }
     for i in 0..b.exec.update.zero.len() {
         let z = b.exec.update.zero[i];
-        if b.res.buffers.get(z.0).is_some() {
-            barriers::use_buffer_raw(b, z, cb::STAGE_ALL_TRANSFER, cb::ACCESS_TRANSFER_WRITE);
+        if b.res.buffers.get(z.buffer.0).is_some() {
+            barriers::use_buffer_raw(b, z.buffer, cb::STAGE_ALL_TRANSFER, cb::ACCESS_TRANSFER_WRITE);
         }
     }
     barriers::flush(sh, b, cmd);
     for i in 0..b.exec.update.zero.len() {
         let z = b.exec.update.zero[i];
-        if let Some(buf) = b.res.buffers.get(z.0) {
+        if let Some(buf) = b.res.buffers.get(z.buffer.0) {
             // SAFETY: `cmd` records outside a render pass; the buffer is live and was made a copy destination.
-            unsafe { sh.gpu.device.cmd_fill_buffer(cmd, buf.buffer, 0, vk::WHOLE_SIZE, 0) };
+            unsafe { sh.gpu.device.cmd_fill_buffer(cmd, buf.buffer, z.offset, z.bytes, 0) };
         }
     }
 }
@@ -723,7 +732,7 @@ pub(crate) fn update_buffer(sh: &Shared, b: &mut Backend, cmd: vk::CommandBuffer
         b.faults.note(Refusal::Stale, format_args!("UpdateBuffer: stale buffer"));
         return false;
     };
-    let size = buf.desc.bytes;
+    let size = buf.reach();
     let n = c.bytes as i64;
     if !in_words(c.offset, n, size) || bytes.len() as i64 != n {
         let label = buf.label.as_str();
@@ -780,7 +789,7 @@ pub(crate) fn zero_buffer(sh: &Shared, b: &mut Backend, cmd: vk::CommandBuffer, 
         b.faults.note(Refusal::Stale, format_args!("ZeroBuffer: stale buffer"));
         return false;
     };
-    let size = buf.desc.bytes;
+    let size = buf.reach();
     let n = if c.bytes == 0 { size.saturating_sub(c.offset) } else { c.bytes };
     if !in_words(c.offset, n, size) {
         let label = buf.label.as_str();
@@ -887,7 +896,7 @@ mod tests {
             row_texels: 0,
         };
         let mut u = Updates::new();
-        u.zero.push(BufferId(3));
+        u.zero.push(ZeroRange { buffer: BufferId(3), offset: 0, bytes: vk::WHOLE_SIZE });
         u.copies.extend_from_slice(&[copy(3, 0), copy(0, 11), copy(5, 0), copy(5, 0)]);
         u.note_writes();
         // the zero fill and the copy into the same buffer note it once; an image copy notes nothing

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The Vulkan calls that submit to a queue, block on the GPU, acquire a swapchain image or present, refused in
+"""The Vulkan calls that submit to a queue or bind sparse memory on one, block on the GPU, acquire a swapchain image or present, refused in
 rust/cx_vk outside the files that own the timelines.
 
 Every graphics submit signals the timeline every lifetime waits on, the acquire semaphores are a ring one funnel
@@ -14,7 +14,7 @@ import sys
 
 ROOT = 'rust/cx_vk/src'
 
-# sync.rs submits and waits; latency.rs sleeps on its own timeline; present.rs acquires, presents and idles the
+# sync.rs submits, binds and waits; latency.rs sleeps on its own timeline; present.rs acquires, presents and idles the
 # device to remake a swapchain; pacer.rs waits for the frames present.rs hands it before it presents them;
 # interlude.rs draws and presents on its own timeline while the game thread is busy, under the same queue lock.
 HOMES = (
@@ -31,7 +31,7 @@ EXCEPTIONS = {
         'fx_forget idles the device before it drops the FSR and DoF contexts; a self-check path, on the game thread',
 }
 
-CALL = re.compile(r'\b(queue_submit2?|queue_wait_idle|device_wait_idle|wait_semaphores|wait_for_fences'
+CALL = re.compile(r'\b(queue_submit2?|queue_bind_sparse|queue_wait_idle|device_wait_idle|wait_semaphores|wait_for_fences'
                   r'|acquire_next_image2?|queue_present|latency_sleep)\b\s*\)?\s*\(')
 
 
