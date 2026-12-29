@@ -20,37 +20,8 @@ internal static unsafe partial class EmitterSim
     {
         var check = new Checker(log);
 
-        // ---- the maths the rest of the file stands on ------------------------------------------------
-        // A transposed basis column sends every spawn sideways, and the symptom reads as "the effect is in
-        // the wrong place" rather than as an algebra error.
-        Emitter e = default;
-        e.Part = -1;
-        e.M.Orient = new Quat { W = 1f };
-        Basis(ref e);
-        check.Expect(e.M.Bx == new Vector3(1f, 0f, 0f) && e.M.By == new Vector3(0f, 1f, 0f)
-                     && e.M.Bz == new Vector3(0f, 0f, 1f),
-          "the identity quaternion gives the identity spawn basis, column-major");
-        float h = MathF.Sqrt(0.5f);
-        e.M.Orient = new Quat { W = h, Z = h };                 // a quarter turn about Z
-        Basis(ref e);
-        check.Expect(Near(e.M.Bx, new Vector3(0f, 1f, 0f)) && Near(e.M.Bz, new Vector3(0f, 0f, 1f)),
-          "...and a quarter turn about Z carries the basis X onto world Y -- (w,x,y,z), not (x,y,z,w)");
-        check.Expect(Near(QuatZ(new Quat { W = 1f }), new Vector3(0f, 0f, 1f))
-                     && Near(QuatZ(AxisAngle(new Vector3(1f, 0f, 0f), HalfPi)), new Vector3(0f, -1f, 0f)),
-          "a quarter turn about X tips the launch direction from +Z to -Y");
-        check.Expect(Near(Rotate(AxisAngle(new Vector3(0f, 0f, 1f), HalfPi), new Vector3(1f, 0f, 0f)),
-                          new Vector3(0f, 1f, 0f)),
-          "Rotate agrees with the basis it is composed against");
-        Quat arc = RotationArc(new Vector3(1f, 0f, 0f), new Vector3(0f, 1f, 0f));
-        check.Expect(Near(Rotate(arc, new Vector3(1f, 0f, 0f)), new Vector3(0f, 1f, 0f)),
-          "RotationArc carries its `from` exactly onto its `to` -- the bolt's between-fractal transform");
-        check.Expect(Near(Rotate(RotationArc(Vector3.UnitX, -Vector3.UnitX), Vector3.UnitX), -Vector3.UnitX),
-          "...including the antiparallel case, where the arc is ambiguous and a NaN would move every particle");
-        check.Expect(Near(Nearest(Vector3.Zero, new Vector3(10f, 0f, 0f), new Vector3(3f, 4f, 0f)),
-                          new Vector3(3f, 0f, 0f))
-                     && Nearest(Vector3.Zero, new Vector3(10f, 0f, 0f), new Vector3(-5f, 0f, 0f)) == Vector3.Zero,
-          "the p2p arrival test projects onto the SEGMENT and clamps to its ends");
-
+        // The maths, the bolt, the block's edge and the order of drawing are checked beside their code (cx_core emitters/tests.rs).
+        Emitter e;
         // ---- the spawn accumulator. A 3/s emitter at 60fps births 0.05 of a particle a frame; without the
         // carry it births none at all, forever, and the effect is simply missing.
         Reset();
@@ -62,12 +33,10 @@ internal static unsafe partial class EmitterSim
         check.Expect(_tab[0].Cap >= 32, "a 3/s emitter living 10s reserves room for its population");
         ref Slot slot = ref _tab[0];
         int frames = 0;
-        // Age then birth, which is Advance's order minus the mover -- the mover needs a scene for wind and
-        // collision and the accumulator is entirely FountainBirth's.
-        while (slot.Live == 0 && frames < 60) { Tick(ref slot, ref e, 1f / 60f); frames++; }
+        while (slot.Live == 0 && frames < 60) { Drive(ref e, 1f / 60f); frames++; }
         check.Expect(slot.Live == 1 && frames >= 19 && frames <= 21,
           "the accumulator births the first particle after ~1/3 s at 60fps, not on frame one and not never");
-        for (int i = 0; i < 60; i++) Tick(ref slot, ref e, 1f / 60f);
+        for (int i = 0; i < 60; i++) Drive(ref e, 1f / 60f);
         check.Expect(slot.Live == 4, "one more second of a 3/s emitter is three more particles");
 
         // ---- spawntype 1 is a trail: births follow the distance moved, and the p2p bit is no part of the
@@ -77,17 +46,17 @@ internal static unsafe partial class EmitterSim
         e.BirthRate = 10f; e.Life = 10f; e.Trail = true;
         s = Slot0(in e);
         slot = ref _tab[0];
-        for (int i = 0; i < 30; i++) Tick(ref slot, ref e, 1f / 60f);
+        for (int i = 0; i < 30; i++) Drive(ref e, 1f / 60f);
         check.Expect(slot.Live == 0, "a trail that does not move births nothing, however long it waits");
-        e.M.Pos = new Vector3(1f, 0f, 0f);
-        Tick(ref slot, ref e, 1f / 60f);
+        e.WorldPos = new Vector3(1f, 0f, 0f);
+        Drive(ref e, 1f / 60f);
         check.Expect(slot.Live == 10, "...and moved one metre at 10 a metre births ten, with no p2p target at all");
         Reset();
         e = Params(ModeFountain);
         e.BirthRate = 3f; e.Life = 10f; e.Flags = FP2P;
         s = Slot0(in e);
         slot = ref _tab[0];
-        for (int i = 0; i < 21; i++) Tick(ref slot, ref e, 1f / 60f);
+        for (int i = 0; i < 21; i++) Drive(ref e, 1f / 60f);
         check.Expect(slot.Live == 1, "a p2p fountain of spawntype 0 births by time, target or not");
 
         // ---- the spawn rectangle shrinks with the object. Fountain and Explosion hand Particle::initialize
@@ -114,14 +83,14 @@ internal static unsafe partial class EmitterSim
         check.Expect(slot.Live == 4, "four particles taken");
         // The death test reads the age the PREVIOUS step left and only then adds dt, which is the engine's
         // order: a particle lives out the whole frame it reaches its lifespan on.
-        Reap(ref slot, ref e, 0.15f);            // -> 0.15 0.45 0.75 1.05
+        Drive(ref e, 0.15f);            // -> 0.15 0.45 0.75 1.05
         check.Expect(slot.Live == 4 && At(ref slot, 0).Roll == 0f && At(ref slot, 3).Roll == 3f,
           "nothing dies under its lifespan and the order is untouched");
-        Reap(ref slot, ref e, 0.5f);             // 1.05 is past; survivors -> 0.65 0.95 1.25
+        Drive(ref e, 0.5f);             // 1.05 is past; survivors -> 0.65 0.95 1.25
         check.Expect(slot.Live == 3 && At(ref slot, 0).Roll == 0f && At(ref slot, 1).Roll == 1f
                      && At(ref slot, 2).Roll == 2f,
           "the one past its life dies and the survivors keep their order");
-        Reap(ref slot, ref e, 0f);               // 1.25 is past
+        Drive(ref e, 0f);               // 1.25 is past
         check.Expect(slot.Live == 2 && At(ref slot, 0).Roll == 0f && At(ref slot, 1).Roll == 1f,
           "...and compaction stays stable across more than one death (never a swap-remove)");
         Particle reborn = Take(ref slot);
@@ -130,7 +99,7 @@ internal static unsafe partial class EmitterSim
         e.Life = -1f;
         Particle immortal = At(ref slot, 0);
         immortal.Age = 99f;
-        Reap(ref slot, ref e, 0.1f);
+        Drive(ref e, 0.1f);
         check.Expect(slot.Live == 3, "a negative lifespan is the engine's 'never dies' and is honoured");
 
         // ---- gravity and the inherited-velocity decay. Both are the engine's exact arithmetic, and both are
@@ -145,7 +114,7 @@ internal static unsafe partial class EmitterSim
         q.Vel = new Vector3(1f, 0f, 0f);
         q.InhVel = new Vector3(0f, 1f, 0f);
         q.InhDecay = 1f;
-        Standard(ref slot, ref e, IntPtr.Zero, 0.5f);
+        Drive(ref e, 0.5f);
         check.Expect(Near(q.Pos, new Vector3(0.5f, 0.5f, 0f)),
           "one half-second step moves by velocity AND by the inherited velocity scaled by its own decay");
         check.Expect(MathF.Abs(q.Vel.Z - (-9.81f * 0.5f)) < 1e-4f,
@@ -154,7 +123,7 @@ internal static unsafe partial class EmitterSim
           "the inherited velocity decays by |(1 - dt)| per step -- the engine's own frame-rate-dependent term");
         q.Splat = 1;
         Vector3 held = q.Pos;
-        Standard(ref slot, ref e, IntPtr.Zero, 0.5f);
+        Drive(ref e, 0.5f);
         check.Expect(q.Pos == held, "a landed splat does not integrate at all");
 
         // ---- the p2p bezier's shape. t=0 must sit exactly on the emitter and t=1 exactly on the target, or
@@ -164,31 +133,6 @@ internal static unsafe partial class EmitterSim
           "the p2p curve begins on the emitter and ends on the target");
         check.Expect(Near(CubeAt(c0, c0, c3, c3, 0.5f), (c0 + c3) * 0.5f),
           "...and with both control points on the ends it is a straight line, so midway is the midpoint");
-
-        // ---- the lightning fractal. Determinism is the property that matters: one emitter, one seed, one
-        // shape -- otherwise a bolt reshapes itself every frame and reads as noise rather than as lightning.
-        Reset();
-        e = Params(ModeLightning);
-        e.BoltRadius = 1f; e.ZigZag = 0f; e.BirthRate = 9f; e.Life = 1f;
-        s = Slot0(in e, 9);
-        slot = ref _tab[0];
-        for (int i = 0; i < 9; i++) { Particle p = Take(ref slot); Clear(p); p.Pos = new Vector3(i, 0f, 0f); }
-        uint seed = slot.Rng;
-        Fractal(ref slot, ref e, Vector3.UnitY, Vector3.UnitZ, 4, 4, 1f);
-        Vector3 a1 = At(ref slot, 4).Pos, a2 = At(ref slot, 2).Pos;
-        check.Expect(a1.X == 4f && (a1.Y != 0f || a1.Z != 0f),
-          "the fractal displaces the midpoint off the axis without moving it along it");
-        check.Expect(a2 != new Vector3(2f, 0f, 0f), "...and recurses into the halves");
-        slot.Rng = seed;
-        for (int i = 0; i < 9; i++) At(ref slot, i).Pos = new Vector3(i, 0f, 0f);
-        Fractal(ref slot, ref e, Vector3.UnitY, Vector3.UnitZ, 4, 4, 1f);
-        check.Expect(At(ref slot, 4).Pos == a1 && At(ref slot, 2).Pos == a2,
-          "the same seed gives the same bolt -- the stream is per-emitter, not shared with the engine's rand()");
-        e.BoltRadius = 0f;
-        for (int i = 0; i < 9; i++) At(ref slot, i).Pos = new Vector3(i, 0f, 0f);
-        Fractal(ref slot, ref e, Vector3.UnitY, Vector3.UnitZ, 4, 4, 1f);
-        check.Expect(At(ref slot, 4).Pos == new Vector3(4f, 0f, 0f),
-          "a zero radius leaves a straight bolt rather than dividing by a zero range");
 
         // ---- the motion-blur trail and the roll wrap.
         Reset();
@@ -200,15 +144,17 @@ internal static unsafe partial class EmitterSim
         Particle b = Take(ref slot);
         Clear(b);
         b.Pos = new Vector3(4f, 0f, 0f); b.PrevPos = Vector3.Zero;
-        Blur(ref slot, ref e, 0.5f);
+        Drive(ref e, 0.5f);
         check.Expect(Near(b.PrevPos, new Vector3(2f, 0f, 0f)),
           "render type 6's trailing point lerps toward the head over blurLength");
         e.Type = 0;
         b.PrevPos = Vector3.Zero;
-        Blur(ref slot, ref e, 0.5f);
+        Drive(ref e, 0.5f);
         check.Expect(b.PrevPos == Vector3.Zero, "...and no other render type pays for it");
+        const float TwoPi = 6.2831855f;
         b.Roll = TwoPi - 0.1f;
-        Roll(b, 1f, 0.5f);
+        e.Spin = 1f;
+        Drive(ref e, 0.5f);
         check.Expect(b.Roll > -TwoPi && b.Roll < TwoPi,
           "roll wraps into +-2pi instead of growing until sin loses its precision");
 
@@ -221,10 +167,7 @@ internal static unsafe partial class EmitterSim
           "the MdlNodeEmitter flag bits match the Is* accessors' shifts (0,1,2,3,4,5,6,7,8,9,10)");
 
         // ---- the update-mode string compare, which is what picks the whole behaviour.
-        check.Expect(Is(Lit("Fountain"), "Fountain") && !Is(Lit("Fountainhead"), "Fountain")
-                     && !Is(Lit("Single"), "Fountain") && Is(Lit("Lightning"), "Lightning"),
-          "the update mode matches the model's whole literal, not a prefix of it");
-        // ...and the DB side reads the same four names out of the model's own string, case-insensitively,
+        // The filler reads the four names out of the model's own string, case-insensitively,
         // because the ASCII corpus spells them both ways and the engine's compare is strcasecmp.
         check.Expect(ModeOf("fountain") == ModeFountain && ModeOf("EXPLOSION") == ModeExplosion
                      && ModeOf("Lightning") == ModeLightning && ModeOf("anything else") == ModeSingle,
@@ -236,70 +179,6 @@ internal static unsafe partial class EmitterSim
           "...and the seven render types in PartEmitter::Initialize's own order, unknown falling through to 0");
         check.Expect(BlendOf("Normal") == 0 && BlendOf("Punch-Through") == 1 && BlendOf("Lighten") == 2,
           "...and the three blend modes: normal 0, punch-through 1, anything else additive");
-
-        // ---- the draw order. This is a DECISION with a history: the first cut sorted descending on a note
-        // that called the engine's sort "back to front", and it is ascending. Getting it wrong recolours
-        // every overlapping pair of alpha plumes and nothing else says so.
-        Reset();
-        _tabN = 4;
-        for (int i = 0; i < 4; i++) { _tab[i] = default; _tab[i].Part = i + 1; }
-        _tab[0].Dist = 9f; _tab[1].Dist = 1f; _tab[2].Dist = 5f; _tab[3].Dist = 5f;
-        // The two at equal distance share a Gob, so the tiebreak reaches them; 3 declares the lower order.
-        _tab[2].Gob = (IntPtr)0x1000; _tab[2].Order = 7;
-        _tab[3].Gob = (IntPtr)0x1000; _tab[3].Order = 2;
-        _orderN = 4;
-        _order[0] = 0; _order[1] = 1; _order[2] = 2; _order[3] = 3;
-        SortDrawOrder();
-        check.Expect(_order[0] == 1 && _order[3] == 0,
-          "the sort is ASCENDING squared distance -- NEAREST first, which is what the engine's comparator and "
-          + "its forward draw loop do, not back to front");
-        check.Expect(_order[1] == 3 && _order[2] == 2,
-          "...and a tie between two emitters of one Gob breaks on the model's render order, ascending");
-        _tab[3].Gob = (IntPtr)0x2000;
-        _order[0] = 0; _order[1] = 1; _order[2] = 2; _order[3] = 3;
-        SortDrawOrder();
-        check.Expect(_order[1] == 2 && _order[2] == 3,
-          "...but two UNRELATED emitters at one distance keep bucket order: the tiebreak needs a shared Gob");
-        check.Expect(!Before(0, 0), "the comparator is irreflexive, or the insertion sort walks off the front");
-
-
-        // ---- the block's edge. The engine has NO per-emitter ceiling -- it births from the recycle list and,
-        // when that is empty, from operator new with nothing to stop it (FountainEmitter::Update @0x4b1c70) --
-        // so every refusal here costs a particle vanilla would have drawn, whatever sized the block. One that
-        // counts nothing is the silent fallback CX-45 forbids, and it is invisible in a frame.
-        Slot edge = default;
-        int lost0 = _capLost;
-        bool said0 = _capSaid;
-        _capSaid = true;                                   // the one-shot line is not this check's business
-        edge.Cap = 4; edge.Live = 4;
-        check.Expect(Take(ref edge).IsNull && _capLost == lost0 + 1,
-          "a birth refused by a full block is counted, whatever sized the block");
-        check.Expect(Room(ref edge, 3) == 0 && _capLost == lost0 + 4,
-          "...and a burst clamped ahead of the loop counts every birth it clamped away");
-        edge.Live = 1;
-        check.Expect(Room(ref edge, 3) == 3 && _capLost == lost0 + 4, "a burst that fits costs nothing");
-        check.Expect(Room(ref edge, 5) == 3 && _capLost == lost0 + 6, "...and one that half fits counts the rest");
-        _capLost = lost0; _capSaid = said0;
-
-        // ---- and the sizing that keeps those refusals from arising. Each term comes off a birth loop: an
-        // explosion's whole population lands in ONE step, so sizing it by rate x life alone -- which is what
-        // it used to do -- lost most of every bang from an emitter with a lifespan under a second.
-        check.Expect(Want(ModeSingle, 100f, 10f, 1f) == 1, "a single emitter is one particle whatever it declares");
-        check.Expect(Want(ModeLightning, 12f, 3f, 0.1f) == 12, "a bolt is its fixed chain of birthRate links");
-        check.Expect(Want(ModeExplosion, 50f, 0.5f, 0.016f) >= 50,
-          "an explosion has room for its whole burst even when rate x life is a fraction of it");
-        check.Expect(Want(ModeFountain, 10f, 4f, 0.1f) >= 42,
-          "a fountain holds its standing population plus the burst one step can meter");
-        check.Expect(Want(ModeFountain, 10f, 4f, 1f) > Want(ModeFountain, 10f, 4f, 0.016f),
-          "...and a longer step meters a bigger burst, so the block grows with it");
-        check.Expect(Want(ModeFountain, 0f, 0f, 0f) >= 1 && Want(ModeLightning, 0f, 0f, 0f) == 1,
-          "nothing ever asks for a block of zero");
-        // A grow ABANDONS the old block (the arena is a bump allocator), so an emitter whose controller ramps
-        // birthrate would burn ~N^2/2 of the arena growing by ones and take every other emitter down with it
-        // at the reset.
-        check.Expect(Block(1) == 1 && Block(32) == 32 && Block(33) == 64 && Block(MaxSlots) == MaxSlots,
-          "a block is a power of two, so a ramping emitter grows O(log N) times, not N");
-        check.Expect(Block(0) == 1 && Block(-5) == 1, "...and is never zero or negative, whatever Want returned");
 
         BothSources(check);
         ParamCacheSelfCheck(check);
@@ -363,9 +242,9 @@ internal static unsafe partial class EmitterSim
 
         // The slot keys: a DB part index the database re-tenants must not inherit the dead emitter's block.
         uint gen = SceneDb.PartObj[part].Gen;
-        int k1 = FindDb(part, gen);
-        check.Expect(FindDb(part, gen) == k1, "a DB slot is found again by (part, generation)");
-        int k2 = FindDb(part, gen + 1);
+        int k1 = Seat(part, gen);
+        check.Expect(Seat(part, gen) == k1, "a DB slot is found again by (part, generation)");
+        int k2 = Seat(part, gen + 1);
         check.Expect(k2 != k1 || _tab[k2].Live == 0,
           "...and a re-tenanted part index takes a fresh slot rather than the dead emitter's particles");
         check.Expect(_slotOfPart[part] == k2 + 1,
@@ -377,6 +256,7 @@ internal static unsafe partial class EmitterSim
           "...and a closed slot's map entry goes with it, or the next tenant of that part index would be "
           + "handed the dead emitter's slot without its generation ever being asked");
         MapSelfCheck(check);
+        WalkAudits(check);
 
         SceneDb.Parts.Free(ph);
         SceneDb.Objects.Free(obj);
@@ -602,7 +482,7 @@ internal static unsafe partial class EmitterSim
             SceneDb.PartWorld[pTrail] = Matrix4x4.CreateTranslation(4.11f, 0f, 0f);
             SceneDb.TouchPart(pTrail, Dirty.Xform);
             StepDb(scene, 105);
-            int sTrailBreath = _tables.SlotOfPart[pTrail] - 1;
+            int sTrailBreath = _slotOfPart[pTrail] - 1;
             check.Expect(_tables.SleepIdxPlus1[pTrail] == 0 && sTrailBreath >= 0 && _tab[sTrailBreath].Live == 1,
                 "crossing trail spacing via accumulated leftover wakes SleepTrailIdle and spawns 1 particle");
 
@@ -611,8 +491,8 @@ internal static unsafe partial class EmitterSim
             DbEmitterChannels.Write(pExpl, Ctl.EmDetonate, new Vector4(1f, 0f, 0f, 0f), 1f);
             StepDb(scene, 106);
 
-            int sRate0 = _tables.SlotOfPart[pRate0] - 1;
-            int sExpl = _tables.SlotOfPart[pExpl] - 1;
+            int sRate0 = _slotOfPart[pRate0] - 1;
+            int sExpl = _slotOfPart[pExpl] - 1;
             check.Expect(_tables.SleepIdxPlus1[pRate0] == 0 && sRate0 >= 0 && _tab[sRate0].Live > 0,
                 "animated EmBirthRate > 0 wakes sleeping rate0 emitter and spawns particles on the same frame");
             check.Expect(_tables.SleepIdxPlus1[pExpl] == 0 && sExpl >= 0 && _tab[sExpl].Live == 5,
@@ -645,7 +525,7 @@ internal static unsafe partial class EmitterSim
             SceneDb.PartWorld[pBlast] = Matrix4x4.CreateTranslation(2.02f, 8f, 0f); // 2m in 0.125s = 16 m/s > 7.5 m/s
             SceneDb.TouchPart(pBlast, Dirty.Xform);
             StepDb(scene, 110);
-            int sSlow = _tables.SlotOfPart[pSlow] - 1;
+            int sSlow = _slotOfPart[pSlow] - 1;
             check.Expect(_tables.SleepIdxPlus1[pSlow] == 0 && sSlow >= 0 && _tab[sSlow].Live == 1,
                 "SleepFountainWait wakes on the exact step SpawnAcc + dt reaches 1/rate and spawns");
             check.Expect(_tables.SleepIdxPlus1[pBlast] == 0,
@@ -666,7 +546,7 @@ internal static unsafe partial class EmitterSim
             DbInputs.PartCreated(pCulled); DbScene.Join(scene, objCulled);
             DbEmitterChannels.Write(pCulled, Ctl.EmBirthRate, new Vector4(20f, 0f, 0f, 0f), 1f);
             StepDb(scene, 112); // in view -> spawns live particles
-            int sCulled = _tables.SlotOfPart[pCulled] - 1;
+            int sCulled = _slotOfPart[pCulled] - 1;
             check.Expect(sCulled >= 0 && _tab[sCulled].Live > 0, "culled-sleep test emitter spawns live particles while in view");
 
             // Move behind camera AND veil by fog-of-war -> must enroll SleepCulled despite Live > 0 and PartReveal = 0.
@@ -700,8 +580,7 @@ internal static unsafe partial class EmitterSim
             int sImm = Slot0(in imm);
             for (int f = 0; f < 30; f++)
             {
-                Grow(ref _tab[sImm], in imm, 0.2f);
-                Tick(ref _tab[sImm], ref imm, 0.2f);
+                Drive(ref imm, 0.2f);
             }
             check.Expect(_tab[sImm].Live == 60 && _capLost == lostBefore,
                 $"Grow reserves headroom for live + burst so immortal/spiking fountains lose zero births (live={_tab[sImm].Live}, lost={_capLost - lostBefore})");
@@ -836,73 +715,84 @@ internal static unsafe partial class EmitterSim
     private static void MapSelfCheck(Checker check)
     {
         Reset();
-        // Dynamic table growth past InitialEmitters (256) and self-healing reverse-index lookup.
+        // The table grows past what it holds at first, and an area's edge empties it. Lookup, eviction and a map entry that went missing are
+        // checked beside the pool (cx_core emitter_pool.rs).
         int probe = InitialEmitters + 64;
-        for (int p = 1; p <= probe; p++) FindDb(p, 1u);
-        check.Expect(_tabN == probe && _tab.Length >= probe && _slotOfPart[1] == 1 && _slotOfPart[probe] == probe,
-          $"slot table grows dynamically past initial capacity ({_tabN}/{probe}, len {_tab.Length})");
-        _slotOfPart[3] = 0;
-        int had = _tabN;
-        check.Expect(FindDb(3, 1u) == 2 && _tabN == had && _slotOfPart[3] == 3,
-          "a part whose map entry went missing finds its own slot in the scan and re-maps it, rather than "
-          + "being handed a second one");
-        _slotOfPart[4] = 1;
-        check.Expect(FindDb(4, 1u) == 3 && _tabN == had && _slotOfPart[4] == 4,
-          "...and an entry naming ANOTHER part's slot is no entry at all");
+        for (int p = 1; p <= probe; p++) Seat(p, 1u);
+        check.Expect(_tabN == probe && _slotOfPart[1] == 1 && _slotOfPart[probe] == probe, $"the slot table grows past what it holds at first ({_tabN}/{probe})");
+        uint mine = SceneDb.Parts.IdAt(1).Gen;
+        _tab[0].Gen = mine;
+        bool own = SlotOf(1) == 0;
+        _tab[0].Gen = mine + 1;
+        check.Expect(own && SlotOf(1) < 0, "a slot is its own part's, and not that of the next part to have the row");
         Reset();
         check.Expect(_slotOfPart[2] == 0 && _slotOfPart[probe] == 0,
           "an area edge or context loss empties the map with the table -- a surviving entry would point into "
           + "slots the next area re-tenants");
+        check.Expect(AcquireOf(-1) == 0, "a part that is none has no texture");
 
-        // Bounded-pool stale eviction and clean reverse-map unmapping on a tiny isolated Rust pool.
-        IntPtr capPool = cxrs_emitter_pool_new(8, 32, 8, 64);
-        try
-        {
-            cxrs_emitter_pool_set_frame(capPool, 1);
-            NativeFindOutcome fo;
-            for (int p = 1; p <= 8; p++) cxrs_emitter_pool_find_db(capPool, p, 1u, &fo);
-            cxrs_emitter_pool_set_frame(capPool, 5);
-            int ev = cxrs_emitter_pool_find_db(capPool, 9, 1u, &fo);
-            check.Expect(ev == 0 && fo.Action == FindReclaimed
-                         && cxrs_emitter_pool_map_entry(capPool, 1) == 0
-                         && cxrs_emitter_pool_map_entry(capPool, 9) == 1,
-                         "full bounded pool evicts oldest unseen slot and clears evicted part map");
-        }
-        finally { cxrs_emitter_pool_free(capPool); }
-
-        // TexOf(-1) guard against tombstoned parts.
-        Slot blankSlot = new() { Part = -1 };
-        check.Expect(TexOf(ref blankSlot, -1) == 0, "TexOf ignores tombstoned part indices safely");
-
-        // Arena growth preserves live particles across all slots, and ForgetDbPart returns freed slices for reuse.
-        Reset();
-        int sa = FindDb(10, 1u), sb = FindDb(11, 1u);
-        Emitter ea = Params(ModeLightning); ea.Part = 10; ea.BirthRate = 2000f; ea.Life = 1f;
-        Emitter eb = Params(ModeLightning); eb.Part = 11; eb.BirthRate = 100f; eb.Life = 1f;
-        check.Expect(Open(ref _tab[sa], in ea) && Open(ref _tab[sb], in eb),
-          "both DB emitters open cleanly before arena growth");
-        Particle pa = Take(ref _tab[sa]); pa.Roll = 42f;
-        Particle pb = Take(ref _tab[sb]); pb.Roll = 99f;
-        int cap0 = _tables.ArenaCap;
-        ea.BirthRate = 6000f;
-        check.Expect(Grow(ref _tab[sa], in ea, 0f) && _tables.ArenaCap > cap0,
-          $"growing a slot past {cap0} doubles arena capacity ({_tables.ArenaCap})");
-        check.Expect(_tab[sa].Live == 1 && At(ref _tab[sa], 0).Roll == 42f
-                     && _tab[sb].Live == 1 && At(ref _tab[sb], 0).Roll == 99f,
-          "arena growth preserves live particles and canary values across all existing slots");
+        // Growth of the arena keeps what lives in every slot, and what a dead part gives back is used again.
+        Emitter ea = Params(ModeLightning), eb = Params(ModeLightning), ec = Params(ModeLightning);
+        (ea.Part, ea.BirthRate, ea.Life) = (10, 2000f, 1f);
+        (eb.Part, eb.BirthRate, eb.Life) = (11, 100f, 1f);
+        (ec.Part, ec.BirthRate, ec.Life) = (12, 100f, 1f);
+        ref Slot sa = ref _tab[Slot0(in ea)];
+        int bAt = Slot0(in eb);
+        sa = ref _tab[_slotOfPart[10] - 1];
+        Take(ref sa).Roll = 42f;
+        Take(ref _tab[bAt]).Roll = 99f;
+        EnrollSlot(ref sa, 0);
+        bool held = Particles.HoldsForCheck(10);
+        int cap0 = _sim.V.Arena;
+        // a bolt with a target keeps its links and gets the others
+        (ea.HasTarget, ea.TargetPos, ea.BirthRate, ea.BoltDelay) = (true, Vector3.UnitX, 6000f, 1f);
+        Drive(ref ea, 0f);
+        check.Expect(_sim.V.Arena > cap0, $"a slot that outgrows {cap0} particles makes the arena larger ({_sim.V.Arena})");
+        sa = ref _tab[_slotOfPart[10] - 1];
+        check.Expect(sa.Live == 6000 && At(ref sa, 0).Roll == 42f && _tab[bAt].Live == 1 && At(ref _tab[bAt], 0).Roll == 99f,
+          "the arena's growth keeps the living particles of every slot");
+        check.Expect(held && !Particles.HoldsForCheck(10), "...and the pass lets go of where they lay");
+        Particles.ForgetPart(10);
+        Ask said = default;
+        (ea.PartScale, _capSaid) = (3f, false);
+        Fill(ref said, in ea, null);
+        check.Expect(said.PartScale == 3f, "a bolt's zigzag has the scale of its part");
+        _sim.V.Tell->CapLost++;
+        Hear();
+        check.Expect(_capSaid, "births a full block refuses are said");
+        (_sim.V.Tell->CapLost, _capSaid) = (0, false);
         ForgetDbPart(11);
-        check.Expect(cxrs_emitter_pool_free_count(_emitterPool) >= 1,
-          "forgetting a mid-arena slot returns its particle slice to the coalescing free list");
-        int topBefore = cxrs_emitter_pool_slot_top(_emitterPool);
-        int sc = FindDb(12, 1u);
-        Emitter ec = Params(ModeLightning); ec.Part = 12; ec.BirthRate = 100f; ec.Life = 1f;
-        check.Expect(Open(ref _tab[sc], in ec) && _tab[sc].Base == 0
-                     && cxrs_emitter_pool_slot_top(_emitterPool) == topBefore,
-          "...and a newly opened emitter reuses that coalesced freed slice without bumping arena top");
+        check.Expect(_sim.V.FreeN >= 1, "a dead part's block goes back to the free list");
+        int topBefore = _sim.V.Top;
+        int sc = Slot0(in ec);
+        check.Expect(_tab[sc].Cap == 128 && _sim.V.Top == topBefore, "...and the next emitter has it, not more of the arena");
+
+        // No part 12 was ever filed, which is what the slot of a part that ended unheard looks like.
+        (int frameWas, int astray) = (_frame, _sim.V.Tell->Astray);
+        _frame = _tabN + sc;
+        Audit();
+        check.Expect(_slotOfPart[12] == 0 && _tab[sc].Part < 0 && _sim.V.Tell->Astray == astray + 1, "the slot of a part that is gone is let go, and counted");
+        (_frame, _sim.V.Tell->Astray) = (frameWas, astray);
     }
 
-    /// <summary>The database twin of <see cref="BothSources"/>'s engine emitter: one emitter node whose
-    /// <see cref="EmitterDef"/> and controller REST keys state the same parameter set.</summary>
+    /// <summary>The walk looks its slots over as it goes: one of a part that ended unheard is gone after the frame whose turn it is, and one
+    /// that is only seen again in a second view of the same frame waits.</summary>
+    private static void WalkAudits(Checker check)
+    {
+        DbId scene = SceneDb.Scenes.Alloc();
+        SceneDb.SceneAnimOn[scene.Index] = true;
+        using (var stage = new ForCheck(static _ => { }))
+        {
+            stage.Step(scene, 1f / 60f);
+            int s = Seat(12, 1u);   // no part 12 was ever filed
+            stage.Step(scene, 1f / 60f, again: true);
+            bool waits = _slotOfPart[12] == s + 1;
+            stage.Step(scene, 1f / 60f);
+            check.Expect(waits && _slotOfPart[12] == 0 && _tab[s].Part < 0 && _sim.V.Tell->Astray == 1, $"a frame of the walk lets go of the slot of a part that is gone, and a second view of it does not (waited {waits}, {_sim.V.Tell->Astray} counted)");
+        }
+        SceneDb.Scenes.Free(scene);
+    }
+
     private static ModelDef DbModel(int flags)
     {
         var m = new ModelDef { Name = "cx_bothsrc", ContentHash = 0xB0D15 };
@@ -954,43 +844,106 @@ internal static unsafe partial class EmitterSim
         e.PartScale = 1f;
         e.M.Orient = new Quat { W = 1f };
         e.M.PrevRot = new Quat { W = 1f };
-        Basis(ref e);
+        (e.HasOwner, e.WorldRot, e.OwnerRot) = (true, e.M.Orient, e.M.Orient);
+        (e.M.Bx, e.M.By, e.M.Bz) = (Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ);
         return e;
     }
 
-    /// <summary>Open slot 0 for this snapshot, as the walk would. Returns its index.</summary>
+    /// <summary>The part an emitter made by hand sits on.</summary>
+    private const int CheckPart = 1;
+
+    /// <summary>A fresh slot for <paramref name="e"/>, resolved and with its block, one fixed state of chance and nothing alive.</summary>
     private static int Slot0(in Emitter e)
     {
-        cxrs_emitter_pool_seed_slot(_emitterPool, 0, e.Part);
-        _tabN = 1;
-        _tab[0] = default;
-        _tab[0].Index = 0;
-        _tab[0].Part = e.Part;
-        _tab[0].Rng = 0x1234567u;
-        Open(ref _tab[0], in e);
-        return 0;
+        int part = e.Part < 0 ? CheckPart : e.Part;
+        if (_slotOfPart[part] != 0) Tells(Do.Forget, part);
+        Emitter once = e;
+        Drive(ref once, 0f, steps: false);
+        int s = _slotOfPart[part] - 1;
+        _tab[s].Rng = 0x1234567u;
+        return s;
     }
 
+    /// <summary>...with room for at least <paramref name="minCap"/> particles.</summary>
     private static int Slot0(in Emitter e, int minCap)
     {
-        Slot0(in e);
-        if (_tab[0].Cap < minCap)
-        {
-            Emitter sized = e;
-            sized.BirthRate = minCap;
-            sized.Life = 1f;
-            Grow(ref _tab[0], in sized, 0f);
-        }
-        return 0;
+        int s = Slot0(in e);
+        if (_tab[s].Cap >= minCap || e.Mode == ModeSingle) return s;
+        Emitter sized = e;
+        (sized.BirthRate, sized.Life, sized.Detonate) = (minCap, 1f, false);
+        Drive(ref sized, 0f);
+        return s;
     }
 
-    /// <summary>One fountain frame, in <see cref="Advance"/>'s order with the mover left out: the mover reads
-    /// a live Scene for wind and collision, and nothing this check asserts goes through it.</summary>
-    private static void Tick(ref Slot slot, ref Emitter e, float dt)
+    /// <summary>The slot of a part that has nothing but its number and generation.</summary>
+    private static int Seat(int part, uint gen)
     {
-        FountainAge(ref slot, ref e, dt);
-        FountainBirth(ref slot, ref e, dt);
+        Emitter e = Params(ModeFountain);
+        e.Part = part;
+        Drive(ref e, 0f, steps: false, gen);
+        return _slotOfPart[part] - 1;
     }
+
+    /// <summary>One step of the emitter <paramref name="e"/> by itself, whose state it takes and answers.</summary>
+    private static void Drive(ref Emitter e, float dt, bool steps = true, uint gen = 0)
+    {
+        AskState s = _asks;
+        int part = e.Part < 0 ? CheckPart : e.Part;
+        if (_slotOfPart[part] != 0) _tab[_slotOfPart[part] - 1].Mut = e.M;
+        Begin(dt, steps, true);
+        ref Ask a = ref s.Of[0];
+        s.With[0] = new Aside { Scene = e.Scene };
+        Fill(ref a, in e, null);
+        (a.Part, a.PartGen, a.Gen) = (part, gen, gen != 0 ? gen : e.Obj.Gen);
+        StepAsked(1, last: false);
+        Answer r = _sim.V.Answers[0];
+        if (r.Asked != Wish.AsItIs) e.Detonate = r.Asked == Wish.Kept;
+        if (r.Slot >= 0) e.M = _tab[r.Slot].Mut;
+    }
+
+    /// <summary>One step of the emitter on <paramref name="part"/> as the walk does it, whatever the view. Its living particles.</summary>
+    private static int StepPart(int part, float dt)
+    {
+        DbId obj = SceneDb.PartObj[part];
+        Emitter e = default;
+        if (!CullDbFast(part, obj, SceneDb.PartWorld[part].Translation, out EmitterPre pre)) return -1;
+        FillDbForSim(in pre, ref e);
+        Begin(dt, true, true);
+        Queue(in pre, in e, SlotOf(part));
+        _asks.N = 0;
+        StepAsked(1, last: false);
+        Answer r = _sim.V.Answers[0];
+        if (r.Asked != Wish.AsItIs) SceneDb.PartDetonate[part] = (byte)(r.Asked == Wish.Kept ? 1 : 0);
+        return r.Slot < 0 ? -1 : _tab[r.Slot].Live;
+    }
+
+    /// <summary>An explosion that flies along <paramref name="way"/>, a place a frame, and goes off at its end or not: what it does to the air.</summary>
+    internal static void ExplodeForCheck(ReadOnlySpan<Vector3> way, float radius, bool goesOff)
+    {
+        Reset();
+        Emitter e = Params(ModeExplosion);
+        (e.WindStrength, e.BirthRate) = (radius, 5f);
+        for (int i = 0; i < way.Length; i++)
+        {
+            (e.WorldPos, e.Detonate) = (way[i], goesOff && i == way.Length - 1);
+            Drive(ref e, 1f / 60f);
+        }
+        Reset();
+    }
+
+    /// <summary>The next free particle of a block, none when it is full.</summary>
+    private static Particle Take(ref Slot slot) => slot.Live < slot.Cap ? At(ref slot, slot.Live++) : default;
+
+    private static void Clear(Particle p)
+    {
+        p.Pos = Vector3.Zero; p.PrevPos = Vector3.Zero; p.Vel = Vector3.Zero;
+        p.InhVel = Vector3.Zero; p.InhDecay = 0f; p.SplatNormal = Vector3.Zero;
+        p.Roll = 0f; p.Age = 0f; p.FrameTime = 0f; p.Frame = 0; p.Splat = 0;
+    }
+
+    private static void ChunkSync(ref Slot slot, in Emitter e) => ChunkSync(ref slot, e.ChunkName, e.Scene, e.Spin, e.Scale);
+
+    private static Vector3 Rotate(in Quat q, Vector3 v) => Vector3.Transform(v, new Quaternion(q.X, q.Y, q.Z, q.W));
 
     /// <summary>How far from the emitter, along either axis, a 10 x 10 cm spawn rectangle puts its newborns on an
     /// object of this scale: 64 of them, or the one a Single emitter has.</summary>
@@ -1001,12 +954,8 @@ internal static unsafe partial class EmitterSim
         e.SpawnX = e.SpawnY = 10f; e.Scale = scale; e.BirthRate = 64f; e.Life = 10f;
         Slot0(in e, 64);
         ref Slot slot = ref _tab[0];
-        switch (mode)
-        {
-            case ModeFountain: FountainBirth(ref slot, ref e, 1f); break;
-            case ModeExplosion: e.Detonate = true; ExplosionBirth(ref slot, ref e, IntPtr.Zero, 1f / 60f); break;
-            default: Single(ref slot, ref e, 1f / 60f); break;
-        }
+        e.Detonate = mode == ModeExplosion;
+        Drive(ref e, mode == ModeFountain ? 1f : 1f / 60f);
         float reach = 0f;
         for (int i = 0; i < slot.Live; i++)
         {
@@ -1029,11 +978,6 @@ internal static unsafe partial class EmitterSim
           $"a flame scaled to a tenth is the same flame ten times smaller ({n} and {m} particles, tops {full[0]} and {small[0]})");
         n = Rise(1f, true, full); m = Rise(0.1f, true, small);
         check.Expect(n == m && n >= 4 && small[0] == full[0], "a thrown chunk keeps its speed and gravity whatever threw it");
-        Emitter e = Params(ModeFountain);
-        e.Scale = 0.1f;
-        check.Expect(MotionScale(in e) == 0.1f, "an emitter's speeds take its object's scale");
-        e.Flags = FP2P;
-        check.Expect(MotionScale(in e) == 1f, "a p2p emitter's do not: its target sets its reach");
     }
 
     /// <summary>Run a jittered, spreading, falling fountain for one second at <paramref name="scale"/> and copy out where
@@ -1049,20 +993,11 @@ internal static unsafe partial class EmitterSim
         e.Chunk = chunk;
         for (int i = 0; i < 60; i++)
         {
-            FountainAge(ref slot, ref e, 1f / 60f);
-            Standard(ref slot, ref e, IntPtr.Zero, 1f / 60f);
-            FountainBirth(ref slot, ref e, 1f / 60f);
+            Drive(ref e, 1f / 60f);
         }
         int n = Math.Min(slot.Live, at.Length);
         for (int i = 0; i < n; i++) at[i] = At(ref slot, i).Pos;
         return n;
-    }
-
-    private static Span<byte> Lit(string s)
-    {
-        byte[] b = new byte[s.Length + 1];
-        for (int i = 0; i < s.Length; i++) b[i] = (byte)s[i];
-        return b;
     }
 
     private static bool Near(Vector3 a, Vector3 b) => (a - b).Length() < 1e-4f;

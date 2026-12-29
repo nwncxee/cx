@@ -96,8 +96,7 @@ internal static unsafe partial class EmitterSim
         int s = Slot0(in e);
         ref Slot slot = ref _tab[s];
 
-        Advance(ref slot, ref e, IntPtr.Zero, 0.1f);
-        slot.Mut = e.M;
+        Drive(ref e, 0.1f);
         ChunkSync(ref slot, in e);
 
         check.Expect(slot.Live == 1, $"C1: fountain chunk emitter birthed 1 live chunk (got {slot.Live})");
@@ -129,8 +128,7 @@ internal static unsafe partial class EmitterSim
         int s = Slot0(in e);
         ref Slot slot = ref _tab[s];
 
-        Advance(ref slot, ref e, IntPtr.Zero, 0.1f);
-        slot.Mut = e.M;
+        Drive(ref e, 0.1f);
         ChunkSync(ref slot, in e);
         DbId chunk = ChunkAt(ref slot, 0);
 
@@ -139,17 +137,15 @@ internal static unsafe partial class EmitterSim
                      "C2: initial \"impact\" finishes before death so recycle replay is unambiguous");
 
         e.BirthRate = 0f;
-        Advance(ref slot, ref e, IntPtr.Zero, 0.6f);
-        Advance(ref slot, ref e, IntPtr.Zero, 0.05f);
-        slot.Mut = e.M;
+        Drive(ref e, 0.6f);
+        Drive(ref e, 0.05f);
         ChunkSync(ref slot, in e);
         check.Expect(slot.Live == 0 && SceneDb.Objects.Valid(chunk) && SceneDb.ObjScene[chunk.Index].IsNull,
                      "expired chunk detaches from scene while keeping its pooled object");
 
         e.BirthRate = 10f;
         e.Scale = 2.25f;
-        Advance(ref slot, ref e, IntPtr.Zero, 0.1f);
-        slot.Mut = e.M;
+        Drive(ref e, 0.1f);
         ChunkSync(ref slot, in e);
 
         DbId reborn = ChunkAt(ref slot, 0);
@@ -169,8 +165,7 @@ internal static unsafe partial class EmitterSim
         At(ref slot, 0).Age = e.Life;
         e.Scale = 0.5f;
         e.M.SpawnAcc = 0f;
-        Advance(ref slot, ref e, IntPtr.Zero, 0.1f);
-        slot.Mut = e.M;
+        Drive(ref e, 0.1f);
         ChunkSync(ref slot, in e);
 
         DbId sameFrame = ChunkAt(ref slot, 0);
@@ -191,8 +186,7 @@ internal static unsafe partial class EmitterSim
         ref Slot slot = ref _tab[s];
 
         e.Detonate = true;
-        Advance(ref slot, ref e, IntPtr.Zero, 0.05f);
-        slot.Mut = e.M;
+        Drive(ref e, 0.05f);
         ChunkSync(ref slot, in e);
         check.Expect(slot.Live == 2, $"C3: explosion birthed 2 chunks (got {slot.Live})");
 
@@ -205,9 +199,8 @@ internal static unsafe partial class EmitterSim
 
         for (int k = 0; k < 4; k++) DbAnim.Animate(scene, 0.5f);
         e.Detonate = false;
-        Advance(ref slot, ref e, IntPtr.Zero, 0.6f);
-        Advance(ref slot, ref e, IntPtr.Zero, 0.05f);
-        slot.Mut = e.M;
+        Drive(ref e, 0.6f);
+        Drive(ref e, 0.05f);
         ChunkSync(ref slot, in e);
         check.Expect(slot.Live == 0 && SceneDb.ObjScene[c0.Index].IsNull && SceneDb.ObjScene[c1.Index].IsNull,
                      "explosion chunks detach once expired");
@@ -215,8 +208,7 @@ internal static unsafe partial class EmitterSim
         e.Detonate = true;
         e.Scale = 1.25f;
         e.M.ModeClock = 0f;
-        Advance(ref slot, ref e, IntPtr.Zero, 0.05f);
-        slot.Mut = e.M;
+        Drive(ref e, 0.05f);
         ChunkSync(ref slot, in e);
         DbId r0 = ChunkAt(ref slot, 0), r1 = ChunkAt(ref slot, 1);
         check.Expect(slot.Live == 2 && SceneDb.ObjScene[r0.Index] == scene && SceneDb.ObjScene[r1.Index] == scene
@@ -234,8 +226,7 @@ internal static unsafe partial class EmitterSim
         int s = Slot0(in e);
         ref Slot slot = ref _tab[s];
 
-        Advance(ref slot, ref e, IntPtr.Zero, 0.1f);
-        slot.Mut = e.M;
+        Drive(ref e, 0.1f);
         ChunkSync(ref slot, in e);
 
         DbId chunk = ChunkAt(ref slot, 0);
@@ -256,14 +247,12 @@ internal static unsafe partial class EmitterSim
         int s = Slot0(in e);
         ref Slot slot = ref _tab[s];
 
-        Advance(ref slot, ref e, IntPtr.Zero, 0.1f);
-        slot.Mut = e.M;
+        Drive(ref e, 0.1f);
         ChunkSync(ref slot, in e);
         DbId chunk = ChunkAt(ref slot, 0);
 
         e.BirthRate = 0f;
-        Advance(ref slot, ref e, IntPtr.Zero, 0.2f);
-        slot.Mut = e.M;
+        Drive(ref e, 0.2f);
         ChunkSync(ref slot, in e);
         Quaternion spun = SceneDb.ObjRot[chunk.Index];
         check.Expect(spun != Quaternion.Identity, "C5: spinning unsplatted chunk rotates away from identity");
@@ -295,29 +284,26 @@ internal static unsafe partial class EmitterSim
         int s = Slot0(in e);
         ref Slot slot = ref _tab[s];
 
-        Advance(ref slot, ref e, IntPtr.Zero, 0.1f);
-        slot.Mut = e.M;
+        Drive(ref e, 0.1f);
         ChunkSync(ref slot, in e);
         DbId pooled = ChunkAt(ref slot, 0);
         int oldCap = slot.Cap;
 
         At(ref slot, 0).Age = e.Life;
         e.BirthRate = 0f;
-        Advance(ref slot, ref e, IntPtr.Zero, 0.05f);
-        slot.Mut = e.M;
+        Drive(ref e, 0.05f);
         ChunkSync(ref slot, in e);
         check.Expect(slot.Live == 0 && slot.Cap == oldCap && SceneDb.Objects.Valid(pooled),
                      "C6: dead chunk leaves live count 0 while keeping pooled object alive in old block");
 
         e.BirthRate = oldCap * 4f;
         e.Life = 10f;
-        Grow(ref slot, in e, 0.1f);
+        Drive(ref e, 0f);
         check.Expect(slot.Cap > oldCap && !SceneDb.Objects.Valid(pooled),
                      "growing past oldCap with zero live chunks frees the old block's pooled chunk objects");
 
         e.BirthRate = 20f;
-        Advance(ref slot, ref e, IntPtr.Zero, 0.1f);
-        slot.Mut = e.M;
+        Drive(ref e, 0.1f);
         ChunkSync(ref slot, in e);
         check.Expect(slot.Live >= 2, $"spawned {slot.Live} chunks before Reset()");
         DbId live0 = ChunkAt(ref slot, 0), live1 = ChunkAt(ref slot, 1);
@@ -358,7 +344,7 @@ internal static unsafe partial class EmitterSim
         };
         parentModel.NodeByName["root"] = 0; parentModel.NodeByName["thrower"] = 1;
 
-        float boostRate = Math.Max(6000, _tables.ArenaCap + 1024);
+        float boostRate = Math.Max(6000, _sim.V.Arena + 1024);
         var boostModel = new ModelDef { Name = "cx_arena_boost", ContentHash = 0xC703 };
         boostModel.Nodes = new[]
         {
@@ -396,7 +382,7 @@ internal static unsafe partial class EmitterSim
 
             // Step 1: parent births child chunk; enroll child's emitter part into DbInputs.
             StepDb(scene, 1);
-            int pSlot = FindDb(parentPart, parentObj.Gen);
+            int pSlot = SlotOf(parentPart);
             DbId chunkObj = pSlot >= 0 && _tab[pSlot].Live > 0 ? ChunkAt(ref _tab[pSlot], 0) : default;
             check.Expect(!chunkObj.IsNull && SceneDb.Objects.Valid(chunkObj),
                          "C7: StepDb spawns fx_rainice-like child chunk object");
@@ -406,19 +392,19 @@ internal static unsafe partial class EmitterSim
 
             // Step 2: advance both parent and child emitter in the same StepDb pass.
             StepDb(scene, 2);
-            int cSlot = FindDb(childPart, chunkObj.Gen);
+            int cSlot = SlotOf(childPart);
             check.Expect(cSlot >= 0 && _tab[cSlot].Part == childPart && _tab[cSlot].Live >= 1,
                          "C7: child emitter attached to pooled chunk steps and births particles in StepDb");
 
             // Step 3: force arena growth beyond current ArenaCap while both live chunk and child emitter exist.
-            int capBefore = _tables.ArenaCap;
+            int capBefore = _sim.V.Arena;
             boostObj = SpawnModelChunk(models, scene, "cx_arena_boost", Matrix4x4.Identity);
             boostPart = SceneDb.ObjPartFirst[boostObj.Index] + 1;
             DbInputs.PartCreated(boostPart);
             StepDb(scene, 3);
-            check.Expect(_tables.ArenaCap > capBefore && SceneDb.Objects.Valid(chunkObj)
+            check.Expect(_sim.V.Arena > capBefore && SceneDb.Objects.Valid(chunkObj)
                          && _tab[cSlot].Part == childPart && _tab[cSlot].Live >= 1,
-                         $"C7: StepDb arena growth ({capBefore}->{_tables.ArenaCap}) preserves pooled chunk and child emitter");
+                         $"C7: StepDb arena growth ({capBefore}->{_sim.V.Arena}) preserves pooled chunk and child emitter");
 
             // Step 4: retire parent's chunks to pooled dead tail (Live == 0, still bound in _chunks) while
             // childPart stays registered, then trigger MoveChunks -> FreeChunks inside StepDb.
@@ -463,11 +449,7 @@ internal static unsafe partial class EmitterSim
         return e;
     }
 
-    private static DbId ChunkAt(ref Slot slot, int liveIdx)
-    {
-        int r = RecIndex(_ptrs[slot.Base + liveIdx]);
-        return (uint)r < (uint)_chunks.Obj.Length ? _chunks.Obj[r] : default;
-    }
+    private static DbId ChunkAt(ref Slot slot, int liveIdx) => ChunkOf(RecordAt(slot.Base + liveIdx));
 
     private static DbId SpawnModelChunk(Dictionary<string, ModelDef> models, DbId scene, string name, Matrix4x4 world)
     {

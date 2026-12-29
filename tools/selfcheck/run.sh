@@ -149,8 +149,10 @@ if vi=$(command -v vulkaninfo) && command -v readelf > /dev/null; then
 fi
 echo ">> booting the self-checks in the JIT host..."
 # One at a time across worktrees: a boot runs the whole suite with its GPU goldens and takes every core.
+# Without AVX2, as the image that ships is compiled: System.Numerics fuses its products and sums where a processor can, and
+# a table of recorded bits would hold on some machines and not in the game.
 _boot() {
-  HOME="$home" XDG_DATA_HOME="$home/.local/share" DOTNET_ROOT="$dotnet_root" LD_LIBRARY_PATH="$native:$bin${vkdir:+:$vkdir}" \
+  DOTNET_EnableAVX2=0 HOME="$home" XDG_DATA_HOME="$home/.local/share" DOTNET_ROOT="$dotnet_root" LD_LIBRARY_PATH="$native:$bin${vkdir:+:$vkdir}" \
     "$host" "$fxr" "$bin/cx_managed.runtimeconfig.json" "$bin/cx_managed.dll" > "$out/host.log" 2>&1
 }
 cx_with_lock selfcheck _boot

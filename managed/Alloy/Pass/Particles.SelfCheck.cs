@@ -487,11 +487,12 @@ internal static unsafe partial class Particles
             check.Expect(_st.Tab.Length > InitialEmitters && _st.GFirst.Length > InitialGroups,
                          $"emitter and group tables grow dynamically ({_st.Tab.Length}, {_st.GFirst.Length})");
 
-            _st.Tab[0].Parts = (IntPtr*)0x1234;
+            uint one = 1;
+            _st.Tab[0].Parts = new ParticleList((ParticleList.Record*)0x1234, &one);
             _st.Tab[0].PartCount = 4;
             int r0Base = _st.Tab[0].RecBase, r0Cap = _st.Tab[0].RecCap;
             InvalidatePtrs();
-            check.Expect(_st.Tab[0].Parts == null && _st.Tab[0].PartCount == 0
+            check.Expect(_st.Tab[0].Parts.IsNone && _st.Tab[0].PartCount == 0
                          && _st.Tab[0].RecBase == r0Base && _st.Tab[0].RecCap == r0Cap,
                          "InvalidatePtrs clears raw Parts pointers while preserving record history slice");
             ForgetPart(50);
@@ -514,7 +515,8 @@ internal static unsafe partial class Particles
         var ptBuf = stackalloc byte[0x80];
         for (int i = 0; i < 0x80; i++) ptBuf[i] = 0;
         IntPtr ptPtr = (IntPtr)ptBuf;
-        IntPtr* ptList = &ptPtr;
+        uint first = 1;
+        var ptList = new ParticleList((ParticleList.Record*)ptPtr, &first);
         var mut = default(EmitMut);
         mut.Pos = Vector3.Zero;
         mut.Orient = new Quat { W = 1f };
@@ -603,4 +605,7 @@ internal static unsafe partial class Particles
     }
 
     private static bool Near(Vector3 a, Vector3 b) => (a - b).Length() < 1e-4f;
+
+    /// <summary>Whether the pass has particles of <paramref name="part"/> to read.</summary>
+    internal static bool HoldsForCheck(int part) => _st.SlotOfPart[part] is int i and > 0 && !_st.Tab[i - 1].Parts.IsNone;
 }

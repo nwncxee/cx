@@ -8,18 +8,14 @@
 use core::mem::size_of;
 
 use cx_core::alloy::scene::{
-    AirGroundParamsOut, AirQualityBudgetOut, DepthRangeOut, EmitBasisOut,
-    EmitBounceOut, EmitDeferOut, EmitRoomOut, FocusUpdateOut, GUI_MAX_IDX, GUI_MAX_LAYERS,
+    AirGroundParamsOut, AirQualityBudgetOut, DepthRangeOut,     FocusUpdateOut, GUI_MAX_IDX, GUI_MAX_LAYERS,
     GUI_MAX_VTX_BYTES, GuiLayerOrderKey, GuiPartitionOut, GuiStagePlanOut,
-    GuiStreamOffsets, Mat4F, MistDirtySlice, QuatWxyz, QuatXyzw, TileFadePlaneOut, TileFadeStepOut,
+    GuiStreamOffsets, Mat4F, MistDirtySlice, QuatXyzw, TileFadePlaneOut, TileFadeStepOut,
     UnseenLookParsed, Vec3F, Vec4F, ViewportScaleOut, WIND_CELLS, WindClockOut, WindSourceRec,
     air_drift_tint, air_ground_params, air_ground_tint, air_leaf_advance_due, air_leaf_tint,
     air_mote_glow, air_profile, air_quality_budget, air_ribbon_advance_accum, air_ribbon_tint,
     air_settle_keep, air_turn_wrap, cam_after_nui, cam_depth_range, cam_ortho,
-    cam_perspective, cam_view_of, cam_viewport_scales, emit_basis_from_quat, emit_blur_lerp,
-    emit_land_p2p, emit_land_standard, emit_radius_arm, emit_roll_step, emit_room,
-    emit_select_mover, emit_should_defer_explosion_burst, emit_view_radius_of, emit_want_f32,
-    frame_delta_clamp, frame_read_p11, frame_read_view_forward, gui_grow_cap, gui_is_lit_scene,
+    cam_perspective, cam_view_of, cam_viewport_scales,     emit_radius_arm,     emit_view_radius_of,     frame_delta_clamp, frame_read_p11, frame_read_view_forward, gui_grow_cap, gui_is_lit_scene,
     gui_partition_layers, gui_plan_stage, gui_stream_layout, mist_db_add_dirty_slice,
     mist_db_collapse_if_wide, placeable_holdable, placeable_retire_elapsed, target_shape_classify,
     target_shape_distance, tile_fade_box_above_plane, tile_fade_live, tile_fade_plane,
@@ -352,30 +348,6 @@ pub unsafe extern "C" fn cxrs_p18_scene_target_shape_classify(
 // ===========================================================================
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_scene_emit_select_mover(flags: i32) -> i32 {
-    emit_select_mover(flags)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_scene_emit_room(
-    cap: i32,
-    live: i32,
-    births: i32,
-    out: *mut EmitRoomOut,
-) -> u8 {
-    if !mut_ptr_ok(out) || cap < 0 || live < 0 {
-        return 0;
-    }
-    unsafe { *out = emit_room(cap, live, births) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_scene_emit_want(mode: i32, rate: f32, life: f32, dt: f32) -> i32 {
-    emit_want_f32(mode, rate, life, dt)
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_scene_emit_view_radius(
     mass: f32,
     life: f32,
@@ -401,101 +373,6 @@ pub extern "C" fn cxrs_p18_scene_emit_radius_arm(
     chunk_reach: f32,
 ) -> f32 {
     emit_radius_arm(effect != 0, aimed != 0, target_dist, ballistic, chunk_reach)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_scene_emit_defer_explosion(
-    chunk: u8,
-    asked: u8,
-    birth_rate: i32,
-    mode_clock: f32,
-    tex_pending: u8,
-    dt: f32,
-    tex_wait: f32,
-    out: *mut EmitDeferOut,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe {
-        *out = emit_should_defer_explosion_burst(
-            chunk != 0,
-            asked != 0,
-            birth_rate,
-            mode_clock,
-            tex_pending != 0,
-            dt,
-            tex_wait,
-        );
-    }
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_scene_emit_basis(
-    orient: *const QuatWxyz,
-    out: *mut EmitBasisOut,
-) -> u8 {
-    if !ptr_ok(orient) || !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe { *out = emit_basis_from_quat(*orient) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_scene_emit_roll_step(roll: f32, rate: f32, dt: f32) -> f32 {
-    emit_roll_step(roll, rate, dt)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_scene_emit_blur_lerp(
-    prev_pos: *const Vec3F,
-    pos: *const Vec3F,
-    blur_len: f32,
-    dt: f32,
-    out: *mut Vec3F,
-) -> u8 {
-    if !ptr_ok(prev_pos) || !ptr_ok(pos) || !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe { *out = emit_blur_lerp(*prev_pos, *pos, blur_len, dt) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_scene_emit_land_standard(
-    co: f32,
-    chunk: u8,
-    size_start: f32,
-    pos: *const Vec3F,
-    vel: *const Vec3F,
-    n: *const Vec3F,
-    dt: f32,
-    out: *mut EmitBounceOut,
-) -> u8 {
-    if !ptr_ok(pos) || !ptr_ok(vel) || !ptr_ok(n) || !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe { *out = emit_land_standard(co, chunk != 0, size_start, *pos, *vel, *n, dt) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_scene_emit_land_p2p(
-    co: f32,
-    chunk: u8,
-    size_start: f32,
-    pos: *const Vec3F,
-    vel: *const Vec3F,
-    n: *const Vec3F,
-    out: *mut EmitBounceOut,
-) -> u8 {
-    if !ptr_ok(pos) || !ptr_ok(vel) || !ptr_ok(n) || !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe { *out = emit_land_p2p(co, chunk != 0, size_start, *pos, *vel, *n) };
-    1
 }
 
 // ===========================================================================
@@ -1011,20 +888,6 @@ mod tests {
             assert_eq!(look.opacity_pct, 50);
 
             assert_eq!(cxrs_p18_scene_target_shape_classify(TARGET_SHAPE_SPHERE, &cpos, &cpos, &cpos, 5.0, 0.0, 100.0, 0), TARGET_WHERE_INTERIOR);
-
-            // 3. EmitterSim.
-            let mut rm = EmitRoomOut::default();
-            assert_eq!(cxrs_p18_scene_emit_room(10, 8, 5, ba.mut_ptr::<EmitRoomOut>()), 0);
-            assert_eq!(cxrs_p18_scene_emit_room(10, 8, 5, &mut rm), 1);
-            assert_eq!(rm.admitted, 2);
-            assert_eq!(rm.lost, 3);
-            let mut def = EmitDeferOut::default();
-            assert_eq!(cxrs_p18_scene_emit_defer_explosion(0, 1, 10, 0.0, 1, 0.1, 0.0, &mut def), 1);
-            assert_eq!(def.defer, 1);
-            let mut bnc = EmitBounceOut::default();
-            let up = Vec3F { x: 0.0, y: 0.0, z: 1.0 };
-            assert_eq!(cxrs_p18_scene_emit_land_standard(0.0, 0, 0.0, &cpos, &cpos, &up, 0.033, &mut bnc), 1);
-            assert_eq!(bnc.landed, 1);
 
             // 4. AlloyCamera & AlloyWind.
             let mut mat = Mat4F::default();

@@ -26,6 +26,10 @@ public sealed class ModelDef
     /// name the FILE states; the model cache then rewrites it to the resref the model was asked for, counting
     /// the difference (the engine's "Model Names Differ").</summary>
     public string Name = "";
+    /// <summary>The number of <see cref="Name"/> among the blasts (<c>WorldImpulses.ModelHash</c>), and the name it is of.</summary>
+    internal uint ImpulseHash;
+    /// <inheritdoc cref="ImpulseHash"/>
+    internal string? ImpulseOf;
     /// <summary>The model's name as its file states it, case kept (<c>Model+0x10</c>): what an object made
     /// without a name of its own is called, and so what a GUI panel loaded from a <c>.gui</c> is named.</summary>
     public string StatedName = "";

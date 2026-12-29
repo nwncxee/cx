@@ -7,7 +7,7 @@ use vstd::prelude::*;
 
 use crate::math::{
     abs_f32, clamp_f32, max_f32, sqrt_f32, v3_add, v3_cross, v3_dot, v3_len_sq, v3_norm,
-    v3_scale, v3_sub,
+    v3_scale,
 };
 
 use super::types::*;
@@ -97,80 +97,6 @@ pub fn emit_rnd(st: &mut u32, n: i32) -> i32 {
     } else {
         (next % (n as u32)) as i32
     }
-}
-
-/// Recursion depth guard for `EmitterSim.RequestBursts` (`EmitterSim.Detonate.cs`).
-#[inline]
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ok =>
-    ensures
-        ok <==> (depth >= 0 && cap > 0 && depth < cap),
-))]
-pub const fn emit_detonate_depth_ok(depth: i32, cap: i32) -> bool {
-    depth >= 0 && cap > 0 && depth < cap
-}
-
-/// Verify `EmitterSim.HoldTextures` selection count: only taken slots (`part >= 0`) with a non-zero
-/// texture id hold their texture against eviction.
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(held =>
-    requires
-        tab_n <= parts.len(),
-        tab_n <= texes.len(),
-    ensures
-        held <= tab_n,
-))]
-pub fn emit_hold_count_slots(parts: &[i32], texes: &[u32], tab_n: usize) -> usize {
-    let mut held: usize = 0;
-    let mut i: usize = 0;
-    while i < tab_n {
-        #[cfg(verus_keep_ghost)]
-        verus_builtin_macros::verus_proof_expr!({
-            verus_builtin::invariant([
-                i <= tab_n,
-                held <= i,
-                tab_n <= parts.len(),
-                tab_n <= texes.len(),
-            ]);
-            verus_builtin::decreases(tab_n - i);
-        });
-        if parts[i] >= 0 && texes[i] != 0 {
-            held += 1;
-        }
-        i += 1;
-    }
-    held
-}
-
-/// Case-insensitive ASCII byte equality for `EmitterSim.NoTexture` resref deduplication.
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(eq =>
-    ensures
-        eq <==> (a.len() == b.len()
-            && forall|k: int| 0 <= k < a.len() ==> spec_ascii_lower(a@[k]) == spec_ascii_lower(b@[k])),
-))]
-pub fn emit_resref_eq_ci(a: &[u8], b: &[u8]) -> bool {
-    let n = a.len();
-    if n != b.len() {
-        return false;
-    }
-    let mut i: usize = 0;
-    while i < n {
-        #[cfg(verus_keep_ghost)]
-        verus_builtin_macros::verus_proof_expr!({
-            verus_builtin::invariant([
-                i <= n,
-                n == a.len(),
-                n == b.len(),
-                forall|k: int| 0 <= k < i as int ==> spec_ascii_lower(a@[k]) == spec_ascii_lower(b@[k]),
-            ]);
-            verus_builtin::decreases(n - i);
-        });
-        let ca = if a[i] >= b'A' && a[i] <= b'Z' { a[i] + 32 } else { a[i] };
-        let cb = if b[i] >= b'A' && b[i] <= b'Z' { b[i] + 32 } else { b[i] };
-        if ca != cb {
-            return false;
-        }
-        i += 1;
-    }
-    true
 }
 
 /// Verus-verified `EmitterSim.Want` upper bound clamping helper (in `[1, EMIT_MAX_SLOTS]`).
@@ -391,20 +317,6 @@ pub fn emit_basis_from_quat(o: QuatWxyz) -> EmitBasisOut {
     }
 }
 
-/// `EmitterSim.QuatZ`: local Z launch axis of a WXYZ quaternion.
-#[inline]
-#[cfg_attr(verus_keep_ghost, verifier::external)]
-pub fn emit_quat_z(q: QuatWxyz) -> Vec3F {
-    if !q.w.is_finite() || !q.x.is_finite() || !q.y.is_finite() || !q.z.is_finite() {
-        return Vec3F { x: 0.0, y: 0.0, z: 1.0 };
-    }
-    Vec3F {
-        x: 2.0 * (q.x * q.z + q.w * q.y),
-        y: 2.0 * (q.y * q.z - q.w * q.x),
-        z: 1.0 - 2.0 * (q.x * q.x + q.y * q.y),
-    }
-}
-
 /// `EmitterSim.Roll`: advance roll angle wrapped into `[-EMIT_TWO_PI, EMIT_TWO_PI]`.
 /// Fixes `EmitterSim.Step.cs:563-564` single-subtraction failure on huge `rate * dt` and NaN propagation.
 #[inline]
@@ -449,42 +361,6 @@ pub fn emit_blur_lerp(prev_pos: Vec3F, pos: Vec3F, blur_len: f32, dt: f32) -> Ve
     }
 }
 
-/// Overflow- and NaN-safe time-metered fountain birth planner (`EmitterSim.FountainBirth`).
-/// Returns `(room_out, next_acc)` where `room_out.admitted <= max(cap - live, 0)`.
-#[cfg_attr(verus_keep_ghost, verifier::external)]
-pub fn emit_fountain_plan(
-    spawn_acc: f32,
-    rate: f32,
-    dt: f32,
-    cap: i32,
-    live: i32,
-) -> (EmitRoomOut, f32) {
-    let cur_acc = if spawn_acc.is_finite() && spawn_acc >= 0.0 {
-        spawn_acc
-    } else {
-        0.0
-    };
-    if !rate.is_finite() || rate < 1.0 {
-        return (EmitRoomOut { admitted: 0, lost: 0 }, cur_acc);
-    }
-    let step_dt = if dt.is_finite() && dt > 0.0 { dt } else { 0.0 };
-    let acc = cur_acc + step_dt;
-    let spacing = 1.0 / rate;
-    if acc < spacing {
-        return (EmitRoomOut { admitted: 0, lost: 0 }, acc);
-    }
-    let raw_f = (acc as f64) * (rate as f64);
-    let raw_births = if !raw_f.is_finite() || raw_f >= (EMIT_MAX_SLOTS as f64) {
-        EMIT_MAX_SLOTS
-    } else if raw_f <= 0.0 {
-        0
-    } else {
-        raw_f as i32
-    };
-    let room = emit_room(if cap > 0 { cap } else { 0 }, if live > 0 { live } else { 0 }, raw_births);
-    (room, 0.0)
-}
-
 /// Any unit vector perpendicular to `v` (`EmitterSim.Perp`).
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external)]
@@ -527,22 +403,6 @@ pub fn emit_rotation_arc(from: Vec3F, to: Vec3F) -> QuatWxyz {
         y: c[1] / s,
         z: c[2] / s,
     }
-}
-
-/// Closest point on segment `a..b` to `p` (`EmitterSim.Nearest`).
-#[inline]
-#[cfg_attr(verus_keep_ghost, verifier::external)]
-pub fn emit_nearest_on_segment(a: Vec3F, b: Vec3F, p: Vec3F) -> Vec3F {
-    if !v3_is_finite(a) || !v3_is_finite(b) || !v3_is_finite(p) {
-        return if v3_is_finite(a) { a } else { Vec3F::default() };
-    }
-    let ab = v3_sub(v3_to(b), v3_to(a));
-    let len = v3_len_sq(ab);
-    if !(len > 0.0) || !len.is_finite() {
-        return a;
-    }
-    let t = clamp_f32(v3_dot(v3_sub(v3_to(p), v3_to(a)), ab) / len, 0.0, 1.0);
-    v3_from(v3_add(v3_to(a), v3_scale(ab, t)))
 }
 
 /// NaN-safe standard bounce reflection, damping, and landing (`EmitterSim.LandStandard`).

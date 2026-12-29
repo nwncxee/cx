@@ -27,13 +27,12 @@ internal static unsafe partial class EmitterSim
     {
         var check = new Checker(log, "EmitterSim.HoldSelfCheck");
         Reset();
-        _tabN = 3;
-        _tab[0].Part = 5; _tab[0].Tex = 7;
-        _tab[1].Part = -1; _tab[1].Tex = 9;
-        _tab[2].Part = 6; _tab[2].Tex = 0;
+        int a = Seat(5, 1), b = Seat(7, 1), c = Seat(6, 1);
+        ForgetDbPart(7);
+        (_tab[a].Tex, _tab[b].Tex, _tab[c].Tex) = (7, 9, 0);
         int held = HoldTextures();
-        for (int i = 0; i < 3; i++) { _tab[i] = default; _tab[i].Part = -1; }
-        _tabN = 0;
+        (_tab[a].Tex, _tab[b].Tex) = (0, 0);
+        Reset();
         check.Expect(held == 1, $"a taken slot holds its texture, and a free slot or one with none does not (held {held})");
         log.Info(check.Ok ? "EmitterSim.HoldSelfCheck: passed" : "EmitterSim.HoldSelfCheck: FAILED");
     }

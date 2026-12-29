@@ -35,34 +35,6 @@ internal struct RustP18UnseenLookParsed
 }
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct RustP18EmitRoomOut
-{
-    public int Admitted, Lost;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustP18EmitDeferOut
-{
-    public byte Defer, _p0, _p1, _p2;
-    public float NextWait;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustP18EmitBasisOut
-{
-    public Vector3 Bx, By, Bz;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustP18EmitBounceOut
-{
-    public Vector3 Pos, Vel;
-    public RustP17QuatWxyz Quat;
-    public Vector3 SplatNormal;
-    public byte Landed, _p0, _p1, _p2;
-}
-
-[StructLayout(LayoutKind.Sequential)]
 internal struct RustP18ViewportScaleOut
 {
     public float XScale, YScale;
@@ -321,15 +293,6 @@ public static unsafe partial class RustHost
     // ---- 3. EmitterSim ----
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p18_scene_emit_select_mover(int flags);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_scene_emit_room(int cap, int live, int births, RustP18EmitRoomOut* outRm);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p18_scene_emit_want(int mode, float rate, float life, float dt);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern float cxrs_p18_scene_emit_view_radius(
         float mass, float life, float vel, float randVel, float wind,
         float sx0, float sx1, float sy0, float sy1, float smx, float smy);
@@ -337,43 +300,6 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern float cxrs_p18_scene_emit_radius_arm(
         byte effect, byte aimed, float targetDist, float ballistic, float chunkReach);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_scene_emit_defer_explosion(
-        byte chunk, byte asked, int birthRate, float modeClock, byte texPending,
-        float dt, float texWait, RustP18EmitDeferOut* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_scene_emit_basis(RustP17QuatWxyz* orient, RustP18EmitBasisOut* outBasis);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern float cxrs_p18_scene_emit_roll_step(float roll, float rate, float dt);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_scene_emit_blur_lerp(
-        Vector3* prevPos, Vector3* pos, float blurLen, float dt, Vector3* outPos);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_scene_emit_land_standard(
-        float co, byte chunk, float sizeStart, Vector3* pos, Vector3* vel, Vector3* n, float dt,
-        RustP18EmitBounceOut* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_scene_emit_land_p2p(
-        float co, byte chunk, float sizeStart, Vector3* pos, Vector3* vel, Vector3* n,
-        RustP18EmitBounceOut* outRes);
-
-    internal static int P18SceneEmitSelectMover(int flags) => cxrs_p18_scene_emit_select_mover(flags);
-
-    internal static RustP18EmitRoomOut P18SceneEmitRoom(int cap, int live, int births)
-    {
-        RustP18EmitRoomOut rm = default;
-        cxrs_p18_scene_emit_room(cap, live, births, &rm);
-        return rm;
-    }
-
-    internal static int P18SceneEmitWant(int mode, float rate, float life, float dt)
-        => cxrs_p18_scene_emit_want(mode, rate, life, dt);
 
     internal static float P18SceneEmitViewRadius(
         float mass, float life, float vel, float randVel, float wind,
@@ -384,51 +310,6 @@ public static unsafe partial class RustHost
         bool effect, bool aimed, float targetDist, float ballistic, float chunkReach)
         => cxrs_p18_scene_emit_radius_arm(
             effect ? (byte)1 : (byte)0, aimed ? (byte)1 : (byte)0, targetDist, ballistic, chunkReach);
-
-    internal static bool P18SceneEmitDeferExplosion(
-        bool chunk, bool asked, int birthRate, float modeClock, bool texPending, float dt, ref float texWait)
-    {
-        RustP18EmitDeferOut res = default;
-        cxrs_p18_scene_emit_defer_explosion(
-            chunk ? (byte)1 : (byte)0, asked ? (byte)1 : (byte)0, birthRate, modeClock,
-            texPending ? (byte)1 : (byte)0, dt, texWait, &res);
-        texWait = res.NextWait;
-        return res.Defer != 0;
-    }
-
-    internal static RustP18EmitBasisOut P18SceneEmitBasis(float w, float x, float y, float z)
-    {
-        RustP17QuatWxyz q = new() { W = w, X = x, Y = y, Z = z };
-        RustP18EmitBasisOut res = default;
-        cxrs_p18_scene_emit_basis(&q, &res);
-        return res;
-    }
-
-    internal static float P18SceneEmitRollStep(float roll, float rate, float dt)
-        => cxrs_p18_scene_emit_roll_step(roll, rate, dt);
-
-    internal static Vector3 P18SceneEmitBlurLerp(Vector3 prevPos, Vector3 pos, float blurLen, float dt)
-    {
-        Vector3 res = default;
-        cxrs_p18_scene_emit_blur_lerp(&prevPos, &pos, blurLen, dt, &res);
-        return res;
-    }
-
-    internal static RustP18EmitBounceOut P18SceneEmitLandStandard(
-        float co, bool chunk, float sizeStart, Vector3 pos, Vector3 vel, Vector3 n, float dt)
-    {
-        RustP18EmitBounceOut res = default;
-        cxrs_p18_scene_emit_land_standard(co, chunk ? (byte)1 : (byte)0, sizeStart, &pos, &vel, &n, dt, &res);
-        return res;
-    }
-
-    internal static RustP18EmitBounceOut P18SceneEmitLandP2p(
-        float co, bool chunk, float sizeStart, Vector3 pos, Vector3 vel, Vector3 n)
-    {
-        RustP18EmitBounceOut res = default;
-        cxrs_p18_scene_emit_land_p2p(co, chunk ? (byte)1 : (byte)0, sizeStart, &pos, &vel, &n, &res);
-        return res;
-    }
 
     // ---- 4. AlloyCamera & AlloyWind ----
 

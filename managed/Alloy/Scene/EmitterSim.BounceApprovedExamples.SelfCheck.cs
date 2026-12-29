@@ -58,7 +58,6 @@ internal static unsafe partial class EmitterSim
             Reset();
             StaticsOnlyAndNoFloorProbePollution(check, scenes, fixtureObjs, fixtureModels);
             Reset();
-            DtScalingMatchesEngineClamp(check);
             Reset();
             P2pBezierAndGravBounceExamples(check, floorScene);
             Reset();
@@ -80,6 +79,10 @@ internal static unsafe partial class EmitterSim
                           : "EmitterSim.BounceApprovedExamples.SelfCheck: FAILED");
     }
 
+    /// <summary>What a bounce off the ground loses, and how high above it a particle lies or is thrown back from: <c>emit_land_standard</c>'s
+    /// and <c>emit_land_p2p</c>'s.</summary>
+    private const float BounceLoss = 0.75f, LandLift = 0.02f, P2pHitLift = 0.005f;
+
     // B1: High-violence Explosion gib bounces repeatedly off z=0 walkmesh, aligns on landing with
     // LandLift + SizeStartX lift, and freezes chunk rotation once Splat == 1.
     private static void GibMultiBounceAndSettleOnFloor(Checker check, DbId scene)
@@ -99,8 +102,7 @@ internal static unsafe partial class EmitterSim
         int s = Slot0(in e);
         ref Slot slot = ref _tab[s];
         e.Detonate = true;
-        Advance(ref slot, ref e, IntPtr.Zero, 0.033f);
-        slot.Mut = e.M;
+        Drive(ref e, 0.033f);
         ChunkSync(ref slot, in e);
         check.Expect(slot.Live == 1, $"B1: explosion gib spawned 1 live chunk (got {slot.Live})");
 
@@ -109,16 +111,15 @@ internal static unsafe partial class EmitterSim
         DbId chunk = ChunkAt(ref slot, 0);
 
         bool sawAirBounce = false, sawLanded = false;
-        int hitsBefore = _bounce.Hits;
+        int hitsBefore = _sim.V.Tell->Hits;
         for (int step = 0; step < 80; step++)
         {
-            Advance(ref slot, ref e, IntPtr.Zero, 0.033f);
-            slot.Mut = e.M;
-            ChunkSync(ref slot, in e);
-            if (_bounce.Hits > hitsBefore && p.Splat == 0)
+            Drive(ref e, 0.033f);
+                ChunkSync(ref slot, in e);
+            if (_sim.V.Tell->Hits > hitsBefore && p.Splat == 0)
             {
                 sawAirBounce = true;
-                hitsBefore = _bounce.Hits;
+                hitsBefore = _sim.V.Tell->Hits;
                 check.Expect(p.Vel.Z > 0f && p.Pos.Z >= 0f,
                              $"B1: first gib floor impact reflects upward above z=0 (z={p.Pos.Z:F5}, vz={p.Vel.Z:F3})");
             }
@@ -134,8 +135,7 @@ internal static unsafe partial class EmitterSim
 
         Vector3 landedPos = p.Pos;
         Quaternion landedRot = SceneDb.ObjRot[chunk.Index];
-        Advance(ref slot, ref e, IntPtr.Zero, 0.033f);
-        slot.Mut = e.M;
+        Drive(ref e, 0.033f);
         ChunkSync(ref slot, in e);
         check.Expect(Near(p.Pos, landedPos) && SceneDb.ObjRot[chunk.Index] == landedRot
                      && Near(SceneDb.ObjPos[chunk.Index], landedPos),
@@ -154,13 +154,14 @@ internal static unsafe partial class EmitterSim
         gp.Pos = new Vector3(4f, 4f, 0.25f);
         gp.Vel = new Vector3(0f, 0f, -5f);
 
-        Standard(ref gSlot, ref gib, IntPtr.Zero, 0.1f);
+        Drive(ref gib, 0.1f);
         check.Expect(gp.Splat == 1 && gp.Vel == Vector3.Zero
                      && MathF.Abs(gp.Pos.Z - (LandLift + 0.05f)) < 1e-5f,
                      $"B2: bounceCo=0 gib zeroes velocity, sets Splat=1, lifts 0.02+0.05 (got z={gp.Pos.Z:F4})");
 
         Reset();
         Emitter blood = Params(ModeFountain);
+        blood.Life = 5f;
         blood.Scene = scene; blood.Chunk = false; blood.Splat = true;
         blood.Flags = FBounce | FSplat; blood.Bounce = 0f; blood.SizeStartX = 0.5f;
         int sb = Slot0(in blood, 4);
@@ -170,7 +171,7 @@ internal static unsafe partial class EmitterSim
         bp.Pos = new Vector3(6f, 6f, 0.25f);
         bp.Vel = new Vector3(0f, 0f, -5f);
 
-        Standard(ref bSlot, ref blood, IntPtr.Zero, 0.1f);
+        Drive(ref blood, 0.1f);
         check.Expect(bp.Splat == 1 && bp.Vel == Vector3.Zero
                      && MathF.Abs(bp.Pos.Z - LandLift) < 1e-5f,
                      $"B2: blood splat lifts only 0.02 with no SizeStartX offset (got z={bp.Pos.Z:F4})");
@@ -192,7 +193,7 @@ internal static unsafe partial class EmitterSim
         Clear(fast);
         fast.Pos = new Vector3(2.2f, 5f, 5f);
         fast.Vel = new Vector3(-5f, 0f, 0f);
-        Standard(ref slot, ref e, IntPtr.Zero, 0.1f);
+        Drive(ref e, 0.1f);
         check.Expect(fast.Splat == 0 && MathF.Abs(fast.Vel.X - 5f * BounceLoss) < 1e-4f
                      && fast.Pos.X > 2f && fast.Pos.X < 2.01f,
                      $"B3: fast gib reflects off +X wall with 0.75 loss (x={fast.Pos.X:F4}, vx={fast.Vel.X:F3})");
@@ -202,7 +203,7 @@ internal static unsafe partial class EmitterSim
         Clear(stick);
         stick.Pos = new Vector3(2.2f, 5f, 5f);
         stick.Vel = new Vector3(-5f, 0f, 0f);
-        Standard(ref slot, ref e, IntPtr.Zero, 0.1f);
+        Drive(ref e, 0.1f);
         check.Expect(stick.Splat == 1 && Near(stick.SplatNormal, Vector3.UnitX)
                      && Near(Rotate(stick.Quat, Vector3.UnitZ), Vector3.UnitX)
                      && MathF.Abs(stick.Pos.X - (2f + LandLift + 0.15f)) < 1e-4f,
@@ -223,9 +224,9 @@ internal static unsafe partial class EmitterSim
         p.Pos = new Vector3(5f, 5f, 0.5f);
         p.Vel = new Vector3(0f, 0f, -20f);
 
-        int castsBefore = _bounce.Casts;
-        Standard(ref slot, ref e, IntPtr.Zero, 0.1f);
-        check.Expect(_bounce.Casts == castsBefore && p.Splat == 0 && p.Pos.Z < -1f,
+        int castsBefore = _sim.V.Tell->Casts;
+        Drive(ref e, 0.1f);
+        check.Expect(_sim.V.Tell->Casts == castsBefore && p.Splat == 0 && p.Pos.Z < -1f,
                      $"B4: non-bouncing emitter passes straight through floor (z={p.Pos.Z:F2})");
     }
 
@@ -249,58 +250,32 @@ internal static unsafe partial class EmitterSim
         p.Vel = new Vector3(0f, 0f, -2f);
 
         long floorBefore = HitTest.FloorCasts, missBefore = HitTest.FloorMisses;
-        int hitsBefore = _bounce.Hits;
+        int hitsBefore = _sim.V.Tell->Hits;
 
-        Standard(ref slot, ref e, IntPtr.Zero, 0.5f); // z: 3.2 -> 2.2 (through dynamic cube [2.1..2.9])
-        check.Expect(_bounce.Hits == hitsBefore && p.Splat == 0 && MathF.Abs(p.Pos.Z - 2.2f) < 1e-4f,
+        Drive(ref e, 0.5f); // z: 3.2 -> 2.2 (through dynamic cube [2.1..2.9])
+        check.Expect(_sim.V.Tell->Hits == hitsBefore && p.Splat == 0 && MathF.Abs(p.Pos.Z - 2.2f) < 1e-4f,
                      $"B5: dynamic object is ignored and mid-air miss is clean (z={p.Pos.Z:F2})");
         check.Expect(HitTest.FloorCasts == floorBefore && HitTest.FloorMisses == missBefore,
                      "B5: missed vertical bounce sweep does not pollute HitTest.FloorCasts or FloorMisses");
 
         p.Vel = new Vector3(0f, 0f, -6f);
-        Standard(ref slot, ref e, IntPtr.Zero, 0.5f); // z: 2.2 -> -0.8 (through trigger and static trimesh to floor)
-        check.Expect(_bounce.Hits == hitsBefore + 1 && p.Splat == 1
+        Drive(ref e, 0.5f); // z: 2.2 -> -0.8 (through trigger and static trimesh to floor)
+        check.Expect(_sim.V.Tell->Hits == hitsBefore + 1 && p.Splat == 1
                      && MathF.Abs(p.Pos.Z - (LandLift + 0.08f)) < 1e-4f,
                      $"B5: trigger & static placeable are ignored; gib settles on floor z=0 (got z={p.Pos.Z:F4})");
         check.Expect(HitTest.FloorCasts == floorBefore && HitTest.FloorMisses == missBefore,
                      "B5: landed floor bounce does not pollute HitTest.FloorCasts or FloorMisses");
     }
 
-    // B6: Standard dt scaling clamp (0.033 / dt in [0.5, 1.0]) and zero-dt guard.
-    private static void DtScalingMatchesEngineClamp(Checker check)
-    {
-        var raw = stackalloc byte[EngineLayout.ParticleStride];
-        void CheckCase(float dt, float expectedVz, string label)
-        {
-            var p = new Particle((IntPtr)raw);
-            Clear(p);
-            p.Vel = new Vector3(4f, 0f, -10f);
-            LandStandard(0.5f, false, 0f, p, Vector3.UnitZ, dt);
-            check.Expect(MathF.Abs(p.Vel.X - 3f) < 1e-4f && MathF.Abs(p.Vel.Z - expectedVz) < 1e-4f, label);
-        }
-
-        CheckCase(1f / 60f, 3.75f, "B6: dt=1/60 clamps k=1.0 -> vz=3.75");
-        CheckCase(0.05f, 10f * 0.75f * 0.5f * (0.033f / 0.05f), "B6: dt=0.05 uses k=0.66 -> vz=2.475");
-        CheckCase(0.2f, 1.875f, "B6: dt=0.2 clamps k=0.5 -> vz=1.875");
-        CheckCase(0f, 3.75f, "B6: dt=0 avoids division by zero and uses k=1.0");
-    }
+    // B6, the clamp on a step's length: cx_core emitters/tests.rs.
 
     // B7: MoveBezier & MoveGrav bounce with uniform co scaling, +0.005 hit lift, and chunk probe extension.
     private static void P2pBezierAndGravBounceExamples(Checker check, DbId scene)
     {
-        var raw = stackalloc byte[EngineLayout.ParticleStride];
-        var p = new Particle((IntPtr)raw);
-        Clear(p);
-        p.Vel = new Vector3(2f, 0f, -4f);
-        LandP2p(0.5f, false, 0f, p, Vector3.UnitZ);
-        check.Expect(Near(p.Vel, new Vector3(1f, 0f, 2f)) && p.Splat == 0
-                     && MathF.Abs(p.Pos.Z - P2pHitLift) < 1e-5f,
-                     "B7: P2P reflection scales all axes uniformly by co and lifts 0.005 without splatting");
-
         Emitter bez = Params(ModeFountain);
         bez.Scene = scene; bez.Flags = FP2P | FP2PSel | FBounce;
         bez.HasTarget = true; bez.TargetPos = new Vector3(5f, 5f, -2f);
-        bez.M.Pos = new Vector3(5f, 5f, 1f);
+        bez.WorldPos = new Vector3(5f, 5f, 1f);
         bez.Life = 1f; bez.CombineTime = 0f; bez.Bounce = 0.1f;
 
         int sb = Slot0(in bez, 4);
@@ -311,7 +286,7 @@ internal static unsafe partial class EmitterSim
         bp.Age = 0.6f;
         bp.Vel = new Vector3(0f, 0f, -2f);
 
-        Bezier(ref bSlot, ref bez, IntPtr.Zero, 0.1f);
+        Drive(ref bez, 0.1f);
         check.Expect(bp.Splat == 1 && Near(bp.Vel, new Vector3(0f, 0f, 0.2f))
                      && MathF.Abs(bp.Pos.Z - (P2pHitLift + LandLift)) < 1e-4f,
                      $"B7: MoveBezier bounces on z=0 floor and splats when |v|^2 < 0.5 (z={bp.Pos.Z:F4})");
@@ -320,7 +295,7 @@ internal static unsafe partial class EmitterSim
         Emitter grav = ChunkEmitter(ModeFountain, "red_m_thigh", rate: 0f, life: 10f, scale: 1f);
         grav.Scene = scene; grav.Flags = FP2P | FBounce;
         grav.HasTarget = true; grav.TargetPos = new Vector3(5f, 5f, -5f);
-        grav.M.Pos = new Vector3(5f, 5f, 1f);
+        grav.WorldPos = new Vector3(5f, 5f, 1f);
         grav.DeadSpace = 0.01f; grav.P2pDrag = 1f; grav.P2pGrav = 0f;
         grav.Bounce = 0f; grav.SizeStartX = 0.5f;
 
@@ -331,7 +306,7 @@ internal static unsafe partial class EmitterSim
         gp.Pos = new Vector3(5f, 5f, 0.4f);
         gp.Vel = new Vector3(0f, 0f, -3f); // now.Z = 0.1 (> 0), extended endpoint = 0.1 + (-0.3)*0.5 = -0.05 (< 0)
 
-        Grav(ref gSlot, ref grav, IntPtr.Zero, 0.1f);
+        Drive(ref grav, 0.1f);
         check.Expect(gp.Splat == 1
                      && MathF.Abs(gp.Pos.Z - (P2pHitLift + LandLift + 0.5f)) < 1e-4f,
                      $"B7: MoveGrav extends chunk probe by SizeStartX and applies 0.005+0.02+0.5 lift (z={gp.Pos.Z:F4})");

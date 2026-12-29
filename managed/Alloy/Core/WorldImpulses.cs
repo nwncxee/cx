@@ -229,18 +229,10 @@ internal static partial class WorldImpulses
             ref s.Core, at, ClothWaveSpeed * gain, ClothWakeSpeed * gain, includeWalkers: false, excludeObj: 0u, excludeModel: 0u);
     }
 
-    /// <summary>Evaluate transient particle displacement (metres over <paramref name="dt"/>) at <paramref name="at"/>
-    /// for <see cref="EmitterSim"/> particle movers, excluding shockwaves born from <paramref name="excludeObj"/>
-    /// or <paramref name="excludeModel"/> so multi-hit spells do not self-displace. Fast single-branch exit when calm.</summary>
-    internal static Vector3 SampleParticleDisplacement(Vector3 at, float dt, uint excludeObj = 0u, uint excludeModel = 0u)
-    {
-        float gain = Enabled.V ? Strength.V * Particles.V : 0f;
-        if (!(gain > 0f) || !(dt > 0f) || !float.IsFinite(dt)) return Vector3.Zero;
-        WorldImpulsesState s = _s;
-        if (s.Core.AnyWaves == 0 && s.Core.AnyWakes == 0) return Vector3.Zero;
-        return RustHost.P17AcImpSampleField(
-            ref s.Core, at, PartWaveSpeed * gain, PartWakeSpeed * gain, includeWalkers: true, excludeObj, excludeModel) * dt;
-    }
+    /// <summary>The field itself, for the particles, which are pushed by it and leave wakes in it (<c>emitters::Sim::run</c>).</summary>
+    internal static ref RustP17AcImpCore Field => ref _s.Core;
+    /// <summary>How hard it pushes a particle, beside <see cref="PartWaveSpeed"/>.</summary>
+    internal static float ParticleGain => Enabled.V ? Strength.V * Particles.V : 0f;
 
     /// <summary>Ambient Air wind-gust availability at world XY (<paramref name="xy"/>): 1 when no impulse is playing
     /// nearby, dropping smoothly to 0 inside an active shockwave or combat/projectile wake zone so Air wind gusts
