@@ -699,7 +699,8 @@ pub(crate) fn create(sh: &Shared, b: &mut Backend, desc: &PipelineDescFfi, label
         Some(p) => p,
         None => build_whole(sh, b, &base).map_err(|r| refuse_whole(b, key, r, what))?,
     };
-    file_new(sh, b, key, &base, &Fresh { handle, linked: linked.is_some(), since, what })
+    tally::tallied(b, since, desc.prewarmed != 0, what);
+    file_new(sh, b, key, &base, &Fresh { handle, linked: linked.is_some(), what })
 }
 
 /// Is a pipeline of `d` linked from libraries? A mesh one is not.
@@ -723,19 +724,16 @@ fn link_now(sh: &Shared, b: &mut Backend, base: &BuildInput, what: &str) -> Opti
     linked
 }
 
-/// What the game thread has just made: `handle`, begun at tick `since` and named `what`. One that was `linked` is to be
-/// followed by its optimised link.
+/// What the game thread has just made: `handle`, named `what`. One that was `linked` is to be followed by its optimised link.
 struct Fresh<'a> {
     handle: vk::Pipeline,
     linked: bool,
-    since: i64,
     what: &'a str,
 }
 
 /// An id for the pipeline just made of `base`, filed under its key.
 fn file_new(sh: &Shared, b: &mut Backend, key: PipeKey, base: &BuildInput, made: &Fresh<'_>) -> Outcome<PipelineId> {
     b.pipe.cache.dirty = true;
-    tally::tallied(b, made.since, base.desc.prewarmed != 0, made.what);
     labels::name_object(sh, made.handle, made.what);
     let oid = library::add_obj(
         b,
@@ -808,7 +806,8 @@ fn ahead(
     let base = base_input(sh, b, desc, dyn_blend, r);
     if can_link(b, desc) && parts_ahead::ready(sh, b, &base, &key, what)? {
         if let Some(handle) = link_now(sh, b, &base, what) {
-            return file_new(sh, b, key, &base, &Fresh { handle, linked: true, since, what });
+            tally::linked(b, since, what);
+            return file_new(sh, b, key, &base, &Fresh { handle, linked: true, what });
         }
     }
     // no id holds the new object yet: it starts unreferenced, so it goes with its last id

@@ -142,6 +142,7 @@ internal static partial class GpuGolden
         DisplayBlendSelfCheck(vk, check, log);
         PipelineLibrarySelfCheck(vk, check, log);
         PipelineLibraryLifetimeSelfCheck(vk, check, log);
+        PipelineAheadSelfCheck(vk, check, log);
         LinkedVerticesSelfCheck(vk, check, log);
         BindlessPastSelfCheck(vk, check, log);
         DeferredWalkSelfCheck(vk, check, log);

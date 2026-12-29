@@ -132,6 +132,13 @@ pub(crate) fn tallied(b: &mut Backend, since: i64, material: bool, what: &str) {
     record(b, ms, material, what);
 }
 
+/// One pipeline linked from parts that a worker built, as the frame thread did from tick `since`: the worker's, like one it
+/// built whole.
+pub(crate) fn linked(b: &mut Backend, since: i64, what: &str) {
+    load_builds::built_here(ms_since(since), format_args!("pipeline {what}"));
+    taken_in(b, what);
+}
+
 /// One pipeline a worker built, taken in as `what`: the hold's work while it is up, and at no time a frame's.
 pub(crate) fn taken_in(b: &mut Backend, what: &str) {
     if b.dev.tally.under_hold {

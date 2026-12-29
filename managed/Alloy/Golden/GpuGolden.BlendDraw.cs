@@ -37,6 +37,16 @@ internal static partial class GpuGolden
     private static PipelineId BlendPipeline(VkBackend vk, ShaderId vs, ShaderId fs, string label, Format target, BlendFactor src, BlendFactor dst,
                                             bool ahead = false)
     {
+        PipelineDesc d = BlendDesc(vs, fs, label, target, src, dst);
+        if (!ahead) return vk.CreatePipeline(d);
+        PipelineId made = default;
+        for (int i = 0; i < 2000 && vk.CreatePipelineAsync(d, out made).AskAgain(); i++)
+            BlockingWait.Sleep(5, "a golden waits for the worker's pipeline");
+        return made;
+    }
+
+    private static PipelineDesc BlendDesc(ShaderId vs, ShaderId fs, string label, Format target, BlendFactor src, BlendFactor dst)
+    {
         var d = new PipelineDesc
         {
             Vs = vs, Fs = fs, Topo = Topology.Triangles, Raster = new RasterState(CullMode.None),
@@ -44,11 +54,7 @@ internal static partial class GpuGolden
         };
         d.Targets.ColorCount = 1; d.Targets.Colors[0] = target; d.Targets.Depth = Format.Unknown; d.Targets.Samples = 1;
         d.Blend[0] = new AttachmentBlend(true, src, dst, src, dst);
-        if (!ahead) return vk.CreatePipeline(d);
-        PipelineId made = default;
-        for (int i = 0; i < 2000 && vk.CreatePipelineAsync(d, out made).AskAgain(); i++)
-            BlockingWait.Sleep(5, "a golden waits for the worker's pipeline");
-        return made;
+        return d;
     }
 
     /// <summary>The fixture drawn through <paramref name="pipe"/> into a fresh <paramref name="target"/> image (RGBA16F or
