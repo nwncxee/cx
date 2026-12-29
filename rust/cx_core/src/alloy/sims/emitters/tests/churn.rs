@@ -5,10 +5,11 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 use super::super::step::EPSILON;
+use super::super::vec3::{V3, ZERO, len, sub};
 use super::{STILL, Std, frame, sim_of};
 use crate::alloy::core::world_impulses::WorldImpulsesCore;
 use crate::alloy::sims::emitter_pool::STALE_FRAMES;
-use crate::alloy::sims::emitters::{Ask, CHUNK_BORN, Frame, Sim, halt, mode};
+use crate::alloy::sims::emitters::{Ask, CHUNK_BORN, Frame, Sim, flag, halt, mode};
 
 const PARTS: usize = if cfg!(miri) { 12 } else { 40 };
 /// Fewer than there are parts, so that the table is full now and then.
@@ -34,12 +35,25 @@ impl Dice {
     }
 }
 
+/// A particle: how old it is, how far up it has to be, and whether it lies.
+#[derive(Clone, Copy, Debug, Default)]
+struct Mote {
+    age: f32,
+    way: f32,
+    lies: bool,
+}
+
 /// What the model knows of a tenant's particles.
 #[derive(Clone, Debug, Default)]
 struct Kin {
-    /// The generation of the part they were born to, how old each is and where it has to be.
+    /// The generation of the part they were born to.
     gen_: u32,
-    ages: Vec<(f32, f32)>,
+    ages: Vec<Mote>,
+    /// Those of them that hit the ceiling in this frame, and how many asked for it.
+    hits: Vec<usize>,
+    casts: usize,
+    /// The links of a bolt were placed anew in this frame.
+    broken: bool,
     acc: f32,
     /// A burst was had, and is not again while it is asked for.
     burst: bool,
@@ -73,7 +87,7 @@ struct World {
     thrown: BTreeSet<u32>,
     names: u32,
     /// What came of it, so that a run that saw nothing is no success.
-    did: [u32; 8],
+    did: [u32; 10],
 }
 
 /// The speed that tells whose a particle is.
@@ -81,11 +95,21 @@ fn speed(part: i32, gen_: u32) -> f32 {
     1.0 + part as f32 * 0.25 + (gen_ % 64) as f32 * 16.0
 }
 
+/// Where a bolt goes, and where whatever flies up from `a` meets a ceiling.
+fn tip(part: i32) -> V3 {
+    [3.0, part as f32, 10.0]
+}
+fn ceiling(a: &Ask) -> f32 {
+    a.velocity * 0.7
+}
+/// A stone that lies is as thick as it is large.
+const STONE: f32 = 0.5;
+
 impl World {
     fn new(seed: u32) -> Self {
         Self {
             dice: Dice(seed), sim: sim_of(SLOTS, PARTS), air: WorldImpulsesCore::default(), lamps: BTreeMap::new(), gens: [0; PARTS], kin: BTreeMap::new(), seen: BTreeMap::new(), now: 0,
-            texes: BTreeSet::new(), thrown: BTreeSet::new(), names: 0, did: [0; 8],
+            texes: BTreeSet::new(), thrown: BTreeSet::new(), names: 0, did: [0; 10],
         }
     }
 
@@ -102,12 +126,14 @@ impl World {
 
     fn comes(&mut self, part: i32) {
         let d = &mut self.dice;
-        let m = d.pick(&[mode::FOUNTAIN, mode::FOUNTAIN, mode::EXPLOSION, mode::SINGLE]);
+        let m = d.pick(&[mode::FOUNTAIN, mode::FOUNTAIN, mode::EXPLOSION, mode::SINGLE, mode::LIGHTNING]);
         self.gens[part as usize] += 1;
         let gen_ = self.gens[part as usize];
         let ask = Ask {
             part, mode: m, part_gen: gen_, owner_gen: d.of(4), obj: 1 + part as u32, scale: 1.0, part_scale: 1.0, has_owner: 1, world_rot: STILL, owner_rot: STILL, velocity: speed(part, gen_),
-            birth_rate: d.pick(&[0.0, 1.0, 7.0, 30.0, 200.0]), life: d.pick(&[0.05, 0.4, 2.0, 5.0]), chunk: u8::from(d.one_in(4)), wind_strength: if d.one_in(3) { 1.0 } else { 0.0 }, looped: 1, ..Ask::default()
+            birth_rate: d.pick(&[0.0, 1.0, 7.0, 30.0, 200.0]), life: d.pick(&[0.05, 0.4, 2.0, 5.0]), chunk: u8::from(m != mode::LIGHTNING && d.one_in(4)), wind_strength: if d.one_in(3) { 1.0 } else { 0.0 }, looped: 1,
+            flags: if d.one_in(3) { flag::BOUNCE } else { 0 }, scene: 1, size_start: STONE, has_target: 1, target_pos: tip(part), target_rot: STILL, bolt_radius: 0.1, bolt_delay: d.pick(&[0.0, 0.05, 1.0]),
+            ..Ask::default()
         };
         self.lamps.insert(part, Lamp { gen_, ask, away: 0, rests: false });
     }
@@ -142,7 +168,25 @@ impl World {
                 161..=170 => l.ask.taken ^= 1,
                 171..=180 => l.ask.faded ^= 1,
                 181..=200 => l.ask.tex_pending ^= 1,
+                201..=210 => l.ask.has_target ^= 1,
                 _ => {}
+            }
+        }
+    }
+
+    /// What flies has met the ceiling, or not. Each that asks is one of `asks`' own, at the place it was.
+    fn ceil(&mut self, asks: &[Ask]) {
+        for c in &mut self.sim.casts {
+            let a = &asks[c.ask as usize];
+            let s = self.sim.answers[c.ask as usize].slot as usize;
+            let slot = &self.sim.slots[s];
+            let of = (0..slot.live).find(|&i| self.sim.index[(slot.base + i) as usize] as i32 == c.rec + 1);
+            let i = of.unwrap_or_else(|| panic!("frame {}: record {} asks for part {}, whose it is not", self.now, c.rec, a.part)) as usize;
+            let k = self.kin.entry(a.part).or_default();
+            k.casts += 1;
+            if c.was[2] <= ceiling(a) && ceiling(a) <= c.end[2] {
+                (c.hit, c.point, c.normal) = (1, [c.was[0], c.was[1], ceiling(a)], [0.0, 0.0, 1.0]);
+                k.hits.push(i);
             }
         }
     }
@@ -156,22 +200,52 @@ impl World {
         if a.faded != 0 {
             return;
         }
-        let older = |k: &mut Kin| {
-            k.ages.retain(|p| p.0 < a.life);
-            for p in &mut k.ages {
-                *p = (p.0 + dt, p.1 + a.velocity * dt);
+        let flies = |k: &mut Kin| {
+            let up = k.ages.iter().filter(|p| !p.lies).count();
+            assert_eq!(k.casts, if a.flags & flag::BOUNCE != 0 && dt > 0.0 { up } else { 0 }, "part {}: who flies asks what it meets", a.part);
+            for p in k.ages.iter_mut().filter(|p| !p.lies) {
+                p.way += a.velocity * dt;
             }
+            for &i in &k.hits {
+                let p = &mut k.ages[i];
+                assert!(!core::mem::replace(&mut p.lies, true), "part {}: one that lies flies no more", a.part);
+                p.way = ceiling(a) + 0.02 + if a.chunk != 0 { STONE } else { 0.0 };
+            }
+        };
+        let older = |k: &mut Kin| {
+            k.ages.retain(|p| p.age < a.life);
+            for p in &mut k.ages {
+                p.age += dt;
+            }
+            flies(k);
         };
         let births = match a.mode {
             mode::SINGLE => {
                 if (a.birth_rate as i32) == 0 {
                     k.ages.clear();
                 } else if k.ages.is_empty() {
-                    k.ages.push((0.0, 0.0));
+                    k.ages.push(Mote::default());
                 } else {
                     let p = &mut k.ages[0];
-                    let age = p.0 + dt;
-                    *p = (if a.life > 0.0 && age > a.life { 0.0 } else { age }, p.1 + a.velocity * dt);
+                    let age = p.age + dt;
+                    p.age = if a.life > 0.0 && age > a.life { 0.0 } else { age };
+                    flies(k);
+                }
+                0
+            }
+            mode::LIGHTNING => {
+                k.ages.resize(if a.has_target != 0 { a.birth_rate as usize } else { 0 }, Mote::default());
+                for p in &mut k.ages {
+                    p.age += dt;
+                }
+                if !k.ages.is_empty() {
+                    k.acc += dt;
+                    if k.acc > a.bolt_delay {
+                        k.broken = true;
+                        if k.ages.len() > 1 {
+                            k.acc = 0.0;
+                        }
+                    }
                 }
                 0
             }
@@ -205,7 +279,7 @@ impl World {
             }
         };
         for _ in 0..births {
-            k.ages.push((0.0, 0.0));
+            k.ages.push(Mote::default());
         }
     }
 
@@ -245,7 +319,8 @@ impl World {
                 match self.sim.run::<Std>(&f, Some(&mut self.air), some) {
                     halt::DONE => break,
                     halt::BLAST => self.did[2] += 1,
-                    why => panic!("no particle asks the ground, and yet {why}"),
+                    halt::CASTS => self.ceil(some),
+                    why => panic!("nobody asks for {why}"),
                 }
                 self.hear();
                 f = Frame { again: true, ..f };
@@ -266,15 +341,21 @@ impl World {
             let k = self.kin.entry(a.part).or_default();
             // one that rested may have made room for another before its turn came, and begins anew in another slot
             if k.gen_ != a.part_gen || had.get(&a.part) != Some(&(a.part_gen, answer.slot)) {
+                assert_eq!(k.casts, 0, "part {}: nobody flies yet", a.part);
                 *k = Kin { gen_: a.part_gen, chunk: a.chunk != 0, ..Kin::default() };
             }
             if k.tex == 0 {
                 k.tex = a.tex;
             }
             self.seen.insert(a.part, self.now);
+            k.broken = false;
             if steps {
                 Self::lives(k, a, dt);
             }
+            self.did[8] += u32::from(k.broken && k.ages.len() > 2);
+            self.did[9] += k.hits.len() as u32;
+            k.hits.clear();
+            k.casts = 0;
         }
         self.agrees();
     }
@@ -284,7 +365,8 @@ impl World {
         let now = self.now;
         let held: BTreeMap<i32, usize> = self.sim.slots.iter().enumerate().filter(|(_, s)| s.part >= 0).map(|(k, s)| (s.part, k)).collect();
         // who was not looked at for long may be gone, or make room when all are taken; nobody else, and nobody stays for good
-        let (seen, turn) = (&self.seen, STALE_FRAMES + SLOTS as i32 + 1);
+        // a slot's turn comes once in so many frames as there are slots, and passes when the frame rests or another slot was just added
+        let (seen, turn) = (&self.seen, STALE_FRAMES + SLOTS as i32 * 6);
         let mut left = 0;
         self.kin.retain(|part, k| {
             let ago = now - seen[part];
@@ -311,17 +393,35 @@ impl World {
                 let r = self.sim.index[(slot.base + i) as usize] as usize - 1;
                 assert!(records.insert(r), "frame {now}: record {r} is in two places");
                 if i < slot.live {
-                    let (p, (age, way)) = (self.sim.records[r], k.ages[i as usize]);
+                    let (p, Mote { age, way, lies }) = (self.sim.records[r], k.ages[i as usize]);
                     assert_eq!(p.age, age, "frame {now}: particle {i} of part {part}");
-                    assert!((p.vel[2] - speed(*part, k.gen_)).abs() < EPSILON, "frame {now}: particle {i} of part {part} is another's: {p:?}");
-                    assert!((p.pos[2] - way).abs() < 0.01 + way * 1e-4, "frame {now}: particle {i} of part {part} is at {} and not at {way}", p.pos[2]);
+                    assert_eq!(p.splat != 0, lies, "frame {now}: particle {i} of part {part}");
+                    if slot.mode == mode::LIGHTNING {
+                        let to = tip(*part);
+                        assert_eq!(p.vel, ZERO, "frame {now}: a link flies nowhere");
+                        assert!(len::<Std>(p.pos) + len::<Std>(sub(p.pos, to)) < len::<Std>(to) + 4.0, "frame {now}: link {i} of part {part} is at {:?}", p.pos);
+                        if k.broken && (i == 0 || i == slot.live - 1) {
+                            assert_eq!(p.pos, if i == slot.live - 1 { to } else { ZERO }, "frame {now}: a bolt of part {part} goes from it to what it aims at");
+                        }
+                        continue;
+                    }
+                    if lies {
+                        assert!(p.vel == ZERO && (p.pos[2] - way).abs() < 1e-3, "frame {now}: particle {i} of part {part} lies at {way}: {p:?}");
+                    } else {
+                        assert!((p.vel[2] - speed(*part, k.gen_)).abs() < EPSILON, "frame {now}: particle {i} of part {part} is another's: {p:?}");
+                        assert!((p.pos[2] - way).abs() < 0.01 + way * 1e-4, "frame {now}: particle {i} of part {part} is at {} and not at {way}", p.pos[2]);
+                    }
                 }
                 if !k.chunk {
                     assert!(self.sim.chunk_obj.get(r).is_none_or(|&o| o == 0), "a sprite throws nothing");
                     continue;
                 }
                 // C# makes the object of who was born, and lets go that of who died
-                let (o, fl) = (&mut self.sim.chunk_obj[r], &mut self.sim.chunk_flags[r]);
+                let (Some(o), Some(fl)) = (self.sim.chunk_obj.get_mut(r), self.sim.chunk_flags.get_mut(r)) else {
+                    // the table grows with the first step of a thrower, and a frame that rests opens one without a step
+                    assert!(i >= slot.live, "frame {now}: particle {i} of part {part} has no place for its object");
+                    continue;
+                };
                 if (i >= slot.live || *fl & CHUNK_BORN != 0) && *o != 0 {
                     assert!(self.thrown.remove(o));
                     *o = 0;
@@ -357,7 +457,7 @@ fn everybody_has_their_own_particles_until_they_die() {
             w.frame();
         }
         if !cfg!(miri) {
-            assert!(w.did.iter().all(|&n| n > 0), "seed {seed}: {:?} of gone, handed on, blasts, refused, forgotten, thrown", w.did);
+            assert!(w.did.iter().all(|&n| n > 0), "seed {seed}: {:?} of gone, handed on, blasts, refused, forgotten, thrown, the most there were, their room, bolts and hits", w.did);
             assert!(w.did[7] <= w.did[6] * 4 + 64, "seed {seed}: the arena grows without a bound: {:?}", w.did);
         }
         // who is left goes, and nothing of them stays
