@@ -21,8 +21,8 @@
 # held        the textures and how many hold each
 # handed      what the pass is handed: p(art), particles of its block, whether it has a texture, the records kept for it: how many@from
 #             where on, how bright its look is (? when that may still change)
-# drawn       what the pass makes of it: records, groups, digest of all records without a gas particle's own number (it hangs on where the
-#             particle lies in memory), and in the order drawn each emitter's class, how many records and from where on
+# drawn       what the pass makes of it: records, groups, digest of all records, and in the order drawn each emitter's class, how
+#             many records and from where on
 # said        the log
 # digest      many frames in one row
 #
@@ -10815,7 +10815,7 @@ sleep	gas: a ball of gas, a glow, a hot one and smoke, frame 3	-
 particles	gas: a ball of gas, a glow, a hot one and smoke, frame 3	4 d45ac7ed: p2 1 1693ab7e #0 -0.0413/4.9804/1 v0.3184618/0.25189018/2.3654037 age 0
 order	gas: a ball of gas, a glow, a hot one and smoke, frame 3	4 1b2e15ed: p2@650/0
 handed	gas: a ball of gas, a glow, a hot one and smoke, frame 3	4 c1636b29: p2 1 of 16 rows 0@0, look -1
-drawn	gas: a ball of gas, a glow, a hot one and smoke, frame 3	1 in 1 groups, eye 0/-19.999998/5.999999, 9a75c1e0: p2 class 1 1 from 0
+drawn	gas: a ball of gas, a glow, a hot one and smoke, frame 3	1 in 1 groups, eye 0/-19.999998/5.999999, 984532a9: p2 class 1 1 from 0
 held	gas: a ball of gas, a glow, a hot one and smoke, frame 3	orp_smoke 1 orp_spark 2
 said	gas: a ball of gas, a glow, a hot one and smoke, frame 3	9 6147a5f3: EmitterSim: [db census] orp_ball/n1 part=2 obj=1 -> no-texture
 births	gas: a ball of gas, a glow, a hot one and smoke, frame 4	emitters 4 particles 4 peak 11
@@ -10823,37 +10823,37 @@ slots	gas: a ball of gas, a glow, a hot one and smoke, frame 4	4 of 4, arena 409
 state	gas: a ball of gas, a glow, a hot one and smoke, frame 4	4 34ee40f7: p2 ff6dcb9a 0/5/1 acc 0.03125
 particles	gas: a ball of gas, a glow, a hot one and smoke, frame 4	4 0a7ab8ab: p2 1 503899b8 #0 -0.03134807/4.9882717/1.0739188 v0.3184618/0.25189018/2.288763 age 0.03125
 handed	gas: a ball of gas, a glow, a hot one and smoke, frame 4	4 3bc5a7b3: p2 1 of 16 rows 16@0, look -1
-drawn	gas: a ball of gas, a glow, a hot one and smoke, frame 4	4 in 4 groups, eye 0/-19.999998/5.999999, 50d2ff24: 4 50ba7f40: p2 class 1 1 from 0
+drawn	gas: a ball of gas, a glow, a hot one and smoke, frame 4	4 in 4 groups, eye 0/-19.999998/5.999999, c4594b69: 4 50ba7f40: p2 class 1 1 from 0
 said	gas: a ball of gas, a glow, a hot one and smoke, frame 4	6 3e09570c: EmitterSim: [db census] orp_ball/n2 part=3 obj=1 -> live
 state	gas: a ball of gas, a glow, a hot one and smoke, frame 5	4 640497e6: p2 ca0597a6 0/5/1 acc 0.0625
 particles	gas: a ball of gas, a glow, a hot one and smoke, frame 5	4 7ed2bccb: p2 1 97ce5ef7 #0 -0.021396138/4.9961433/1.1454427 v0.3184618/0.25189018/2.2121224 age 0.0625
 handed	gas: a ball of gas, a glow, a hot one and smoke, frame 5	4 bac0083c: p2 1 of 16 rows 16@0, look -1
-drawn	gas: a ball of gas, a glow, a hot one and smoke, frame 5	4 in 4 groups, eye 0/-19.999998/5.999999, 2ae582e3: 4 50ba7f40: p2 class 1 1 from 0
+drawn	gas: a ball of gas, a glow, a hot one and smoke, frame 5	4 in 4 groups, eye 0/-19.999998/5.999999, c093bee3: 4 50ba7f40: p2 class 1 1 from 0
 said	gas: a ball of gas, a glow, a hot one and smoke, frame 5	-
 births	gas: a ball of gas, a glow, a hot one and smoke, frame 6	emitters 4 particles 8 born 4 peak 11
 slots	gas: a ball of gas, a glow, a hot one and smoke, frame 6	4 of 4, arena 4096, top 64, free spans 0: 4 e7e6f955: 0 p2.0 m0/0 2/16@0 o1/0, 6e238f06 +8 tex
 state	gas: a ball of gas, a glow, a hot one and smoke, frame 6	4 7f91689e: p2 e2601b32 0/5/1
 particles	gas: a ball of gas, a glow, a hot one and smoke, frame 6	4 8314279d: p2 2 dad65e74 #1 -0.057/4.9717/1 v0.1768934/-0.19373061/1.8616061 age 0
 handed	gas: a ball of gas, a glow, a hot one and smoke, frame 6	4 d84a7277: p2 2 of 16 rows 16@0, look -1
-drawn	gas: a ball of gas, a glow, a hot one and smoke, frame 6	8 in 4 groups, eye 0/-19.999998/5.999999, 6f6c0b76: 4 cc377e2d: p2 class 1 2 from 0
-digest	gas: on	4ce25868
+drawn	gas: a ball of gas, a glow, a hot one and smoke, frame 6	8 in 4 groups, eye 0/-19.999998/5.999999, 31d249af: 4 cc377e2d: p2 class 1 2 from 0
+digest	gas: on	a71b2757
 births	gas: on, after, frame 1	emitters 4 particles 32 died 4 peak 11
 slots	gas: on, after, frame 1	4 of 4, arena 4096, top 64, free spans 0: 4 fa6f1a9c: 0 p2.0 m0/0 8/16@0 o1/0, d518c9c8 +0 tex
 state	gas: on, after, frame 1	4 34ee40f7: p2 ff6dcb9a 0/5/1 acc 0.03125
 particles	gas: on, after, frame 1	4 e954e3f4: p2 8 6eb9855a #0 -0.08869962/5.0354247/1.059165 v0.5248123/0.14479622/1.8166387 age 0.03125
 handed	gas: on, after, frame 1	4 6a531b48: p2 8 of 16 rows 16@0, look -1
-drawn	gas: on, after, frame 1	32 in 4 groups, eye 0/-19.999998/5.999999, 0096f588: 4 5f3e21ed: p2 class 1 8 from 0
+drawn	gas: on, after, frame 1	32 in 4 groups, eye 0/-19.999998/5.999999, 21d81d28: 4 5f3e21ed: p2 class 1 8 from 0
 births	gas: on, after, frame 2	emitters 4 particles 32 peak 11
 state	gas: on, after, frame 2	4 640497e6: p2 ca0597a6 0/5/1 acc 0.0625
 particles	gas: on, after, frame 2	4 1149fcf8: p2 8 cd9dbc4f #0 -0.072299235/5.0399494/1.115935 v0.5248123/0.14479622/1.7399981 age 0.0625
-drawn	gas: on, after, frame 2	32 in 4 groups, eye 0/-19.999998/5.999999, bb9b1a38: 4 5f3e21ed: p2 class 1 8 from 0
+drawn	gas: on, after, frame 2	32 in 4 groups, eye 0/-19.999998/5.999999, a9104f9e: 4 5f3e21ed: p2 class 1 8 from 0
 walk	gas: others before them, frame 1	in 6 idle 2, radius 3.2718725..3.2718725
 births	gas: others before them, frame 1	emitters 4 particles 36 born 4 peak 11
 slots	gas: others before them, frame 1	6 of 6, arena 4096, top 96, free spans 0: 6 098d73e1: 0 p2.0 m0/0 9/16@0 o1/0, 287a4e25 +8 tex
 state	gas: others before them, frame 1	6 8c695c04: p2 e2601b32 0/5/1
 particles	gas: others before them, frame 1	4 be4a9a5b: p2 9 66c58b6a #1 -0.1104/5.0934/1 v-0.07659239/-0.059151076/2.4180644 age 0
 handed	gas: others before them, frame 1	4 44e53c34: p2 9 of 16 rows 16@0, look -1
-drawn	gas: others before them, frame 1	36 in 4 groups, eye 0/-19.999998/5.999999, a9851588: 4 0ad38b84: p2 class 1 9 from 0
+drawn	gas: others before them, frame 1	36 in 4 groups, eye 0/-19.999998/5.999999, d559e484: 4 0ad38b84: p2 class 1 9 from 0
 held	gas: others before them, frame 1	orp_smoke 1 orp_spark 3
 said	gas: others before them, frame 1	4 ec5192ce: EmitterSim: [db census] orp_near/n1 part=10 obj=2 -> empty
 births	gas: others before them, frame 2	emitters 4 particles 32 died 4 peak 11
@@ -10862,7 +10862,7 @@ state	gas: others before them, frame 2	6 8284f0ed: p2 ff6dcb9a 0/5/1 acc 0.03125
 sleep	gas: others before them, frame 2	p10 6.0 r3.2718725 at 0/0/1 | p11 6.0 r3.2718725 at 0/0/1
 particles	gas: others before them, frame 2	4 a063a0fd: p2 8 4731650c #1 -0.11279351/5.0915513/1.0755645 v-0.07659239/-0.059151076/2.3414237 age 0.03125
 handed	gas: others before them, frame 2	4 6a531b48: p2 8 of 16 rows 16@0, look -1
-drawn	gas: others before them, frame 2	32 in 4 groups, eye 0/-19.999998/5.999999, b06ccec7: 4 5f3e21ed: p2 class 1 8 from 0
+drawn	gas: others before them, frame 2	32 in 4 groups, eye 0/-19.999998/5.999999, eddc5e59: 4 5f3e21ed: p2 class 1 8 from 0
 said	gas: others before them, frame 2	-
 walk	gas: others before them, frame 3	in 6, radius 3.2718725..3.2718725
 births	gas: others before them, frame 3	emitters 6 particles 34 born 2 peak 11
@@ -10872,14 +10872,14 @@ sleep	gas: others before them, frame 3	-
 particles	gas: others before them, frame 3	6 8a3a64ce: p2 8 58a3ff49 #1 -0.11518703/5.0897026/1.148734 v-0.07659239/-0.059151076/2.2647831 age 0.0625
 order	gas: others before them, frame 3	6 26da5152: p10@425/0
 handed	gas: others before them, frame 3	6 40b4673a: p10 1 of 16 rows 0@0, look -1
-drawn	gas: others before them, frame 3	34 in 6 groups, eye 0/-19.999998/5.999999, 63ed9df0: 6 839d8d3e: p2 class 1 8 from 0
+drawn	gas: others before them, frame 3	34 in 6 groups, eye 0/-19.999998/5.999999, 94f196d4: 6 839d8d3e: p2 class 1 8 from 0
 said	gas: others before them, frame 3	4 370fec57: EmitterSim: [db census] orp_near/n1 part=10 obj=2 -> no-texture
 births	gas: others before them, frame 4	emitters 6 particles 38 born 4 peak 11
 slots	gas: others before them, frame 4	6 of 6, arena 4096, top 96, free spans 0: 6 dda6329c: 0 p2.0 m0/0 9/16@0 o1/0, 96134667 +8 tex
 state	gas: others before them, frame 4	6 8c695c04: p2 e2601b32 0/5/1
 particles	gas: others before them, frame 4	6 5254bcfc: p2 9 c8333993 #2 0.073/4.9516/1 v0.5069249/0.13442075/1.9714354 age 0
 handed	gas: others before them, frame 4	6 e460482b: p10 1 of 16 rows 16@64, look -1
-drawn	gas: others before them, frame 4	38 in 6 groups, eye 0/-19.999998/5.999999, 2ecd5e35: 6 5b1cc3bd: p2 class 1 9 from 0
+drawn	gas: others before them, frame 4	38 in 6 groups, eye 0/-19.999998/5.999999, 65321644: 6 5b1cc3bd: p2 class 1 9 from 0
 said	gas: others before them, frame 4	-
 births	gas: and behind, frame 1	emitters 6 particles 34 died 4 peak 11
 slots	gas: and behind, frame 1	6 of 6, arena 4096, top 96, free spans 0: 6 a798ec3c: 0 p2.0 m0/0 8/16@0 o1/0, 96134667 +0 tex
@@ -10887,25 +10887,25 @@ state	gas: and behind, frame 1	6 bc01cff7: p2 ff6dcb9a 0/5/1 acc 0.03125
 particles	gas: and behind, frame 1	6 6a70b33a: p2 8 93dc3059 #2 0.0888414/4.9558005/1.0616074 v0.5069249/0.13442075/1.8947948 age 0.03125
 order	gas: and behind, frame 1	6 c4d5058b: p2@650/0
 handed	gas: and behind, frame 1	6 56b309ad: p2 8 of 16 rows 16@0, look -1
-drawn	gas: and behind, frame 1	34 in 6 groups, eye 0/-19.999998/5.999999, 1504a3da: 6 71f1c6d0: p10 class 1 1 from 64
+drawn	gas: and behind, frame 1	34 in 6 groups, eye 0/-19.999998/5.999999, c3041ce9: 6 71f1c6d0: p10 class 1 1 from 64
 births	gas: and behind, frame 2	emitters 6 particles 36 born 2 peak 11
 slots	gas: and behind, frame 2	6 of 6, arena 4096, top 96, free spans 0: 6 53c4e8a8: 0 p2.0 m0/0 8/16@0 o1/0, 96134667 +0 tex
 state	gas: and behind, frame 2	6 d35bb40e: p2 ca0597a6 0/5/1 acc 0.0625
 particles	gas: and behind, frame 2	6 0b75871e: p2 8 70f9d3ae #2 0.1046828/4.960001/1.1208197 v0.5069249/0.13442075/1.8181542 age 0.0625
 handed	gas: and behind, frame 2	6 127a1b5e: p2 8 of 16 rows 16@0, look -1
-drawn	gas: and behind, frame 2	36 in 6 groups, eye 0/-19.999998/5.999999, f375c9c3: 6 6c424cba: p10 class 1 2 from 64
+drawn	gas: and behind, frame 2	36 in 6 groups, eye 0/-19.999998/5.999999, a656e0ba: 6 6c424cba: p10 class 1 2 from 64
 births	gas: and behind, frame 3	emitters 6 particles 40 born 4 peak 11
 slots	gas: and behind, frame 3	6 of 6, arena 4096, top 96, free spans 0: 6 fe3fbcc5: 0 p2.0 m0/0 9/16@0 o1/0, 00a9c4cb +8 tex
 state	gas: and behind, frame 3	6 68c0dc8e: p2 e2601b32 0/5/1
 particles	gas: and behind, frame 3	6 839d57ca: p2 9 662c2a07 #3 0.1095/4.9455/1 v-0.0022234116/0.26445884/1.6387972 age 0
 handed	gas: and behind, frame 3	6 d4cf0c48: p2 9 of 16 rows 16@0, look -1
-drawn	gas: and behind, frame 3	40 in 6 groups, eye 0/-19.999998/5.999999, cb197faf: 6 31ba0bb6: p10 class 1 2 from 64
+drawn	gas: and behind, frame 3	40 in 6 groups, eye 0/-19.999998/5.999999, 26002d2a: 6 31ba0bb6: p10 class 1 2 from 64
 births	gas: and behind, frame 4	emitters 6 particles 36 died 4 peak 11
 slots	gas: and behind, frame 4	6 of 6, arena 4096, top 96, free spans 0: 6 e8c7ad25: 0 p2.0 m0/0 8/16@0 o1/0, 00a9c4cb +0 tex
 state	gas: and behind, frame 4	6 ca982bb1: p2 ff6dcb9a 0/5/1 acc 0.03125
 particles	gas: and behind, frame 4	6 b0137d22: p2 8 2ef7a6aa #3 0.109430514/4.9537644/1.0512124 v-0.0022234116/0.26445884/1.5621566 age 0.03125
 handed	gas: and behind, frame 4	6 127a1b5e: p2 8 of 16 rows 16@0, look -1
-drawn	gas: and behind, frame 4	36 in 6 groups, eye 0/-19.999998/5.999999, 6a22752d: 6 6c424cba: p10 class 1 2 from 64
+drawn	gas: and behind, frame 4	36 in 6 groups, eye 0/-19.999998/5.999999, 259e85ed: 6 6c424cba: p10 class 1 2 from 64
 births	gas: without light above white, frame 1	emitters 6 particles 38 born 2 peak 11
 slots	gas: without light above white, frame 1	6 of 6, arena 4096, top 96, free spans 0: 6 ccf0ec8b: 0 p2.0 m0/0 8/16@0 o1/0, 00a9c4cb +0 tex
 state	gas: without light above white, frame 1	6 d35bb40e: p2 ca0597a6 0/5/1 acc 0.0625
@@ -10923,13 +10923,13 @@ slots	gas: and with it, frame 1	6 of 6, arena 4096, top 96, free spans 0: 6 09a5
 state	gas: and with it, frame 1	6 ca982bb1: p2 ff6dcb9a 0/5/1 acc 0.03125
 particles	gas: and with it, frame 1	6 2c245d39: p2 8 06252449 #4 0.07857963/5.006082/1.076721 v0.23934823/0.12742078/2.3784308 age 0.03125
 handed	gas: and with it, frame 1	6 06ced788: p2 8 of 16 rows 16@0, look -1
-drawn	gas: and with it, frame 1	38 in 6 groups, eye 0/-19.999998/5.999999, 726586b1: 6 a200ca9d: p10 class 1 3 from 64
+drawn	gas: and with it, frame 1	38 in 6 groups, eye 0/-19.999998/5.999999, 67700e87: 6 a200ca9d: p10 class 1 3 from 64
 births	gas: and with it, frame 2	emitters 6 particles 40 born 2 peak 11
 slots	gas: and with it, frame 2	6 of 6, arena 4096, top 96, free spans 0: 6 ce352baa: 0 p2.0 m0/0 8/16@0 o1/0, 9ba471f6 +0 tex
 state	gas: and with it, frame 2	6 d35bb40e: p2 ca0597a6 0/5/1 acc 0.0625
 particles	gas: and with it, frame 2	6 2b460985: p2 8 d120fbab #4 0.08605926/5.010064/1.1510469 v0.23934823/0.12742078/2.3017902 age 0.0625
 handed	gas: and with it, frame 2	6 4784021e: p2 8 of 16 rows 16@0, look -1
-drawn	gas: and with it, frame 2	40 in 6 groups, eye 0/-19.999998/5.999999, 99328acc: 6 cca6ae5e: p10 class 1 4 from 64
+drawn	gas: and with it, frame 2	40 in 6 groups, eye 0/-19.999998/5.999999, bb0d26b3: 6 cca6ae5e: p10 class 1 4 from 64
 walk	gas: the first go, frame 1	in 2, radius 3.2718725..3.2718725
 births	gas: the first go, frame 1	emitters 2 particles 8 peak 11
 slots	gas: the first go, frame 1	2 of 6, arena 4096, top 96, free spans 1: 6 92c1f439: 0 is free
@@ -10937,18 +10937,18 @@ state	gas: the first go, frame 1	p10 e498fe50 0/9/1 acc 0.03125 | p11 12edd590 0
 particles	gas: the first go, frame 1	p10 4 43404063 #67 -0.031943772/9.013374/1.0656716 v0.088199265/-0.39441684/2.0248485 age 0.03125 | p11 4 488f1da7 #83 -0.12532093/9.041075/1.0568784 v-0.28866994/0.16237673/1.7434702 age 0.03125
 order	gas: the first go, frame 1	p11@866/0 p10@866/0
 handed	gas: the first go, frame 1	p11 4 of 16 tex rows 16@80, look -2 | p10 4 of 16 rows 16@64, look -1
-drawn	gas: the first go, frame 1	8 in 2 groups, eye 0/-19.999998/5.999999, e5314eb3: p11 class 1 4 from 80 | p10 class 1 4 from 64
+drawn	gas: the first go, frame 1	8 in 2 groups, eye 0/-19.999998/5.999999, 79460fe7: p11 class 1 4 from 80 | p10 class 1 4 from 64
 held	gas: the first go, frame 1	orp_smoke 0 orp_spark 1
 slots	gas: the first go, frame 2	2 of 6, arena 4096, top 96, free spans 1: 4 p10.0 m0/0 4/16@64 o2/0, 5e766afa +0 tex | 5 p11.0 m0/0 4/16@80 o2/0, acca7a80 +0 tex
 state	gas: the first go, frame 2	p10 1079e8ca 0/9/1 acc 0.0625 | p11 9add0b1f 0/9/1 acc 0.0625
 particles	gas: the first go, frame 2	p10 4 40249017 #67 -0.029187545/9.001049/1.1289481 v0.088199265/-0.39441684/1.9482079 age 0.0625 | p11 4 a6d9b75c #83 -0.13434187/9.046149/1.1113619 v-0.28866994/0.16237673/1.6668296 age 0.0625
-drawn	gas: the first go, frame 2	8 in 2 groups, eye 0/-19.999998/5.999999, 4c866b85: p11 class 1 4 from 80 | p10 class 1 4 from 64
+drawn	gas: the first go, frame 2	8 in 2 groups, eye 0/-19.999998/5.999999, df42a7fb: p11 class 1 4 from 80 | p10 class 1 4 from 64
 births	gas: the first go, frame 3	emitters 2 particles 10 born 2 peak 11
 slots	gas: the first go, frame 3	2 of 6, arena 4096, top 96, free spans 1: 4 p10.0 m0/0 5/16@64 o2/0, fb87cc83 +8 tex | 5 p11.0 m0/0 5/16@80 o2/0, f0f0a3d5 +8 tex
 state	gas: the first go, frame 3	p10 156e948c 0/9/1 | p11 d73df1b9 0/9/1
 particles	gas: the first go, frame 3	p10 5 eb2faea1 #68 0.0848/9.0348/1 v-0.0959034/-0.07717514/1.7556897 age 0 | p11 5 59c89c25 #84 0.0448/9.0143/1 v0.51402336/0.14736651/1.791916 age 0
 handed	gas: the first go, frame 3	p11 5 of 16 tex rows 16@80, look -2 | p10 5 of 16 rows 16@64, look -1
-drawn	gas: the first go, frame 3	10 in 2 groups, eye 0/-19.999998/5.999999, 2ee385b1: p11 class 1 5 from 80 | p10 class 1 5 from 64
+drawn	gas: the first go, frame 3	10 in 2 groups, eye 0/-19.999998/5.999999, b6f1878f: p11 class 1 5 from 80 | p10 class 1 5 from 64
 walk	gas: everybody leaves, frame 1	-, radius -..0
 births	gas: everybody leaves, frame 1	-
 slots	gas: everybody leaves, frame 1	0 of 6, arena 4096, top 0, free spans 0: 4 is free | 5 is free

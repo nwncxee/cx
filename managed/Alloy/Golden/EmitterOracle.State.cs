@@ -260,7 +260,7 @@ internal static unsafe partial class AlloyWind
 
 internal static unsafe partial class Particles
 {
-    /// <summary>What the pass was handed this frame and what it made of it, all but a gas particle's own number, which hangs on where it lies.</summary>
+    /// <summary>What the pass was handed this frame and what it made of it.</summary>
     internal static IEnumerable<(string Kind, string What)> RowsForCheck(Action<string>? all)
     {
         PartTableState st = _st;
@@ -269,7 +269,6 @@ internal static unsafe partial class Particles
         view.Translation = -Vector3.Transform(FrameInputs.CameraPos, view);
         int at = StageForCheck(view, out Vector3 eye, out int groups);
         ParticleRec[] recs = at == 0 ? [] : VkRecords.ToArray();
-        for (int i = 0; i < recs.Length; i++) recs[i].Fx.Z = 0f;
         yield return ("drawn", EmitterSim.ForCheck.Text($"{at} in {groups} groups, eye {EmitterSim.ForCheck.V(eye)}, {TexRegistry.OracleHost.Digest(Convert.ToHexString(MemoryMarshal.AsBytes(recs.AsSpan())))}: ")
             + EmitterSim.ForCheck.List([.. Enumerable.Range(0, at == 0 ? 0 : st.DrawN).Select(static i => EmitterSim.ForCheck.Text($"p{_st.Tab[_st.SSlot[_st.Draw[i]]].Part} class {_st.SCls[_st.Draw[i]]} {_st.Wrote[i]} from {MemoryMarshal.Cast<uint, System.Runtime.Intrinsics.Vector128<uint>>(_st.Span)[i][0]}"))], all, " | "));
         PassEndsForCheck();

@@ -488,7 +488,7 @@ internal static unsafe partial class Particles
                          $"emitter and group tables grow dynamically ({_st.Tab.Length}, {_st.GFirst.Length})");
 
             uint one = 1;
-            _st.Tab[0].Parts = new ParticleList(0x1234, &one, 0);
+            _st.Tab[0].Parts = new ParticleList((ParticleList.Record*)0x1234, &one);
             _st.Tab[0].PartCount = 4;
             int r0Base = _st.Tab[0].RecBase, r0Cap = _st.Tab[0].RecCap;
             InvalidatePtrs();
@@ -516,7 +516,7 @@ internal static unsafe partial class Particles
         for (int i = 0; i < 0x80; i++) ptBuf[i] = 0;
         IntPtr ptPtr = (IntPtr)ptBuf;
         uint first = 1;
-        var ptList = new ParticleList(ptPtr, &first, 0);
+        var ptList = new ParticleList((ParticleList.Record*)ptPtr, &first);
         var mut = default(EmitMut);
         mut.Pos = Vector3.Zero;
         mut.Orient = new Quat { W = 1f };

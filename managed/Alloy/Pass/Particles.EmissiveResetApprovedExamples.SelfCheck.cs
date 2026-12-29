@@ -35,7 +35,7 @@ internal static unsafe partial class Particles
         SceneDb.PartModel[part] = m;
         SceneDb.PartNode[part] = 1;
         uint nobody = 0;
-        var none = new ParticleList(IntPtr.Zero, &nobody, 0);
+        var none = new ParticleList(null, &nobody);
         int slot = -1;
         try
         {

@@ -113,7 +113,7 @@ internal static unsafe partial class EmitterSim
         /// <summary>By entry the record it says, plus one.</summary>
         public uint* Index;
         /// <summary>Laid out as the engine's particles.</summary>
-        public IntPtr Records;
+        public ParticleList.Record* Records;
         /// <summary>By part its slot, plus one.</summary>
         public uint* SlotOf;
         /// <summary>By record the object of a chunk and what is known of it, for the first <see cref="ChunkN"/>.</summary>
@@ -173,7 +173,7 @@ internal static unsafe partial class EmitterSim
             EmitMut k; Slot s; Ask a; Answer n; Cast c; Wake w; Blast b; Tell t; View v; FrameIn f;
             ReadOnlySpan<int> layout =
             [
-                EngineLayout.ParticleStride, 0, EngineLayout.ParticlePos, EngineLayout.ParticleRoll, EngineLayout.ParticleInhDecay, EngineLayout.ParticleInhVel,
+                EngineLayout.ParticleStride, 0, sizeof(uint), EngineLayout.ParticlePos, EngineLayout.ParticleRoll, EngineLayout.ParticleInhDecay, EngineLayout.ParticleInhVel,
                 EngineLayout.ParticleInhVel + sizeof(Vector3), EngineLayout.ParticleQuat, EngineLayout.ParticleFrame, EngineLayout.ParticleFrameTime,
                 EngineLayout.ParticleSplatNormal, EngineLayout.ParticleVel, EngineLayout.ParticlePrevPos, EngineLayout.ParticleSplat, EngineLayout.ParticleSplat + 1,
                 EngineLayout.ParticleAge,
@@ -208,7 +208,7 @@ internal static unsafe partial class EmitterSim
             ];
             static int Lies(void* whole, void* field) => StructPlace.At(whole, field);
             fixed (View* to = &V) fixed (int* at = layout) Handle = cxrs_emitter_sim_new(MaxEmitters, SceneDb.MaxParts, to, at, layout.Length);
-            if (Handle == IntPtr.Zero) throw new InvalidOperationException("the emitters' particles are not laid out as Rust has them");
+            if (Handle == IntPtr.Zero || sizeof(ParticleList.Record) != EngineLayout.ParticleStride) throw new InvalidOperationException("the emitters' particles are not laid out as Rust has them");
         }
     }
 
@@ -240,7 +240,7 @@ internal static unsafe partial class EmitterSim
 
     /// <summary>The record entry <paramref name="k"/> of the index says.</summary>
     private static int RecordAt(int k) => (int)_sim.V.Index[k] - 1;
-    private static Particle At(ref Slot slot, int i) => new Particle(_sim.V.Records)[RecordAt(slot.Base + i)];
+    private static Particle At(ref Slot slot, int i) => new((IntPtr)(&_sim.V.Records[RecordAt(slot.Base + i)]));
 
     /// <summary>The object record <paramref name="r"/> throws, none for a sprite's.</summary>
     private static DbId ChunkOf(int r) => (uint)r < (uint)_sim.V.ChunkN ? new DbId(_sim.V.ChunkObj[r]) : default;

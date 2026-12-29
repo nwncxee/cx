@@ -264,9 +264,12 @@ fn growing_takes_everybody_along_and_a_dead_part_gives_all_back() {
         let at = s.index[slot(&s, part).base as usize] as usize - 1;
         s.records[at].roll = roll;
     }
+    let owns: Vec<u32> = living(&s, 1).iter().map(|p| p.own).collect();
     step(&mut s, 2, 0.0, &[bolt(1, 6000.0, 0), bolt(2, 100.0, 8)]);
     assert_eq!((s.grew.last().copied(), s.index.len(), s.released.as_slice()), (Some(s.records.len() as u32), s.records.len(), &[8][..]), "a texture nobody needed goes back");
     assert_eq!((living(&s, 1)[0].roll, living(&s, 1).len(), living(&s, 2)[0].roll), (42.0, 6000, 99.0));
+    let own: Vec<u32> = living(&s, 1).iter().map(|p| p.own).collect();
+    assert!(own.starts_with(&owns) && own.windows(2).all(|w| w[0] != w[1]), "the number of a particle goes with it");
     s.heard();
     let was = *slot(&s, 2);
     s.forget_part(2);

@@ -802,14 +802,10 @@ internal static unsafe partial class Particles
             Put(ref rec, pos, col, far, colFar, right, soft, up, vizType, centre, litTinted, u0, u1, v0, v1,
                 PrevCentre(fresh, rec.Centre, centre));
             rec.NextCell = BitConverter.UInt32BitsToSingle(next.Uv);
-            rec.Fx = look > 0 ? new Vector4(share, pt.Age, OwnNumber(pt.Ptr), next.Mix) : default;
+            rec.Fx = look > 0 ? new Vector4(share, pt.Age, parts.Own(i), next.Mix) : default;
         }
         return written;
     }
-
-    /// <summary>A number in 0..1 that a particle keeps while it lives, by where it lies: the pool moves none.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static float OwnNumber(IntPtr particle) => ((uint)((ulong)particle >> 4) * 2654435761u >> 8) * (1f / (1 << 24));
 
     /// <summary>One record but for its look's lanes, in the <see cref="RecFloats"/> layout. The two colours ride the <c>w</c> slots
     /// as raw bits, which is what <c>uintBitsToFloat</c> undoes in the stage.</summary>

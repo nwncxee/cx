@@ -143,10 +143,11 @@ impl Hand<'_> {
         *self.at(at) = p;
     }
 
-    /// The record of entry `at` with nothing left of who had it, but for what no particle of ours has.
+    /// The record of entry `at` with nothing left of who had it, but for what no particle of ours has. Its number takes no chance.
     fn fresh(&mut self, at: i32) -> Particle {
+        let own = self.slot.rng.wrapping_add(self.tell.born as u32);
         let was = self.at(at);
-        Particle { head: was.head, gap: was.gap, pad: was.pad, ..Particle::default() }
+        Particle { own, head: was.head, gap: was.gap, pad: was.pad, ..Particle::default() }
     }
 
     /// Somewhere in the emitter's rectangle. A side of less than four ticks takes no draw.

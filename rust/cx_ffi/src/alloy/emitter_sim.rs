@@ -85,8 +85,8 @@ pub struct FrameIn {
 }
 
 /// Every struct of this ABI, as `EmitterSim.Open` measures it.
-const LAYOUT: [usize; 201] = layout! {
-    Particle { head pos roll inh_decay inh_vel gap quat frame frame_time splat_normal vel prev_pos splat pad age }
+const LAYOUT: [usize; 202] = layout! {
+    Particle { own head pos roll inh_decay inh_vel gap quat frame frame_time splat_normal vel prev_pos splat pad age }
     Kept { pos orient prev_pos prev_rot prev_world_pos prev_world_rot bx by bz leftover spawn_acc mode_clock seeded birthing fast_steps bolt_last_delta bolt_last_pos }
     Slot { index part part_gen kept tex tex_wait base cap live mode mover seen dist rng gob order opened chunk chunk_active }
     Ask { part obj part_gen owner_gen tex model flags mode kind order chunk looped trail has_owner has_target has_scene faded detonate tex_pending taken on_creature projectile cone_cap wind_strength birth_rate life velocity rand_vel spread spin gravity bounce combine_time drag pull bezier2 bezier3 dead_space spawn_x spawn_y blur_length bolt_delay bolt_radius zig_zag frame_start frame_end size_start scale part_scale world_pos world_rot owner_pos owner_rot target_pos target_rot tint }
@@ -188,9 +188,9 @@ mod tests {
 
     use super::*;
 
-    const OURS: [i32; 201] = {
-        let (mut a, mut i) = ([0; 201], 0);
-        while i < 201 {
+    const OURS: [i32; 202] = {
+        let (mut a, mut i) = ([0; 202], 0);
+        while i < 202 {
             a[i] = LAYOUT[i] as i32;
             i += 1;
         }
@@ -217,16 +217,16 @@ mod tests {
 
     #[test]
     fn another_layout_is_no_simulation() {
-        for at in [0, 7, 200] {
+        for at in [0, 7, 201] {
             let mut theirs = OURS;
             theirs[at] += 4;
             assert!(sim(&theirs).0.is_null(), "number {at}");
         }
-        assert!(sim(&OURS[..200]).0.is_null());
+        assert!(sim(&OURS[..201]).0.is_null());
         // SAFETY: null is allowed for all of these.
         unsafe {
-            assert!(cxrs_emitter_sim_new(-1, 16, null_mut(), OURS.as_ptr(), 201).is_null());
-            assert!(cxrs_emitter_sim_new(8, 16, null_mut(), null(), 201).is_null());
+            assert!(cxrs_emitter_sim_new(-1, 16, null_mut(), OURS.as_ptr(), 202).is_null());
+            assert!(cxrs_emitter_sim_new(8, 16, null_mut(), null(), 202).is_null());
             cxrs_emitter_sim_free(null_mut());
         }
     }

@@ -267,7 +267,7 @@ internal static unsafe partial class EmitterSim
 
     /// <summary>Hand one stepped emitter's particles to the draw pass, drawn with texture name <paramref name="tex"/>.</summary>
     private static void EnrollSlot(ref Slot slot, uint tex)
-        => Particles.Enroll(IntPtr.Zero, slot.Part, tex, IntPtr.Zero, new ParticleList(_sim.V.Records, _sim.V.Index, slot.Base), slot.Live, slot.Cap);
+        => Particles.Enroll(IntPtr.Zero, slot.Part, tex, IntPtr.Zero, new ParticleList(_sim.V.Records, &_sim.V.Index[slot.Base]), slot.Live, slot.Cap);
 
     /// <summary>The feed frame the DB walk last stepped on, so two world views of one frame do not advance the
     /// simulation twice.</summary>
@@ -1115,7 +1115,7 @@ internal static unsafe partial class EmitterSim
         // Rust's lists stay where they are: nothing below calls the simulation but to forget a part, and that is put off (DeferDepth).
         uint* objs = _sim.V.ChunkObj;
         byte* flags = _sim.V.ChunkFlags;
-        var records = new Particle(_sim.V.Records);
+        var records = new Particle((IntPtr)_sim.V.Records);
         bool spin = turns != 0f;
         bool anyActive = false;
         for (int i = 0; i < slot.Cap; i++)

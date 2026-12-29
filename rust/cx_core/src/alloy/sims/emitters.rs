@@ -69,7 +69,9 @@ const MIN_SLOTS: u32 = 4096;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[repr(C)]
 pub struct Particle {
-    pub head: [u32; 4],
+    /// A number it keeps while it lives, wherever its record lies: the engine has its list here, and ours has none.
+    pub own: u32,
+    pub head: [u32; 3],
     pub pos: V3,
     pub roll: f32,
     pub inh_decay: f32,
