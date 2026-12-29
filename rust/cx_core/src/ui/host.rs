@@ -2769,7 +2769,12 @@ pub fn load_screen_layout(
     } else {
         0.0
     };
-    let skip_y = caption_y + line_height * 1.4;
+    // under the caption; where the bar lies between the two, clear of that
+    let skip_y = if panel {
+        caption_y + line_height * 1.4
+    } else {
+        bar_y0 + bar_h + line_height * 0.35 + ascent
+    };
     let sx = (w - skip_w) * 0.5;
     LoadScreenLayout {
         bar_w,
@@ -2941,6 +2946,26 @@ mod tests {
         let mut bad = encode_placement_record(rec);
         bad[3] = 0x80; // invalid reserved flag bit
         assert_eq!(decode_placement_record(&bad), None);
+    }
+
+    /// A line of text reaches its ascent above the height it is drawn at, and the rest of the line below.
+    #[test]
+    fn a_load_screens_lines_are_clear_of_the_bar_and_of_each_other() {
+        for (w, h, scale, line, ascent) in
+            [(1280.0, 720.0, 1.0, 18.0, 14.0), (2544.0, 1378.0, 1.5, 36.0, 28.0), (3840.0, 2160.0, 3.0, 90.0, 74.0)]
+        {
+            let below = line - ascent;
+            let own = load_screen_layout(w, h, scale, line, ascent, 300.0, false, true);
+            assert!(own.caption_y + below <= own.bar_y0, "{own:?}: the caption is on the bar");
+            assert!(own.skip_y - ascent >= own.bar_y0 + own.bar_h, "{own:?}: the skip line is on the bar");
+            // the game's own picture has its own bar
+            let art = load_screen_layout(w, h, scale, line, ascent, 300.0, true, true);
+            assert!(art.skip_y - ascent >= art.caption_y + below, "{art:?}: the skip line is on the caption");
+            for l in [own, art] {
+                assert!(l.skip_y + below <= h, "{l:?}: the skip line is off the screen");
+                assert!(l.skip_y0 <= l.skip_y - ascent && l.skip_y1 >= l.skip_y + below, "{l:?}: a click on it misses it");
+            }
+        }
     }
 
     #[test]
