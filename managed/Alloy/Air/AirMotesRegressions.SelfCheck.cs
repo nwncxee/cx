@@ -29,6 +29,7 @@ internal static class AirMotesRegressions
         BlastReach(check);
         BlastFalls(check);
         StirsLow(check);
+        ExplosionStirs(check);
         log.Info(check.Ok ? "AirMotesRegressions.SelfCheck: passed" : "AirMotesRegressions.SelfCheck: FAILED");
         return check.Ok;
     }
@@ -194,6 +195,26 @@ internal static class AirMotesRegressions
         near = n > 0 ? near / n : 0f;
         rim = r > 0 ? rim / r : float.MaxValue;
         check.Expect(n > 0 && r > 0 && near > 2f * rim, $"a 4 m blast throws its {n} near motes at {near:F3} m/s and its {r} far ones at {rim:F3} m/s (want the near over twice as fast)");
+    }
+
+    /// <summary>An emitter that goes off throws the motes about it, and one that flies by swirls them.</summary>
+    private static void ExplosionStirs(Checker check)
+    {
+        Dark();
+        AirScene.Lamp(Lamp, LampReach);
+        Go(1f, Vector2.Zero);
+        EmitterSim.ExplodeForCheck([Lamp, Lamp], 4f, goesOff: true);
+        Go(Frame, Vector2.Zero);
+        float thrown = Fastest(AirLayer.Motes, Lamp, LampReach);
+        Dark();
+        AirScene.Lamp(Lamp, LampReach);
+        Go(1f, Vector2.Zero);
+        var way = new Vector3[8];
+        for (int i = 0; i < way.Length; i++) way[i] = Lamp + new Vector3(0.3f * (i - 7), 0f, -1f);
+        EmitterSim.ExplodeForCheck(way, 4f, goesOff: false);
+        Go(Frame, Vector2.Zero);
+        float swirled = Fastest(AirLayer.Motes, Lamp, LampReach);
+        check.Expect(thrown > Slow && swirled > Slow, $"an emitter's burst throws the motes at up to {thrown:F3} m/s, one that flies by at {swirled:F3} (want both moved)");
     }
 
     /// <summary>Four lamps about the end of the walker's path, so its last second passes motes both low and overhead.</summary>

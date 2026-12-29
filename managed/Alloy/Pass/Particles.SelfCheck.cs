@@ -605,4 +605,7 @@ internal static unsafe partial class Particles
     }
 
     private static bool Near(Vector3 a, Vector3 b) => (a - b).Length() < 1e-4f;
+
+    /// <summary>Whether the pass has particles of <paramref name="part"/> to read.</summary>
+    internal static bool HoldsForCheck(int part) => _st.SlotOfPart[part] is int i and > 0 && !_st.Tab[i - 1].Parts.IsNone;
 }

@@ -719,6 +719,11 @@ internal static unsafe partial class EmitterSim
         int probe = InitialEmitters + 64;
         for (int p = 1; p <= probe; p++) Seat(p, 1u);
         check.Expect(_tabN == probe && _slotOfPart[1] == 1 && _slotOfPart[probe] == probe, $"the slot table grows past what it holds at first ({_tabN}/{probe})");
+        uint mine = SceneDb.Parts.IdAt(1).Gen;
+        _tab[0].Gen = mine;
+        bool own = SlotOf(1) == 0;
+        _tab[0].Gen = mine + 1;
+        check.Expect(own && SlotOf(1) < 0, "a slot is its own part's, and not that of the next part to have the row");
         Reset();
         check.Expect(_slotOfPart[2] == 0 && _slotOfPart[probe] == 0,
           "an area edge or context loss empties the map with the table -- a surviving entry would point into "
@@ -735,6 +740,8 @@ internal static unsafe partial class EmitterSim
         sa = ref _tab[_slotOfPart[10] - 1];
         Take(ref sa).Roll = 42f;
         Take(ref _tab[bAt]).Roll = 99f;
+        EnrollSlot(ref sa, 0);
+        bool held = Particles.HoldsForCheck(10);
         int cap0 = _sim.V.Arena;
         // a bolt with a target keeps its links and gets the others
         (ea.HasTarget, ea.TargetPos, ea.BirthRate, ea.BoltDelay) = (true, Vector3.UnitX, 6000f, 1f);
@@ -743,6 +750,16 @@ internal static unsafe partial class EmitterSim
         sa = ref _tab[_slotOfPart[10] - 1];
         check.Expect(sa.Live == 6000 && At(ref sa, 0).Roll == 42f && _tab[bAt].Live == 1 && At(ref _tab[bAt], 0).Roll == 99f,
           "the arena's growth keeps the living particles of every slot");
+        check.Expect(held && !Particles.HoldsForCheck(10), "...and the pass lets go of where they lay");
+        Particles.ForgetPart(10);
+        Ask said = default;
+        (ea.PartScale, _capSaid) = (3f, false);
+        Fill(ref said, in ea, null);
+        check.Expect(said.PartScale == 3f, "a bolt's zigzag has the scale of its part");
+        _sim.V.Tell->CapLost++;
+        Hear();
+        check.Expect(_capSaid, "births a full block refuses are said");
+        (_sim.V.Tell->CapLost, _capSaid) = (0, false);
         ForgetDbPart(11);
         check.Expect(_sim.V.FreeN >= 1, "a dead part's block goes back to the free list");
         int topBefore = _sim.V.Top;
@@ -879,6 +896,20 @@ internal static unsafe partial class EmitterSim
         Answer r = _sim.V.Answers[0];
         if (r.Asked != Wish.AsItIs) SceneDb.PartDetonate[part] = (byte)(r.Asked == Wish.Kept ? 1 : 0);
         return r.Slot < 0 ? -1 : _tab[r.Slot].Live;
+    }
+
+    /// <summary>An explosion that flies along <paramref name="way"/>, a place a frame, and goes off at its end or not: what it does to the air.</summary>
+    internal static void ExplodeForCheck(ReadOnlySpan<Vector3> way, float radius, bool goesOff)
+    {
+        Reset();
+        Emitter e = Params(ModeExplosion);
+        (e.WindStrength, e.BirthRate) = (radius, 5f);
+        for (int i = 0; i < way.Length; i++)
+        {
+            (e.WorldPos, e.Detonate) = (way[i], goesOff && i == way.Length - 1);
+            Drive(ref e, 1f / 60f);
+        }
+        Reset();
     }
 
     /// <summary>The next free particle of a block, none when it is full.</summary>
