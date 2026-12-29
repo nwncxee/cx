@@ -12,9 +12,10 @@ use cx_core::alloy::scene::types::WindSourceRec;
 use cx_core::alloy::db::emitter_models::Models;
 use cx_core::alloy::db::emitters::Emitters;
 use cx_core::alloy::sims::emitters::{
-    Answer, Ask, Blast, Cast, Deed, Frame, Kept, Line, Look, Maths, Particle, Picture, Say, Seen, Sim, Sleeper, Slot, Source, Tell, View, Wake, Wind, World, halt,
+    Answer, Ask, Blast, Cast, Deed, Frame, Kept, Line, Look, Maths, Particle, Picture, Say, Seen, Sim, Sleeper, Slot, Source, Tell, View, Wake, Wind, World, halt, request_bursts,
 };
 use cx_host::services::alloy::emitters::live;
+use cx_host::services::alloy::scene::scene;
 
 use crate::{laid_out, layout};
 
@@ -218,6 +219,17 @@ pub unsafe extern "C" fn cxrs_emitter_sim_walk(t: *mut EmitterSim, f: *const Fra
     }
 }
 
+/// The event `Detonate` of `obj`: see [`request_bursts`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_emitter_sim_detonate(t: *const EmitterSim, obj: u32) {
+    // SAFETY: the module's; the game thread alone goes over the links, and nobody has them now.
+    unsafe {
+        if let Some(w) = &(*t).world {
+            request_bursts(w, &mut scene().links(), obj);
+        }
+    }
+}
+
 /// What C# asks for outside of a frame.
 pub mod wish {
     /// The part is dead.
@@ -403,6 +415,7 @@ mod tests {
             }
             let (mut a, mut r, mut z) = (ask(1, 0), 0.0, Sleeper::default());
             assert_eq!([1, -1, 99].map(|p| (cxrs_emitter_sim_ask_of(t, p, 1, 0.0, &mut a, &mut r), cxrs_emitter_sim_sleeper(t, p, &mut z))), [(0, 0); 3], "there is no scene");
+            cxrs_emitter_sim_detonate(t, 1);
             assert_eq!(cxrs_emitter_sim_walk(t, &frame(3), null_mut(), &mut v), halt::DONE);
             cxrs_emitter_sim_throw(t, 0, 1, 1, 1.0, &mut v);
             assert_eq!((v.deeds_n, v.lines_n), (0, 0));

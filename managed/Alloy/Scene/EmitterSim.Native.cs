@@ -242,6 +242,7 @@ internal static unsafe partial class EmitterSim
     [DllImport("cxrs")] private static extern Halt cxrs_emitter_sim_walk(IntPtr t, FrameIn* f, RustP17AcImpCore* air, View* view);
     [DllImport("cxrs")] private static extern Halt cxrs_emitter_sim_run(IntPtr t, FrameIn* f, RustP17AcImpCore* air, Ask* asks, int n, View* view);
     [DllImport("cxrs")] private static extern void cxrs_emitter_sim_do(IntPtr t, Do what, int part, int frame, View* view);
+    [DllImport("cxrs")] private static extern void cxrs_emitter_sim_detonate(IntPtr t, uint obj);
     [DllImport("cxrs"), SuppressGCTransition] private static extern uint cxrs_emitter_dist_ord(float dist);
     [DllImport("cxrs"), SuppressGCTransition] internal static extern int cxrs_emitter_order_round_gas(NativeDrawKey* keys, nuint count);
 

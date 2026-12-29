@@ -28,6 +28,7 @@ const OBJ_ROT: usize = column_named("ObjRot", 16);
 const OBJ_SPHERE: usize = column_named("ObjSphere", 16);
 const OBJ_PART_FIRST: usize = column_named("ObjPartFirst", 4);
 const OBJ_PART_COUNT: usize = column_named("ObjPartCount", 4);
+const OBJ_ATTACH_PART: usize = column_named("ObjAttachPart", 4);
 const OBJ_RUN_ROOT: usize = column_named("ObjRunRoot", 4);
 const KID_PARENT: usize = column_named("_kidParent", 4);
 
@@ -67,6 +68,7 @@ pub fn live(emitters: *const Emitters, models: *mut Models, composed: *const i32
         obj_sphere: s.columns[OBJ_SPHERE].cast(),
         obj_part_first: s.columns[OBJ_PART_FIRST].cast(),
         obj_part_count: s.columns[OBJ_PART_COUNT].cast(),
+        obj_attach_part: s.columns[OBJ_ATTACH_PART].cast(),
         obj_run_root: s.columns[OBJ_RUN_ROOT].cast(),
         kid_parent: s.columns[KID_PARENT].cast(),
     }

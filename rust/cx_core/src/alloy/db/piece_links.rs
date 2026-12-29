@@ -57,7 +57,7 @@ pub struct Links<'a, R: LinkRows> {
 
 /// One walk: the next link is read before a piece is handed out, a dead link ends it (its index has a new tenant, whose
 /// next link that is), and so does the first lap of a ring or [`WALK_CAP`] pieces.
-struct Walk {
+pub struct Walk {
     next: u32,
     slow: u32,
     steps: usize,
@@ -68,7 +68,8 @@ const fn index(id: u32) -> usize {
 }
 
 impl Walk {
-    fn step<R: LinkRows>(&mut self, on: &mut Links<'_, R>) -> Option<u32> {
+    /// The next piece, if there is another.
+    pub fn step<R: LinkRows>(&mut self, on: &mut Links<'_, R>) -> Option<u32> {
         let at = self.next;
         if !on.rows.valid(at) {
             return None;
@@ -95,6 +96,11 @@ impl<R: LinkRows> Links<'_, R> {
     fn walk(&self, parent: usize) -> Walk {
         let head = self.rows.head(parent);
         Walk { next: head, slow: head, steps: 0 }
+    }
+
+    /// The pieces that `parent` owns, the last one linked first.
+    pub fn pieces(&self, parent: u32) -> Walk {
+        if index(parent) < self.rows.rows() { self.walk(index(parent)) } else { Walk { next: 0, slow: 0, steps: 0 } }
     }
 
     /// Who owns `piece`, or 0. The owner column is a back link: it counts only while that owner lives and its own list

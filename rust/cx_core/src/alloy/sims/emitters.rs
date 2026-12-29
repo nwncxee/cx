@@ -14,6 +14,7 @@ use super::emitter_pool::{DrawKey, EmitterPool, FIND_FULL, FIND_HIT, FIND_RECLAI
 use crate::alloy::scene::emitter_sim::{emit_rng_mix, emit_select_mover, emit_want_f32};
 use crate::alloy::scene::types::WindSourceRec;
 
+mod detonate;
 mod follow;
 mod motion;
 mod say;
@@ -24,6 +25,7 @@ pub(crate) mod vec3;
 mod walk;
 mod world;
 
+pub use detonate::request_bursts;
 pub use follow::{CHUNK_IN_SCENE, Deed, Picture, deed};
 pub use say::{Line, Say, line, verdict};
 pub use walk::{Look, Seen, Sleeper, Source, sleep};

@@ -54,6 +54,7 @@ pub struct World {
     pub obj_sphere: *const [f32; 4],
     pub obj_part_first: *const i32,
     pub obj_part_count: *const i32,
+    pub obj_attach_part: *const i32,
     pub obj_run_root: *const u32,
     pub kid_parent: *const u32,
     /// How often each object was composed.
@@ -85,7 +86,7 @@ macro_rules! columns {
 
 impl World {
     columns!(part_count: part_obj: u32, part_model: u32, part_node: i32, part_parent: i32, part_kind: u8, part_ref_obj: u32, part_scale: f32, part_fade: f32, part_reveal: f32);
-    columns!(object_count: obj_scene: u32, obj_model: u32, obj_visible: u8, obj_flags: u16, obj_rot: [f32; 4], obj_sphere: [f32; 4], obj_part_first: i32, obj_part_count: i32, obj_run_root: u32, kid_parent: u32, composed: i32);
+    columns!(object_count: obj_scene: u32, obj_model: u32, obj_visible: u8, obj_flags: u16, obj_rot: [f32; 4], obj_sphere: [f32; 4], obj_part_first: i32, obj_part_count: i32, obj_attach_part: i32, obj_run_root: u32, kid_parent: u32, composed: i32);
 
     // SAFETY, all of these: whoever made the `World` says that it lies there and that nobody changes it now.
     #[inline]

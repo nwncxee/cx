@@ -11,6 +11,7 @@ use crate::alloy::core::world_impulses::WorldImpulsesCore;
 use crate::alloy::db::emitter_models::{Facts, Models, Node, ch};
 use crate::alloy::db::emitters::{Block, CHANNELS, Emitters};
 use crate::alloy::db::kept::Kept;
+use crate::alloy::db::piece_links::{LinkRows, Links, PieceCounts};
 use crate::alloy::db::record_table::RecordTable;
 use crate::alloy::sims::emitter_pool::STALE_FRAMES;
 use crate::alloy::sims::emitters::follow::{CHUNK_IN_SCENE, Deed, deed};
@@ -18,7 +19,7 @@ use crate::alloy::sims::emitters::say::{Line, Say, line, verdict};
 use crate::alloy::sims::emitters::vec3::{V3, len};
 use crate::alloy::sims::emitters::walk::{Seen, sleep};
 use crate::alloy::sims::emitters::world::index;
-use crate::alloy::sims::emitters::{Look, Particle, Sim, Tell, World, flag, halt, mode};
+use crate::alloy::sims::emitters::{Look, Particle, Sim, Tell, World, flag, halt, mode, request_bursts};
 
 const PARTS: usize = if cfg!(miri) { 100 } else { 1500 };
 const OBJECTS: usize = PARTS;
@@ -127,7 +128,7 @@ impl Scene {
             part_obj: c.of(PARTS), part_model: c.of(PARTS), part_node: c.of(PARTS), part_parent: c.of(PARTS), part_kind: c.of(PARTS), part_ref_obj: c.of(PARTS),
             part_detonate: c.of(PARTS), part_scale: c.of(PARTS), part_world: c.of(PARTS), part_fade: c.of(PARTS), part_reveal: c.of(PARTS),
             obj_scene: c.of(OBJECTS), obj_model: c.of(OBJECTS), obj_visible: c.of(OBJECTS), obj_flags: c.of(OBJECTS), obj_world: c.of(OBJECTS), obj_rot: c.of(OBJECTS),
-            obj_sphere: c.of(OBJECTS), obj_part_first: c.of(OBJECTS), obj_part_count: c.of(OBJECTS), obj_run_root: c.of(OBJECTS), kid_parent: c.of(OBJECTS), composed: c.of(OBJECTS),
+            obj_sphere: c.of(OBJECTS), obj_part_first: c.of(OBJECTS), obj_part_count: c.of(OBJECTS), obj_attach_part: c.of(OBJECTS), obj_run_root: c.of(OBJECTS), kid_parent: c.of(OBJECTS), composed: c.of(OBJECTS),
         };
         let mut sim = Sim::new(PARTS, PARTS, OBJECTS);
         sim.say().tell_whole(false);
@@ -146,6 +147,7 @@ impl Scene {
         put!(self, obj_flags, o, 0);
         put!(self, obj_rot, o, [0.0, 0.0, 0.0, 1.0]);
         put!(self, obj_run_root, o, 0);
+        put!(self, obj_attach_part, o, -1);
         put!(self, kid_parent, o, 0);
         let many = nodes.len() * 2;
         let first = if many == 0 { 0 } else { self.parts.alloc_run(many).expect("there is room for its parts") };
@@ -689,6 +691,79 @@ fn what_is_thrown_is_in_the_scene_until_its_particle_dies() {
     let again = burst(&mut s);
     assert_eq!(again[0], [deed::BEGIN, deed::MOVE, deed::BEGIN, deed::MOVE]);
     assert_eq!(s.thrown, there);
+}
+
+/// By object the first piece it owns, the next of its owner's, and its owner.
+struct Pieces<'a>(&'a RecordTable, [[u32; 3]; 40]);
+impl LinkRows for Pieces<'_> {
+    fn rows(&self) -> usize {
+        self.1.len()
+    }
+    fn valid(&self, id: u32) -> bool {
+        self.0.valid(id)
+    }
+    fn head(&self, i: usize) -> u32 {
+        self.1[i][0]
+    }
+    fn next(&self, i: usize) -> u32 {
+        self.1[i][1]
+    }
+    fn owner(&self, i: usize) -> u32 {
+        self.1[i][2]
+    }
+    fn set_head(&mut self, i: usize, id: u32) {
+        self.1[i][0] = id;
+    }
+    fn set_next(&mut self, i: usize, id: u32) {
+        self.1[i][1] = id;
+    }
+    fn set_owner(&mut self, i: usize, id: u32) {
+        self.1[i][2] = id;
+    }
+}
+
+/// The event is heard by what the engine has registered: each emitter that bursts, of the object itself or appended to it.
+#[test]
+fn an_event_sets_off_what_bursts_and_nothing_else() {
+    let mut s = Scene::new();
+    let (bursts, burns, plain) = (node(mode::EXPLOSION, 5.0, 0), node(mode::FOUNTAIN, 5.0, 0), Facts::default());
+    let body = s.object([0.0; 3], plain, &[bursts, burns, bursts]);
+    let [appended, onto_that, held, elsewhere] = [(); 4].map(|()| s.object([0.0; 3], plain, &[bursts]));
+    let chain: Vec<u32> = (0..9).map(|_| s.object([0.0; 3], plain, &[bursts])).collect();
+    // `held` is what the reference of the first emitter holds
+    put!(s, obj_attach_part, index(held), s.part(body) as i32 + 1);
+    s.aims(body, held);
+    // the last emitter came with the model of a reference: it hangs below a part of another model
+    let grown = s.has[&body][2] as usize;
+    put!(s, part_parent, grown, s.part(body) as i32);
+    put!(s, part_model, grown, s.model(Facts { hash: 1, ..plain }, bursts));
+    let mut counts = PieceCounts::default();
+    let sets_off = |s: &Scene, links: &mut Links<'_, Pieces>, obj: u32| {
+        request_bursts(&s.w, links, obj);
+        // SAFETY: as in `put`.
+        let all: Vec<usize> = (0..PARTS).filter(|&p| unsafe { s.w.part_detonate.add(p).replace(0) } != 0).collect();
+        all
+    };
+    let mut links = Links { rows: Pieces(&s.objects, [[0; 3]; 40]), counts: &mut counts };
+    for (to, piece) in [(body, appended), (appended, onto_that), (body, held)] {
+        links.link(to, piece).expect("nobody owns it");
+    }
+    let of = |all: &[u32]| all.iter().map(|&o| s.part(o)).collect::<Vec<_>>();
+    assert_eq!(sets_off(&s, &mut links, body), of(&[body, appended, onto_that]));
+    assert_eq!(sets_off(&s, &mut links, held), of(&[held]), "it hears its own");
+    assert_eq!(sets_off(&s, &mut links, elsewhere), of(&[elsewhere]));
+    for id in [0, body + (1 << 20), OBJECTS as u32 + 5] {
+        assert_eq!(sets_off(&s, &mut links, id), of(&[]), "nobody is {id}");
+    }
+    for pair in chain.windows(2) {
+        links.link(pair[0], pair[1]).expect("nobody owns it");
+    }
+    assert_eq!(sets_off(&s, &mut links, chain[0]), of(&chain[..8]), "a composition is that deep at most");
+    // a list that comes round, as no link makes one
+    links.rows.set_next(index(held), appended);
+    links.rows.set_next(index(appended), held);
+    assert_eq!(sets_off(&s, &mut links, body), of(&[body, appended, onto_that]));
+    assert_eq!(counts, PieceCounts { rings: 1, ..PieceCounts::default() });
 }
 
 #[test]
