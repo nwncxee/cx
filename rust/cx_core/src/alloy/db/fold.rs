@@ -10,6 +10,7 @@
 //! Every other line names its slot, and between two seatings of one slot stands the line of its release.
 
 pub mod audit;
+pub mod near;
 
 use alloc::collections::VecDeque;
 use alloc::vec;

@@ -1,9 +1,13 @@
 //! The area-change effect (`ui.areaswap`; C# `CX.Ui.AreaSwap`): what is drawn in place of the engine's load screen, from
 //! what the frame saw. The picture itself is the look's (`cx_areachange`); this says when it stands and how far it is.
 //!
-//! **It never adds to a load.** It holds nothing back from the engine, and it waits for nothing but the load itself. The
-//! new area comes on the frame the engine starts to fade its load screen out: the interface is over the effect from then,
-//! and [`ENTER_S`] later, as long as that fade, the effect is gone, by the clock and however few frames that was.
+//! **It holds nothing back from the engine**, and of itself it adds nothing to a load: the new area can come on the frame the
+//! engine starts to fade its load screen out. It stays past that frame for one thing, what the player would see missing
+//! there ([`load_wait`](crate::services::load_wait)), and that wait ends by itself, at the time the player gives it
+//! (`ui.loadwait`) at the latest, or at any key of theirs. Should nobody end it, this lets go after [`OWED_S`].
+//!
+//! Once the new area comes the interface is over the effect, and [`ENTER_S`] later, as long as the engine's fade, the effect
+//! is gone, by the clock and however few frames that was.
 //!
 //! One [`AreaSwapState::step`] a frame. A load with no recent world frame before it (a login) never starts the effect.
 
@@ -11,6 +15,8 @@
 pub const LEAVE_S: f32 = 0.5;
 /// Seconds the new area takes to stand clear: the engine's own fade out of its load screen.
 pub const ENTER_S: f32 = 0.5;
+/// The most seconds it stays for what the new area is missing.
+pub const OWED_S: f32 = 45.0;
 /// Seconds the interface takes to go under the effect, and to come back over it.
 pub const VEIL_S: f32 = 0.15;
 pub const UNVEIL_S: f32 = 0.1;
@@ -42,8 +48,8 @@ pub const STYLE_STILL: u8 = 6;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[repr(C)]
 pub struct AreaSwapState {
-    /// Ticks at the load's start, at the new area's first frame, at the last world frame and at the last frame that saw a
-    /// load screen or a world.
+    /// Ticks at the load's start, at the new area's first frame (until it comes, at the first it could have come on, or 0), at
+    /// the last world frame and at the last frame that saw a load screen or a world.
     pub left: i64,
     pub arrived: i64,
     pub world: i64,
@@ -78,7 +84,9 @@ pub struct AreaSwapIn {
     /// The style in force, and the player's own under a server's hold.
     pub style: u8,
     pub own: u8,
-    pub _pad: [u8; 7],
+    /// The load is to be waited for past the area's first frame.
+    pub owed: u8,
+    pub _pad: [u8; 6],
 }
 
 impl AreaSwapIn {
@@ -154,12 +162,19 @@ impl AreaSwapState {
         }
         match self.phase {
             IDLE | ENTERING if new_panel && !world && self.world != 0 && secs(self.world) < FRESH_S => {
-                (self.phase, self.left, self.progress) = (LEAVING, i.now, 0.0);
+                (self.phase, self.left, self.arrived, self.progress) = (LEAVING, i.now, 0, 0.0);
                 (out.promote, out.event) = (1, EVENT_LEFT);
             }
+            // a load after the one waited for
+            LEAVING if new_panel && !world => self.arrived = 0,
             LEAVING if world && (i.waiting == 0 || i.panel == 0) => {
-                (self.phase, self.arrived) = (ENTERING, i.now);
-                out.event = EVENT_ARRIVED;
+                if self.arrived == 0 {
+                    self.arrived = i.now;
+                }
+                if i.owed == 0 || secs(self.arrived) >= OWED_S {
+                    (self.phase, self.arrived) = (ENTERING, i.now);
+                    out.event = EVENT_ARRIVED;
+                }
             }
             LEAVING if secs(self.alive) >= LOST_S => {
                 self.phase = IDLE;
@@ -245,7 +260,35 @@ mod tests {
         assert_eq!(s.step(&AreaSwapIn { panel: 0, ..early }).event, EVENT_ARRIVED, "a load screen that is gone waits for nothing");
     }
 
-    /// The whole promise: whatever the load screen does and however the frames fall, the interface is clear a tenth of a
+    #[test]
+    fn it_stays_for_what_the_new_area_is_missing_and_not_for_ever() {
+        let owed = |ms, panel, world| AreaSwapIn { owed: 1, ..at(ms, panel, world) };
+        let mut s = left();
+        for (ms, panel) in [(1000, 7), (1400, 7), (1600, 0), (9000, 0)] {
+            let o = s.step(&owed(ms, panel, true));
+            assert_eq!((o.event, o.shown, o.arrive, o.veil, o.hide), (EVENT_NONE, 1, 0.0, 1.0, 1), "{ms} ms");
+        }
+        let o = s.step(&at(9016, 0, true));
+        assert_eq!((o.event, o.arrive, o.veil), (EVENT_ARRIVED, 1.0 / 256.0, 1.0));
+        assert_eq!(s.step(&at(9516, 0, true)).event, EVENT_DONE);
+
+        let mut s = left();
+        s.step(&owed(1000, 7, true));
+        assert_eq!(s.step(&owed(45_999, 0, true)).event, EVENT_NONE);
+        assert_eq!(s.step(&owed(46_000, 0, true)).event, EVENT_ARRIVED, "45 s after it could have come");
+
+        let mut s = left();
+        s.step(&owed(1000, 7, true));
+        s.step(&owed(40_000, 9, false));
+        s.step(&owed(41_000, 9, true));
+        assert_eq!(s.step(&owed(50_000, 0, true)).event, EVENT_NONE, "the next load has its own 45 s");
+
+        let mut s = left();
+        s.step(&owed(1000, 7, false));
+        assert_eq!(s.step(&owed(1500, 0, false)).event, EVENT_LOST, "a load that ends nowhere is owed nothing");
+    }
+
+    /// With nothing missing, whatever the load screen does and however the frames fall, the interface is clear a tenth of a
     /// second after the new area's first frame and the effect is gone at half a second.
     #[test]
     fn it_never_outlasts_the_engines_own_fade() {

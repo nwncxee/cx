@@ -20,8 +20,8 @@ internal struct RustAreaSwapIn
     public long Now, Freq;
     public ulong Panel;
     public float Progress;
-    public byte Enabled, World, Waiting, Style, Own;
-    private byte _p0, _p1, _p2, _p3, _p4, _p5, _p6;
+    public byte Enabled, World, Waiting, Style, Own, Owed;
+    private byte _p0, _p1, _p2, _p3, _p4, _p5;
 }
 
 /// <summary>What the frame draws, matching <c>cx_core::ui::area_swap::AreaSwapOut</c> (32 bytes).</summary>

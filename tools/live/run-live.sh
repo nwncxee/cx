@@ -338,7 +338,10 @@ fi
 
 # ---- cx.cfg -------------------------------------------------------------------------------------
 {
-    # --aniso is Alloy's sampler level too, not only the engine's option; an explicit --cfg line after it wins.
+    # The ladder's and a showcase's own clocks start as the area loads, and their keys with the end of the loading screen: it
+    # is not to stay for the textures round the player there. An explicit --cfg line after these wins.
+    { [ "$LADDER" = 1 ] || [ -n "$SHOWCASE" ]; } && echo "ui.loadwait=0"
+    # --aniso is Alloy's sampler level too, not only the engine's option.
     [ -n "$ANISO" ] && echo "post.aniso=$ANISO"
     for l in ${CFG_LINES+"${CFG_LINES[@]}"}; do echo "$l"; done
 } > "$USER_DIR/cx.cfg"

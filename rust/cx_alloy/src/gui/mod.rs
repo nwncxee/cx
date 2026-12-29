@@ -429,13 +429,16 @@ pub struct GuiSwap {
     pub fmt: u8,
     /// Which stock look, or none of them (`cx_core::ui::area_swap`'s styles).
     pub style: u8,
-    pub _pad: [u8; 2],
+    /// Words stand over it.
+    pub words: u8,
+    pub _pad: u8,
 }
 
 impl GuiSwap {
-    /// The whole screen is the look's and the area entered is not in it yet: what a load leaves standing.
+    /// The whole screen is the look's and the area entered is not in it yet: what a load leaves standing. With words over it, it
+    /// is the frame that stands: a picture drawn between two frames is without them.
     pub fn waiting(&self) -> bool {
-        self.alpha >= 1.0 && self.when[2] <= 0.0
+        self.alpha >= 1.0 && self.when[2] <= 0.0 && self.words == 0
     }
 }
 

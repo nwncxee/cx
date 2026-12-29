@@ -1,17 +1,25 @@
 using System;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Alloy.Db;
+using CX.Ui;
 
 namespace CX.Alloy;
 
 /// <summary>What an area load still owes the screen, for whoever waits on it (the loading picture, the area-change effect) and
-/// whoever keeps out of its way (the chart cleanup). The counts are Rust's (<c>tex_work</c>, <c>load_builds</c>).</summary>
-internal static class LoadProgress
+/// whoever keeps out of its way (the chart cleanup). The counts are Rust's (<c>tex_work</c>, <c>load_builds</c>), and so is the
+/// wait (<c>load_wait</c>).</summary>
+internal static unsafe class LoadProgress
 {
     [DllImport("cxrs")] private static extern void cxrs_load_build_waits();
     [DllImport("cxrs")] private static extern void cxrs_load_frame_ends();
     [DllImport("cxrs")] private static extern int cxrs_load_builds();
     [DllImport("cxrs")] private static extern int cxrs_load_builds_so_far();
+    [DllImport("cxrs")] private static extern void cxrs_load_wait_arm();
+    [DllImport("cxrs")] private static extern void cxrs_load_wait_end();
+    [DllImport("cxrs")] private static extern byte cxrs_load_wait_owed();
+    [DllImport("cxrs")] private static extern void cxrs_load_wait_step(IntPtr seats, IntPtr recipes, byte placed, Vector3* from, int most, Waits* w);
+    [DllImport("cxrs")] private static extern nuint cxrs_load_wait_size();
 
     /// <summary>Textures asked for that have neither landed nor failed. Any thread.</summary>
     internal static int Textures => TexRegistry.InFlight;
@@ -35,4 +43,48 @@ internal static class LoadProgress
 
     /// <summary>The frame is presented.</summary>
     internal static void FrameEnds() => cxrs_load_frame_ends();
+
+    /// <summary>What a frame was to the wait, <c>load_wait</c>'s events: its first, or the one it was over on, because nothing was
+    /// missing any more, nothing came any more, or its time was up.</summary>
+    internal enum WaitEvent : byte { Nothing, Began, In, Stalled, Cap }
+
+    /// <summary>What the picture of an area load is to do, matching <c>cx_core::services::load_wait::Waits</c> (20 bytes).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Waits
+    {
+        /// <summary>Seconds since the area was first shown, and how much of what was missing has come, 0 to 1.</summary>
+        public float Time, Done;
+        /// <summary>Missing near the player.</summary>
+        public int Textures, Builds;
+        private byte _stays, _cover, _says;
+        public WaitEvent Event;
+
+        /// <summary>The picture that is up stays; where none is up, one is worth it; it has to say what it waits for.</summary>
+        public readonly bool Stays => _stays != 0;
+        public readonly bool Cover => _cover != 0;
+        public readonly bool Says => _says != 0;
+    }
+
+    /// <summary>An area is loaded, and is about to be shown: <see cref="WaitStep"/> says from its first frame on whether the picture
+    /// of the load stays for what the player would see missing.</summary>
+    internal static void WaitArm() => cxrs_load_wait_arm();
+
+    /// <summary>The wait is over, or does not come to be.</summary>
+    internal static void WaitEnd() => cxrs_load_wait_end();
+
+    /// <summary>Armed or under way.</summary>
+    internal static bool WaitOwed => cxrs_load_wait_owed() != 0;
+
+    /// <summary>One frame of the wait; <paramref name="placed"/> when it shows the area, with the player in it.</summary>
+    internal static Waits WaitStep(bool placed)
+    {
+        Vector3 from = AlloyRenderer.PlayerPos;
+        bool drawn = Renderer.On;
+        Waits w;
+        cxrs_load_wait_step(drawn ? SeatTable.Table : 0, drawn ? DrawRecipe.Table : 0, placed ? (byte)1 : (byte)0, &from, UiKnobs.LoadWait.V, &w);
+        return w;
+    }
+
+    /// <summary><see cref="Waits"/> is Rust's size.</summary>
+    internal static bool WaitsMatch => cxrs_load_wait_size() == (nuint)sizeof(Waits);
 }

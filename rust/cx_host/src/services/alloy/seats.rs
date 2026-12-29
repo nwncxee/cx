@@ -6,17 +6,21 @@
 extern crate alloc;
 
 use alloc::boxed::Box;
+use alloc::vec::Vec;
 
 use cx_core::alloy::db::box_grid::BoxGrid;
 use cx_core::alloy::db::db_table::INDEX_MASK;
 use cx_core::alloy::db::draw_recipe::MAX_RECIPES;
 use cx_core::alloy::db::fold::audit::SeatAudit;
+use cx_core::alloy::db::fold::near::{self, Missing};
 use cx_core::alloy::db::fold::{Fold, Go, Line, MAX_WAITING, Object, Of, Scene, Tables, seat, vacate};
+use cx_core::alloy::db::recipes::Recipes;
 use cx_core::alloy::db::scene_columns::{SceneTable, column_named};
 use cx_core::alloy::db::seats::{Home, Homes, MAX_SEATS, Seats, Sizes};
 
 use super::scene::scene;
 use super::scene_tables::SceneRows;
+use super::textures;
 
 const PART_OBJ: usize = column_named("PartObj", 4);
 const PART_SLOT: usize = column_named("PartSlot", 4);
@@ -221,6 +225,11 @@ impl SeatDesk {
     pub fn made(&mut self, grid: &mut BoxGrid, part: i32, d: u32) -> [Line; 2] {
         let Some(p) = self.part(part) else { return Default::default() };
         self.fold.made(&mut Tables { seats: &mut self.seats, grid, db: &mut self.world }, p, d)
+    }
+
+    /// See [`near::missing`].
+    pub fn missing(&self, recipes: &Recipes, from: [f32; 3], out: &mut Vec<Missing>) {
+        near::missing(&self.world, &self.seats, recipes, textures::loading, from, out);
     }
 
     /// See [`SeatAudit::step`].

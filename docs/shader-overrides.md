@@ -314,11 +314,16 @@ Four functions read the two areas. `uv` is a screen position, and may be any, no
 | `vec4 CxAreaNewAt(vec2 uv)` | The same for the new area. All 0 until `arrive` is above 0. |
 
 - **The load decides how long it takes, and the look cannot change that.** `arrive` stays 0 for as long as the load
-  lasts, so give the wait something that keeps moving with `time`. Once the new area can be drawn, the interface is
+  lasts, so give the wait something that keeps moving with `time`. Once the new area comes, the interface is
   back on top within a tenth of a second and the effect is gone after half a second, whatever the function answers.
   CX fades the last quarter of `arrive` into the live area itself.
+- **The new area comes once what is around the player is there.** With textures or shaders near the player still
+  missing, `arrive` stays 0 while they keep coming, for the seconds the player gives it at most (*Wait for nearby
+  textures*, `ui.loadwait`, 20 by default). After the first second CX writes over your picture what is missing and how
+  much, and any key or click brings the area at once.
 - **The picture keeps moving while the game is busy loading.** CX goes on drawing the look between the game's own
-  frames, with only `time` and `leave` moving on. The mouse pointer is hidden for as long if the game draws it itself.
+  frames, with only `time` and `leave` moving on, until it has something to write over it. The mouse pointer is hidden
+  for as long if the game draws it itself.
 - A player who set `CX_AREA_FADE` asked for a calm change. Give them one if your look moves a lot.
 - The function runs for every pixel of every frame, on every player's machine. Keep loops short.
 - The struct and the four functions are declared for you in `cx_areachangein`. Do not declare them again. Functions

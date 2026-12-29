@@ -326,7 +326,14 @@ with `grass.enabled=false` and passes when no grass pipeline was built at all. `
 under the hold, and with `particles.enabled=false` no particle pipeline is built at all.
 `tools/live/hold_length_regression.sh --before LOG [--before LOG ...] [--rounds N]` checks that the median hold
 over N docks runs (3 by default) lifts no later than the median of the `LOG`s, docks runs' `cx.log` on the build
-before. The hold varies by seconds from run to run, so give it more than one of each.
+before. The hold varies by seconds from run to run, so give it more than one of each. It runs with `ui.loadwait=0`, so
+that the bake alone keeps the screen up; a `LOG` from a build that has the setting needs the same.
+
+With `ui.loadwait` above 0 the screen also stays for textures and shaders missing near the player, and `cx.log` says so:
+`LoadWait: missing near the player on the area's first frame: N textures, M draws whose shader is not built`, then
+`LoadWait: over after X s (why)` with what is still missing. An area that misses nothing has the one line
+`LoadWait: nothing near the player is missing on the area's first frame`. The ladder and the showcases run with it at 0, unless
+`--cfg` says otherwise: their keys start when the screen goes, on a script's clock that starts when the area loads.
 
 ## Inventory key (`tools/live/inventory_key_*.sh`)
 

@@ -3,7 +3,8 @@
 # example (CX-436): given an empty shader and pipeline cache, when the player enters the docks, then the loading
 # screen lifts no later than it does on the build before this change. The hold varies by seconds run to run (the
 # bake), so it compares medians: --rounds docks runs here against the --before logs, each a docks run's cx.log on
-# the build before. Exit 0 PASS, 1 FAIL, 2 when a run itself could not be made.
+# the build before. The screen's other reason to stay, what is missing near the player, is off in them (ui.loadwait=0).
+# Exit 0 PASS, 1 FAIL, 2 when a run itself could not be made.
 #
 #   tools/live/hold_length_regression.sh --before LOG [--before LOG ...] [--rounds N] [--saves DIR]
 set -uo pipefail
@@ -32,7 +33,7 @@ for log in "${BEFORE[@]}"; do
 done
 now=()
 for _ in $(seq "$ROUNDS"); do
-    OUT="$(docks_run holdlen)" || exit 2
+    OUT="$(docks_run holdlen --cfg 'ui.loadwait=0')" || exit 2
     s="$(held "$OUT/cx.log" 2>/dev/null)"
     [ -n "$s" ] || { echo "hold-length: the run left no hold release line ($OUT)" >&2; exit 2; }
     now+=("$s")

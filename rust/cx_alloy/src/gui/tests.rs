@@ -437,12 +437,12 @@ fn the_area_change_reads_both_kept_pictures_and_their_depths() {
     s.swap(&dev, &t, &mut o);
     let _ = seen(&o);
     assert_eq!(dev.live("pipeline"), made, "every pipeline was made ahead");
-    for later in [GuiSwap { when: [0.75, 1.0, 0.1, 1.0], ..t }, GuiSwap { alpha: 0.5, ..t }] {
+    for later in [GuiSwap { when: [0.75, 1.0, 0.1, 1.0], ..t }, GuiSwap { alpha: 0.5, ..t }, GuiSwap { words: 1, ..t }] {
         s.swap(&dev, &later, &mut o);
         let _ = seen(&o);
     }
     let looks = core::mem::take(&mut dev.s.borrow_mut().looks);
-    assert_eq!(looks.len(), 1, "not once the new area comes, nor over an interface still seen");
+    assert_eq!(looks.len(), 1, "not once the new area comes, nor over an interface still seen, nor under words");
     assert_eq!((&looks[0].1, looks[0].2), (&vec![old.0, old_depth.0, old.0, old_depth.0], t.when));
 }
 

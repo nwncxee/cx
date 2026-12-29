@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using CX.Alloy;
 using CX.Framework;
 
 namespace CX.Ui;
@@ -6,7 +7,8 @@ namespace CX.Ui;
 /// <summary>The area-change effect (<c>ui.areaswap</c>): in place of the engine's load screen, the area being left goes and
 /// the next one comes, in the style picked, as the look (<c>cx_areachange</c>, which a server may ship its own of) draws it. When it stands is
 /// <c>cx_core::ui::area_swap</c>'s; <c>GuiPassVk.AreaSwap</c> keeps the pictures and draws. It only draws: the engine's
-/// load, what the server hears and when the player may act are as they are without it.</summary>
+/// load and what the server hears are as they are without it. Past the area's first frame it stays for the load's wait
+/// (<see cref="LoadProgress.WaitOwed"/>), whose words and input are the cover's (<c>LightmapBake.Hold</c>).</summary>
 internal static class AreaSwap
 {
     private sealed class AreaSwapPhase
@@ -31,7 +33,7 @@ internal static class AreaSwap
     internal static ref readonly RustAreaSwapOut Now => ref _s.Now;
 
     /// <summary>One frame, before its interface is drawn. Hot, zero-alloc but for the line a phase logs.</summary>
-    internal static ref readonly RustAreaSwapOut Step(bool enabled, nint panel, bool world, ExtenderLog log)
+    internal static ref readonly RustAreaSwapOut Step(bool enabled, nint panel, bool world, ExtenderLog? log)
     {
         AreaSwapPhase s = _s;
         RustHost.LoadBarState(out _, out _, out float shown);
@@ -40,17 +42,17 @@ internal static class AreaSwap
             Now = Stopwatch.GetTimestamp(), Freq = Stopwatch.Frequency,
             Panel = (ulong)panel, Progress = shown / LoadScreen.EngineShare,
             Enabled = (byte)(enabled ? 1 : 0), World = (byte)(world ? 1 : 0), Waiting = (byte)(LoadScreen.Waiting ? 1 : 0),
-            Style = (byte)UiKnobs.AreaSwap.V, Own = (byte)UiKnobs.AreaSwap.Own,
+            Style = (byte)UiKnobs.AreaSwap.V, Own = (byte)UiKnobs.AreaSwap.Own, Owed = (byte)(LoadProgress.WaitOwed ? 1 : 0),
         };
         s.Covering = RustHost.AreaSwapStep(ref s.Rust, in i, out s.Now);
         if (s.Now.Event != RustHost.AreaSwapNone) Say(s.Now.Event, s.Now.Time, log);
         return ref s.Now;
     }
 
-    private static void Say(byte what, float at, ExtenderLog log) => log.Info(what switch
+    private static void Say(byte what, float at, ExtenderLog? log) => log?.Info(what switch
     {
         RustHost.AreaSwapLeft => "AreaSwap: leaving -- the effect is in the load screen's place",
-        RustHost.AreaSwapArrived => $"AreaSwap: first frame of the new area {at:F2} s after leaving",
+        RustHost.AreaSwapArrived => $"AreaSwap: the new area comes {at:F2} s after leaving",
         RustHost.AreaSwapDone => $"AreaSwap: the new area is clear {at:F2} s after leaving",
         _ => $"AreaSwap: the load ended {at:F2} s after leaving with no area to show",
     });
@@ -74,7 +76,9 @@ internal static class AreaSwap
         i = i with { Now = 1016, World = 0, Panel = 7 };
         check.Expect(RustHost.AreaSwapStep(ref st, in i, out o) && o.Promote == 1 && o.Event == RustHost.AreaSwapLeft && o.Shown == 1,
             "the load screen after it starts the effect");
-        i = i with { Now = 2016, World = 1 };
+        i = i with { Now = 1516, World = 1, Owed = 1 };
+        check.Expect(RustHost.AreaSwapStep(ref st, in i, out o) && o.Event == RustHost.AreaSwapNone && o.Arrive == 0f, "a world frame with something still to wait for is not shown");
+        i = i with { Now = 2016, Owed = 0 };
         check.Expect(RustHost.AreaSwapStep(ref st, in i, out o) && o.Event == RustHost.AreaSwapArrived && o.Time == 1f && o.Arrive > 0f, "the next world frame is the new area");
         i = i with { Now = 2116 };
         check.Expect(RustHost.AreaSwapStep(ref st, in i, out o) && o.Veil == 0f, "a tenth of a second later the interface is clear of it");

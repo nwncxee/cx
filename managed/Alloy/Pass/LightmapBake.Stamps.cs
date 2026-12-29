@@ -102,7 +102,7 @@ internal static unsafe partial class LightmapBake
     private static string StampsClause()
     {
         _stHave = true;
-        float quiet = (Stopwatch.GetTimestamp() - _quietT) * 1000f / Stopwatch.Frequency;
+        float quiet = _quietT == 0 ? 0f : (Stopwatch.GetTimestamp() - _quietT) * 1000f / Stopwatch.Frequency;
         string why = _stWhy switch { WhyClose => "the close", WhyMint => "a minted rect", WhyChart => "a chart", WhyAdopt => "the area plan", WhyClaim => "a claimed rect", _ => "nothing" };
         return $"; stages ms from the send: edge {At(_stEdge)}, close {At(_stClose)} (walk {_walks}), "
              + $"sweep-quiet {At(_stSweep)}, charts quiet {At(_stCharts)} ({_stChartsOffered} offered by then), "
