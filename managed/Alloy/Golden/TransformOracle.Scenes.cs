@@ -11,9 +11,9 @@ using CX.Framework;
 
 namespace CX.Alloy;
 
-internal sealed unsafe partial class TransformScript
+internal unsafe partial class TransformScript
 {
-    private void Play()
+    private protected virtual void Play()
     {
         Chapter("standing", Standing);
         Chapter("dressed", Dressed);
