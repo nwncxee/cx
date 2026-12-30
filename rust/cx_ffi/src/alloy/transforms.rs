@@ -195,6 +195,26 @@ pub unsafe extern "C" fn cxrs_xforms_out_of_view(t: *const Transforms, i: i32) -
     row(t, i).map_or(0, |i| u8::from(t.of.out_of_view(&t.world, i)))
 }
 
+/// Looks at every object at once, for a check: see [`Xforms::audit_all`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_xforms_audit(t: *mut Transforms) {
+    // SAFETY: the module's.
+    let t = unsafe { &mut *t };
+    t.of.audit_all(&t.world);
+}
+
+/// How many of the `k`th kind the last whole walk found, below 0 past the last, and what that is called: see [`Xforms::audited`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_xforms_audited(t: *const Transforms, k: i32, name: *mut *const u8, len: *mut i32) -> i32 {
+    // SAFETY: the module's; `name` and `len` have room for one each.
+    unsafe {
+        let Some((called, found)) = usize::try_from(k).ok().and_then(|k| (*t).of.audited(k)) else { return -1 };
+        name.write(called.as_ptr());
+        len.write(called.len() as i32);
+        found
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -315,6 +335,10 @@ mod tests {
             assert_eq!(((*view.gate).lamps_n, cxrs_xforms_out_of_view(t, m as i32)), (1, 0));
             world.obj_sphere.add(m).write([0.0, 90.0, 0.0, 1.0]);
             assert_eq!(cxrs_xforms_out_of_view(t, m as i32), 1);
+            let (mut called, mut len) = (null(), 0);
+            cxrs_xforms_audit(t);
+            assert_eq!((-1..=8).map(|k| cxrs_xforms_audited(t, k, &mut called, &mut len)).collect::<Vec<_>>(), [-1, 0, 0, 0, 0, 0, 0, 0, 0, -1]);
+            assert!(len > 0 && !called.is_null());
             cxrs_xforms_let_go(t, m as i32);
             assert_eq!((*head).lod_n, 0);
             cxrs_xforms_free(t);

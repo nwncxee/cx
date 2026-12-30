@@ -90,6 +90,8 @@ pub(super) struct Work {
     interface: Option<f32>,
     /// An object that is composed after everything marked is, and whether any was named.
     then: Option<u32>,
+    /// The call is a frame's end.
+    ends: bool,
     /// How often the lists had been taken when they were last gone through.
     object_takes: Option<i32>,
     part_takes: Option<i32>,
@@ -138,10 +140,14 @@ impl Xforms {
     pub fn settle(&mut self, w: &World, interface: f32) -> i32 {
         if self.settled(w, interface) {
             self.head.events_n = 0;
+            self.audit(w);
             return ask::NOTHING;
         }
         (self.head.objects_to, self.head.parts_to, self.head.unsettled) = (0, 0, 1);
-        self.pending(w, interface, None)
+        self.begin(Some(interface));
+        self.work.ends = true;
+        self.start(w, interface);
+        self.run(w)
     }
 
     pub fn settled(&self, w: &World, interface: f32) -> bool {
@@ -180,7 +186,7 @@ impl Xforms {
         for f in work.stack.drain(..) {
             self.rows[f.i].marks &= !mark::WAITS;
         }
-        (work.waiting, work.deep, work.interface, work.then, work.job) = (0, 0, interface, None, Job::Nothing);
+        (work.waiting, work.deep, work.interface, work.then, work.ends, work.job) = (0, 0, interface, None, false, Job::Nothing);
     }
 
     /// Keeps a question, to be answered in its place.
@@ -214,6 +220,9 @@ impl Xforms {
             }
             if !self.next(w) {
                 (self.head.events, self.head.events_n) = (self.events.as_ptr(), self.events.len() as i32);
+                if self.work.ends {
+                    self.audit(w);
+                }
                 return ask::NOTHING;
             }
         }
@@ -409,7 +418,7 @@ impl Xforms {
     /// The scale object `i` gets from whoever carries it: of the part it is a piece on, or of everybody up the chain.
     pub(super) fn scale_above(&mut self, w: &World, i: usize) -> Result<f32, Halt> {
         if w.is_piece(i) {
-            return Ok(w.live_part(w.obj_attach_part(i)).map_or(1.0, |a| scale_of(&w.part_world(a))));
+            return Ok(self.of_part(w, i));
         }
         let mut up = w.obj_attach_to(i);
         let mut s = 1.0;
@@ -430,6 +439,11 @@ impl Xforms {
             up = w.obj_attach_to(k);
         }
         Ok(s)
+    }
+
+    /// The scale of the part a piece is on.
+    pub(super) fn of_part(&self, w: &World, i: usize) -> f32 {
+        w.live_part(w.obj_attach_part(i)).map_or(1.0, |a| scale_of(&w.part_world(a)))
     }
 
     /// Whether somebody on piece `i` is to be of another size than he was composed with, though the piece itself is as it was: that has the scale

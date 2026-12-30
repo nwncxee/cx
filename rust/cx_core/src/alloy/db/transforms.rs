@@ -20,6 +20,7 @@ use core::ops::{Deref, DerefMut, Index, IndexMut};
 use compose::Halt;
 
 mod attach;
+mod audit;
 mod compose;
 mod levels;
 mod math;
@@ -372,6 +373,7 @@ pub struct Xforms {
     lod_list: Rows<i32>,
     events: Vec<Event>,
     work: compose::Work,
+    audit: audit::Audit,
 }
 
 impl Xforms {
@@ -388,6 +390,7 @@ impl Xforms {
             lod_list: Rows::new(objects),
             events: Vec::with_capacity(256),
             work: compose::Work::default(),
+            audit: audit::Audit::default(),
         }
     }
 

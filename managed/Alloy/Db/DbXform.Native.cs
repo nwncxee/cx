@@ -171,6 +171,8 @@ public static unsafe partial class DbAnim
     [DllImport("cxrs")] private static extern Asked cxrs_xforms_pending(IntPtr t, float gui, uint then);
     [DllImport("cxrs")] private static extern Asked cxrs_xforms_settle(IntPtr t, float gui);
     [DllImport("cxrs")] private static extern Asked cxrs_xforms_answered(IntPtr t);
+    [DllImport("cxrs")] private static extern void cxrs_xforms_audit(IntPtr t);
+    [DllImport("cxrs")] private static extern int cxrs_xforms_audited(IntPtr t, int k, byte** name, int* len);
     [DllImport("cxrs")] private static extern byte cxrs_xforms_settled(IntPtr t, float gui);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_xforms_seat(IntPtr t, int i);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_xforms_let_go(IntPtr t, int i);
@@ -238,6 +240,21 @@ public static unsafe partial class DbAnim
     /// when this moved since its last fold.</summary>
     internal static readonly Lent<int> ComposeCount = new(_place.Counts, SceneDb.MaxObjects);
     internal static int* ComposeCounts => _place.Counts;
+
+    /// <summary>What the last whole walk through the objects found that is drawn where it is not any more, or hangs on somebody who is gone, by
+    /// kind; the kinds it found none of are left out. The frame's end looks at a share of them, and at all of them in 4096.</summary>
+    internal static string XformsAudited()
+    {
+        var said = new System.Text.StringBuilder();
+        byte* name;
+        int len;
+        for (int k = 0, found; (found = cxrs_xforms_audited(_xforms, k, &name, &len)) >= 0; k++)
+            if (found != 0) said.Append(said.Length == 0 ? " " : ", ").Append(System.Text.Encoding.UTF8.GetString(name, len)).Append(' ').Append(found);
+        return said.ToString();
+    }
+
+    /// <summary>As <see cref="XformsAudited"/>, of all of them as they are now, for a check.</summary>
+    internal static string XformsAuditedNow() { cxrs_xforms_audit(_xforms); return XformsAudited(); }
 
     // ---- a call, its questions, and what is to be done after it ----
 

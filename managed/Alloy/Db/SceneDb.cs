@@ -130,7 +130,9 @@ public static partial class SceneDb
         string cast = CasterTable.Audited();
         if (cast.Length != 0) all += " | casters:" + cast;
         string lit = LightRig.Audited();
-        return lit.Length == 0 ? all : all + " | lights:" + lit;
+        if (lit.Length != 0) all += " | lights:" + lit;
+        string stands = DbAnim.XformsAudited();
+        return stands.Length == 0 ? all : all + " | transforms:" + stands;
     }
 
     /// <summary><see cref="TableStats"/> without the audit's part.</summary>

@@ -78,6 +78,11 @@ fn hold(s: &mut Stage, of: &[u32], when: usize) {
             assert!(same(&s.w.part_world(p), &m.part(p)), "part {p} of {i} at {when}: {:?} for {:?}", s.w.part_world(p), m.part(p));
         }
     }
+    s.x.audit_all(&s.w.clone());
+    for k in 0.. {
+        let Some((what, n)) = s.x.audited(k) else { break };
+        assert_eq!(n, 0, "{what} at {when}");
+    }
     let mut hung = 0;
     for &id in of {
         let all = s.carries(id);

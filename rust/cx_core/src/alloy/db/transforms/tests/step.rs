@@ -436,3 +436,47 @@ fn what_a_piece_carries_grows_with_whoever_carries_the_piece() {
     s.settle();
     assert_eq!(scale_of(&s.w.obj_world(index(helmet))), 1.0);
 }
+
+#[test]
+fn what_the_audit_counts() {
+    let mut s = Stage::new(16, 64);
+    let (man, hat, gem) = (s.make([1.0, 0.0, 0.0], 2, false), s.make([0.0; 3], 1, false), s.make([5.0; 3], 1, false));
+    s.rides(hat, man, 1, 0);
+    s.x.set_levels(index(man), 3);
+    s.settle();
+    let (w, p) = (s.w, s.part(gem, 0));
+    let count = |s: &mut Stage| {
+        s.x.audit_all(&w);
+        (0..).map_while(|k| s.x.audited(k)).map(|a| a.1).collect::<Vec<i32>>()
+    };
+    assert_eq!(count(&mut s), [0; 8]);
+    let (was, levels) = (s.row(hat), s.x.levels[index(man)]);
+    let r = s.x.row(index(hat)).expect("a row");
+    r.marks |= mark::WAITS;
+    r.flags |= flag::CHILDREN_DUE;
+    r.from_attach = 3.0;
+    s.set(w.obj_pos, index(gem), [6.0; 3]);
+    s.set(w.part_pos, p, [0.0, 0.0, 7.0]);
+    s.x.levels[index(man)].at = 0;
+    assert_eq!(count(&mut s), [0, 0, 1, 1, 1, 1, 1, 1]);
+    *s.x.row(index(hat)).expect("a row") = super::super::Row { kid_of: index(gem) as i32, ..was };
+    s.x.levels[index(man)] = levels;
+    s.moved(gem, XFORM);
+    s.settle();
+    assert_eq!(count(&mut s), [0, 1, 0, 0, 0, 0, 0, 0]);
+    *s.x.row(index(hat)).expect("a row") = was;
+    // the man goes and nobody says so
+    // SAFETY: nobody else has the tables.
+    unsafe { (*w.objects).free(man, |_| false) };
+    assert_eq!(count(&mut s)[..2], [1, 0]);
+
+    // a share a frame, and what was found is said when all were gone through
+    let mut frames = 0;
+    s.x.audit_all(&w);
+    s.x.audit.last = [0; 8];
+    while s.x.audit.last[0] == 0 {
+        s.settle();
+        frames += 1;
+    }
+    assert_eq!(frames, super::super::audit::SHARES);
+}
