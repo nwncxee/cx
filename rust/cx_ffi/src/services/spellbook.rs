@@ -2,6 +2,7 @@ use cx_core::services::autobuff::{
     BuffRun, BuffStep, buff_key_action, buff_run_start, buff_run_tick, decode_buff_seq,
     encode_buff_seq,
 };
+use cx_core::services::quickcast_island::{IslandIn, IslandPlace, IslandSize, island_corner, island_place, island_size};
 use cx_core::services::spellbook::{
     DesiredSpell, LoadoutEntry, MemOp, MemSlot, QbSlotEntry, QuickcastChromeBands,
     RadialSlotEntry, ascii_contains_ci, classify_spell_for_target, decode_loadout,
@@ -285,6 +286,61 @@ pub unsafe extern "C" fn cxrs_spell_quickcast_measure_content_height(
 ) -> f32 {
     let counts = unsafe { slice_from_raw(level_counts, level_len) };
     quickcast_measure_content_height(counts, compact != 0, avail_w, scale)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_spell_quickcast_island_size(
+    level_counts: *const u32,
+    level_len: u32,
+    input: *const IslandIn,
+    out: *mut IslandSize,
+) {
+    let counts = unsafe { slice_from_raw(level_counts, level_len) };
+    let size = unsafe { input.as_ref() }.map_or_else(IslandSize::default, |i| island_size(counts, i));
+    if !out.is_null() {
+        unsafe { *out = size };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_spell_quickcast_island_place(
+    grow: u32,
+    corner_x: f32,
+    corner_y: f32,
+    w: f32,
+    h: f32,
+    bounds: *const [f32; 4],
+    screen_w: f32,
+    screen_h: f32,
+    out: *mut IslandPlace,
+) {
+    let place = unsafe { bounds.as_ref() }.map_or_else(IslandPlace::default, |b| {
+        island_place(grow, [corner_x, corner_y], [w, h], *b, [screen_w, screen_h])
+    });
+    if !out.is_null() {
+        unsafe { *out = place };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_spell_quickcast_island_corner(
+    grow: u32,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    screen_w: f32,
+    screen_h: f32,
+    out_x: *mut f32,
+    out_y: *mut f32,
+) {
+    let [cx, cy] = island_corner(grow, [x, y, w, h], [screen_w, screen_h]);
+    if !out_x.is_null() {
+        unsafe { *out_x = cx };
+    }
+    if !out_y.is_null() {
+        unsafe { *out_y = cy };
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -603,6 +659,24 @@ mod tests {
             assert_eq!(cxrs_spell_quickcast_measure_content_height(core::ptr::null(), 0, 1, 240.0, 1.0), 0.0);
             assert_eq!(cxrs_spell_quickcast_content_start_y(10.0, 300.0, 4.0, 102.0, 0.0, 1), 212.0);
             assert_eq!(cxrs_spell_quickcast_adjust_scroll_offset(0.0, 0.0, 80.0, 1, 0), 80.0);
+
+            let mut size = IslandSize::default();
+            let mut place = IslandPlace::default();
+            let input = IslandIn { max_w: 1280.0, max_h: 720.0, scale: 1.0, compact: 1, ..IslandIn::default() };
+            cxrs_spell_quickcast_island_size(counts.as_ptr(), 10, &input, &mut size);
+            assert_eq!((size.w, size.h), (80.5, 94.5));
+            cxrs_spell_quickcast_island_size(core::ptr::null(), 0, core::ptr::null(), &mut size);
+            assert_eq!(size, IslandSize::default());
+            cxrs_spell_quickcast_island_size(counts.as_ptr(), 10, &input, core::ptr::null_mut());
+            let bounds = [0.0f32, 0.0, 1280.0, 720.0];
+            cxrs_spell_quickcast_island_place(0, 900.0, 600.0, 100.0, 50.0, &bounds, 1280.0, 720.0, &mut place);
+            assert_eq!(place, IslandPlace { x: 800.0, y: 550.0, left: 1, up: 1 });
+            cxrs_spell_quickcast_island_place(0, 900.0, 600.0, 100.0, 50.0, core::ptr::null(), 1280.0, 720.0, &mut place);
+            assert_eq!(place, IslandPlace::default());
+            let (mut cx, mut cy) = (0.0f32, 0.0f32);
+            cxrs_spell_quickcast_island_corner(0, 800.0, 550.0, 100.0, 50.0, 1280.0, 720.0, &mut cx, &mut cy);
+            assert_eq!((cx, cy), (900.0, 600.0));
+            cxrs_spell_quickcast_island_corner(0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, core::ptr::null_mut(), core::ptr::null_mut());
         }
     }
 

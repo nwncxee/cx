@@ -44,6 +44,7 @@ pub mod sound_mix;
 pub mod sound_presets;
 #[cfg(not(verus_keep_ghost))]
 pub mod sound_reverb;
+pub mod quickcast_island;
 pub mod spellbook;
 pub mod sshsig;
 pub mod store;

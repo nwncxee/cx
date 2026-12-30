@@ -42,6 +42,18 @@ The **Quickcast** widget is a floating HUD panel that lists your currently casta
 - **Right-click to cast on yourself:** turn on **Right-click casts on self** (`spellbook.qcrightself`, also in the Quickcast window's right-click menu) and a right-click on a spell casts it on you at once, with no trip to your character. **Shift+right-click** opens the spell's menu instead. A hostile spell that cannot target its caster still opens the menu, and a spell with sub-spells asks which one first.
 - **Right-click the Quickcast window** to toggle **Lock Quickcast** (prevents accidental dragging or closing), switch between **Compact Icon Grid** and **List View**, list the lowest or the highest spell level first, show/hide expended or excluded spells, or adjust background opacity (`0%`–`100%`).
 
+### Island mode
+
+Turn on **Island mode** (`spellbook.qcisland`, also in the Quickcast right-click menu) and Quickcast stops being a window. It has no frame and no size to set: it takes the space its spells need, and grows and shrinks as you gain and spend them, much like the [action queue and the effects list](hud-panels.md).
+
+- **It grows from one corner**, which stays where you put it. **Island grows toward** (`spellbook.qcgrow`) picks the direction. On **Auto**, the default, it grows away from the nearest side of the screen, so an island at the bottom right grows up and to the left.
+- **Island icons per line** (`spellbook.qcperline`) sets how many icons of one level sit side by side before another line starts. In the list view the island is as wide as its longest row.
+- **Move it** by the strip of dots on its edge. **Lock Quickcast** hides the strip. A locked island with no spells to show is not drawn at all.
+- **Right-click a level label** or the strip for the Quickcast menu. The empty space between spells belongs to the game. **Click-Through Non-Spells** passes the level labels through too.
+- If the spells would run off the screen or under the quickbar, the island moves over to make room, and scrolls only once the screen is full.
+
+The window and the island each remember their own place, so you can switch back and forth.
+
 ### Contextual target filtering
 
 Turn on **Contextual target filter** (`spellbook.qccontext`) to dim or hide spells that don't make sense for your current hovered or locked target — for example, dimming offensive spells while targeting an ally, or dimming buffs while targeting a hostile creature.
@@ -115,6 +127,9 @@ All settings live under **`/settings` → Interface → Spellbook** (and apply l
 | `spellbook.qckey` | Toggle Quickcast | unbound | Key or modifier+mouse chord to show/hide Quickcast. |
 | `spellbook.qccontext` | Contextual target filter | `Off` (`Off` / `Dim incompatible` / `Hide incompatible`) | Dims or hides Quickcast spells incompatible with your hovered or locked target. |
 | `spellbook.qcreadyonly` | Ready spells only | `on` | Hides spells with `0` remaining casts in Quickcast. |
+| `spellbook.qcisland` | Island mode | `off` | Quickcast has no window: it takes the space its spells need and grows from one corner. |
+| `spellbook.qcgrow` | Island grows toward | `Auto` (`Auto` / `Down and right` / `Down and left` / `Up and right` / `Up and left`) | Which way the island grows. Auto grows away from the nearest side of the screen. |
+| `spellbook.qcperline` | Island icons per line | `8` (`0`–`32`, 0 = as many as fit) | Icons of one level side by side before another line starts. |
 | `spellbook.qccompact` | Compact icon grid | `on` | Displays Quickcast as a dense icon grid instead of labelled rows. |
 | `spellbook.qcascending` | Lowest spell level first | `off` | Lists Quickcast spell levels from cantrips down to level 9 instead of from level 9 down to cantrips. |
 | `spellbook.qcrightself` | Right-click casts on self | `off` | Right-clicking a Quickcast spell casts it on yourself at once; Shift+right-click opens its menu. |

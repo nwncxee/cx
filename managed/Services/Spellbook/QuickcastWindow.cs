@@ -109,6 +109,24 @@ internal sealed class QuickcastWindow
     private readonly List<VisibleItem>[] _byLevel = CreateLevelBuckets();
     private readonly List<HitItem> _hits = new(128);
     private readonly List<MetaHitItem> _metaHits = new(8);
+    private readonly List<Rect> _labelHits = new(SpellbookSnapshot.MaxLevels);
+
+    private const float IslandHeadPx = 8f;
+    private const float IslandMinW = 40f;
+    private const float IslandMetaMinW = 120f;
+    private const float IslandListMaxW = 320f;
+    private static readonly Rect Nowhere = new(0f, 0f, -1f, -1f);
+
+    /// <summary>Whether Quickcast is laid out as an island (<c>spellbook.qcisland</c>), as of the last layout.</summary>
+    public bool Island { get; private set; }
+    /// <summary>The corner the island grows from, in screen pixels.</summary>
+    public float CornerX { get; private set; }
+    public float CornerY { get; private set; }
+    private bool _growLeft, _growUp;
+    private float _islandW, _islandH, _islandSpellW;
+
+    private bool GrowsUp => Island ? _growUp : SpellbookKnobs.QuickcastGrowBottom.V;
+    private float IslandHeadH => SpellbookKnobs.QuickcastLocked.V ? 0f : IslandHeadPx * _scale;
     private int _hoverHitIdx = -1;
     private int _hoverMetaIdx = -1;
 
@@ -156,8 +174,119 @@ internal sealed class QuickcastWindow
         SpellbookKnobs.QuickcastPlacement.ResolveSize(_vw, _vh, MinDesignW * _scale, MinDesignH * _scale, 16f, out W, out H);
         SpellbookKnobs.QuickcastPlacement.EnsureAnchored(_vw, _vh, W, H);
         SpellbookKnobs.QuickcastPlacement.ResolvePosition(_vw, _vh, W, H, _vw - W - 14f * _scale, (_vh - H) * 0.42f, out X, out Y);
+        if (SpellbookKnobs.QuickcastIsland.V != Island)
+        {
+            Mover?.Cancel();
+            Island = !Island;
+            _islandW = _islandH = 0f;
+            _scrollAnchorReset = true;
+        }
+        if (Mover is { } mover) mover.ResizeEdges = Island ? (byte)0 : WindowEdges;
+        if (Island) LayoutIsland();
         ComputeChromeRects();
         SyncMoverRect();
+    }
+
+    /// <summary>Finds the island's corner: the saved one, or that of the window's place until the island is moved. The
+    /// size is the last one drawn; the next draw measures the spells.</summary>
+    private void LayoutIsland()
+    {
+        if (Mover is not { Active: true })
+        {
+            RustHost.SpellQuickcastIslandCorner(SpellbookKnobs.IslandGrow.V, X, Y, W, H, _vw, _vh, out float homeX, out float homeY);
+            SpellbookKnobs.IslandPlacement.EnsureAnchored(_vw, _vh, 0f, 0f);
+            SpellbookKnobs.IslandPlacement.ResolvePosition(_vw, _vh, 0f, 0f, homeX, homeY, out float cx, out float cy);
+            CornerX = cx;
+            CornerY = cy;
+        }
+        W = _islandW;
+        H = _islandH;
+        PlaceIsland();
+    }
+
+    /// <summary>Makes the island as large as its spells need and puts it back on its corner.</summary>
+    private void SizeIsland(SpellbookSnapshot snap, GlyphAtlas small, ReadOnlySpan<uint> levelCounts, bool showMetaBar)
+    {
+        float s = _scale;
+        bool compact = SpellbookKnobs.QuickcastCompact.V;
+        Span<float> room = stackalloc float[4];
+        IslandRoom(room);
+        var input = new CxIslandIn
+        {
+            MaxW = room[2] - room[0], MaxH = room[3] - room[1], Scale = s,
+            RowW = compact ? 0f : MeasureListWidth(small),
+            HeadH = IslandHeadH,
+            MinW = (showMetaBar ? IslandMetaMinW : IslandHeadH > 0f ? IslandMinW : 0f) * s,
+            BarW = _scrollCol.Width,
+            PerLine = (uint)Math.Max(0, SpellbookKnobs.IslandPerLine.V),
+            Compact = compact ? 1u : 0u,
+        };
+        CxIslandSize size = RustHost.SpellQuickcastIslandSize(levelCounts, in input);
+        if (showMetaBar)
+        {
+            // The pills wrap to the island's width, which is known only now.
+            input.MetaH = MeasureMetaBarHeight(snap, small, MathF.Max(20f, MathF.Max(size.W, input.MinW) - 12f * s), s);
+            size = RustHost.SpellQuickcastIslandSize(levelCounts, in input);
+        }
+        W = _islandW = size.W;
+        H = _islandH = size.H;
+        _islandSpellW = size.SpellW;
+        PlaceIsland();
+        SyncMoverRect();
+    }
+
+    private void PlaceIsland()
+    {
+        Span<float> room = stackalloc float[4];
+        IslandRoom(room);
+        CxIslandPlace p = RustHost.SpellQuickcastIslandPlace(SpellbookKnobs.IslandGrow.V, CornerX, CornerY, W, H, room, _vw, _vh);
+        X = p.X;
+        Y = p.Y;
+        _growLeft = p.Left != 0;
+        _growUp = p.Up != 0;
+    }
+
+    /// <summary>What the island may cover (min x, min y, max x, max y): the screen, short of the quickbar.</summary>
+    private void IslandRoom(Span<float> room)
+    {
+        HudPanelDraw.Room(_vw, _vh, home: false, above: false, CornerX, CornerY, 0f, 0f, 0f, X, X + W,
+                          out float x0, out float y0, out float x1, out float y1);
+        room[0] = CornerX + x0;
+        room[1] = CornerY + y0;
+        room[2] = CornerX + x1;
+        room[3] = CornerY + y1;
+    }
+
+    /// <summary>Moves the island's corner to where its present rect grows from; false when it is not on the screen.</summary>
+    public bool TakeCorner()
+    {
+        if (!Island || W <= 0f || H <= 0f) return false;
+        RustHost.SpellQuickcastIslandCorner(SpellbookKnobs.IslandGrow.V, X, Y, W, H, _vw, _vh, out float cx, out float cy);
+        CornerX = cx;
+        CornerY = cy;
+        return true;
+    }
+
+    /// <summary>The width the widest row of the list view needs to show its name whole, within a limit.</summary>
+    private float MeasureListWidth(GlyphAtlas small)
+    {
+        float s = _scale, widest = 0f;
+        for (int lv = 0; lv < _byLevel.Length; lv++)
+        {
+            List<VisibleItem> list = _byLevel[lv];
+            for (int i = 0; i < list.Count; i++)
+            {
+                VisibleItem item = list[i];
+                string uses = item.Entry.UsesLeft < ListUsesLabels.Length ? ListUsesLabels[item.Entry.UsesLeft] : "x255";
+                float w = UiText.Measure(small, item.Entry.Info.Name) + UiText.Measure(small, uses) + 36f * s;
+                if (item.Entry.Info.HasSubSpells) w += UiText.Measure(small, ">") + 3f * s;
+                if (item.Excluded) w += UiText.Measure(small, "[hidden]") + 3f * s;
+                string meta = MetaMagicDef.ShortTag(item.Entry.Meta);
+                if (meta.Length > 0) w += UiText.Measure(small, meta) + 6f * s;
+                widest = MathF.Max(widest, w);
+            }
+        }
+        return MathF.Min(MathF.Ceiling(widest), IslandListMaxW * s);
     }
 
     public bool Contains(float px, float py)
@@ -165,11 +294,12 @@ internal sealed class QuickcastWindow
 
     /// <summary>True when Quickcast should capture pointer events at (<paramref name="px"/>, <paramref name="py"/>).
     /// When <see cref="SpellbookKnobs.QuickcastClickThrough"/> is on, empty space, padding, and level headers pass through
-    /// so only visible spells (plus metamagic pills, visible scrollbar, and unlocked window chrome) take the pointer.</summary>
+    /// so only visible spells (plus metamagic pills, visible scrollbar, and unlocked window chrome) take the pointer. The
+    /// empty space of an island always passes through; its level labels do with the setting on.</summary>
     public bool HitTest(float px, float py)
     {
         if (!Contains(px, py)) return false;
-        bool clickThrough = SpellbookKnobs.QuickcastClickThrough.V;
+        bool clickThrough = PassesThrough(px, py);
         if (!clickThrough) return true;
         bool locked = SpellbookKnobs.QuickcastLocked.V;
         return RustHost.SpellQuickcastHitTakesPointer(
@@ -180,6 +310,17 @@ internal sealed class QuickcastWindow
             onMetaPill: IsOnMetaPill(px, py),
             onVisibleScrollbar: IsOnVisibleScrollbar(px, py),
             onUnlockedChrome: !locked && IsOnUnlockedChrome(px, py));
+    }
+
+    private bool PassesThrough(float px, float py)
+        => SpellbookKnobs.QuickcastClickThrough.V || (Island && !IsOnLabel(px, py));
+
+    private bool IsOnLabel(float px, float py)
+    {
+        if (!_bodyRect.Contains(px, py)) return false;
+        for (int i = 0; i < _labelHits.Count; i++)
+            if (_labelHits[i].Contains(px, py)) return true;
+        return false;
     }
 
     private bool IsOnSpell(float px, float py)
@@ -204,9 +345,10 @@ internal sealed class QuickcastWindow
     private bool IsOnUnlockedChrome(float px, float py)
         => _closeRect.Contains(px, py)
            || _titleRect.Contains(px, py)
-           || (px >= X + W - ResizeCornerPx && py >= Y + H - ResizeCornerPx)
-           || px >= X + W - ResizeEdgePx
-           || py >= Y + H - ResizeEdgePx;
+           || (!Island
+               && ((px >= X + W - ResizeCornerPx && py >= Y + H - ResizeCornerPx)
+                   || px >= X + W - ResizeEdgePx
+                   || py >= Y + H - ResizeEdgePx));
 
     public bool DragIcon(out SpellIconQuad quad)
     {
@@ -279,7 +421,7 @@ internal sealed class QuickcastWindow
             return false;
 
         bool locked = SpellbookKnobs.QuickcastLocked.V;
-        bool clickThrough = SpellbookKnobs.QuickcastClickThrough.V;
+        bool clickThrough = PassesThrough(x, y);
 
         if (!locked && button == MouseLeft && _closeRect.Contains(x, y))
         {
@@ -479,7 +621,7 @@ internal sealed class QuickcastWindow
     {
         if (!Open) return false;
         bool hits = HitTest(_mouseX, _mouseY);
-        bool clickThrough = SpellbookKnobs.QuickcastClickThrough.V;
+        bool clickThrough = Island || SpellbookKnobs.QuickcastClickThrough.V;
         if (!RustHost.SpellQuickcastWheelConsumes(hits, clickThrough, _scrollCol.Overflows))
             return false;
         if (_scrollCol.Overflows && dy != 0f)
@@ -543,7 +685,6 @@ internal sealed class QuickcastWindow
 
         float openAlpha = openT;
         float slideY = (1f - openT) * OpenSlidePx * _scale;
-        float drawY = Y + slideY;
 
         bool showMetaBar = snap.HasSpontaneousCaster && snap.OwnedMetaMask != 0;
         if (!showMetaBar)
@@ -558,43 +699,12 @@ internal sealed class QuickcastWindow
 
         float s = _scale;
         float pad = 6f * s;
-        float metaBarH = showMetaBar ? MeasureMetaBarHeight(snap, small, MathF.Max(20f, W - pad * 2f), s) : 0f;
-        _lastMetaBarH = metaBarH;
-
-        ComputeChromeRects(slideY, metaBarH);
-        bool locked = SpellbookKnobs.QuickcastLocked.V;
-        float bgAlpha = Math.Clamp(SpellbookKnobs.QuickcastOpacity.V, 0f, 1f);
-        float frameAlpha = bgAlpha * openAlpha;
-
-        // Outer panel frame
-        SpellChrome.DrawFrame(bg, skin, X, drawY, X + W, drawY + H, frameAlpha);
-
-        // Title bar only when unlocked
-        if (!locked)
-        {
-            SpellChrome.DrawHeader(bg, skin, X, drawY, X + W, _titleRect.Y1, frameAlpha);
-            float titleBase = BaselineIn(_titleRect, text);
-            float titleClipX = _closeRect.X0 - pad;
-            UiText.Draw(fg, text, "Quickcast", _titleRect.X0 + pad, titleBase, Tx, titleClipX, openAlpha);
-
-            if (openAlpha > 0.1f)
-            {
-                bool hoverClose = _closeRect.Contains(_mouseX, _mouseY);
-                SpellChrome.DrawClose(bg, skin, small, _closeRect.X0, _closeRect.Y0, _closeRect.X1, _closeRect.Y1, hoverClose, openAlpha, hoverClose && _pressClose);
-            }
-        }
-
-        // Spontaneous metamagic selector bar (drawn before empty-list return so user can always switch back)
-        _metaHits.Clear();
-        if (showMetaBar && _metaBarRect.H > 0f)
-            DrawMetaBar(snap, skin, bg, fg, small, openAlpha, s);
-
-        // Body background
-        SpellChrome.DrawPanel(bg, skin, _bodyRect.X0, _bodyRect.Y0, _bodyRect.X1, _bodyRect.Y1, frameAlpha);
+        bool island = Island;
 
         // Filter & bucket spells by level (projecting spontaneous spells for the active metamagic filter)
         for (int lv = 0; lv < _byLevel.Length; lv++) _byLevel[lv].Clear();
         _hits.Clear();
+        _labelHits.Clear();
 
         byte ctxMode = SpellbookKnobs.QuickcastContext.V switch
         {
@@ -640,8 +750,58 @@ internal sealed class QuickcastWindow
             }
         }
 
+        Span<uint> levelCounts = stackalloc uint[SpellbookSnapshot.MaxLevels];
+        for (int lv = 0; lv < SpellbookSnapshot.MaxLevels; lv++)
+            levelCounts[lv] = (uint)_byLevel[lv].Count;
+
         _scrollCol.Native = skin != null;
         _scrollCol.Scale = s;
+        if (island) SizeIsland(snap, small, levelCounts, showMetaBar);
+        float drawY = Y + slideY;
+        float metaBarH = showMetaBar ? MeasureMetaBarHeight(snap, small, MathF.Max(20f, W - pad * 2f), s) : 0f;
+        _lastMetaBarH = metaBarH;
+
+        ComputeChromeRects(slideY, metaBarH);
+        bool locked = SpellbookKnobs.QuickcastLocked.V;
+        float bgAlpha = Math.Clamp(SpellbookKnobs.QuickcastOpacity.V, 0f, 1f);
+        float frameAlpha = bgAlpha * openAlpha;
+
+        // Outer panel frame; an island has a faint shade in its place, and its drag strip for a title bar
+        if (island)
+        {
+            if (W > 0f) HudPanelDraw.Backdrop(bg, skin, 1, X, drawY, X + W, drawY + H, frameAlpha);
+            if (!locked)
+                HudPanelDraw.Grip(fg, _titleRect.X0, _titleRect.Y0, _titleRect.X1, _titleRect.Y1,
+                    Mover is { Active: true } || _titleRect.Contains(_mouseX, _mouseY), openAlpha);
+        }
+        else
+        {
+            SpellChrome.DrawFrame(bg, skin, X, drawY, X + W, drawY + H, frameAlpha);
+        }
+
+        // Title bar only when unlocked
+        if (!locked && !island)
+        {
+            SpellChrome.DrawHeader(bg, skin, X, drawY, X + W, _titleRect.Y1, frameAlpha);
+            float titleBase = BaselineIn(_titleRect, text);
+            float titleClipX = _closeRect.X0 - pad;
+            UiText.Draw(fg, text, "Quickcast", _titleRect.X0 + pad, titleBase, Tx, titleClipX, openAlpha);
+
+            if (openAlpha > 0.1f)
+            {
+                bool hoverClose = _closeRect.Contains(_mouseX, _mouseY);
+                SpellChrome.DrawClose(bg, skin, small, _closeRect.X0, _closeRect.Y0, _closeRect.X1, _closeRect.Y1, hoverClose, openAlpha, hoverClose && _pressClose);
+            }
+        }
+
+        // Spontaneous metamagic selector bar (drawn before empty-list return so user can always switch back)
+        _metaHits.Clear();
+        if (showMetaBar && _metaBarRect.H > 0f)
+            DrawMetaBar(snap, skin, bg, fg, small, openAlpha, s);
+
+        // Body background
+        if (!island) SpellChrome.DrawPanel(bg, skin, _bodyRect.X0, _bodyRect.Y0, _bodyRect.X1, _bodyRect.Y1, frameAlpha);
+
         _scrollCol.SetRect(_bodyRect.X0, _bodyRect.Y0, _bodyRect.W, _bodyRect.H);
 
         if (totalVisible == 0)
@@ -649,36 +809,42 @@ internal sealed class QuickcastWindow
             _scrollCol.ContentH = 0f;
             _scrollCol.Reset();
             _prevMaxOffset = 0f;
-            _lastGrowBottom = SpellbookKnobs.QuickcastGrowBottom.V;
+            _lastGrowBottom = GrowsUp;
             _lastAscending = SpellbookKnobs.QuickcastAscending.V;
             _hasScrollLayout = true;
             _scrollAnchorReset = false;
             _hoverHitIdx = -1;
-            string emptyMsg = snap.ReadySpells.Count == 0 ? "No castable spells" : "No ready spells";
-            DrawCentered(fg, small, emptyMsg, _bodyRect, Tx3, openAlpha);
-            if (!locked) DrawResizeGrip(fg, slideY, openAlpha);
+            if (!island)
+            {
+                string emptyMsg = snap.ReadySpells.Count == 0 ? "No castable spells" : "No ready spells";
+                DrawCentered(fg, small, emptyMsg, _bodyRect, Tx3, openAlpha);
+            }
+            if (!locked && !island) DrawResizeGrip(fg, slideY, openAlpha);
             UpdateHoverTooltip();
             return;
         }
 
         // Scrollable clipped body draw
         bool compact = SpellbookKnobs.QuickcastCompact.V;
-        bool growBottom = SpellbookKnobs.QuickcastGrowBottom.V;
+        bool growBottom = GrowsUp;
         bool ascending = SpellbookKnobs.QuickcastAscending.V;
         float innerPad = 4f * s;
         float contentX0 = _bodyRect.X0 + innerPad;
 
-        Span<uint> levelCounts = stackalloc uint[SpellbookSnapshot.MaxLevels];
-        for (int lv = 0; lv < SpellbookSnapshot.MaxLevels; lv++)
-            levelCounts[lv] = (uint)_byLevel[lv].Count;
-
+        bool islandGrid = island && compact;
         float availWNoBar = MathF.Max(20f, (_bodyRect.X1 - innerPad) - contentX0);
+        if (islandGrid) availWNoBar = MathF.Min(availWNoBar, _islandSpellW);
         float contentH = RustHost.SpellQuickcastMeasureContentHeight(levelCounts, compact, availWNoBar, s);
         bool overflows = _bodyRect.H > 0f && contentH > _bodyRect.H;
         float contentX1 = overflows
             ? _bodyRect.X1 - _scrollCol.Width - 2f * s
             : _bodyRect.X1 - innerPad;
         float availW = MathF.Max(20f, contentX1 - contentX0);
+        if (islandGrid)
+        {
+            availW = MathF.Min(availW, _islandSpellW);
+            if (_growLeft) contentX0 = contentX1 - availW;
+        }
         if (overflows && compact && availW != availWNoBar)
             contentH = RustHost.SpellQuickcastMeasureContentHeight(levelCounts, compact, availW, s);
 
@@ -723,6 +889,7 @@ internal sealed class QuickcastWindow
                 if (curY + headerH > _bodyRect.Y0 && curY < _bodyRect.Y1)
                 {
                     Fill(bg, contentX0, curY, contentX1, curY + headerH, CatBg, openAlpha);
+                    _labelHits.Add(new Rect(contentX0, curY, contentX1, curY + headerH));
                     float hBase = curY + (headerH - small.LineHeight) * 0.5f + small.Ascent;
                     string lvLabel = (uint)lv < (uint)LevelHeaders.Length ? LevelHeaders[lv] : $"Level {lv}";
                     UiText.Draw(fg, small, lvLabel, contentX0 + 4f * s, hBase, Tx2, contentX1 - 4f * s, openAlpha);
@@ -743,7 +910,7 @@ internal sealed class QuickcastWindow
             _scrollCol.Draw(bg, C(sbHot ? Accent : Frame2), skin, sbHot, frameAlpha);
         }
 
-        if (!locked) DrawResizeGrip(fg, slideY, openAlpha);
+        if (!locked && !island) DrawResizeGrip(fg, slideY, openAlpha);
 
         UpdateHoverTooltip();
     }
@@ -885,9 +1052,12 @@ internal sealed class QuickcastWindow
         float gap = 4f * s;
         float gutterW = 22f * s;
 
-        float gx0 = x0;
-        float gx1 = x0 + gutterW;
-        float iconsX0 = gx1 + gap;
+        // An island growing left has its level labels at the right, where it holds still, and its icons run left of them.
+        bool mirror = Island && _growLeft;
+        float gx0 = mirror ? x0 + availW - gutterW : x0;
+        float gx1 = gx0 + gutterW;
+        float iconsX0 = mirror ? gx0 - gap - tileSz : gx1 + gap;
+        float iconStep = mirror ? -(tileSz + gap) : tileSz + gap;
         float iconsAvailW = MathF.Max(tileSz, availW - gutterW - gap);
         int cols = Math.Max(1, (int)((iconsAvailW + gap) / (tileSz + gap)));
         int totalRows = (list.Count + cols - 1) / cols;
@@ -898,6 +1068,7 @@ internal sealed class QuickcastWindow
         if (gy1 > _bodyRect.Y0 && gy0 < _bodyRect.Y1)
         {
             float gutterAlpha = (bgAlpha > 0.01f ? bgAlpha * 0.9f : 0.65f) * openAlpha;
+            _labelHits.Add(new Rect(gx0, gy0, gx1, gy1));
             Fill(bg, gx0, gy0, gx1, gy1, HeaderBg, gutterAlpha);
             Outline(bg, gx0, gy0, gx1, gy1, ColBorder, openAlpha);
             string roman = (uint)lv < (uint)RomanLevels.Length ? RomanLevels[lv] : lv.ToString();
@@ -910,7 +1081,7 @@ internal sealed class QuickcastWindow
         {
             int col = i % cols;
             int row = i / cols;
-            float tx0 = iconsX0 + col * (tileSz + gap);
+            float tx0 = iconsX0 + col * iconStep;
             float ty0 = curY + row * (tileSz + gap);
             float tx1 = tx0 + tileSz;
             float ty1 = ty0 + tileSz;
@@ -1237,7 +1408,7 @@ internal sealed class QuickcastWindow
             CancelOnLock = true,
             // The corner grip and the right and bottom bands, in unscaled px; a resize is never snapped, and a floor above
             // the room to the screen's edge gives way to it.
-            ResizeEdges = (byte)(RustHost.FrameEdgeRight | RustHost.FrameEdgeBottom),
+            ResizeEdges = Island ? (byte)0 : WindowEdges,
             GripPx = ResizeCornerPx,
             EdgePx = ResizeEdgePx,
             ZoneScale = static () => 1f,
@@ -1256,6 +1427,8 @@ internal sealed class QuickcastWindow
         return Mover;
     }
 
+    private const byte WindowEdges = (byte)(RustHost.FrameEdgeRight | RustHost.FrameEdgeBottom);
+
     private (float W, float H) ResizeFloor() => (MinDesignW * _scale, MinDesignH * _scale);
 
     private (float W, float H) ResizeCap()
@@ -1269,6 +1442,7 @@ internal sealed class QuickcastWindow
         if (resize) { W = w.W; H = w.H; }
         else { X = w.X; Y = w.Y; }
         ClampToViewport();
+        if (TakeCorner()) PlaceIsland();
         ComputeChromeRects();
         SyncMoverRect();
     }
@@ -1307,8 +1481,19 @@ internal sealed class QuickcastWindow
         float by = Y + yOff;
         float mH = metaBarH >= 0f ? metaBarH : _lastMetaBarH;
 
-        float contentTop;
-        if (SpellbookKnobs.QuickcastLocked.V)
+        float contentTop, contentBottom = by + H - pad;
+        if (Island)
+        {
+            // The drag strip lies on the side the island grows from.
+            float head = IslandHeadH;
+            _closeRect = Nowhere;
+            _titleRect = head <= 0f ? Nowhere
+                : _growUp ? new Rect(X, by + H - head, X + W, by + H)
+                : new Rect(X, by, X + W, by + head);
+            contentTop = by + pad + (_growUp ? 0f : head);
+            contentBottom -= _growUp ? head : 0f;
+        }
+        else if (SpellbookKnobs.QuickcastLocked.V)
         {
             _titleRect = default;
             _closeRect = default;
@@ -1326,7 +1511,7 @@ internal sealed class QuickcastWindow
         }
 
         CxQuickcastChromeBands bands = RustHost.SpellQuickcastChromeBands(
-            contentTop, by + H - pad, mH, 4f * s, SpellbookKnobs.QuickcastGrowBottom.V);
+            contentTop, contentBottom, mH, 4f * s, GrowsUp);
         _metaBarRect = bands.MetaY1 > bands.MetaY0
             ? new Rect(X + pad, bands.MetaY0, X + W - pad, bands.MetaY1)
             : default;

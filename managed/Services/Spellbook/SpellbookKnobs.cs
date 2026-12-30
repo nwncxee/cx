@@ -9,12 +9,17 @@ internal static class SpellbookKnobs
 {
     internal static readonly KnobGroup G;
     internal static readonly Knob<bool> Enabled, AboveNui, Placed, Sounds, Anim;
-    internal static readonly Knob<bool> QuickcastEnabled, QuickcastReadyOnly, QuickcastCompact, QuickcastGrowBottom, QuickcastAscending, QuickcastClickThrough, QuickcastLocked, QuickcastRightSelf, QcPlaced, QcOpen;
+    internal static readonly Knob<bool> QuickcastEnabled, QuickcastReadyOnly, QuickcastCompact, QuickcastGrowBottom, QuickcastAscending, QuickcastClickThrough, QuickcastLocked, QuickcastRightSelf, QuickcastIsland, QcPlaced, QcOpen;
+    internal static readonly Knob<int> IslandGrow, IslandPerLine;
     internal static readonly Knob<bool> RadialEnabled;
     internal static readonly Knob<string> QuickcastKey, QuickcastContext, QuickcastAnchor, RadialKey, RadialContext, BuffKey;
     internal static readonly Knob<float> Size, Opacity, X, Y, QcX, QcY, QcW, QcH, QuickcastOpacity, RadialRadius;
     internal static readonly TextStyle Text;
-    internal static readonly WindowPlacement BookPlacement, QuickcastPlacement;
+    internal static readonly WindowPlacement BookPlacement, QuickcastPlacement, IslandPlacement;
+
+    internal static readonly int[] IslandGrowValues =
+        { RustHost.IslandGrowAuto, RustHost.IslandGrowDownRight, RustHost.IslandGrowDownLeft, RustHost.IslandGrowUpRight, RustHost.IslandGrowUpLeft };
+    internal static readonly string[] IslandGrowNames = { "Auto", "Down and right", "Down and left", "Up and right", "Up and left" };
 
     /// <summary>Per-character persisted bags in <c>cx.cfg</c>, keyed by <see cref="SpellbookStore.IdentityKey"/>.</summary>
     internal static readonly KnobBag MemLoadouts, RadialProfiles, RadialPages, Exclusions, BuffSeqs, BuffActive, BuffKeys;
@@ -56,6 +61,14 @@ internal static class SpellbookKnobs
             help: "Dims or hides spells that cannot be cast on your hovered or selected target.").AllowServer();
         QuickcastReadyOnly = G.Toggle("qcreadyonly", "Ready spells only", true,
             help: "Hides spells with zero casts remaining from the Quickcast widget.").AllowServer();
+        QuickcastIsland = G.Toggle("qcisland", "Island mode", false,
+            help: "Quickcast stops being a window: it has no frame or fixed size, takes only the space its spells need, and grows from one corner as spells come and go. Drag the strip on it to move it.",
+            changed: SpellbookService.Relayout).AllowServer();
+        IslandGrow = G.Dropdown("qcgrow", "Island grows toward", IslandGrowValues, RustHost.IslandGrowAuto, IslandGrowNames,
+            help: "Which way the island grows from its corner. Auto grows away from the nearest side of the screen.",
+            changed: SpellbookService.IslandGrowChanged).AllowServer();
+        IslandPerLine = G.Slider("qcperline", "Island icons per line", 0, 32, 1, 8, "",
+            help: "How many icons of one spell level sit side by side before the level starts another line. 0 keeps every level on one line for as long as the screen has room. Applies to the icon grid.").AllowServer();
         QuickcastCompact = G.Toggle("qccompact", "Compact icon grid", true,
             help: "Displays spells as a compact grid of icons instead of labelled rows.",
             changed: SpellbookService.Relayout).AllowServer();
@@ -70,6 +83,9 @@ internal static class SpellbookKnobs
             help: "Right-clicking a Quickcast spell casts it on yourself at once. Hold Shift while right-clicking to open the spell's menu instead.").AllowServer();
         QuickcastLocked = G.Toggle("qclock", "Lock Quickcast position", false,
             help: "Prevents accidentally moving or closing the Quickcast widget.").AllowServer();
+        IslandGrow.ShowIf = static () => QuickcastIsland.V;
+        IslandPerLine.ShowIf = static () => QuickcastIsland.V && QuickcastCompact.V;
+        QuickcastGrowBottom.ShowIf = static () => !QuickcastIsland.V;
         QuickcastOpacity = G.Slider("qcopacity", "Background opacity", 0f, 1f, 0.05f, 0.90f, "",
             help: "Transparency of the Quickcast background (0 is fully transparent, 1 is solid).").AllowServer();
         QuickcastAnchor = G.Dropdown("qcanchor", "Anchor point", UiAnchor.ModeKeys, UiAnchor.ModeAuto, UiAnchor.ModeLabels,
@@ -101,6 +117,7 @@ internal static class SpellbookKnobs
         BookPlacement = new WindowPlacement(G);
         X = BookPlacement.X; Y = BookPlacement.Y; Placed = BookPlacement.Placed;
         QuickcastPlacement = new WindowPlacement(G, prefix: "qc", sized: true, defaultW: 260f, defaultH: 400f, minW: 50f, minH: 50f, anchor: QuickcastAnchor);
+        IslandPlacement = new WindowPlacement(G, prefix: "qi", anchor: QuickcastAnchor);
         QcX = QuickcastPlacement.X; QcY = QuickcastPlacement.Y; QcW = QuickcastPlacement.W!; QcH = QuickcastPlacement.H!; QcPlaced = QuickcastPlacement.Placed;
         QcOpen = G.Toggle("qcopen", "qcopen", false, Tier.Hidden);
 

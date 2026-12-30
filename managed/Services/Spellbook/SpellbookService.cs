@@ -296,6 +296,7 @@ public sealed partial class SpellbookService : IExtenderService
     internal sealed record RadialMetaLevelTag(byte Page, byte Wedge, byte Meta, byte EffectiveLevel);
     internal sealed record RadialSetMetaTag(byte Page, byte Wedge, byte Meta);
     internal sealed record QuickcastMetaTag(byte Meta);
+    internal sealed record IslandGrowTag(int Grow);
     internal sealed record MetaCastTag(uint SpellId, byte ClassIdx, byte DomainLevel, byte Meta, bool FromQuickcast);
     internal sealed record MetaSubSpellCastRootTag(SpellInfo ParentInfo, byte ClassIdx, byte DomainLevel, byte Meta, byte UsesLeft, bool FromQuickcast);
     internal sealed record QuickbarSubAssignTag(int Slot, uint SubSpellId, byte ClassIdx, byte DomainLevel, byte Meta);
@@ -1283,7 +1284,10 @@ public sealed partial class SpellbookService : IExtenderService
         {
             new(locked ? "Unlock Quickcast" : "Lock Quickcast", tag: "lock"),
             new(compact ? "List View" : "Compact Icon Grid", tag: "compact"),
-            new(growBottom ? "Grow Spells from Top" : "Grow Spells from Bottom", tag: "growbottom"),
+            new(SpellbookKnobs.QuickcastIsland.V ? "Window Mode" : "Island Mode", tag: "island"),
+            SpellbookKnobs.QuickcastIsland.V
+                ? new CascadeItem("Grow Toward", hasChildren: true, tag: "qc_grow")
+                : new CascadeItem(growBottom ? "Grow Spells from Top" : "Grow Spells from Bottom", tag: "growbottom"),
             new(SpellbookKnobs.QuickcastAscending.V ? "Highest Spell Level First" : "Lowest Spell Level First", tag: "ascending"),
             new(clickThrough ? "Disable Click-Through" : "Click-Through Non-Spells", tag: "clickthrough"),
             new(readyOnly ? "Show Expended Spells" : "Ready Spells Only", tag: "readyonly"),
@@ -1308,6 +1312,7 @@ public sealed partial class SpellbookService : IExtenderService
             onPick: tag =>
             {
                 if (tag is float op) { SpellbookKnobs.QuickcastOpacity.Set(op); return; }
+                if (tag is IslandGrowTag gt) { SpellbookKnobs.IslandGrow.Set(gt.Grow); return; }
                 if (tag is QuickcastMetaTag mt) { _s.Qc.ActiveMeta = mt.Meta; SpellbookNative.PlaySound(SpellSounds.Button); return; }
                 if (tag is not string s) return;
                 switch (s)
@@ -1315,6 +1320,7 @@ public sealed partial class SpellbookService : IExtenderService
                     case "lock": SpellbookKnobs.QuickcastLocked.Set(!SpellbookKnobs.QuickcastLocked.V); break;
                     case "compact": SpellbookKnobs.QuickcastCompact.Set(!SpellbookKnobs.QuickcastCompact.V); break;
                     case "growbottom": SpellbookKnobs.QuickcastGrowBottom.Set(!SpellbookKnobs.QuickcastGrowBottom.V); break;
+                    case "island": SpellbookKnobs.QuickcastIsland.Set(!SpellbookKnobs.QuickcastIsland.V); break;
                     case "ascending": SpellbookKnobs.QuickcastAscending.Set(!SpellbookKnobs.QuickcastAscending.V); break;
                     case "clickthrough": SpellbookKnobs.QuickcastClickThrough.Set(!SpellbookKnobs.QuickcastClickThrough.V); break;
                     case "readyonly": SpellbookKnobs.QuickcastReadyOnly.Set(!SpellbookKnobs.QuickcastReadyOnly.V); break;
@@ -1327,6 +1333,17 @@ public sealed partial class SpellbookService : IExtenderService
             onChildren: tag =>
             {
                 if (tag is not string s) return null;
+                if (s == "qc_grow")
+                {
+                    var grows = new CascadeItem[SpellbookKnobs.IslandGrowValues.Length];
+                    for (int i = 0; i < grows.Length; i++)
+                    {
+                        int grow = SpellbookKnobs.IslandGrowValues[i];
+                        string name = SpellbookKnobs.IslandGrowNames[i];
+                        grows[i] = new CascadeItem(SpellbookKnobs.IslandGrow.V == grow ? $"• {name}" : name, tag: new IslandGrowTag(grow));
+                    }
+                    return grows;
+                }
                 if (s == "qc_meta")
                 {
                     byte cur = _s.Qc.ActiveMeta;
@@ -1641,8 +1658,24 @@ public sealed partial class SpellbookService : IExtenderService
             SpellbookKnobs.BookPlacement.SavePosition(x, y);
     }
 
+    /// <summary>The island keeps the corner it grows from, a point, as the CX HUD panels do.</summary>
+    private static void SaveIslandCorner()
+        => SpellbookKnobs.IslandPlacement.SavePosition(_s.Qc.CornerX, _s.Qc.CornerY, 0f, 0f, _s.Vw, _s.Vh);
+
+    /// <summary>A placed island that is to grow another way keeps its place on the screen: its corner moves instead.</summary>
+    internal static void IslandGrowChanged()
+    {
+        if (_s.Qc.TakeCorner() && SpellbookKnobs.IslandPlacement.IsPlaced) SaveIslandCorner();
+        Relayout();
+    }
+
     internal static void PersistQuickcastPosition(float x, float y)
     {
+        if (_s.Qc.Island)
+        {
+            SaveIslandCorner();
+            return;
+        }
         if (_s.Qc.Open && _s.Vw > 0 && _s.Vh > 0)
             SpellbookKnobs.QuickcastPlacement.SavePosition(x, y, _s.Qc.W, _s.Qc.H, _s.Vw, _s.Vh);
         else
@@ -1659,7 +1692,10 @@ public sealed partial class SpellbookService : IExtenderService
 
     internal static void ReanchorQuickcast()
     {
-        SpellbookKnobs.QuickcastPlacement.Reanchor(_s.Qc.X, _s.Qc.Y, _s.Qc.W, _s.Qc.H, _s.Vw, _s.Vh);
+        if (_s.Qc.Island)
+            SpellbookKnobs.IslandPlacement.Reanchor(_s.Qc.CornerX, _s.Qc.CornerY, 0f, 0f, _s.Vw, _s.Vh);
+        else
+            SpellbookKnobs.QuickcastPlacement.Reanchor(_s.Qc.X, _s.Qc.Y, _s.Qc.W, _s.Qc.H, _s.Vw, _s.Vh);
         Relayout();
     }
 

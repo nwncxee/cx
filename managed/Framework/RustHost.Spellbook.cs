@@ -126,8 +126,76 @@ public struct CxQuickcastChromeBands
     public float BodyY1;
 }
 
+/// <summary>What Quickcast's island is measured from, in scaled pixels (Rust <c>quickcast_island::IslandIn</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct CxIslandIn
+{
+    public float MaxW, MaxH, Scale, RowW, HeadH, MetaH, MinW, BarW;
+    public uint PerLine, Compact;
+}
+
+/// <summary>Quickcast's island: its size and the width its spells take of it.</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct CxIslandSize
+{
+    public float W, H, SpellW;
+}
+
+/// <summary>Where Quickcast's island is, and whether it grows left and up from its corner.</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct CxIslandPlace
+{
+    public float X, Y;
+    public uint Left, Up;
+}
+
 public static unsafe partial class RustHost
 {
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_spell_quickcast_island_size(uint* levelCounts, uint levelLen, CxIslandIn* input, CxIslandSize* outSize);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_spell_quickcast_island_place(
+        uint grow, float cornerX, float cornerY, float w, float h, float* bounds, float screenW, float screenH, CxIslandPlace* outPlace);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_spell_quickcast_island_corner(
+        uint grow, float x, float y, float w, float h, float screenW, float screenH, float* outX, float* outY);
+
+    /// <summary>Which way Quickcast's island grows from its corner (Rust <c>quickcast_island::GROW_*</c>).</summary>
+    internal const int IslandGrowAuto = 0, IslandGrowDownRight = 1, IslandGrowDownLeft = 2, IslandGrowUpRight = 3, IslandGrowUpLeft = 4;
+
+    /// <summary>The island's size for the spells of each level.</summary>
+    internal static CxIslandSize SpellQuickcastIslandSize(ReadOnlySpan<uint> levelCounts, in CxIslandIn input)
+    {
+        CxIslandSize size = default;
+        fixed (uint* pc = levelCounts)
+        fixed (CxIslandIn* pi = &input)
+            cxrs_spell_quickcast_island_size(pc, (uint)levelCounts.Length, pi, &size);
+        return size;
+    }
+
+    /// <summary>The island at its corner, pushed back inside <paramref name="bounds"/> (min x, min y, max x, max y).</summary>
+    internal static CxIslandPlace SpellQuickcastIslandPlace(
+        int grow, float cornerX, float cornerY, float w, float h, ReadOnlySpan<float> bounds, float screenW, float screenH)
+    {
+        CxIslandPlace place = default;
+        if (bounds.Length < 4) return place;
+        fixed (float* pb = bounds)
+            cxrs_spell_quickcast_island_place((uint)grow, cornerX, cornerY, w, h, pb, screenW, screenH, &place);
+        return place;
+    }
+
+    /// <summary>The corner an island drawn at this rect grows from.</summary>
+    internal static void SpellQuickcastIslandCorner(
+        int grow, float x, float y, float w, float h, float screenW, float screenH, out float cornerX, out float cornerY)
+    {
+        float cx, cy;
+        cxrs_spell_quickcast_island_corner((uint)grow, x, y, w, h, screenW, screenH, &cx, &cy);
+        cornerX = cx;
+        cornerY = cy;
+    }
+
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_spell_quickcast_right_click_self(byte enabled, byte shift, byte usesLeft, ushort targetType, byte hostile);
 
