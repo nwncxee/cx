@@ -1,24 +1,34 @@
+using System;
+using System.Numerics;
+
 namespace CX.Alloy;
 
-/// <summary>The rects queued for their bake, counted once per change: which page comes next, which rects sit on a page
-/// the pool has no room for yet, and how much of the area's baseline is in.</summary>
+/// <summary>The area's rects, counted once per change: which page comes next, which rects sit on a page the pool has no room
+/// for yet, and how many of the area's surfaces have their light.</summary>
 internal static unsafe partial class LightmapBake
 {
-    /// <summary>The last count of the queued rects, and what it was counted under.</summary>
+    /// <summary>The last count of the rects, and what it was counted under.</summary>
     private sealed class QueueView
     {
         /// <summary>Moved by a rect that queues or dies; every other change of a rect moves the enrol epoch.</summary>
         public int Gen;
         public int SeenGen = -1, SeenEpoch, SeenLayers;
+        public (int X, int Y) SeenAt;
         /// <summary>The lowest page that holds a queued rect (<see cref="int.MaxValue"/> for none), and the queued rects
-        /// past the resident pages.</summary>
-        public int Lowest = int.MaxValue, Past;
-        /// <summary>The baseline rects that are in, and those still on their way. One off the area's plan that no surface
-        /// has claimed yet is neither.</summary>
-        public int BaseIn, BaseComing;
+        /// past the resident pages: all of them, those of the baseline, and those the player stands close to.</summary>
+        public int Lowest = int.MaxValue, Past, PastBase, PastClose;
+        /// <summary>The surfaces that have baked light, of whatever density, those whose first is on its way, and those the pool
+        /// has no room for. A rect off the area's plan that no surface has claimed yet is none of them.</summary>
+        public int In, Coming, Out;
+        /// <summary>The surfaces that stand where there is detail, and those that stand <see cref="LightmapBake.Close"/> to the
+        /// player; and of either those that lack it.</summary>
+        public int Near, NearLack, Close, CloseLack;
         /// <summary>The scans of the whole table so far.</summary>
         public int Scans;
     }
+
+    /// <summary>Metres the player walks before what depends on where they stand is counted again.</summary>
+    private const float CountStep = 2f;
     private static readonly QueueView _queue = new();
 
     /// <summary>Rect <paramref name="ri"/> waits for its page's bake from this frame on.</summary>
@@ -29,24 +39,44 @@ internal static unsafe partial class LightmapBake
         _queue.Gen++;
     }
 
-    /// <summary>The queued rects as they stand. An area has 20-30k rects: they are scanned again only after a change.</summary>
+    /// <summary>The rects as they stand. An area has 20-30k of them: they are scanned again only after a change, or a few steps
+    /// of the player's.</summary>
     private static QueueView Queued()
     {
         QueueView q = _queue;
-        if (q.SeenGen == q.Gen && q.SeenEpoch == _enrolEpoch.Gen && q.SeenLayers == Layers) return q;
-        (q.SeenGen, q.SeenEpoch, q.SeenLayers) = (q.Gen, _enrolEpoch.Gen, Layers);
-        (q.Lowest, q.Past, q.BaseIn, q.BaseComing) = (int.MaxValue, 0, 0, 0);
+        Vector3 p = AlloyRenderer.PlayerPos;
+        (int, int) at = ((int)(p.X / CountStep), (int)(p.Y / CountStep));
+        if (q.SeenGen == q.Gen && q.SeenEpoch == _enrolEpoch.Gen && q.SeenLayers == Layers && q.SeenAt == at) return q;
+        (q.SeenGen, q.SeenEpoch, q.SeenLayers, q.SeenAt) = (q.Gen, _enrolEpoch.Gen, Layers, at);
+        (q.Lowest, q.Past, q.PastBase, q.PastClose) = (int.MaxValue, 0, 0, 0);
+        (q.In, q.Coming, q.Out, q.Near, q.NearLack, q.Close, q.CloseLack) = (0, 0, 0, 0, 0, 0, 0);
         q.Scans++;
+        float detail = Baseline > 0 ? Radius(Baseline - 1) : -1f, close = Baseline > 0 ? Radius(0) : -1f;
         for (int ri = 0; ri < _rectN; ri++)
         {
             ref Rect r = ref _rects[ri];
-            if (r.Tier >= Baseline && r.State != RState.PastCap && (!r.Adopted || r.Claimed))
+            float d2 = (r.C - p).LengthSquared();
+            if (r.Slot >= 0)
             {
-                if (r.State == RState.Landed) q.BaseIn++; else q.BaseComing++;
+                // a finer rect on its way leaves the surface the light it has
+                bool landed = r.State == RState.Landed;
+                if (landed || HasRecord(r.Slot)) q.In++; else if (r.State == RState.PastCap) q.Out++; else q.Coming++;
+                if (d2 <= detail * detail && detail > 0f)
+                {
+                    q.Near++;
+                    if (!landed || r.Tier > DesiredTier(MathF.Sqrt(d2))) q.NearLack++;
+                    if (d2 <= close * close)
+                    {
+                        q.Close++;
+                        if (!landed || r.Tier > 0) q.CloseLack++;
+                    }
+                }
             }
             if (r.State != RState.Queued) continue;
             if (r.Page < q.Lowest) q.Lowest = r.Page;
-            if (r.Page >= Layers) q.Past++;
+            if (r.Page < Layers) continue;
+            q.Past++;
+            if (r.Tier >= Baseline) q.PastBase++; else if (d2 <= close * close) q.PastClose++;
         }
         return q;
     }

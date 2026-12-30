@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using System.Threading;
 using CX.Alloy.Db;
 using CX.Alloy.Mdl;
 using CX.Framework;
@@ -25,6 +26,7 @@ internal static unsafe partial class LightmapBake
         PagesStay(check, vk);
         NoRoomForTheLamps(check, vk);
         NoLampsToGiveUp(check, vk);
+        DeviceMakesNoMorePages(check, vk);
         OneSurfaceChanges(check, vk);
         LampsComeAndGo(check, vk);
         BakedUnderThePicture(check, vk);
@@ -40,8 +42,8 @@ internal static unsafe partial class LightmapBake
     {
         using var area = new CrowdedArea(vk, spareMib: 300);
         area.Run(1000);
-        check.Expect(area is { Lost: 0, Torn: 0, Turns: 1, Baked: true }, $"an area with room for its pages did not keep them, or changed to baked light in parts: {area}");
-        check.Expect(area.Detailed == CrowdedArea.Near && area.LampsInSet == CrowdedArea.Lamps, $"...or it is not the area's lamps in full detail: {area}");
+        check.Expect(area is { Lost: 0, Torn: 0, Foreign: 0, Turns: 1, Baked: true }, $"an area with room for its pages did not keep them, or changed to baked light in parts: {area}");
+        check.Expect(area is { Detailed: CrowdedArea.Near, DetailShown: CrowdedArea.Near, LampsInSet: CrowdedArea.Lamps }, $"...or it is not the area's lamps in full detail, or was not when it changed ({area.DetailShown} surfaces): {area}");
     }
 
     // Given the same area on a card with room for two pages: the baseline and less than half of the detail
@@ -52,19 +54,22 @@ internal static unsafe partial class LightmapBake
     {
         using var area = new CrowdedArea(vk, spareMib: 100);
         area.Run(1000);
-        check.Expect(area is { Torn: 0, Turns: 1, Baked: true }, $"an area with no room for its detail changed to baked light in parts, or more than once: {area}");
+        check.Expect(area is { Torn: 0, Foreign: 0, Turns: 1, Baked: true }, $"an area with no room for its detail changed to baked light in parts, or more than once: {area}");
         check.Expect(area.LampsInSet == 0 && _setN == CrowdedArea.Tiles, $"...its lamps are baked into light a metre a texel: {area}");
         check.Expect(area.Lost <= 1 && area.Detailed == 4 && area.NearestDetailed == 4, $"...or the detail it has room for is not the closest: {area}");
     }
 
-    // Given the same card and an area with no lamp, which has nothing to give up
+    // Given the same card and an area with no lamp, which has nothing to give up, and a bake that takes its time
     // When the detail is turned away
     // Then the area is baked as far as it fits, in one change
     private static void NoLampsToGiveUp(Checker check, VkBackend vk)
     {
         using var area = new CrowdedArea(vk, spareMib: 100, lamps: 0);
+        area.Run(60);
+        check.Expect(area.Detailed == 0 && _landed > 0, $"precondition: the baseline is in and the detail is not: {area}");
+        area.Pace = 0.01f;   // four rects of detail take longer than the area waits after its last one of baseline
         area.Run(1000);
-        check.Expect(area is { Lost: 0, Torn: 0, Turns: 1, Baked: true, Detailed: 4 }, $"an area with no lamp started over for want of room: {area}");
+        check.Expect(area is { Lost: 0, Torn: 0, Foreign: 0, Turns: 1, Baked: true, Detailed: 4, DetailShown: 4 }, $"an area with no lamp started over for want of room, or was shown before the detail there is room for ({area.DetailShown} surfaces): {area}");
     }
 
     // Given an area shown in baked light, and a light that reaches one surface of the forty
@@ -80,7 +85,9 @@ internal static unsafe partial class LightmapBake
         area.Dark(CrowdedArea.Candle);
         area.Run(200);
         check.Expect(SetHash != was, "precondition: the set re-closed without the light");
-        check.Expect(area is { Turns: 1, Torn: 0, Baked: true }, $"one surface to bake anew took the whole area out of its baked light: {area}");
+        int spare = Enumerable.Range(0, _rectN).Count(static ri => _rects[ri] is { State: RState.Landed } r && r.Tier == Baseline && Unread(r));
+        check.Expect(spare == 1, $"{spare} rects of the baseline count as no one's, not the one of the light before: the rest is what the detail falls back to");
+        check.Expect(area is { Turns: 1, Torn: 0, Foreign: 0, Baked: true }, $"one surface to bake anew took the whole area out of its baked light: {area}");
     }
 
     // Given an area shown in baked light
@@ -95,7 +102,7 @@ internal static unsafe partial class LightmapBake
         area.Light(CrowdedArea.Candle, new Vector3(5f, 0f, 2f), CrowdedArea.Reach);
         area.Dark(0);
         area.Run(600);
-        check.Expect(area is { Turns: 3, Torn: 0, Baked: true }, $"a lamp of every surface went, and the area did not change to real-time light and back as a whole: {area}");
+        check.Expect(area is { Turns: 3, Torn: 0, Foreign: 0, Baked: true }, $"a lamp of every surface went, and the area did not change to real-time light and back as a whole: {area}");
         check.Expect(PagesUsed == 4, $"...the light before kept its pages beside the new: {area}");
         check.Expect(!area.Static(CrowdedArea.Candle) && area.LampsInSet == CrowdedArea.Lamps - 1,
                      $"a lamp that came to an area in baked light counts as baked, and is dark on every surface baked without it: {area}");
@@ -111,7 +118,7 @@ internal static unsafe partial class LightmapBake
         area.Run(200, missing: 1);
         check.Expect(Covering && area is { Turns: 1, Baked: true } && area.Detailed == CrowdedArea.Near, $"the bake left the time under the loading picture unused: {area}");
         area.Run(200);
-        check.Expect(!Held && area is { Turns: 1, Torn: 0, Baked: true }, $"the light of an area changed once its picture was gone: {area}");
+        check.Expect(!Held && area is { Turns: 1, Torn: 0, Foreign: 0, Baked: true }, $"the light of an area changed once its picture was gone: {area}");
     }
 
     // Given the same load on a card with room for less than half of the detail
@@ -124,7 +131,7 @@ internal static unsafe partial class LightmapBake
         area.Run(200, missing: 1);
         check.Expect(Covering && area is { Turns: 0, Baked: false }, $"a pool too small for the area took its picture down, or shows baked light it is about to take back: {area}");
         area.Run(600);
-        check.Expect(!Held && area is { Turns: 1, Torn: 0, Baked: true, LampsInSet: 0 }, $"...and the area changed more than once: {area}");
+        check.Expect(!Held && area is { Turns: 1, Torn: 0, Foreign: 0, Baked: true, LampsInSet: 0 }, $"...and the area changed more than once: {area}");
     }
 
     // Given an area with no detail to wait for, whose loading hold is up for the bake alone
@@ -136,33 +143,60 @@ internal static unsafe partial class LightmapBake
         (Lightmap.Tiers.V, Lightmap.Density.V) = (1, 2);
         area.Load(picture: false);
         for (int f = 0; f < 100 && Held; f++) area.Run(1);
-        check.Expect(!Held && area is { Turns: 1, Torn: 0, Baked: true }, $"an area the hold has baked is not in baked light when the hold ends: {area}");
+        check.Expect(!Held && area is { Turns: 1, Torn: 0, Foreign: 0, Baked: true }, $"an area the hold has baked is not in baked light when the hold ends: {area}");
     }
 
-    /// <summary>An area of forty charted surfaces round the player, ten of them 2 to 20 m away and the farthest of those first in
-    /// the table, lit by lamps and by the lights of its tiles, which all reach every surface. Its baseline takes one page and
-    /// the detail of the ten three more.</summary>
+    // Given a card that says it has room for six pages, and a device that makes two
+    // When the detail is packed on pages that never come
+    // Then the lamps are lit in real time as on a card that says so, and the area is baked as far as it fits, in one change
+    private static void DeviceMakesNoMorePages(Checker check, VkBackend vk)
+    {
+        using var area = new CrowdedArea(vk, spareMib: 300) { DevicePages = 2 };
+        area.Run(1000);
+        check.Expect(area is { Torn: 0, Foreign: 0, Turns: 1, Baked: true, LampsInSet: 0, Detailed: 4, DetailShown: 4 }, $"a device that refuses pages leaves the area in another light than a card with no room: {area}");
+    }
+
+    /// <summary>An area of charted surfaces, lit by lamps and by the lights of its tiles, which all reach every surface. There are
+    /// forty of them, ten 2 to 20 m from the player and the farthest of those first in the table; their baseline takes one page
+    /// and the detail of the ten three more.</summary>
     private sealed class CrowdedArea : IDisposable
     {
-        internal const int Surfaces = 40, Near = 10, Lamps = 3, Tiles = 2, Candle = Lamps + Tiles;
+        internal const int Near = 10, Lamps = 3, Tiles = 2, Candle = Lamps + Tiles;
         internal const float Reach = 5000f;
-        private const int SampleFrames = 30, LandedAFrame = 6;
+        private const int SampleFrames = 30;
         /// <summary>The card, and what the pool leaves free on it: an eighth.</summary>
         private const long CardMib = 8192, ReserveMib = CardMib / 8;
+        private const ulong Key = 0xC0DED;   // not-an-offset: an area key of the check's own
 
-        /// <summary>The frames that drew baked light with a surface lacking it, those that lost a page, and the changes
-        /// between real-time and baked light.</summary>
-        internal int Torn, Lost, Turns;
+        /// <summary>The frames that drew baked light with a surface lacking it, those that lost a page, the changes
+        /// between real-time and baked light, and the most surfaces that had the full density with a lamp in it.</summary>
+        internal int Torn, Lost, Turns, LampDetail;
+        /// <summary>The surfaces that were still in the light of a set that is no more when the area changed to baked light, and,
+        /// over the frames that drew that, those that read a place on a page which holds no light of theirs.</summary>
+        internal int Stale, Foreign;
+        /// <summary>The MiB that the card has to spare for the bake, the rects that land in a frame, and whether the bake keeps to a
+        /// window round the player.</summary>
+        internal long Spare;
+        internal float Pace = 6f;
+        internal bool Window;
+        /// <summary>The pages the device makes, whatever it says it has to spare.</summary>
+        internal int DevicePages = MaxPages;
+        /// <summary>The surfaces close by that had the full density when the area last changed to baked light.</summary>
+        internal int DetailShown;
+        /// <summary>The surfaces there are: those the area had at first, and those put down since.</summary>
+        internal int Surfaces;
 
-        private readonly long _spare;
+        private readonly int _first;
+        private readonly (int W, int H) _chart;
         private long _free, _own;
+        private float _landing;
         private bool _wasBaked, _loads;
         private readonly (IntPtr Id, Vector3 At, float Reach)[] _lights = new (IntPtr, Vector3, float)[Candle + 1];
         private readonly List<(DbId Obj, DbId Part)> _rows = [];
         private readonly List<string> _heard = [];
         private readonly RecordsForCheck _records = new();
         private readonly LightsForCheck _set;
-        private readonly int[] _ranges = new int[Surfaces];
+        private readonly AlloyRenderer.PlayerForCheck _player = new();
 
         private readonly bool _wasDown = _down.Failed;
         private readonly BakeVkState _wasVk = _vkb;
@@ -172,10 +206,13 @@ internal static unsafe partial class LightmapBake
         private readonly (int, int, int, int) _wasKnobs = (Lightmap.Vram.V, Lightmap.Tiers.V, Lightmap.Density.V, Lightmap.Near.V);
         private readonly int _wasWait = UiKnobs.LoadWait.V;
 
-        internal CrowdedArea(VkBackend vk, long spareMib, int lamps = Lamps)
+        /// <summary>A surface of <paramref name="wide"/> x <paramref name="high"/> texels in full: at 1800 x 1700 four fill three quarters of
+        /// a page, at 1980 x 1980 nearly all of one, and sixty-four at the baseline's density as much.</summary>
+        internal CrowdedArea(VkBackend vk, long spareMib, int lamps = Lamps, int surfaces = 40, int wide = 1800, int high = 1700, Func<int, Vector3>? place = null)
         {
-            _spare = spareMib;
-            _free = ReserveMib + _spare;
+            Spare = spareMib;
+            _free = ReserveMib + Spare;
+            (_first, _chart) = (surfaces, (wide, high));
             (Hold, _noLoadEdge, _win.On, Lightmap.G.Master!.V) = (false, false, false, true);
             (Lightmap.Vram.V, Lightmap.Tiers.V, Lightmap.Density.V, Lightmap.Near.V) = (480, 3, 8, 40);
             _areaKey = 0;
@@ -183,20 +220,100 @@ internal static unsafe partial class LightmapBake
             _set = new LightsForCheck(_heard.Add);
             _vkb = new BakeVkState { Dev = vk, ChartFilled = true };
             MeshArena.ResetForCheck();
-            for (int k = 0; k < Surfaces; k++)
-            {
-                const int w = 1800, h = 1700;   // four to a page in full, sixty-four at the baseline's density
-                _ranges[k] = MeshArena.AcquireRaw(FixtureContent + (ulong)k, MeshArena.Fmt.Static, 3, FixtureTri(w, h), FixtureIdx, 3, null, 0, null, 0,
-                                                  Vector3.Zero, new Vector3(1f, 1f, 0f));
-                MeshChart.FileFixture(FixtureVao + k, 0, _ranges[k], w, h, FixtureContent + (ulong)k, Vector3.Zero, new Vector3(1f, 1f, 0f));
-                AlloyRenderer.PlaceFixture(FixtureSlot + k, FixtureVao + k, 0, Matrix4x4.CreateTranslation(k < Near ? 2f * (Near - k) : 100f + 10f * k, 0f, 0f));
-            }
-            MeshChart.LandedForCheck(Surfaces);
+            for (int k = 0; k < surfaces; k++) Put(place?.Invoke(k) ?? new Vector3(k < Near ? 2f * (Near - k) : 100f + 10f * k, 0f, 0f));
             // the player stands at the origin, among the lamps
             for (int l = 0; l < Lamps + Tiles; l++)
                 if (l < lamps || l >= Lamps) Light(l, new Vector3(2f * l, 2f, 2f), Reach);
             _clsArea = 1; _loadArmed = true;
             _sweepAt = FixtureSlot;
+        }
+
+        /// <summary>One more surface, at <paramref name="at"/>.</summary>
+        internal void Put(Vector3 at)
+        {
+            int k = Surfaces++;
+            int range = MeshArena.AcquireRaw(FixtureContent + (ulong)k, MeshArena.Fmt.Static, 3, FixtureTri(_chart.W, _chart.H), FixtureIdx, 3, null, 0, null, 0,
+                                             Vector3.Zero, new Vector3(1f, 1f, 0f));
+            MeshChart.FileFixture(FixtureVao + k, 0, range, _chart.W, _chart.H, FixtureContent + (ulong)k, Vector3.Zero, new Vector3(1f, 1f, 0f));
+            AlloyRenderer.PlaceFixture(FixtureSlot + k, FixtureVao + k, 0, Matrix4x4.CreateTranslation(at));
+            MeshChart.LandedForCheck(1);
+        }
+
+        /// <summary>Is surface <paramref name="k"/> in baked light?</summary>
+        internal bool Lit(int k) => Baked && HasRecordForSelfCheck(FixtureSlot + k);
+
+        /// <summary>Is the light on surface <paramref name="k"/> of lights that are no more? It has none of the present set's then,
+        /// at any density.</summary>
+        private static bool OldLight(int k)
+            => HasRecordForSelfCheck(FixtureSlot + k) && _slotRect[FixtureSlot + k] is var ri
+               && (ri < 0 || !Enumerable.Range(0, _rectN).Any(o => _rects[o].State == RState.Landed && _rects[o].Key0 == _rects[ri].Key0));
+
+        private readonly HashSet<(int Page, int X, int Y, Vector3 C)> _places = [];
+
+        /// <summary>The surfaces whose record names a place that no landed rect of theirs is at.</summary>
+        private int ReadForeign()
+        {
+            _places.Clear();
+            for (int ri = 0; ri < _rectN; ri++) if (_rects[ri] is { State: RState.Landed } r) _places.Add((r.Page, r.X, r.Y, r.C));
+            int n = 0;
+            for (int k = 0; k < Surfaces; k++)
+            {
+                ReadOnlySpan<float> at = RecordOf(FixtureSlot + k);
+                if (at[0] < 0f || !AlloyRenderer.SlotPlacement(FixtureSlot + k, out _, out _, out Matrix4x4 m)) continue;
+                if (!_places.Contains(((int)at[0], (int)at[1], (int)at[2], Vector3.Transform(new Vector3(0.5f, 0.5f, 0f), m)))) n++;
+            }
+            return n;
+        }
+
+        /// <summary>Where the player stands.</summary>
+        internal Vector3 Player { get => _player.At; set => _player.At = value; }
+
+        /// <summary>The player walks to <paramref name="to"/>, half a metre a frame.</summary>
+        internal void Walk(Vector3 to)
+        {
+            const float stride = 0.5f;
+            for (; (to - Player).Length() > stride; Run(1)) Player += Vector3.Normalize(to - Player) * stride;
+            Player = to;
+        }
+
+        /// <summary>The surfaces within <paramref name="metres"/> of the player, and those of them with the full density.</summary>
+        internal (int Full, int All) Round(float metres)
+        {
+            int full = 0, all = 0;
+            for (int k = 0; k < Surfaces; k++)
+            {
+                if (!AlloyRenderer.SlotPlacement(FixtureSlot + k, out _, out _, out Matrix4x4 at) || (at.Translation - Player).Length() > metres) continue;
+                all++;
+                if (Full(k)) full++;
+            }
+            return (full, all);
+        }
+
+        /// <summary>The player leaves, and the area is loaded anew: with the <paramref name="plan"/> that was kept of its bake, or none.</summary>
+        internal void ComeBack(LightmapAreaPlan? plan = null)
+        {
+            _areaKey = 0;
+            Revoke();
+            OnAreaLoaded();
+            Interlocked.Exchange(ref _areaKeyPending, (long)Key);
+            _areaKey = Key;
+            if (plan == null) return;
+            // the plan is there before the walk has seen every light
+            BeginWalkDb(1, 0);
+            TryRestorePacker(plan.PageClass, plan.ShelfX, plan.ShelfY, plan.ShelfH, plan.PackPage, plan.FinePage);
+            _vkb.Layers = plan.Layers;
+            AdoptPlan(plan);
+            _areaUp.Done = true;   // no page of it is read from a disk
+        }
+
+        /// <summary>The plan of the area as it is baked.</summary>
+        internal LightmapAreaPlan? Plan()
+        {
+            _areaKey = Key;
+            AreaWrite(true);
+            LightmapAreaPlan? plan = _areaPlanOut;
+            (_areaPlanOut, _areaKey) = (null, 0);
+            return plan;
         }
 
         /// <summary>Light <paramref name="l"/> is on: one of the client's own lamps, or for a tile's a light of no part.</summary>
@@ -228,6 +345,9 @@ internal static unsafe partial class LightmapBake
         internal int Detailed => Enumerable.Range(0, Near).Count(Full);
         /// <summary>The surfaces with the full density from the closest on, up to the first without.</summary>
         internal int NearestDetailed => Enumerable.Range(0, Near).Reverse().TakeWhile(Full).Count();
+
+        /// <summary>The surfaces in detail that would have no baked light if that were to go.</summary>
+        internal int NoFallback => Enumerable.Range(0, Surfaces).Count(static k => Full(k) && InFor(_rects[_slotRect[FixtureSlot + k]]) < 0);
 
         private static bool Full(int k) => _slotRect[FixtureSlot + k] is >= 0 and int ri && _rects[ri] is { State: RState.Landed, Tier: 0 };
 
@@ -263,9 +383,10 @@ internal static unsafe partial class LightmapBake
             foreach ((IntPtr id, Vector3 at, float reach) in _lights) if (id != 0) RecordDb(id, at, reach, Vector3.One, false, true, out _);
             EndWalk();
 
+            _win.On = Window; _win.C = Player;
             int had = Layers;
             _vkb.Cols = _pending > 0 ? HalfCols : 0;
-            if (_frame % SampleFrames == 0) (_free, _own) = (Math.Max(ReserveMib + _spare - HeldMib, 0), HeldMib);
+            if (_frame % SampleFrames == 0) (_free, _own) = (Math.Max(ReserveMib + Spare - HeldMib, 0), HeldMib);
             AlloyRenderer.WithVram(CardMib, _free, _own, VkPool);
             LampStep();
             if (Layers < had) Lost++;
@@ -276,24 +397,37 @@ internal static unsafe partial class LightmapBake
             int held = _vkb.Layers;
             _vkb.Layers = Math.Max(held, _vkb.PoolLimit);
             Pack();
-            _vkb.Layers = Math.Max(held, PagesUsed);
-            for (int ri = 0, n = 0; ri < _rectN && n < LandedAFrame; ri++)
-                if (_rects[ri].State == RState.Probing) { _pending--; Land(ri, false); n++; }
+            _vkb.Layers = Math.Max(held, Math.Min(PagesUsed, DevicePages));
+            _vkb.PoolWaits = PagesUsed > Layers;
+            _landing = Math.Min(_landing + Pace, Math.Max(Pace, 1f));
+            for (int ri = 0; ri < _rectN && _landing >= 1f; ri++)
+            {
+                if (_rects[ri].State != RState.Probing) continue;
+                if (_rects[ri].Page >= Layers) { Queue(ri); continue; }
+                _pending--; Land(ri, false); _landing--;
+            }
             ShowStep();
 
-            if (Baked && Enumerable.Range(0, Surfaces).Any(static k => !HasRecordForSelfCheck(FixtureSlot + k))) Torn++;
+            if (LampsInSet > 0) LampDetail = Math.Max(LampDetail, Enumerable.Range(0, Surfaces).Count(Full));
+            if (Baked && !Enumerable.Range(0, _first).All(Lit)) Torn++;
+            if (Baked && !_wasBaked) { Stale += Enumerable.Range(0, Surfaces).Count(OldLight); DetailShown = Detailed; }
+            if (Baked) Foreign += ReadForeign();
             if (Baked != _wasBaked) Turns++;
             _wasBaked = Baked;
         }
 
         public override string ToString()
-            => $"baked light {(Baked ? "on" : "off")} after {Turns} changes, {Torn} frames with squares, {Lost} with pages lost, {Layers} pages of {PoolLimit}, "
+            => $"baked light {(Baked ? "on" : "off")} after {Turns} changes, {Torn} frames with squares, {Stale} surfaces in old light, {Foreign} in another's, {Lost} frames with pages lost, {Layers} pages of {PoolLimit}, "
              + $"{_setN} lights baked ({LampsInSet} lamps), {Detailed} of {Near} surfaces in detail ({NearestDetailed} from the closest on)"
              + $"{(_down.Failed ? $", OFF: {_down.Reason}" : "")}; said: {string.Join(" | ", _heard.TakeLast(12))}";
 
         public void Dispose()
         {
+            _areaKey = 0;
             Revoke();
+            _lampless.Areas.Remove(Key);
+            Interlocked.Exchange(ref _areaKeyPending, 0);
+            _player.Dispose();
             for (int k = 0; k < Surfaces; k++)
             {
                 AlloyRenderer.ClearFixture(FixtureSlot + k);

@@ -1,3 +1,5 @@
+use alloc::vec;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -383,6 +385,76 @@ pub fn halves(placed: i64, demand: i64, cap: i64, area_halve: i32) -> i32 {
         halve += 1;
     }
     halve
+}
+
+/// One surface as the lightmap holds it (`LightmapBake.Rect`): where it is, and the sides of its rect, which has the
+/// density of tier `tier`. In an area that was baked at half the density the baseline of tier 2 has that of tier 3.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub struct LitSurface {
+    pub x: f32,
+    pub y: f32,
+    pub w: i32,
+    pub h: i32,
+    pub tier: i32,
+}
+
+/// Cells along a side of the grid `walk_texels` adds the surfaces up on, two of them to one `near`: the game's widest
+/// area, 320 m, takes sixteen at the default.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+const WALK_GRID: usize = 64;
+
+/// How many places' detail the pages hold while the player walks: one of the place behind goes only when nothing on it is
+/// close any more, so two have theirs at a time.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+const WALK_PLACES: i64 = 2;
+
+/// Texels of page the rect of `s` takes at density tier `tier`: its cell, of half a page a side at most
+/// (`LightmapBake.MaxRect`).
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn texels_at(s: &LitSurface, tier: i32) -> i64 {
+    const MOST_HALVINGS: i32 = 16;
+    let side = |n: i32| {
+        let n = i64::from(n.max(0));
+        if tier <= s.tier {
+            n << s.tier.saturating_sub(tier).min(MOST_HALVINGS)
+        } else {
+            let d = tier.saturating_sub(s.tier).min(MOST_HALVINGS);
+            (n + (1 << d) - 1) >> d
+        }
+    };
+    let (w, h) = (side(s.w), side(s.h));
+    let (long, most) = (w.max(h), i64::from(PAGE_SIZE / 2));
+    let fit = |n: i64| if long > most { (n * most + long - 1) / long } else { n };
+    i64::from(cell(fit(w) as i32)) * i64::from(cell(fit(h) as i32))
+}
+
+/// Texels of page an area asks for wherever in it the player walks: the baseline of every surface, and `WALK_PLACES` times
+/// the full density of what stands within `near` metres of the place where that is the most. The half density farther off is
+/// not counted: it gives way to what is close.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn walk_texels(surfaces: &[LitSurface], near: f32, baseline: i32) -> i64 {
+    let all: i64 = surfaces.iter().map(|s| texels_at(s, baseline)).sum();
+    if baseline <= 0 || !near.is_finite() || near <= 0.0 {
+        return all;
+    }
+    let metres = near / 2.0;
+    let (x0, y0) = surfaces.iter().fold((f32::INFINITY, f32::INFINITY), |(x, y), s| (x.min(s.x), y.min(s.y)));
+    // a place past the grid, or no place at all, is counted in the cell the cast ends in
+    let along = |v: f32, v0: f32| (((v - v0) / metres) as usize).min(WALK_GRID - 1);
+    let mut full = vec![0i64; WALK_GRID * WALK_GRID];
+    for s in surfaces {
+        full[along(s.y, y0) * WALK_GRID + along(s.x, x0)] += texels_at(s, 0);
+    }
+    let close = |x: usize, y: usize| {
+        let round = |at: usize| at.saturating_sub(2)..(at + 3).min(WALK_GRID);
+        let cells = round(y).flat_map(|cy| round(x).map(move |cx| (cx, cy)));
+        let within = cells.filter(|&(cx, cy)| cx.abs_diff(x).pow(2) + cy.abs_diff(y).pow(2) <= 4);
+        within.map(|(cx, cy)| full[cy * WALK_GRID + cx]).sum::<i64>()
+    };
+    let most = (0..full.len()).filter(|&i| full[i] > 0).map(|i| close(i % WALK_GRID, i / WALK_GRID)).max().unwrap_or(0);
+    all.saturating_add(most.saturating_mul(WALK_PLACES))
 }
 
 /// Construct a fresh, empty `ShelfPacker`.
@@ -927,6 +999,54 @@ mod tests {
         assert_eq!(pool_limit(10, 4, 3), 10);
         assert_eq!(pool_limit(1, 4, 3), 4, "less free memory takes no resident page back");
         assert_eq!(pool_limit(1, 2, 3), 3, "nor the page a rect is packed on and waits for");
+    }
+
+    /// A surface at (`x`, 0) whose baseline rect is 100 x 50 texels.
+    fn lit(x: f32) -> LitSurface {
+        LitSurface { x, y: 0.0, w: 100, h: 50, tier: 2 }
+    }
+
+    // By hand, a rect of 100 x 50 at the baseline and its gutters in whole blocks: 104 x 56; four times the density,
+    // 400 x 200: 404 x 204.
+    const BASE: i64 = 104 * 56;
+    const FULL: i64 = 404 * 204;
+
+    #[test]
+    fn a_walk_asks_for_the_baseline_of_all_and_the_detail_of_one_place_twice() {
+        assert_eq!(walk_texels(&[], 40.0, 2), 0);
+        assert_eq!(walk_texels(&[lit(0.0)], 40.0, 2), BASE + 2 * FULL);
+        // One 40 m away is close to who stands at the other; one 60 m away is not, and its own detail is no more.
+        assert_eq!(walk_texels(&[lit(0.0), lit(40.0)], 40.0, 2), 2 * BASE + 2 * 2 * FULL);
+        assert_eq!(walk_texels(&[lit(0.0), lit(60.0)], 40.0, 2), 2 * BASE + 2 * FULL);
+        // The place that asks for the most is what counts, wherever it is: three surfaces together, far from the rest.
+        let town = [lit(-300.0), lit(0.0), lit(5.0), lit(10.0), lit(400.0)];
+        assert_eq!(walk_texels(&town, 40.0, 2), 5 * BASE + 2 * 3 * FULL);
+    }
+
+    #[test]
+    fn a_walk_asks_the_same_whatever_density_a_surface_has_now() {
+        let fine = LitSurface { w: 400, h: 200, tier: 0, ..lit(0.0) };
+        assert_eq!(walk_texels(&[fine, lit(60.0)], 40.0, 2), walk_texels(&[lit(0.0), lit(60.0)], 40.0, 2));
+        // No side is longer than half a page: 1500 x 300 at the baseline is 2048 x 410 in full, not 6000 x 1200.
+        let long = LitSurface { w: 1500, h: 300, ..lit(0.0) };
+        assert_eq!(walk_texels(&[long], 40.0, 2), 1504 * 304 + 2 * 2052 * 416);
+        // With one tier there is no detail, and with four the baseline is an eighth of it.
+        assert_eq!(walk_texels(&[LitSurface { tier: 0, ..lit(0.0) }], 40.0, 0), BASE);
+        assert_eq!(walk_texels(&[LitSurface { tier: 3, ..lit(0.0) }], 40.0, 3), BASE + 2 * 804 * 404);
+        // Baked at an eighth of the density, an area asks for the whole of it: 25 x 12 is 200 x 96 at the baseline.
+        let halved = LitSurface { w: 25, h: 12, tier: 5, ..lit(0.0) };
+        assert_eq!(walk_texels(&[halved], 40.0, 2), 204 * 100 + 2 * 804 * 388);
+    }
+
+    #[test]
+    fn a_walk_over_places_that_are_none_ends() {
+        let (nan, inf) = (LitSurface { x: f32::NAN, ..lit(0.0) }, LitSurface { x: f32::INFINITY, ..lit(0.0) });
+        assert!(walk_texels(&[nan, lit(0.0), inf, lit(-1e9), lit(1e9)], 40.0, 2) >= 5 * BASE + 2 * FULL);
+        for near in [f32::NAN, 0.0, -40.0, f32::INFINITY] {
+            assert_eq!(walk_texels(&[lit(0.0)], near, 2), BASE);
+        }
+        let broken = LitSurface { w: i32::MAX, h: i32::MIN, tier: i32::MIN, ..lit(0.0) };
+        assert!(walk_texels(&[broken; 3], 40.0, i32::MAX) > 0);
     }
 
     #[test]

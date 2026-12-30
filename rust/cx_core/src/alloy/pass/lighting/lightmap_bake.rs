@@ -241,7 +241,7 @@ pub const fn lm_few(some: i32, all: i32) -> bool {
 /// One frame of an area's change from real-time to baked light (`LightmapBake.ShowStep`).
 ///
 /// The two do not look alike, so an area that changed one surface at a time would show as squares. It changes as a
-/// whole: `landed` of its baseline rects are in and few are on their way (`coming`), and that holds for
+/// whole: `landed` of its surfaces have baked light and few are to get theirs (`coming`), and that holds for
 /// `sweep_frames`, in which the bake is offered every surface there is. Then the detailed light round the player
 /// has `LM_SHOW_DETAIL_MS` to be in as well (`detail_in`), because the baseline alone is as coarse as a texel a metre.
 /// No step takes the baked light back.

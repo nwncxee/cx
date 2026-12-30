@@ -1,7 +1,7 @@
 use alloc::boxed::Box;
 use cx_core::alloy::pass::lightmap_pack::{
-    CLASS_BASE, CLASS_FINE, GUTTER, MAX_AREA_HALVE, MAX_PAGES, PAGE_SIZE, PlaceOutcome,
-    ShelfPacker, cell, halves, lightmap_pool_alloc_layers, pool_limit, pool_pages,
+    CLASS_BASE, CLASS_FINE, GUTTER, LitSurface, MAX_AREA_HALVE, MAX_PAGES, PAGE_SIZE, PlaceOutcome,
+    ShelfPacker, cell, halves, lightmap_pool_alloc_layers, pool_limit, pool_pages, walk_texels,
 };
 
 #[unsafe(no_mangle)]
@@ -42,6 +42,14 @@ pub extern "C" fn cxrs_lm_halves(placed: i64, demand: i64, cap: i64, area_halve:
         area_halve
     };
     halves(p, d, cap, ah)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_lm_walk_texels(surfaces: *const LitSurface, n: usize, near: f32, baseline: i32) -> i64 {
+    if surfaces.is_null() || !surfaces.is_aligned() || n > isize::MAX as usize / size_of::<LitSurface>() {
+        return 0;
+    }
+    walk_texels(unsafe { core::slice::from_raw_parts(surfaces, n) }, near, baseline)
 }
 
 #[unsafe(no_mangle)]
@@ -176,6 +184,9 @@ mod tests {
             assert_eq!(cxrs_lm_pool_alloc_layers(1, 0, 10, 0), 2);
             assert_eq!(cxrs_lm_pool_alloc_layers(3, 0, 10, 1), 3);
             assert_eq!(cxrs_lm_halves(100, 12, 107, 0), 1);
+            let one = [LitSurface { x: 0.0, y: 0.0, w: 100, h: 50, tier: 1 }];
+            assert_eq!(cxrs_lm_walk_texels(one.as_ptr(), 1, 40.0, 1), 104 * 56 + 2 * 204 * 104);
+            assert_eq!(cxrs_lm_walk_texels(core::ptr::null(), 1, 40.0, 1), 0);
 
             let p = cxrs_lm_packer_new();
             let mut out = PlaceOutcome {

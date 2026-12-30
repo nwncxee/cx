@@ -67,6 +67,10 @@ internal static unsafe partial class LightmapBake
     [StructLayout(LayoutKind.Sequential)]
     private struct PlaceOutcome { public byte Placed; public int Page, X, Y; }
 
+    /// <summary>A surface as <see cref="RoomToWalk"/> asks about it, matching `cx_core::alloy::pass::lightmap_pack::LitSurface`.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LitSurface { public float X, Y; public int W, H, Tier; }
+
     [StructLayout(LayoutKind.Sequential)]
     private struct NativePacker
     {
@@ -80,6 +84,7 @@ internal static unsafe partial class LightmapBake
     [DllImport("cxrs")] private static extern int cxrs_lm_pool_limit(int pages, int held, int used);
     [DllImport("cxrs")] private static extern uint cxrs_lm_pool_alloc_layers(uint need, uint held, uint cap, byte exact);
     [DllImport("cxrs")] private static extern int cxrs_lm_halves(long placed, long demand, long cap, int areaHalve);
+    [DllImport("cxrs")] private static extern long cxrs_lm_walk_texels(LitSurface* surfaces, nuint n, float near, int baseline);
     [DllImport("cxrs")] private static extern IntPtr cxrs_lm_packer_new();
     [DllImport("cxrs")] private static extern void cxrs_lm_packer_clear(IntPtr p);
     [DllImport("cxrs")] private static extern void cxrs_lm_packer_place(IntPtr p, int w, int h, byte cls, int layers, PlaceOutcome* outRes);
@@ -141,16 +146,25 @@ internal static unsafe partial class LightmapBake
         snap.FinePage = finePage;
         return cxrs_lm_packer_restore(_packer, &snap) != 0;
     }
-    /// <summary>The refine sweep's cursor over the rects, and the frame it may run from.</summary>
+    /// <summary>The refine sweep's cursor over the rects, and the frame from which it asks for more than what the player stands
+    /// close to.</summary>
     private static int _refineAt, _refineCursor;
+    /// <summary>What they stand close to found no page either, at that place: nothing is asked for until then, or until they have
+    /// walked on.</summary>
+    private sealed class FullPoolState { public int Until; public Vector3 At; }
+    private static readonly FullPoolState _fullPool = new();
+    private const float WalkedOn = 10f;
+    private static bool PoolFull => _frame < _fullPool.Until && (AlloyRenderer.PlayerPos - _fullPool.At).LengthSquared() <= WalkedOn * WalkedOn;
+    /// <summary>The pages were packed anew: whatever found no room may ask at once.</summary>
+    private static void AskForDetail() => _refineAt = _fullPool.Until = 0;
     /// <summary>Fine rects evicted this period.</summary>
     private static int _evicted;
     /// <summary>Rects the refine sweep examines per frame (a distance each: a 26k table is one wave in 13 frames --
     /// at 256 a wave was one slice's finds, 84-249 rects, each paying the settle and the page bake), and the frames
-    /// it stands down after a fine rect found no page: with every fine page inside its margin nothing frees until
-    /// the player moves on.</summary>
+    /// it does not ask again for what found no page (<see cref="TurnAway"/>): with every fine page inside its margin nothing
+    /// frees until the player moves on.</summary>
     private const int RefinePerFrame = 2048, RefuseBackoffFrames = 600;
-    /// <summary>A refining rect's readers, copied out before <see cref="Enrol(int, int, int, int)"/> edits the owner list.</summary>
+    /// <summary>The readers of a rect that is refined or turned away, copied out before <see cref="Enrol(int, int, int, int)"/> edits the owner list.</summary>
     private static readonly List<int> _readers = new();
     /// <summary>The coarsest tier: the area-wide baseline the load bakes first. 0 = no tiers (<c>lightmap.tiers</c> 1).</summary>
     private static int Baseline => Lightmap.Tiers.V - 1;
@@ -191,10 +205,11 @@ internal static unsafe partial class LightmapBake
     internal static int RectDensity(int knob, bool interior, bool tile)
         => RustHost.P18PassLightLmRectDensity(knob, interior, tile);
 
-    /// <summary>How far past its reach a rect is, 1 = at the edge: a fine rect against the next tier's radius,
+    /// <summary>How far past its reach a rect is, 1 = at the edge: a fine rect against the next tier's radius, or for what the
+    /// player stands <paramref name="close"/> to against that of the finest, whatever density it has;
     /// a baseline one against the window and its margin (0 with no window: never past it).</summary>
-    private static float PastReach(in Rect r, Vector3 p)
-        => r.Tier < Baseline ? (r.C - p).Length() / Radius(r.Tier + 1)
+    private static float PastReach(in Rect r, Vector3 p, bool close)
+        => r.Tier < Baseline ? (r.C - p).Length() / Radius(close ? 1 : r.Tier + 1)
          : _win.On ? MathF.Max((r.C - p).Length() - r.R, 0f) / (Lightmap.Window.V * WindowMargin) : 0f;
 
     /// <summary>A rect entry: the last freed one, unless a readback still names it -- the cache file would take
@@ -210,17 +225,19 @@ internal static unsafe partial class LightmapBake
     /// <summary>The walk. Landed rects coarser than their distance asks re-enrol their readers at the finer
     /// tier -- a new rect (cache hit or bake) while the baseline record stays live. Round-robin over the rects
     /// while nothing is pending, so one wave of fine rects lands before the next is asked, and never inside a
-    /// refusal's back-off. The loading hold is for the baseline, and the player may not be placed yet: under it only while the
+    /// refusal's back-off: one of the detail farther off leaves what the player walks up to its turn. The loading hold is for the
+    /// baseline, and the player may not be placed yet: under it only while the
     /// load's wait keeps the picture up for something else (<see cref="LoadProgress.WaitStep"/>).</summary>
     private static void RefineSweep()
     {
-        if (Hold && !_hold.Wait.Stays || Baseline == 0 || _rectN == 0 || _pending > 0 || _frame < _refineAt || SetHash == 0) return;
+        if (Hold && !_hold.Wait.Stays || Baseline == 0 || _rectN == 0 || _pending > 0 || SetHash == 0 || PoolFull) return;
         Vector3 p = AlloyRenderer.PlayerPos;
+        float reach = Radius(_frame < _refineAt ? 0 : Baseline - 1);
         for (int k = 0; k < RefinePerFrame; k++)
         {
             int ri = _refineCursor; if (++_refineCursor >= _rectN) _refineCursor = 0;
             ref Rect r = ref _rects[ri];
-            if (r.State != RState.Landed || r.Tier == 0) continue;
+            if (r.State != RState.Landed || r.Tier == 0 || (r.C - p).LengthSquared() > reach * reach) continue;
             var o = _owners[ri];
             if (o == null || o.Count == 0) continue;
             int want = DesiredTier((r.C - p).Length());
@@ -233,7 +250,9 @@ internal static unsafe partial class LightmapBake
                 if (!AlloyRenderer.SlotPlacement(i, out int vao, out int item, out _)) continue;
                 _slotRect[i] = -1; Disown(ri, i);
                 Enrol(i, vao, item, want);
-                if (_slotRect[i] == -1) { _slotRect[i] = ri; o.Add(i); }
+                if (_slotRect[i] != -1) continue;
+                _slotRect[i] = ri; o.Add(i);
+                if (_rects[ri].Slot < 0) _rects[ri].Slot = i;   // not through r: an enrolment may have grown the table
             }
             TouchEnrolEpoch();
         }
@@ -241,9 +260,10 @@ internal static unsafe partial class LightmapBake
 
     /// <summary>Drop the page farthest past its reach (<see cref="PastReach"/> of its nearest rect) -- a fine page
     /// past <paramref name="margin"/>, a baseline page past the window's margin whatever is asked -- and re-open
-    /// it. A fine page's readers take their baseline rect at once (landed, keyed, its page space kept), or
+    /// it. Detail that no surface reads any more (<see cref="Unread"/>) holds its page only against what is farther off: a
+    /// surface may show it still, until its finer light is in. A fine page's readers take their baseline rect at once (landed, keyed, its page space kept), or
     /// re-enrol; a baseline page's are outside the window and read the live loop. -1 = nothing to drop.</summary>
-    private static int EvictPage(float margin)
+    private static int EvictPage(float margin, bool close = false)
     {
         Vector3 p = _win.On ? _win.C : AlloyRenderer.PlayerPos;
         float* score = stackalloc float[MaxPages];
@@ -252,7 +272,8 @@ internal static unsafe partial class LightmapBake
         {
             ref Rect r = ref _rects[ri];
             if (r.Page < 0 || r.State == RState.PastCap || score[r.Page] < 0f) continue;
-            float rel = PastReach(r, p);
+            float rel = PastReach(r, p, close);
+            if (r.Tier < Baseline && Unread(r)) rel = MathF.Max(rel, Unwanted);
             if (rel < score[r.Page]) score[r.Page] = rel;
         }
         int best = -1; float bs = 0f;
@@ -261,9 +282,14 @@ internal static unsafe partial class LightmapBake
         if (best < 0) return -1;
         int n = ClearPage(best);
         _evicted += n;
-        if (_logLeft > 0) _log?.Info($"LightmapBake: page {best} evicted -- {n} rects, {bs:F1}x past their reach");
+        if (_logLeft > 0) _log?.Info($"LightmapBake: page {best} evicted -- {n} rects, {(bs < float.MaxValue ? $"{bs:F1}x past their reach" : "none of them read")}");
         return best;
     }
+
+    /// <summary>No surface reads <paramref name="r"/>: detail that is no one's now, or a baseline rect that is no one's fallback
+    /// either. One off the area's plan may still be claimed until the area is shown.</summary>
+    private static bool Unread(in Rect r)
+        => r.Slot < 0 && (Shown || !r.Adopted || r.Claimed) && (r.Tier < Baseline || !r.Refined);
 
     /// <summary>Re-opens every page none of whose rects a surface reads any more. A re-key of the whole area leaves the old
     /// light on all of them, and the new light would ask for as many pages again.</summary>
@@ -271,14 +297,26 @@ internal static unsafe partial class LightmapBake
     {
         uint read = _bakePage >= 0 ? 1u << _bakePage : 0u;
         for (int ri = 0; ri < _rectN; ri++)
-            if (_rects[ri].Page >= 0 && _rects[ri].State != RState.PastCap && _owners[ri] is { Count: > 0 }) read |= 1u << _rects[ri].Page;
+        {
+            ref Rect r = ref _rects[ri];
+            if (r.Page >= 0 && r.State != RState.PastCap && !Unread(r)) read |= 1u << r.Page;
+        }
         int pages = 0, n = 0;
         for (int i = 0; i < MaxPages; i++)
             if (cxrs_lm_packer_page_class(_packer, i) != 0 && (read & (1u << i)) == 0) { n += ClearPage(i); pages++; }
         if (pages > 0 && _logLeft > 0) _log?.Info($"LightmapBake: {pages} page(s) of the light before are free again -- {n} rects");
     }
 
-    /// <summary>Forget the rects of <paramref name="page"/> and open it for new ones: how many there were.</summary>
+    /// <summary>The finest light that is in for the surfaces of <paramref name="r"/>, coarser than its own; -1 = none.</summary>
+    private static int InFor(in Rect r)
+    {
+        for (int h = r.Halved + 1; h <= Baseline + Math.Max(_areaHalve, MostHalved); h++)
+            if (_byKey.TryGetValue(Halve(r.Key0, h), out int ri) && _rects[ri].State == RState.Landed) return ri;
+        return -1;
+    }
+
+    /// <summary>Forget the rects of <paramref name="page"/> and open it for new ones: how many there were. No record names it
+    /// after: a surface whose newer rect has not landed yet was still showing what it had here.</summary>
     private static int ClearPage(int page)
     {
         int n = 0;
@@ -296,11 +334,16 @@ internal static unsafe partial class LightmapBake
                     int i = o[k];
                     _slotRect[i] = -1;
                     if (AlloyRenderer.SlotPlacement(i, out int vao, out int item, out _)) Enrol(i, vao, item, Baseline);
-                    if (_slotRect[i] < 0 || _rects[_slotRect[i]].State != RState.Landed) SetRecord(i, -1f, 0f, 0f, 0f, Pick.None);   // no landed baseline: the record named the dropped page
                 }
                 o.Clear();
             }
             Kill(ri); n++;
+        }
+        for (int i = 0; i < _slotRect.Length; i++)
+        {
+            if (RecordOf(i)[0] != page) continue;
+            int had = _slotRect[i] >= 0 ? InFor(_rects[_slotRect[i]]) : -1;
+            if (had >= 0) WriteRecord(i, had); else SetRecord(i, -1f, 0f, 0f, 0f, Pick.None);
         }
         TouchEnrolEpoch();
         // CX-102: the page's shelves re-open, so its texels are the next rect's -- a landing stashed off this
@@ -317,14 +360,14 @@ internal static unsafe partial class LightmapBake
     /// forgets its rect and enrols again; a key that comes out the same keeps its rect, page and record, and one that
     /// changed its old record until the new rect lands. When that is more than a few of them, the area is lit in real
     /// time meanwhile (<see cref="ShowOver"/>) and the pages of the old light are free at once. The orphans a smaller
-    /// re-key leaves are reclaimed by one <see cref="Repack"/> when a page first refuses.</summary>
+    /// re-key leaves are reclaimed by a <see cref="Repack"/> when the baseline finds no page.</summary>
     internal static void RekeyAll() => _rekeyPending = true;
 
     private static void Rekey()
     {
         _rekeyPending = false;
         AbortBake();   // a page in flight is baking rects its readers are about to leave
-        for (int ri = 0; ri < _rectN; ri++) _rects[ri].Refined = false;   // every key moves: nothing is anyone's fallback
+        for (int ri = 0; ri < _rectN; ri++) _rects[ri].Refined = false;
         int changed = 0, seen = 0;
         for (int i = 0; i < _slotRect.Length; i++)
         {
@@ -341,18 +384,36 @@ internal static unsafe partial class LightmapBake
             // new rect lands (the old rect sits where the new one does, inside the window, so no window eviction takes its page) -- clearing it flashed every
             // touched surface through the live loop, the "rebuild" of run 21 as the camera zoomed out
             if (_slotRect[i] != ri) changed++;
+            else if (_byKey.TryGetValue(Halve(_rects[ri].Key0, Baseline + _areaHalve), out int own) && own != ri) _rects[own].Refined = true;   // its fallback still
         }
         bool whole = Shown && !Few(changed, seen);
         _log?.Info($"LightmapBake: re-keyed (static set {SetHash:x16}) -- {changed} of {seen} instances re-bake{(whole ? ", and the area is lit in real time until they have" : "")}");
         if (whole) ShowOver();
-        // unseen, an old record is of no use, and by the time the area is shown it may lack a lamp that has joined the set
-        if (!Shown)
-        {
-            for (int i = 0; i < _slotRect.Length; i++)
-                if (_slotRect[i] >= 0 && _rects[_slotRect[i]].State != RState.Landed && HasRecord(i)) SetRecord(i, -1f, 0f, 0f, 0f, Pick.None);
-            DropUnreadPages();
-        }
+        if (!Shown) BaselineFirst();
+        // still to be packed for the light before: whoever asked has asked anew
+        _toPack.RemoveAll(static ri => { bool gone = _rects[ri].Slot < 0; if (gone) Kill(ri); return gone; });
+        if (!Shown) DropUnreadPages();
         TouchEnrolEpoch();
+    }
+
+    /// <summary>A re-key of an area that is not shown: a surface whose rect has not landed gets the baseline first, as it does on
+    /// a load, and the detail over it. What it had before is of no use unseen, and by the time the area is shown it may lack a
+    /// lamp that has joined the set.</summary>
+    private static void BaselineFirst()
+    {
+        for (int i = 0; i < _slotRect.Length; i++)
+        {
+            int ri = _slotRect[i];
+            if (ri < 0 || _rects[ri].State == RState.Landed) continue;
+            if (_rects[ri].Tier < Baseline && AlloyRenderer.SlotPlacement(i, out int vao, out int item, out _))
+            {
+                _slotRect[i] = -1; Disown(ri, i);
+                Enrol(i, vao, item, Baseline);
+                if (_slotRect[i] >= 0 && _rects[_slotRect[i]].State == RState.Landed) continue;   // and that is its light now
+            }
+            if (HasRecord(i)) SetRecord(i, -1f, 0f, 0f, 0f, Pick.None);
+        }
+        AskForDetail();
     }
 
     /// <summary>Forget every rect and the packing; the pool stays, cleared, so no gap a later readback files
@@ -363,6 +424,7 @@ internal static unsafe partial class LightmapBake
         for (int i = 0; i < _rec.Length; i += RecFloats) if (_rec[i] >= 0f) { _rec[i] = -1f; _dirtyLo = 0; _dirtyHi = _slotRect.Length - 1; }
         _rectN = 0; _byKey.Clear(); _toPack.Clear(); _free.Clear(); _pending = 0; _placedArea = 0;
         cxrs_lm_packer_clear(_packer); _refineCursor = 0;
+        AskForDetail();
         ShowOver();
         TouchEnrolEpoch();
         AbortBake();
@@ -383,24 +445,50 @@ internal static unsafe partial class LightmapBake
     /// so a dense arrival spreads smoothly across frames instead of hitching one.</summary>
     private const double PackBudgetMs = 2.0;
 
-    /// <summary>Evicts one page for a newcomer, latching per-class failure so a full pool does not rescan every
-    /// remaining rect in <see cref="_toPack"/>. A failed baseline eviction covers fine rects too, because
-    /// baseline eviction already inspects every page regardless of reach.</summary>
-    internal static bool PackTryEvict(bool fine, ref bool noEvictFine, ref bool noEvictBase)
+    /// <summary>How far past its reach (<see cref="PastReach"/>) a fine page is when none of its rects is to have its density any
+    /// more, and a fifth over that, so that a step back does not ask for it again.</summary>
+    private const float Unwanted = 0.6f;
+
+    /// <summary>Evicts one page for a newcomer, a fine one only when it is <paramref name="least"/> past its reach, latching
+    /// per-class failure so a full pool does not rescan every
+    /// remaining rect in <see cref="_toPack"/>. What the player stands <paramref name="close"/> to takes the page of anything
+    /// they do not. A failed baseline eviction covers fine rects too, because
+    /// baseline eviction already inspects every page.</summary>
+    internal static bool PackTryEvict(bool fine, bool close, float least, ref bool noEvictFine, ref bool noEvictBase)
     {
         if (fine)
         {
             if (noEvictFine) return false;
-            if (EvictPage(1f) >= 0) return true;
+            if (EvictPage(least, close) >= 0) return true;
             noEvictFine = true;
             return false;
         }
         if (noEvictBase) return false;
-        if (EvictPage(0f) >= 0) return true;
+        if (EvictPage(least) >= 0) return true;
         noEvictBase = true;
         noEvictFine = true;
         return false;
     }
+
+    /// <summary>The detail of rect <paramref name="ri"/> finds no page: detail that the player stands <paramref name="near"/>, or
+    /// farther off. Its surfaces keep the finest light that is in for them, and with none they ask for the baseline.</summary>
+    private static void TurnAway(int ri, bool near)
+    {
+        if (near) (_fullPool.Until, _fullPool.At) = (_frame + RefuseBackoffFrames, AlloyRenderer.PlayerPos);
+        else _refineAt = _frame + RefuseBackoffFrames;
+        int had = InFor(_rects[ri]);
+        _readers.Clear(); _readers.AddRange(_owners[ri]!);
+        Drop(ri, queued: false);
+        for (int k = 0; k < _readers.Count; k++)
+        {
+            int i = _readers[k];
+            if (had >= 0) AttachSlot(i, had);
+            else if (AlloyRenderer.SlotPlacement(i, out int vao, out int item, out _)) Enrol(i, vao, item, Baseline);
+        }
+    }
+
+    /// <summary>The halvings of its density that a rect of the baseline takes rather than no bake, the area's among them.</summary>
+    private const int MostHalved = 2;
 
     /// <summary>Whether <paramref name="elapsedTicks"/> at <paramref name="frequency"/> has reached
     /// <see cref="PackBudgetMs"/> while not in the loading hold.</summary>
@@ -438,6 +526,8 @@ internal static unsafe partial class LightmapBake
         if (Hold && MeshChart.InFlight > 0 && _frame - _newAt < SettleFrames) return;
         if (!FitDensity()) return;
         SortToPack();
+        bool keeps = KeepsLight;
+        bool? helps = null;
         int placedN = 0;
         bool noEvictFine = false, noEvictBase = false;
         _probes.Pending.Clear();
@@ -456,14 +546,15 @@ internal static unsafe partial class LightmapBake
             ref Rect r = ref _rects[ri];
             if (!Place(ref r))
             {
-                if (PackTryEvict(r.Tier < Baseline, ref noEvictFine, ref noEvictBase) && Place(ref r)) goto placed;
-                if (r.Tier < Baseline) { _show.Tight |= Close(r); Drop(ri, queued: false); _refineAt = _frame + RefuseBackoffFrames; continue; }
+                bool fine = r.Tier < Baseline, near = fine && Close(r);
+                if (PackTryEvict(fine, near, near || !fine && keeps ? Unwanted : fine ? 1f : 0f, ref noEvictFine, ref noEvictBase) && Place(ref r)) goto placed;
+                if (fine) { TurnAway(ri, near); continue; }
                 // the pages are full of re-key orphans (a shelf cannot free): repack everything from nothing
-                // once, and only then refuse. The slots re-enrol next frame and adopt their files from the cache.
-                if (_rectN > _toPack.Count && !_repacked) { _probes.Pending.Clear(); _repacked = true; Repack(); return; }
+                // when that makes room, and else refuse. The slots re-enrol next frame and adopt their files from the cache.
+                if (helps ??= !keeps && RepackHelps(Area(r))) { _probes.Pending.Clear(); Repack(); return; }
                 // past the cap: half the density rather than no bake, down to a quarter (its own key: the file
                 // is a different size). ponytail: the LAST rects packed halve, not the largest
-                if (r.S > 0f && r.W > 4 && r.H > 4 && r.Halved - r.Tier < 2)
+                if (r.S > 0f && r.W > 4 && r.H > 4 && r.Halved - r.Tier < MostHalved)
                 {
                     _byKey.Remove(r.Key);
                     r.Halved++; r.S *= 0.5f; r.W = (r.W + 1) / 2; r.H = (r.H + 1) / 2; r.Key = Halve(r.Key0, r.Halved);
@@ -472,11 +563,10 @@ internal static unsafe partial class LightmapBake
                 }
                 var pastOwners = _owners[ri];
                 if (pastOwners != null) for (int m = 0; m < pastOwners.Count; m++) SetRecord(pastOwners[m], -1f, 0f, 0f, 0f, Pick.None);
-                r.State = RState.PastCap; _pastCap++; _show.Tight = true;
+                r.State = RState.PastCap; _pastCap++;
                 continue;
             }
             placed:
-            _repacked = false;
             _placedArea += Area(r);
             r.State = RState.Probing; _pending++; placedN++;
             _probes.Pending.Add(new BakeCache.ProbeReq(ri, r.Key, r.W, r.H));
@@ -504,34 +594,57 @@ internal static unsafe partial class LightmapBake
         _probes.Pending.Clear();
     }
 
+    /// <summary>Texels the pool's pages hold in rects: a shelf wastes some.</summary>
+    private static long PoolTexels => (long)(PoolLimit * (long)PageSize * PageSize * PackShare);
+
+    /// <summary>An area that is shown is not taken back for a few surfaces that the pool has no room for: those stay lit in real
+    /// time.</summary>
+    private static bool KeepsLight => Shown && Few(Queued().Out + Queued().Coming, Queued().In);
+
+    /// <summary>Texel area the baseline has on the pages.</summary>
+    private static long BasePlaced()
+    {
+        long d = 0;
+        for (int ri = 0; ri < _rectN; ri++) if (_rects[ri].Page >= 0 && _rects[ri].Tier >= Baseline) d += Area(_rects[ri]);
+        return d;
+    }
+
+    /// <summary>Does a <see cref="Repack"/> make room for <paramref name="need"/> texels of the baseline? It takes the rects off
+    /// the pages that no surface reads, now or as its fallback, and those of surfaces the window has left behind. An area that
+    /// is shown goes back to real time for it, so there the second kind stays, which a walk would make again and again.</summary>
+    private static bool RepackHelps(long need)
+    {
+        long free = 0;
+        for (int ri = 0; ri < _rectN; ri++)
+        {
+            ref Rect r = ref _rects[ri];
+            if (r.Page < 0 || r.Tier < Baseline) continue;
+            if (r.Slot < 0 ? !r.Refined : !Shown && _win.On && !InWindow(r.C, r.R, _win.C, Lightmap.Window.V)) free += Area(r);
+        }
+        return free >= need;
+    }
+
     /// <summary>The newcomers' texel demand against the pages left: over it, the area's density halves until
-    /// it fits (to <see cref="MaxAreaHalve"/>), counting the baseline's demand alone. Nothing placed yet = the
+    /// it fits (to <see cref="MaxAreaHalve"/>). The baseline alone counts, what is placed of it and what asks: the detail
+    /// gives way to it, evicts or drops. Nothing placed yet = the
     /// newcomers shrink in place; else everything repacks at the new size. False = this Pack is over.</summary>
     private static bool FitDensity()
     {
-        int fit = PoolLimit;
-        long cap = (long)(fit * (long)PageSize * PageSize * PackShare);
-        long demand = BaseDemand();
-        if (_placedArea + demand <= cap) return true;   // only the baseline's overflow halves the area: a fine rect evicts or drops
+        long cap = PoolTexels, demand = BaseDemand();
+        if (demand == 0 || _placedArea + demand <= cap) return true;
         // the pages the player has walked away from make room before anyone's density drops; an evicted fine
         // page's readers may mint baseline rects, so the demand is summed again after each
-        while (_placedArea + demand > cap && EvictPage(1f) >= 0) demand = BaseDemand();
-        if (_placedArea + demand <= cap) return true;
+        long placed = BasePlaced();
+        while (placed + demand > cap && EvictPage(1f) >= 0) (demand, placed) = (BaseDemand(), BasePlaced());
+        if (placed + demand <= cap || KeepsLight) return true;
         // the pages hold the last area's orphans (an in-module area change is no world edge, so nothing
-        // rewound them): repack the live rects once before shrinking anyone's texels
-        if (!_repacked)
-        {
-            long orphan = 0;
-            for (int ri = 0; ri < _rectN; ri++)
-                if (_rects[ri].Page >= 0 && _rects[ri].State != RState.PastCap && !_rects[ri].Refined && (_owners[ri] == null || _owners[ri]!.Count == 0))
-                    orphan += Area(_rects[ri]);
-            if (orphan > 0) { _repacked = true; _placedArea = 0; Repack(); return false; }
-        }
-        int halve = Halves(_placedArea, demand, cap, _areaHalve);
+        // rewound them): repack the live rects before shrinking anyone's texels, if that is room enough
+        if (RepackHelps(placed + demand - cap)) { Repack(); return false; }
+        int halve = Halves(placed, demand, cap, _areaHalve);
         if (halve == 0) return true;
         _areaHalve += halve;
-        _log?.Info($"LightmapBake: {(_placedArea + demand) / 1e6:F1} Mtexels asked of {cap / 1e6:F0} across {fit} pages -- the area bakes at 1/{1 << _areaHalve} of lightmap.density");
-        if (_placedArea > 0) { _placedArea = 0; Repack(); return false; }
+        _log?.Info($"LightmapBake: {(placed + demand) / 1e6:F1} Mtexels asked of {cap / 1e6:F0} across {PoolLimit} pages -- the area bakes at 1/{1 << _areaHalve} of lightmap.density");
+        if (_placedArea > 0) { Repack(); return false; }
         for (int k = 0; k < _toPack.Count; k++)
         {
             ref Rect r = ref _rects[_toPack[k]];

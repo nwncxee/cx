@@ -53,6 +53,23 @@ public sealed unsafe partial class AlloyRenderer
         finally { _vram = was; }
     }
 
+    /// <summary>A player for a check off the game, whose block of runtime data holds nothing but where they stand.</summary>
+    internal sealed class PlayerForCheck : IDisposable
+    {
+        private readonly byte* _was = _runtime;
+        private readonly byte[] _block = GC.AllocateArray<byte>(1024, pinned: true);
+
+        internal PlayerForCheck() => _runtime = (byte*)Marshal.UnsafeAddrOfPinnedArrayElement(_block, 0);
+
+        internal Vector3 At { get => Rt.PlayerPos; set => Rt.PlayerPos = value; }
+
+        public void Dispose()
+        {
+            _runtime = _was;
+            GC.KeepAlive(_block);
+        }
+    }
+
     /// <summary>Start a texture budget period from <paramref name="vk"/>'s figures now: its heaps' budget, and what
     /// Alloy holds there beyond the two texture caches.</summary>
     private static void BeginTexPeriod(VkBackend vk)

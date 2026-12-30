@@ -103,10 +103,10 @@ internal static unsafe partial class LightmapBake
             _byKey[10] = rb; _byKey[11] = rf;
             check.Expect(Place(ref _rects[rb]) && Place(ref _rects[rf]), "both classes fill the 2-page latch fixture");
             bool noFine = false, noBase = false;
-            check.Expect(!PackTryEvict(true, ref noFine, ref noBase) && noFine && !noBase,
+            check.Expect(!PackTryEvict(true, false, 1f, ref noFine, ref noBase) && noFine && !noBase,
                          "a failed fine eviction latches fine-only refusal");
             _rects[rf].C = new Vector3(near * 8f, 0f, 0f);
-            check.Expect(!PackTryEvict(true, ref noFine, ref noBase) && _rects[rf].State == RState.Landed,
+            check.Expect(!PackTryEvict(true, false, 1f, ref noFine, ref noBase) && _rects[rf].State == RState.Landed,
                          "once fine eviction latches, subsequent fine rects do not re-scan or evict pages in the same Pack()");
             _rectN = 0; _byKey.Clear(); _free.Clear(); cxrs_lm_packer_clear(_packer);
             _areaUnions.Clear(); _areaUnions.AddRange(unionsWas);
@@ -115,18 +115,18 @@ internal static unsafe partial class LightmapBake
         {
             var unionsWas = _areaUnions.ToArray();
             var planWas2 = _areaPlan; var upWas2 = _areaUp;
-            bool repackedWas = _repacked, holdWas2 = Hold;
+            bool holdWas2 = Hold;
             int pastCapWas = _pastCap, frameWas = _frame, newAtWas = _newAt, areaHalveWas = _areaHalve;
             Layers = 1; cxrs_lm_packer_clear(_packer);
             _areaPlan = null; _win = new WindowState { On = true, C = Vector3.Zero };
-            Hold = false; _repacked = true; _areaHalve = 0;
+            Hold = false; _areaHalve = 0;
             int rb = NewRect();
             (_owners[rb] ??= new List<int>(2)).Clear();
             _rects[rb] = new Rect { Key = 20, W = 4000, H = 4080, Tier = Baseline, Page = -1, State = RState.Landed, C = Vector3.Zero, R = Lightmap.Window.V * 2f };
             _byKey[20] = rb;
             bool placedFull = Place(ref _rects[rb]);
             bool noFine = false, noBase = false;
-            check.Expect(placedFull && !PackTryEvict(false, ref noFine, ref noBase) && noBase && noFine,
+            check.Expect(placedFull && !PackTryEvict(false, false, 0f, ref noFine, ref noBase) && noBase && noFine,
                          "a failed baseline eviction latches both baseline and fine refusals");
             for (int m = 0; m < 4; m++)
             {
@@ -146,7 +146,7 @@ internal static unsafe partial class LightmapBake
                          "Pack enforces the 2 ms frame budget outside the loading hold and ignores it during the hold");
             _rectN = 0; _byKey.Clear(); _free.Clear(); _toPack.Clear(); cxrs_lm_packer_clear(_packer);
             _areaPlan = planWas2; _areaUp = upWas2; _areaUnions.Clear(); _areaUnions.AddRange(unionsWas);
-            _repacked = repackedWas; Hold = holdWas2; _pastCap = pastCapWas; _frame = frameWas; _newAt = newAtWas; _areaHalve = areaHalveWas;
+            Hold = holdWas2; _pastCap = pastCapWas; _frame = frameWas; _newAt = newAtWas; _areaHalve = areaHalveWas;
         }
         _win = winWas; _placedArea = placedWas;
         Layers = layers; RestorePacker(packerWas);

@@ -90,7 +90,6 @@ internal static unsafe partial class LightmapBake
     private static bool _rekeyPending;
     private static long _drewBaked, _drewNoRect, _drewRefused, _drewPending, _drewLandedUnbaked;
     private static int _frame, _queuedAt, _newAt;
-    private static bool _repacked;
     /// <summary>Area-wide density halvings (0..<see cref="MaxAreaHalve"/>): an area whose rects would not fit the
     /// page cap at the knob's density is baked at a half, a quarter ... of it -- every rect, not the last ones
     /// packed (run 28: a 16k-part area landed 5.9k rects and refused 35k past the cap, viz 43 all magenta).
@@ -266,8 +265,11 @@ internal static unsafe partial class LightmapBake
         Enrolled(minted: false);   // CX-54: a standing rect is not an arrival -- see Enrolled
     }
 
+    /// <summary>Slot <paramref name="i"/>'s record: its page (below 0 = none), its place on that, its scale and its four mover lights.</summary>
+    private static ReadOnlySpan<float> RecordOf(int i) => _rec.AsSpan(i * RecFloats, RecFloats);
+
     /// <summary>Does slot <paramref name="i"/>'s record name a page?</summary>
-    private static bool HasRecord(int i) => _rec[i * RecFloats] >= 0f;
+    private static bool HasRecord(int i) => RecordOf(i)[0] >= 0f;
 
     /// <summary>Diagnostic: does this slot have a baked lightmap record? A class-1 part with none is
     /// lit by nothing if the live loop also passes it over, which is what a black tile looks like.</summary>
@@ -606,7 +608,7 @@ internal static unsafe partial class LightmapBake
         // with lightmap.hold 0, or after a skip the background bake then finished, this edge is the only one.
         AreaWrite(BaselineIn);
         AreaForget();
-        _areaHalve = 0; _refineAt = 0;
+        _areaHalve = 0;
         Repack();
         if (_areaEdge && _vkb.Layers > 0) _vkb.AreaEdgeHeldMib = (long)_vkb.Layers * PageMiB;
         if (_vkb.Layers > 0) VkFreePages();

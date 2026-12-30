@@ -168,7 +168,7 @@ internal static unsafe partial class LightmapBake
     internal static void BeginWalkDb(nint areaPtr, int placeableLights)
     {
         CensusStatic = CensusDynamic = CensusUnsettled = 0;
-        if (areaPtr != _clsArea || _edgePending) { _clsArea = areaPtr; _edgePending = false; _areaChanged = true; _regCountSeen = -1; _drift = new(); Reopen(); }
+        if (areaPtr != _clsArea || _edgePending) { _clsArea = areaPtr; _edgePending = false; _areaChanged = true; _regCountSeen = -1; _drift = new() { LampsOut = Lampless }; Reopen(); }
         if (_reopen) { _reopen = false; Reopen(); }
         if (_closed)
         {
@@ -230,7 +230,7 @@ internal static unsafe partial class LightmapBake
             return false;
         }
         ulong place = Place(pos);
-        if (_drift.RemovalCloses >= SwitchedCloses && _drift.Left.Contains(place) || _drift.LampsOut.Contains(place) || Shown && !InSet(pos, adjR))
+        if (_drift.RemovalCloses >= SwitchedCloses && _drift.Left.Contains(place) || _drift.LampsOut && Db.DbInputs.StandingLamp(Row(id)) || Shown && !InSet(pos, adjR))
         {
             CensusDynamic++;
             return false;
@@ -356,8 +356,8 @@ internal static unsafe partial class LightmapBake
         public readonly System.Collections.Generic.HashSet<IntPtr> EverGone = new();
         /// <summary>The places (<see cref="Place"/>) that a set light has gone from.</summary>
         public readonly System.Collections.Generic.HashSet<ulong> Left = new();
-        /// <summary>The places of the lamps that the pool had no room for (<see cref="LightmapBake.LampsOut"/>).</summary>
-        public readonly System.Collections.Generic.HashSet<ulong> LampsOut = new();
+        /// <summary>The pool has no room for the area's lamps (<see cref="LightmapBake.LampsOut"/>).</summary>
+        public bool LampsOut;
     }
     private static DriftState _drift = new();
 
