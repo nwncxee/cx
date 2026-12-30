@@ -570,7 +570,7 @@ public sealed unsafe partial class AlloyRenderer
             Bone = StageTable.Place(_oBone), Lit = StageTable.Place(_oLit), TexStamp = StageTable.Place(_recTexStamp),
             Record = StageTable.Place(_dData), Params = StageTable.Place(_oParam), Sphere = StageTable.Place(_dSph),
             Entered = StaleAuditOn && _saEnter.Length >= MaxOwned ? StageTable.Place(_saEnter) : null,
-            Composed = StageTable.Place(DbAnim.ComposeCount), Wet = StageTable.Place(water.WetUpperByObj), Bobs = StageTable.Place(water.BuoyKindByObj),
+            Composed = DbAnim.ComposeCounts, Wet = StageTable.Place(water.WetUpperByObj), Bobs = StageTable.Place(water.BuoyKindByObj),
             BobUp = StageTable.Place(water.BuoyZByObj), BobBy = StageTable.Place(water.BuoyMatByObj),
             Authored = (nint*)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(SceneDb.ObjSeamLodModel1)),
             Columns = PlacedColumns(), Todo = StageTable.Place(_todo),

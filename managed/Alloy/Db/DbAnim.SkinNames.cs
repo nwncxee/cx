@@ -171,4 +171,12 @@ public static unsafe partial class DbAnim
     private static string SkinNamePeriod()
         => (_named.Palettes == 0 ? "" : $", {_named.Palettes} named")
          + (_named.Lost == 0 ? "" : $", {_named.Lost} skin-lostbone");
+
+    /// <summary>The parent's root part, which is what <c>Gob::AttachToObject</c> resolves a NULL part name to.</summary>
+    private static int RootPart(DbId up)
+    {
+        int first = SceneDb.ObjPartFirst[up.Index];
+        return SceneDb.ObjPartCount[up.Index] > 0 && (uint)first < SceneDb.MaxParts
+               && SceneDb.Parts.LiveAt(first) ? first : -1;
+    }
 }

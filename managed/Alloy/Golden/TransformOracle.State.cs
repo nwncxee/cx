@@ -20,8 +20,10 @@ public static unsafe partial class DbAnim
     internal sealed class ForCheck : IDisposable
     {
         private readonly ExtenderLog? _logWas = _log;
-        private readonly (RateState, ViewGateState, AnimCensusState, LodPeriodState) _states = (_rate, _view, _census, _lodPeriod);
-        private readonly (Vector3, long, float, float, bool) _was = (_lodEye, _lodDirtyAt, _guiScaleFollow.LastScale, TestGuiScale, _controlResolved);
+        private readonly (RateState, AnimCensusState, LodPeriodState) _states = (_rate, _census, _lodPeriod);
+        private readonly XformGate _gateWas = *_place.Gate;
+        private readonly bool[] _litWas = [.. _view.HasLight];
+        private readonly (Vector3, long, float, float, bool) _was = (_head->LodEye, _head->LodMark, _head->Interface, TestGuiScale, _controlResolved);
         private readonly (nint, bool) _lod = ((nint)_lodScale, _lodResolved);
         private readonly nint[] _controls = [.. _control];
         private readonly int[] _lost = [.. _saidLost], _rooted = [.. _saidRooted], _deep = [.. _saidDeep];
@@ -42,9 +44,12 @@ public static unsafe partial class DbAnim
         internal ForCheck(Action<string> say)
         {
             _log = new ExtenderLog { Tap = say };
-            (_rate, _view, _census, _lodPeriod) = (new RateState(), new ViewGateState(), new AnimCensusState(), new LodPeriodState());
-            (_lodEye, _lodDirtyAt) = (new Vector3(float.NaN), -1);
-            _guiScaleFollow.LastScale = 1f;
+            (_rate, _census, _lodPeriod) = (new RateState(), new AnimCensusState(), new LodPeriodState());
+            *_place.Gate = default;
+            Array.Clear(_view.HasLight);
+            ForgetPeriod();
+            (_head->LodEye, _head->LodMark) = (new Vector3(float.NaN), -1);
+            _head->Interface = 1f;
             TestGuiScale = 1f;
             _saidLost.Clear(); _saidRooted.Clear(); _saidDeep.Clear();
             _vanishedSaid = 0;
@@ -82,8 +87,11 @@ public static unsafe partial class DbAnim
         public void Dispose()
         {
             _log = _logWas;
-            (_rate, _view, _census, _lodPeriod) = _states;
-            (_lodEye, _lodDirtyAt, _guiScaleFollow.LastScale, TestGuiScale, _controlResolved) = _was;
+            (_rate, _census, _lodPeriod) = _states;
+            *_place.Gate = _gateWas;
+            _litWas.CopyTo(_view.HasLight, 0);
+            ForgetPeriod();
+            (_head->LodEye, _head->LodMark, _head->Interface, TestGuiScale, _controlResolved) = _was;
             _controls.CopyTo(_control, 0);
             (nint scale, _lodResolved) = _lod;
             _lodScale = (float*)scale;
@@ -98,6 +106,13 @@ public static unsafe partial class DbAnim
             (ObjectBridge.ObjectVisualScale, ObjectBridge.ObjectVisualAdjust) = _bridge;
             foreach (nint b in _blocks) NativeMemory.Free((void*)b);
             ForgetComposed();
+        }
+
+        /// <summary>What the step counts by period starts over.</summary>
+        private static void ForgetPeriod()
+        {
+            ComposesBy.Clear();
+            (_head->LodSwaps, _head->LodHeld, _head->LodSettled) = (0, 0, 0);
         }
 
         // ---- what the engine would answer ----
@@ -188,7 +203,7 @@ public static unsafe partial class DbAnim
         }
 
         internal static void Moves(DbId id) => Moved(id.Index);
-        internal static bool Hangs(int c) => _kidOf[c] != 0;
+        internal static bool Hangs(int c) => _rows[c].KidOf != 0;
         /// <summary>Another pass over everything, as a change of the pose generation forces.</summary>
         internal static void Again() { _poseGen++; ForgetComposed(); }
 
@@ -202,15 +217,15 @@ public static unsafe partial class DbAnim
 
         private static Counts Counted() => new()
         {
-            Objects = _objects, Skipped = _skipped, Idle = _idle, Composed = _composed, Parts = _composedParts, SkinOnly = _skinOnly, Skinned = _skinned, Lod = LodGen, FoldSkips = _foldSkipped, Reanchored = _reanchored,
-            Snaps = _attachSnaps, Deep = _attachDeep, BadPart = _attachBadPart, Cycle = _attachCycle, Behaviours = _behPlaced, ForeignOnes = _behForeign, Texts = _textOffsets, Carried = _kidPlaced, TooDeep = _kidDeep,
-            Unchanged = _childXform.Unchanged, Grafts = _composedAnchors, Total = TotalComposes, Refreshed = HitBounds.Refreshed, Folds = HitFeed.Folds,
+            Objects = _objects, Skipped = _skipped, Idle = _idle, Composed = _head->Composed, Parts = _head->Parts, SkinOnly = _skinOnly, Skinned = _skinned, Lod = LodGen, FoldSkips = _foldSkipped, Reanchored = _reanchored,
+            Snaps = _head->Snaps, Deep = _head->TooDeep, BadPart = _head->NoPart, Cycle = _head->Rings, Behaviours = _head->ByBehaviour, ForeignOnes = _head->Foreign, Texts = _head->Beside, Carried = _head->Placed, TooDeep = _head->DeepKids,
+            Unchanged = _head->Unchanged, Grafts = _head->OnPiece, Total = TotalComposes, Refreshed = HitBounds.Refreshed, Folds = HitFeed.Folds,
         };
 
         /// <summary>What is counted by object, from here on.</summary>
         private void Tell()
         {
-            for (int i = 0; i < Window; i++) (_composes[i], _roots[i]) = (ComposeCount[i], _anchor.RootComposeGen[i]);
+            for (int i = 0; i < Window; i++) (_composes[i], _roots[i]) = (ComposeCount[i], _rows[i].TreeGen);
         }
 
         /// <summary>The rows of what happened since the last call; a kind that says what it said before is left out by the caller.</summary>
@@ -226,9 +241,9 @@ public static unsafe partial class DbAnim
             yield return ("hang", Moving(live, "h", Hang, all));
             yield return ("dirty", $"{Dirties(all)}, {SceneDb.Objects.DirtyTakes - _base.Takes} takes, {SceneDb.Objects.ReMarkClock - _base.Re}+{SceneDb.Parts.ReMarkClock - _base.PartRe} marked again");
             _base = (SceneDb.Objects.DirtyTakes, SceneDb.Objects.ReMarkClock, SceneDb.Parts.ReMarkClock);
-            int[] by = [.. _census.Composes];
+            int[] by = [.. ComposesBy];
             yield return ("composed", Told([("in all", (int)(now.Total - had.Total)), ("parts", now.Parts - had.Parts), .. Enumerable.Range(0, (int)ComposeCause.Count).Select(k => ($"by {((ComposeCause)k).ToString().ToLowerInvariant()}", by[k]))])
-                         + $"; {List([.. live.Where(i => ComposeCount[i] != _composes[i]).Select(i => $"o{i}x{ComposeCount[i] - _composes[i]}")], all, " ")}; roots {List([.. live.Where(i => _anchor.RootComposeGen[i] != _roots[i]).Select(i => $"o{i}x{_anchor.RootComposeGen[i] - _roots[i]}")], all, " ")}");
+                         + $"; {List([.. live.Where(i => ComposeCount[i] != _composes[i]).Select(i => $"o{i}x{ComposeCount[i] - _composes[i]}")], all, " ")}; roots {List([.. live.Where(i => _rows[i].TreeGen != _roots[i]).Select(i => $"o{i}x{_rows[i].TreeGen - _roots[i]}")], all, " ")}");
             Tell();
             yield return ("snapped", Told([("snaps", now.Snaps - had.Snaps), ("carried", now.Carried - had.Carried), ("unchanged", now.Unchanged - had.Unchanged), ("off a behaviour", now.Behaviours - had.Behaviours), ("foreign", now.ForeignOnes - had.ForeignOnes),
                 ("text offsets", now.Texts - had.Texts), ("on a graft", now.Grafts - had.Grafts), ("cycles", now.Cycle - had.Cycle), ("too deep", now.Deep - had.Deep), ("carries too deep", now.TooDeep - had.TooDeep), ("no part", now.BadPart - had.BadPart), ("reanchored", now.Reanchored - had.Reanchored)]));
@@ -236,10 +251,11 @@ public static unsafe partial class DbAnim
                 ("panel passes", _census.PanelAnimates), ("skin only", now.SkinOnly - had.SkinOnly), ("skinned", now.Skinned - had.Skinned), ("deferred", _rate.Deferred), ("no camera", _rate.NoCamera), ("rigid", _rate.Rigid)])
                          + $"; {List([.. live.Where(static i => _runN[i] != 0 || _behavior[i] != 0 || _active.Pos[i] != 0).Select(Poses)], all, " | ")}");
             yield return ("gate", Gate(live, all));
-            yield return ("levels", $"{now.Lod - had.Lod} swaps, held {_lodPeriod.Held}, settled {_lodPeriod.Settled}, no camera {_lodPeriod.NoCamera}, {_lodWanted} wanted; {List([.. live.Where(static i => _lodLevels[i] != 0).Select(static i => $"o{i}:{SceneDb.ObjLodShown[i]}of{_lodLevels[i]}@{F(_lodNear[i])}/{F(_lodFar[i])}")], all, " ")}; {string.Join(' ', _lodList.Objects.AsSpan(0, _lodList.Count).ToArray())}");
-            yield return ("lists", $"active {string.Join(' ', _active.Objects.AsSpan(0, _active.Count).ToArray())}, skins owed {_skinDue.Count}, flags {Moving(live, "f", static i => $"o{i}={(uint)_flags[i]:x}{(_vtLerp[i] ? "+travels" : "")}{(_hasKids[i] ? "+carries" : "")}", all, " ")}");
+            yield return ("levels", Levels(live, now.Lod - had.Lod, all));
+            yield return ("lists", $"active {string.Join(' ', _active.Objects.AsSpan(0, _active.Count).ToArray())}, skins owed {_skinDue.Count}, flags {Moving(live, "f", static i => $"o{i}={(uint)_flags[i]:x}{(Marked(i, XformMark.Travels) ? "+travels" : "")}{(_rows[i].Carried != 0 ? "+carries" : "")}", all, " ")}");
             yield return ("hits", $"{now.Refreshed - had.Refreshed} boxes in {now.Folds - had.Folds} folds, {now.FoldSkips - had.FoldSkips} skipped; {Moving(live, "b", static i => $"o{i} r{F(SceneDb.HitObjSphereR[i])} {Bits(SceneDb.HitObjBMin.AsSpan(i, 1), SceneDb.HitObjBMax.AsSpan(i, 1))}", all)}");
-            (_census, _lodPeriod) = (new AnimCensusState { Cause = _census.Cause }, new LodPeriodState());
+            (_census, _lodPeriod) = (new AnimCensusState(), new LodPeriodState());
+            ForgetPeriod();
             (_rate.Deferred, _rate.NoCamera, _rate.Rigid, _rate.Mid, _rate.Far, _rate.VeryFar) = (0, 0, 0, 0, 0, 0);
         }
 
@@ -282,9 +298,9 @@ public static unsafe partial class DbAnim
             DbId up = SceneDb.ObjAttachTo[i];
             int p = SceneDb.ObjAttachPart[i];
             var kids = new List<int>();
-            for (int c = _kidHead[i]; c != 0 && kids.Count < 300; c = _kidNext[c]) kids.Add(c);
+            for (int c = _rows[i].KidHead; c != 0 && kids.Count < 300; c = _rows[c].KidNext) kids.Add(c);
             return $"o{i}{(up.IsNull ? "" : $" on o{up.Index}.{up.Gen} part {(p >= 0 && p < SceneDb.MaxParts && SceneDb.Parts.LiveAt(p) ? $"{p - SceneDb.ObjPartFirst[SceneDb.PartObj[p].Index]} of o{SceneDb.PartObj[p].Index}" : p)} mode {SceneDb.ObjAttachMode[i]}")}"
-                 + $"{(_kidOf[i] == 0 ? "" : $" carried by o{_kidOf[i]}")}{(_attachParent[i].IsNull ? "" : $" told of o{_attachParent[i].Index}")}{(kids.Count == 0 ? "" : $" carries {string.Join(' ', kids)}")}{(Grafted(i) ? $" of o{GraftRoot(i)}" : "")}";
+                 + $"{(_rows[i].KidOf == 0 ? "" : $" carried by o{_rows[i].KidOf}")}{(_attachParent[i].IsNull ? "" : $" told of o{_attachParent[i].Index}")}{(kids.Count == 0 ? "" : $" carries {string.Join(' ', kids)}")}{(Grafted(i) ? $" of o{GraftRoot(i)}" : "")}";
         }
 
         private static string Dirties(Action<string>? all)
@@ -298,19 +314,23 @@ public static unsafe partial class DbAnim
         private static string Poses(int i)
         {
             string runs = string.Join(',', Enumerable.Range(0, _runN[i]).Select(k => $"{_rAnim[Slot(i, k)]?.Name}@{F(_rTime[Slot(i, k)])}x{F(_rBlend[Slot(i, k)])}"));
-            return $"o{i}{(runs.Length == 0 ? "" : $" {runs}")} band {_rate.Band[i]} owes {F(_rate.Held[i])}{(_behavior[i] != 0 ? _behaveRan[i] ? " driven" : " to be driven" : "")}{(_animAt[i] != 0 && _animAt[i] == _serial.SceneFrame[SceneDb.ObjScene[i].Index & 63] ? "" : " not reached")}";
+            return $"o{i}{(runs.Length == 0 ? "" : $" {runs}")} band {_rate.Band[i]} owes {F(_rate.Held[i])}{(_behavior[i] != 0 ? BehaviourPlacing(i) ? " driven" : " to be driven" : "")}{(_animAt[i] != 0 && _animAt[i] == _serial.SceneFrame[SceneDb.ObjScene[i].Index & 63] ? "" : " not reached")}";
         }
+
+        private static string Levels(int[] live, int swaps, Action<string>? all)
+            => $"{swaps} swaps, held {_head->LodHeld}, settled {_head->LodSettled}, no camera {_lodPeriod.NoCamera}, {_head->LodN} wanted; {List([.. live.Where(static i => _levels[i].Levels != 0).Select(static i => $"o{i}:{SceneDb.ObjLodShown[i]}of{_levels[i].Levels}@{F(_levels[i].Near)}/{F(_levels[i].Far)}")], all, " ")}; {string.Join(' ', new Lent<int>(_place.LodList, _head->LodN).AsSpan().ToArray())}";
 
         /// <summary>The view the last walk held objects against, and whom it holds, asked of each once more.</summary>
         private static string Gate(int[] live, Action<string>? all)
         {
-            ViewGateState g = _view;
-            string planes = Bits(g.Planes.AsSpan(), ReadOnlySpan<float>.Empty);
-            bool was = g.On;
-            g.On = true;
+            XformGate* g = _place.Gate;
+            string planes = Bits(new Lent<CullPlane>(&g->Near, 6).AsSpan(), ReadOnlySpan<float>.Empty);
+            int was = g->On;
+            g->On = 1;
             string[] held = [.. live.Where(OffView).Select(static i => $"o{i}")];
-            g.On = was;
-            return $"planes {planes} sun {V(g.Sun)} for {F(g.LongestShadow)}, lamps {List([.. Enumerable.Range(0, g.LampCount).Select(k => $"{V(g.LampPos[k])}~{F(g.LampReach[k])}")], all, " ")}; out of it {List(held, all, " ")}; crowd {_rate.LastCreatures} x{F(_rate.CrowdScale)}, ranks {F(_rate.Rank1MaxSq)}/{F(_rate.Rank2MaxSq)}/{F(_rate.Rank4MaxSq)}, player o{_rate.PlayerRoot}, eye {V(_rate.Eye)}";
+            g->On = was;
+            string[] lamps = [.. new Lent<Vector4>(&g->Lamp0, g->LampsN).AsSpan().ToArray().Select(static l => $"{V(l.AsVector3())}~{F(l.W)}")];
+            return $"planes {planes} sun {V(g->Sun)} for {F(g->Longest)}, lamps {List(lamps, all, " ")}; out of it {List(held, all, " ")}; crowd {_rate.LastCreatures} x{F(_rate.CrowdScale)}, ranks {F(_rate.Rank1MaxSq)}/{F(_rate.Rank2MaxSq)}/{F(_rate.Rank4MaxSq)}, player o{_rate.PlayerRoot}, eye {V(_rate.Eye)}";
         }
 
         private static string Told((string Name, long N)[] of) => of.All(static c => c.N == 0) ? "-" : string.Join(' ', of.Where(static c => c.N != 0).Select(static c => string.Create(CultureInfo.InvariantCulture, $"{c.Name} {c.N}")));

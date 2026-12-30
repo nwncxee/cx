@@ -58,7 +58,7 @@ public static unsafe partial class DbAnim
     public static void SetVisualTransformed(DbId obj)
     {
         if (!SceneDb.Objects.Valid(obj)) return;
-        _vt[obj.Index] = true;
+        Mark(obj.Index, XformMark.Adjusted, true);
         Moved(obj.Index);
     }
 

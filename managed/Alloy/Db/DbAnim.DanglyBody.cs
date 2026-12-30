@@ -61,7 +61,7 @@ public static unsafe partial class DbAnim
         }
         DbId selfObj = SceneDb.PartObj[part];
         uint partObjVal = selfObj.Value;
-        uint wearerGen = _anchor.RootComposeGen[wearer.Index];
+        uint wearerGen = _rows[wearer.Index].TreeGen;
         uint topoHash = BodyTopologyHash(wearer, selfObj, 0);
         DanglyBody? cached = d.Bodies[part];
         if (cached != null

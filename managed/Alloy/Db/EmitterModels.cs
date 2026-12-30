@@ -14,8 +14,9 @@ public readonly struct ModelColumn
 {
     private readonly ModelDef?[] _of;
     private readonly Col<uint> _row;
+    private readonly bool _objects;
 
-    internal ModelColumn(int length, string row) => (_of, _row) = (new ModelDef?[length], SceneColumnBook.Bind<uint>(row, length));
+    internal ModelColumn(int length, string row, bool objects = false) => (_of, _row, _objects) = (new ModelDef?[length], SceneColumnBook.Bind<uint>(row, length), objects);
 
     public int Length => _of.Length;
 
@@ -34,6 +35,7 @@ public readonly struct ModelColumn
             uint now = value == null ? 0 : EmitterModels.RowOf(value);
             EmitterModels.Named(now, _row[i]);
             (_of[i], _row[i]) = (value, now);
+            if (_objects) DbAnim.ModelIs(i, value);
         }
     }
 }

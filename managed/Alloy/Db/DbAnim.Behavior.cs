@@ -39,6 +39,7 @@ public static unsafe partial class DbAnim
     private static void ClearBehavior(int i)
     {
         _behavior[i] = 0;
+        Mark(i, XformMark.Placing, false);
         _behCache.Valid[i] = false;
         _behCache.Kind[i] = DbBehaviorKind.Unknown;
     }
@@ -54,7 +55,7 @@ public static unsafe partial class DbAnim
         if (!SceneDb.Objects.Valid(obj)) return;
         int i = obj.Index;
         // A different behaviour has not solved yet, so the attach snap places the object until it does.
-        if (_behavior[i] != behavior) _behaveRan[i] = false;
+        if (_behavior[i] != behavior) Mark(i, XformMark.Placing, false);
         _behavior[i] = behavior;
         DbBehaviorKind kind = behavior != 0 ? Kind(behavior) : DbBehaviorKind.Unknown;
         _behCache.Kind[i] = kind;
@@ -132,10 +133,7 @@ public static unsafe partial class DbAnim
     /// on a behaviour that is PLACING the object, and "installed" is not the same thing: a GUI panel scene
     /// with its animations disabled never steps, so its controls' behaviours never run. A latch and not a time
     /// window, because <see cref="_frame"/> counts ANIMATE PASSES; <see cref="SetBehavior"/> clears it.</summary>
-    private static readonly bool[] _behaveRan = new bool[SceneDb.MaxObjects];
-
-    /// <summary>Is a behaviour placing this object? One is installed and has solved at least once.</summary>
-    internal static bool BehaviourPlacing(int i) => _behavior[i] != 0 && _behaveRan[i];
+    internal static bool BehaviourPlacing(int i) => Marked(i, XformMark.Placing);
 
     /// <summary>The dispatch point. False = the object died under the solve and nothing more may touch it.</summary>
     private static bool BehaviorControl(DbId obj, float dt, int depth)
@@ -144,7 +142,7 @@ public static unsafe partial class DbAnim
         nint beh = _behavior[i];
         if (beh == 0) return true;
         if (depth >= MaxDepth) return true;
-        _behaveRan[i] = true;
+        Mark(i, XformMark.Placing, true);
 
         DbBehaviorKind kind;
         if (_behCache.Valid[i]) kind = _behCache.Kind[i];
@@ -460,7 +458,7 @@ public static unsafe partial class DbAnim
         EventFire(obj, (byte*)CX.Alloy.Seam.EventNames.Dying, 0);
         int byEvent = liveBefore - SceneDb.Objects.Live;
         if (byEvent > 0) _dyingByEvent += byEvent;
-        if (!SceneDb.Objects.Valid(obj) || !_hasKids[i]) return;
+        if (!SceneDb.Objects.Valid(obj) || _rows[i].Carried == 0) return;
         if (_dyingDepth >= MaxAttach) { _dyingSkipped++; return; }
         _dyingDepth++;
         try { KillChildren(obj, i); }
@@ -471,7 +469,7 @@ public static unsafe partial class DbAnim
 
     /// <summary>Destroy the objects attached to <paramref name="obj"/> whose behaviour says they die with it.
     /// Scanned, not indexed: only an object something has actually been attached to carries
-    /// <see cref="_hasKids"/>, so the sweep is paid once per such parent and never on the thousands of
+    /// <see cref="XformRow.Carried"/>, so the sweep is paid once per such parent and never on the thousands of
     /// childless records an area change retires.</summary>
     private static void KillChildren(DbId obj, int i)
     {
@@ -518,14 +516,12 @@ public static unsafe partial class DbAnim
     /// <c>GuiAurAttachToObject</c> leaves <see cref="SceneDb.ObjAttachTo"/> empty.</summary>
     internal static readonly DbId[] _attachParent = new DbId[SceneDb.MaxObjects];
 
-    /// <summary>Objects something has been attached to. The death edge's sweep is skipped entirely for a
-    /// record this is false for, which is nearly all of them.</summary>
-    private static readonly bool[] _hasKids = new bool[SceneDb.MaxObjects];
 
-    /// <summary>Note that <paramref name="parent"/> has an attached child, from wherever the link is read.</summary>
+    /// <summary>Note that <paramref name="parent"/> has an attached child, from wherever the link is read. The death edge's sweep is skipped
+    /// entirely for a record nobody noted, which is nearly all of them.</summary>
     internal static void NoteAttached(DbId parent)
     {
-        if (SceneDb.Objects.Valid(parent)) _hasKids[parent.Index] = true;
+        if (SceneDb.Objects.Valid(parent)) _rows[parent.Index].Carried = 1;
     }
 
     /// <summary>The behaviour layer's period numbers.</summary>

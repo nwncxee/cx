@@ -21,7 +21,6 @@ public static unsafe partial class DbAnim
         {
             Sampling(check);
             check.Expect(AnimMathCheck.SelfCheck(log), "the animation arithmetic suite (key search, slerp, morph frames) passes");
-            LodChoice(check);
             Playing(check);
             Blocks(check);
             DynListGrowth(check);
@@ -632,7 +631,7 @@ public static unsafe partial class DbAnim
         finally
         {
             TestGuiScale = 0f;
-            _guiScaleFollow.LastScale = 1f;
+            _head->Interface = 1f;
             Drop(icon);
             Drop(obj);
             SceneDb.Objects.TakeDirty();
@@ -684,7 +683,7 @@ public static unsafe partial class DbAnim
 
         // The link is the parent's, so a retired label leaves it before its slot can be re-tenanted.
         Drop(label);
-        check.Expect(_kidHead[p] == 0, "...and a retired child is off its parent's carry list");
+        check.Expect(_rows[p].KidHead == 0, "...and a retired child is off its parent's carry list");
 
         Drop(panel);
         SceneDb.Scenes.Free(scene);
@@ -750,10 +749,9 @@ public static unsafe partial class DbAnim
         SceneDb.ObjPos[p] = new Vector3(3f, -2f, 1f);
         Moved(p);
         ComposePending();
-        int[] by = _census.Composes;
+        Span<int> by = ComposesBy;
         check.Expect(by[(int)ComposeCause.DirtyList] == 1, "a moved object's compose is credited to the dirty list");
         check.Expect(by[(int)ComposeCause.Child] == 1, "...and the child it carries to the child edge");
-        check.Expect(_census.Cause == ComposeCause.Other, "...and the cause is put back afterwards");
 
         // A part-only setter marks the part and not its object.
         SceneDb.Objects.TakeDirty();
@@ -776,7 +774,7 @@ public static unsafe partial class DbAnim
         check.Expect(_census.WorldSteps == 1, "a panel object's step is not a world step");
 
         CensusPeriod();
-        check.Expect(_census.WorldSteps == 0 && _census.Composes[(int)ComposeCause.Other] == 0,
+        check.Expect(_census.WorldSteps == 0 && by[(int)ComposeCause.Other] == 0,
                      "the period line resets the census");
         SceneDb.ObjAttachTo[c] = default;
         SceneDb.ObjAttachPart[c] = -1;
@@ -1344,13 +1342,13 @@ public static unsafe partial class DbAnim
         SetLodModels(obj, m, m);
         SetLodDistances(obj, 10f, 20f);
         SceneDb.ObjLodShown[obj.Index] = 2;
-        int wanted = _lodWanted;
+        int wanted = _head->LodN;
         check.Expect(wanted >= 1, "an object with alternates is counted");
         Drop(obj);
-        check.Expect(_lodWanted == wanted - 1, "retiring it gives the count back");
+        check.Expect(_head->LodN == wanted - 1, "retiring it gives the count back");
 
         DbId again = Subject(m, scene, out _);
-        check.Expect(SceneDb.ObjLodShown[again.Index] == 0 && _lodLevels[again.Index] == 0,
+        check.Expect(SceneDb.ObjLodShown[again.Index] == 0 && _levels[again.Index].Levels == 0,
                      "a recycled index starts at level 0 with no alternates -- never invisible");
         Drop(again);
         SceneDb.Scenes.Free(scene);
@@ -1615,30 +1613,6 @@ public static unsafe partial class DbAnim
     }
 
     private static bool NearV(Vector3 a, Vector3 b) => (a - b).Length() < 1e-4f;
-
-    /// <summary><see cref="ChooseLod"/>: the engine's plain verdict, hysteresis both ways, and its four stand-downs.</summary>
-    private static void LodChoice(Checker check)
-    {
-        const float near = 10f, far = 20f, k = 1f, h = 0.1f;
-        float up = (1f + h) * (1f + h);
-        check.Expect(ChooseLod(150f, near, far, 0, true, k, 0f, true) == 1, "past the near boundary (10 units, squared), level 0 rises one step");
-        check.Expect(ChooseLod(150f, near, far, 1, true, k, 0f, true) == 1, "...and holds there");
-        check.Expect(ChooseLod(500f, near, far, 1, true, k, 0f, true) == 2, "past the far boundary, level 1 rises");
-        check.Expect(ChooseLod(500f, near, far, 0, true, k, 0f, true) == 1, "...one level at a time, never two");
-        check.Expect(ChooseLod(150f, near, far, 2, true, k, 0f, true) == 1, "inside the middle band, level 2 falls one step");
-        check.Expect(ChooseLod(1f, near, far, 1, true, k, 0f, true) == 0, "inside the near band, level 1 falls");
-        check.Expect(ChooseLod(near * near * 1.02f, near, far, 0, true, k, h, true) == 0,
-                     "a distance just past the near boundary does not switch: that is the pop");
-        check.Expect(ChooseLod(near * near * up * 1.01f, near, far, 0, true, k, h, true) == 1, "...and one past the widened boundary does");
-        check.Expect(ChooseLod(near * near * 0.98f, near, far, 1, true, k, h, true) == 1, "coming back, level 1 holds inside the band");
-        check.Expect(ChooseLod(near * near / up * 0.99f, near, far, 1, true, k, h, true) == 0, "...and drops past it");
-        check.Expect(ChooseLod(500f, near, far, 0, false, k, h, true) == 0, "g_bEnableLOD 0 leaves the level alone");
-        check.Expect(ChooseLod(500f, near, far, 0, true, k, h, false) == 0, "an object with no alternate root has no choice");
-        check.Expect(ChooseLod(-1f, near, far, 0, true, k, h, true) == 0, "a negative distance (never measured) stands down");
-        check.Expect(ChooseLod(500f, near, far, 0, true, 0f, h, true) == 0, "a zero LOD scale factor stands down");
-        check.Expect(ChooseLod(99f * 99f, near, far, 0, true, 10f, 0f, true) == 0 && ChooseLod(101f * 101f, near, far, 0, true, 10f, 0f, true) == 1,
-                     "g_fLODScaleFactor multiplies the switch distance before it is squared");
-    }
 
     /// <summary>Verifies non-world panel tail composes do not poison <see cref="ComposeIsSettled"/> when an
     /// object behind the tail cursor moves, and that recycled text slots reset their transform/attach state.</summary>

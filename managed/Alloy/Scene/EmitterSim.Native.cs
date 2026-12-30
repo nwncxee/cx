@@ -302,7 +302,7 @@ internal static unsafe partial class EmitterSim
                 sizeof(Sleeper), Lies(&z, &z.Kind), Lies(&z, &z.OutPlane), Lies(&z, &z.Driven), Lies(&z, &z.InView), Lies(&z, &z.Radius), Lies(&z, &z.At),
             ];
             static int Lies(void* whole, void* field) => StructPlace.At(whole, field);
-            fixed (View* to = &V) fixed (int* at = layout) Handle = cxrs_emitter_sim_new(MaxEmitters, SceneDb.MaxParts, SceneDb.MaxObjects, EmitterTable.Handle, EmitterModels.Handle, StageTable.Place(DbAnim.ComposeCount), to, at, layout.Length);
+            fixed (View* to = &V) fixed (int* at = layout) Handle = cxrs_emitter_sim_new(MaxEmitters, SceneDb.MaxParts, SceneDb.MaxObjects, EmitterTable.Handle, EmitterModels.Handle, DbAnim.ComposeCounts, to, at, layout.Length);
             if (Handle == IntPtr.Zero || sizeof(ParticleList.Record) != EngineLayout.ParticleStride) throw new InvalidOperationException("the emitters' particles are not laid out as Rust has them");
         }
     }
