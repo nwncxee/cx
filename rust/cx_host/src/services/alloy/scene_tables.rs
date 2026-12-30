@@ -148,6 +148,11 @@ impl SceneRows {
         &self.rec
     }
 
+    /// The same for whoever marks rows from Rust, on the game thread and between the calls of C#.
+    pub fn record_mut(&mut self) -> *mut RecordTable {
+        &raw mut self.rec
+    }
+
     pub fn valid(&self, id: u32) -> bool {
         self.rec.valid(id)
     }
