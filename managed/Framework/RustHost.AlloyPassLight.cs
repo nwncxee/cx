@@ -14,6 +14,17 @@ internal struct RustLmHoldEvalOut
     private byte _p0, _p1;
 }
 
+/// <summary>An area's change to baked light, matching `cx_core::alloy::pass::lighting::LmShow`.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustLmShow
+{
+    /// <summary>When the baseline was last not in yet: the caller's clock in milliseconds, and the frame.</summary>
+    public long BusyMs;
+    public int BusyFrame;
+    public byte Open;
+    private byte _p0, _p1, _p2;
+}
+
 /// <summary>Light ordering counts matching `cx_core::alloy::pass::lighting::LightOrderOut`.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustLightOrderOut
@@ -148,6 +159,19 @@ public static unsafe partial class RustHost
         byte baselineIn, byte idleUnderHold, byte idleOut, byte noRectSource,
         byte capReached, byte enabled, byte silentHold, byte silentCapReached, byte waits, byte hardCapReached,
         RustLmHoldEvalOut* outRes);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    [SuppressGCTransition]
+    private static extern int cxrs_p18_pass_light_lm_pack_ring(float dist, int tier, int baseline);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    [SuppressGCTransition]
+    private static extern void cxrs_p18_pass_light_lm_show_step(
+        RustLmShow* s, int landed, int coming, byte detailIn, int frame, long nowMs, int sweepFrames);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    [SuppressGCTransition]
+    private static extern byte cxrs_p18_pass_light_lm_few(int some, int all);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -423,6 +447,17 @@ public static unsafe partial class RustHost
             waits ? (byte)1 : (byte)0, hardCapReached ? (byte)1 : (byte)0, &o);
         return o;
     }
+
+    internal static int P18PassLightLmPackRing(float dist, int tier, int baseline)
+        => cxrs_p18_pass_light_lm_pack_ring(dist, tier, baseline);
+
+    internal static RustLmShow P18PassLightLmShowStep(RustLmShow s, int landed, int coming, bool detailIn, int frame, long nowMs, int sweepFrames)
+    {
+        cxrs_p18_pass_light_lm_show_step(&s, landed, coming, detailIn ? (byte)1 : (byte)0, frame, nowMs, sweepFrames);
+        return s;
+    }
+
+    internal static bool P18PassLightLmFew(int some, int all) => cxrs_p18_pass_light_lm_few(some, all) != 0;
 
     internal static float P18PassLightLmBakeFraction(int phase, int n, int m)
         => cxrs_p18_pass_light_lm_bake_fraction(phase, n, m);

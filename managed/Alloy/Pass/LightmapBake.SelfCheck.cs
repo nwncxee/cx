@@ -195,10 +195,12 @@ internal static unsafe partial class LightmapBake
         check.Expect(Halves(100, 12, 107, 0) == 1 && Halves(0, 112, 107, 0) == 1 && Halves(0, 50, 107, 0) == 0 && Halves(0, 1L << 40, 107, 2) == 2,
                      "a 5% overflow halves the area once, not to the floor");
         // oracle: hand-worked -- 480 / 48 = 10; a 1 GiB card caps at 256 MiB = 5 pages; 1264 MiB free less the
-        // 1024 reserve is 240 = 5 pages; 1260 free on an unknown card is 236 = 4; 40 MiB still holds one page
-        check.Expect(PoolPages(480, 8192, 0) == 10 && PoolPages(480, 1024, 0) == 5 && PoolPages(480, 0, 0) == 10
-                     && PoolPages(480, 8192, 1264) == 5 && PoolPages(480, 0, 1260) == 4
-                     && PoolPages(1536, 0, 0) == 32 && PoolPages(9999, 0, 0) == 32 && PoolPages(40, 0, 0) == 1,
+        // 1024 reserve is 240 = 5 pages; 1260 free on an unknown card is 236 = 4; 40 MiB still holds one page, and so
+        // does a full card (0 free); a bake that took 240 MiB of those 1264 has the same 5 pages as before it did
+        check.Expect(PoolPages(480, 8192, -1, 0) == 10 && PoolPages(480, 1024, -1, 0) == 5 && PoolPages(480, 0, -1, 0) == 10
+                     && PoolPages(480, 8192, 1264, 0) == 5 && PoolPages(480, 0, 1260, 0) == 4
+                     && PoolPages(1536, 0, -1, 0) == 32 && PoolPages(9999, 0, -1, 0) == 32 && PoolPages(40, 0, -1, 0) == 1
+                     && PoolPages(480, 8192, 0, 0) == 1 && PoolPages(480, 8192, 1024, 240) == 5,
           "the page pool is not lightmap.vram in 48 MiB pages under a quarter of the card and its free memory");
         // CX-102: the whole-page readback copies out of the open map in slices and stops at the total
         check.Expect(SliceEnd(0, 100, 30) == 30 && SliceEnd(90, 100, 30) == 100 && SliceEnd(100, 100, 30) == 100 && SliceEnd(0, 10, 30) == 10,

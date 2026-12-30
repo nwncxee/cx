@@ -1,7 +1,7 @@
 use alloc::boxed::Box;
 use cx_core::alloy::pass::lightmap_pack::{
     CLASS_BASE, CLASS_FINE, GUTTER, MAX_AREA_HALVE, MAX_PAGES, PAGE_SIZE, PlaceOutcome,
-    ShelfPacker, cell, halves, lightmap_pool_alloc_layers, pool_pages,
+    ShelfPacker, cell, halves, lightmap_pool_alloc_layers, pool_limit, pool_pages,
 };
 
 #[unsafe(no_mangle)]
@@ -16,8 +16,13 @@ pub extern "C" fn cxrs_lm_cell(n: i32) -> i32 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_lm_pool_pages(vram_mib: i32, total_mib: i64, free_mib: i64) -> i32 {
-    pool_pages(vram_mib, total_mib, free_mib)
+pub extern "C" fn cxrs_lm_pool_pages(vram_mib: i32, total_mib: i64, free_mib: i64, own_mib: i64) -> i32 {
+    pool_pages(vram_mib, total_mib, free_mib, own_mib)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_lm_pool_limit(pages: i32, held: i32, used: i32) -> i32 {
+    pool_limit(pages, held, used)
 }
 
 #[unsafe(no_mangle)]
@@ -165,7 +170,8 @@ mod tests {
     fn ffi_lightmap_packer_lifecycle_and_null_safe() {
         unsafe {
             assert_eq!(cxrs_lm_cell(100), 104);
-            assert_eq!(cxrs_lm_pool_pages(480, 8192, 0), 10);
+            assert_eq!(cxrs_lm_pool_pages(480, 8192, -1, 0), 10);
+            assert_eq!(cxrs_lm_pool_limit(1, 4, 3), 4);
             assert_eq!(cxrs_lm_pool_alloc_layers(0, 0, 10, 0), 0);
             assert_eq!(cxrs_lm_pool_alloc_layers(1, 0, 10, 0), 2);
             assert_eq!(cxrs_lm_pool_alloc_layers(3, 0, 10, 1), 3);

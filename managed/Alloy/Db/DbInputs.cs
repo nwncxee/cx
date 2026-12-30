@@ -298,6 +298,14 @@ internal static partial class DbInputs
         => string.Equals(m.Name, "fx_flame01", StringComparison.OrdinalIgnoreCase)
         || string.Equals(m.Name, "fx_placeable01", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Is the light with this row (<see cref="DbLight.Id"/>) such a lamp's?</summary>
+    internal static bool StandingLamp(IntPtr row)
+    {
+        long at = row - 1;
+        int p = at < SceneDb.MaxParts ? (int)at : at - SceneDb.MaxParts < SceneDb.Lights.High ? PartOfLit((int)(at - SceneDb.MaxParts)) : -1;
+        return p >= 0 && SceneDb.Parts.LiveAt(p) && SceneDb.PartObj[p] is var o && SceneDb.Objects.Valid(o) && SceneDb.ObjModel[o.Index] is { } m && IsStandingLamp(m);
+    }
+
     /// <summary>True when <paramref name="o"/> or any attachment ancestor up to <see cref="MaxAttachHops"/> hops is a
     /// creature (<see cref="ObjFlag.Creature"/> / <see cref="SeamFlag.Character"/>), spell/duration VFX
     /// (<see cref="HitTest.ClassEffect"/> or NWN's <c>progfx.2da</c> Type-4 light model <c>fx_light_clr</c>, whose

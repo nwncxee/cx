@@ -162,22 +162,50 @@ pub fn cell(n: i32) -> i32 {
     ((n + 2 * GUTTER + BLOCK - 1) / BLOCK) * BLOCK
 }
 
-/// Pool page count for a budget of `vram_mib`, capped at a quarter of `total_mib` and what
-/// `free_mib` leaves past `max(VRAM_RESERVE_MIB, total_mib / 8)` (0 = unknown), clamped to
-/// `1..=MAX_PAGES`. Overflow-free for all `i32`/`i64`.
+#[cfg(verus_keep_ghost)]
+verus! {
+    /// MiB of video memory the pool's pages may take: `vram_mib`, at most a quarter of the card, and what the free
+    /// memory and the bake's own leave past the reserve.
+    pub open spec fn spec_pool_mib(vram_mib: int, total_mib: int, free_mib: int, own_mib: int) -> int {
+        let quarter = if total_mib > 0 && total_mib / 4 < vram_mib { total_mib / 4 } else { vram_mib };
+        let eighth = if total_mib > 0 { total_mib / 8 } else { 0 };
+        let reserve = if VRAM_RESERVE_MIB as int > eighth { VRAM_RESERVE_MIB as int } else { eighth };
+        let avail = free_mib + (if own_mib > 0 { own_mib } else { 0 }) - reserve;
+        if free_mib >= 0 && avail < quarter { avail } else { quarter }
+    }
+
+    /// Memory that goes from free to the bake's own changes nothing: the pool's growth never tells it to shrink.
+    pub proof fn own_growth_keeps_the_pool(vram_mib: int, total_mib: int, free_mib: int, own_mib: int, took: int)
+        requires
+            0 <= took <= free_mib,
+            own_mib >= 0,
+        ensures
+            spec_pool_mib(vram_mib, total_mib, free_mib - took, own_mib + took) == spec_pool_mib(vram_mib, total_mib, free_mib, own_mib),
+    {
+    }
+}
+
+/// Pool page count for a budget of `vram_mib`, capped at a quarter of `total_mib` (0 = unknown) and at what
+/// `max(VRAM_RESERVE_MIB, total_mib / 8)` leaves of `free_mib` and `own_mib`, clamped to `1..=MAX_PAGES`.
+///
+/// `own_mib` is what the bake itself held when `free_mib` was read (its pages, scratch and cubes): the pool's memory
+/// is not memory it has to do without. A negative `free_mib` is unknown; 0 is a card with nothing left. Overflow-free
+/// for all `i32`/`i64`.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         1 <= r <= MAX_PAGES as i32,
-        total_mib > 0 && ((total_mib as int) / 4) / (PAGE_MIB as int) >= 1 ==> (r as int) <= ((total_mib as int) / 4) / (PAGE_MIB as int),
-        vram_mib >= PAGE_MIB as i32 && total_mib <= 0 && free_mib <= 0 ==> (
-            r as int == if (vram_mib as int) / (PAGE_MIB as int) > MAX_PAGES as int {
+        ({
+            let pages = spec_pool_mib(vram_mib as int, total_mib as int, free_mib as int, own_mib as int);
+            r as int == if pages < PAGE_MIB as int {
+                1
+            } else if pages / (PAGE_MIB as int) > MAX_PAGES as int {
                 MAX_PAGES as int
             } else {
-                (vram_mib as int) / (PAGE_MIB as int)
+                pages / (PAGE_MIB as int)
             }
-        ),
+        }),
 ))]
-pub fn pool_pages(vram_mib: i32, total_mib: i64, free_mib: i64) -> i32 {
+pub fn pool_pages(vram_mib: i32, total_mib: i64, free_mib: i64, own_mib: i64) -> i32 {
     let mut mib: i64 = vram_mib as i64;
     if total_mib > 0 {
         let quarter = total_mib / 4;
@@ -185,16 +213,18 @@ pub fn pool_pages(vram_mib: i32, total_mib: i64, free_mib: i64) -> i32 {
             mib = quarter;
         }
     }
-    if free_mib > 0 {
-        let eighth = total_mib / 8;
+    if free_mib >= 0 {
+        let eighth = if total_mib > 0 { total_mib / 8 } else { 0 };
         let reserve = if VRAM_RESERVE_MIB > eighth {
             VRAM_RESERVE_MIB
         } else {
             eighth
         };
-        let avail = free_mib - reserve;
-        if avail < mib {
-            mib = avail;
+        let own = if own_mib > 0 { own_mib } else { 0 };
+        // neither is negative, so only their sum can pass the range: then there is more room than anyone asks for
+        let past_reserve = free_mib - reserve;
+        if past_reserve < mib && own < mib - past_reserve {
+            mib = past_reserve + own;
         }
     }
     let pages = mib / PAGE_MIB;
@@ -205,6 +235,22 @@ pub fn pool_pages(vram_mib: i32, total_mib: i64, free_mib: i64) -> i32 {
     } else {
         pages as i32
     }
+}
+
+/// Page ceiling of a pool with `held` resident pages and rects on its first `used`: the `pages` its budget allows
+/// now, and never fewer than the area has taken.
+///
+/// Free memory falls while an area's textures arrive. A pool that shrank with it would throw away the light on screen
+/// and bake it again, so pages go back at the area's end, or when the setting or the VRAM ladder asks for them.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r >= pages && r >= held && r >= used,
+        r == pages || r == held || r == used,
+))]
+pub const fn pool_limit(pages: i32, held: i32, used: i32) -> i32 {
+    let taken = if held > used { held } else { used };
+    if pages > taken { pages } else { taken }
 }
 
 /// Target resident Vulkan page-array depth for a demand of `need` pages when `held` pages are
@@ -841,19 +887,46 @@ mod tests {
         assert_eq!(cell(100), 104);
         assert_eq!(cell(50), 56);
 
-        assert_eq!(pool_pages(480, 8192, 0), 10);
-        assert_eq!(pool_pages(480, 1024, 0), 5);
-        assert_eq!(pool_pages(480, 0, 0), 10);
-        assert_eq!(pool_pages(480, 8192, 1264), 5);
-        assert_eq!(pool_pages(480, 0, 1260), 4);
-        assert_eq!(pool_pages(1536, 0, 0), 32);
-        assert_eq!(pool_pages(9999, 0, 0), 32);
-        assert_eq!(pool_pages(40, 0, 0), 1);
+        assert_eq!(pool_pages(480, 8192, -1, 0), 10);
+        assert_eq!(pool_pages(480, 1024, -1, 0), 5);
+        assert_eq!(pool_pages(480, 0, -1, 0), 10);
+        assert_eq!(pool_pages(480, 8192, 1264, 0), 5);
+        assert_eq!(pool_pages(480, 0, 1260, 0), 4);
+        assert_eq!(pool_pages(1536, 0, -1, 0), 32);
+        assert_eq!(pool_pages(9999, 0, -1, 0), 32);
+        assert_eq!(pool_pages(40, 0, -1, 0), 1);
 
         assert_eq!(halves(100, 12, 107, 0), 1);
         assert_eq!(halves(0, 112, 107, 0), 1);
         assert_eq!(halves(0, 50, 107, 0), 0);
         assert_eq!(halves(0, 1i64 << 40, 107, 2), 2);
+    }
+
+    #[test]
+    fn the_pools_own_memory_never_shrinks_it() {
+        // By hand, on an 8 GiB card with 1500 MiB free: 1500 - 1024 = 476 MiB, nine pages of 48.
+        let (free, bake) = (1500, 272);
+        assert_eq!(pool_pages(480, 8192, free, 0), 9);
+        // The bake takes four pages and its scratch out of that free memory, and gives the scratch back.
+        for own in [48, 96, 4 * 48, 4 * 48 + bake, 9 * 48 + bake] {
+            assert_eq!(pool_pages(480, 8192, free - own, own), 9, "the pool holds {own} MiB");
+        }
+        // Textures that take the memory do lower it, and a card past its budget has room for one page, not for ten.
+        assert_eq!(pool_pages(480, 8192, free - 400, 0), 1);
+        assert_eq!(pool_pages(480, 8192, 0, 0), 1);
+        assert_eq!(pool_pages(480, 8192, 0, 192), 1);
+        // The ends of the range.
+        assert_eq!(pool_pages(480, i64::MAX, i64::MAX, i64::MAX), 10);
+        assert_eq!(pool_pages(i32::MIN, i64::MIN, i64::MAX, i64::MAX), 1);
+        assert_eq!(pool_pages(480, i64::MIN, i64::MIN, i64::MIN), 10);
+    }
+
+    #[test]
+    fn a_pool_keeps_what_the_area_has_taken() {
+        assert_eq!(pool_limit(10, 0, 0), 10);
+        assert_eq!(pool_limit(10, 4, 3), 10);
+        assert_eq!(pool_limit(1, 4, 3), 4, "less free memory takes no resident page back");
+        assert_eq!(pool_limit(1, 2, 3), 3, "nor the page a rect is packed on and waits for");
     }
 
     #[test]

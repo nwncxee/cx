@@ -1,7 +1,7 @@
 namespace CX.Alloy;
 
-/// <summary>The rects queued for their bake, counted once per change: which page comes next, and which rects sit on a
-/// page the pool has no room for yet.</summary>
+/// <summary>The rects queued for their bake, counted once per change: which page comes next, which rects sit on a page
+/// the pool has no room for yet, and how much of the area's baseline is in.</summary>
 internal static unsafe partial class LightmapBake
 {
     /// <summary>The last count of the queued rects, and what it was counted under.</summary>
@@ -13,6 +13,9 @@ internal static unsafe partial class LightmapBake
         /// <summary>The lowest page that holds a queued rect (<see cref="int.MaxValue"/> for none), and the queued rects
         /// past the resident pages.</summary>
         public int Lowest = int.MaxValue, Past;
+        /// <summary>The baseline rects that are in, and those still on their way. One off the area's plan that no surface
+        /// has claimed yet is neither.</summary>
+        public int BaseIn, BaseComing;
         /// <summary>The scans of the whole table so far.</summary>
         public int Scans;
     }
@@ -32,11 +35,15 @@ internal static unsafe partial class LightmapBake
         QueueView q = _queue;
         if (q.SeenGen == q.Gen && q.SeenEpoch == _enrolEpoch.Gen && q.SeenLayers == Layers) return q;
         (q.SeenGen, q.SeenEpoch, q.SeenLayers) = (q.Gen, _enrolEpoch.Gen, Layers);
-        (q.Lowest, q.Past) = (int.MaxValue, 0);
+        (q.Lowest, q.Past, q.BaseIn, q.BaseComing) = (int.MaxValue, 0, 0, 0);
         q.Scans++;
         for (int ri = 0; ri < _rectN; ri++)
         {
             ref Rect r = ref _rects[ri];
+            if (r.Tier >= Baseline && r.State != RState.PastCap && (!r.Adopted || r.Claimed))
+            {
+                if (r.State == RState.Landed) q.BaseIn++; else q.BaseComing++;
+            }
             if (r.State != RState.Queued) continue;
             if (r.Page < q.Lowest) q.Lowest = r.Page;
             if (r.Page >= Layers) q.Past++;

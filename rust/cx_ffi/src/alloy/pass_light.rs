@@ -13,7 +13,7 @@ use core::mem::size_of;
 use cx_core::alloy::pass::lighting::{
     CASTER_MAX_CUBES, CasterDrawCmd, FogMediumOut,
     FogSunShareOut, FogTileMaskOut, LightAttenPair, LightOrderOut, LightPerspectiveOut,
-    LightSnapshot, LightVolumeOut, LmHoldEvalOut, LutPolicyChoice, Vec3Out, caster_clear_runs,
+    LightSnapshot, LightVolumeOut, LmHoldEvalOut, LmShow, LutPolicyChoice, Vec3Out, caster_clear_runs,
     caster_gather_cmd_bytes, caster_gather_src_uints, caster_gather_tri_word,
     caster_local_cube_pages_for_heap, caster_local_cube_pages_sized, caster_validate_indirect_cmd,
     fog_ambient, fog_far_view, fog_jitter, fog_medium_for, fog_opaque_distance, fog_runs,
@@ -22,9 +22,9 @@ use cx_core::alloy::pass::lighting::{
     lights_sphere_alpha, lights_sphere_energy, lights_sphere_peak, lights_sss_k,
     lights_try_perspective, lm_bake_fraction, lm_band_rows, lm_baseline_ready, lm_claims_in,
     lm_copy_per, lm_cover_input, lm_desired_tier, lm_dominant_phase, lm_drained,
-    lm_drift_can_reclose, lm_fnv1a_mix, lm_halve_key, lm_held_wait_continues, lm_hold_can_follow,
+    lm_drift_can_reclose, lm_few, lm_fnv1a_mix, lm_halve_key, lm_held_wait_continues, lm_hold_can_follow,
     lm_hold_cap_seconds, lm_hold_step_verdict, lm_idle_out, lm_in_window, lm_is_blob_name,
-    lm_key_sample_beats, lm_pack_over_budget, lm_quantize, lm_rect_density, lm_slice_end,
+    lm_key_sample_beats, lm_pack_over_budget, lm_pack_ring, lm_quantize, lm_rect_density, lm_show_step, lm_slice_end,
     lm_tier_radius_scale, lm_union_places, lm_validate_area_union, lm_validate_readback_bytes,
     lut_is_none, lut_policy_can_insert, lut_policy_select, lut_sanitize_resref,
     scene_fog_effective_start, scene_fog_far_for_fog, scene_fog_opaque_distance,
@@ -308,6 +308,34 @@ pub unsafe extern "C" fn cxrs_p18_pass_light_lm_hold_step_verdict(
         )
     };
     1
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_p18_pass_light_lm_pack_ring(dist: f32, tier: i32, baseline: i32) -> i32 {
+    lm_pack_ring(dist, tier, baseline)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_p18_pass_light_lm_few(some: i32, all: i32) -> u8 {
+    u8::from(lm_few(some, all))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_p18_pass_light_lm_show_step(
+    s: *mut LmShow,
+    landed: i32,
+    coming: i32,
+    detail_in: u8,
+    frame: i32,
+    now_ms: i64,
+    sweep_frames: i32,
+) {
+    if !mut_ptr_ok(s) {
+        return;
+    }
+    unsafe {
+        *s = lm_show_step(*s, landed, coming, detail_in != 0, frame, now_ms, sweep_frames);
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -1058,6 +1086,9 @@ mod tests {
                 ),
                 0
             );
+            cxrs_p18_pass_light_lm_show_step(core::ptr::null_mut(), 1, 0, 1, 0, 0, 0);
+            cxrs_p18_pass_light_lm_show_step(a.mut_ptr::<LmShow>(), 1, 0, 1, 0, 0, 0);
+            assert_eq!(a.ptr::<LmShow>().read_unaligned(), LmShow::default());
             assert_eq!(
                 cxrs_p18_pass_light_caster_gather_src_uints(10, a.mut_ptr::<usize>()),
                 0

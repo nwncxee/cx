@@ -24,6 +24,7 @@ internal static unsafe partial class LightmapBake
         TrackWindow();
         long t = Stopwatch.GetTimestamp();
         if (!VkPool()) return;
+        LampStep();
         t = Phase(Ph.Pool, t);
         InstallAreaCache();   // CX-56: before the sweep -- the plan's set is what arms Enrol at all
         t = Phase(Ph.Area, t);
@@ -46,6 +47,7 @@ internal static unsafe partial class LightmapBake
         t = Phase(Ph.Snap, t);
         VkSteps();
         t = Phase(Ph.Steps, t);
+        ShowStep();
         UploadRecords();
         Phase(Ph.Records, t);
         PhaseFrameEnd();

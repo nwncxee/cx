@@ -55,6 +55,8 @@ internal static unsafe partial class LightmapBake
         /// <summary>Resident pool MiB snapshot taken across <see cref="Revoke"/> during an area edge so
         /// <see cref="VramLadder.AreaChanged"/> still accounts for deferred-free page memory.</summary>
         public long AreaEdgeHeldMib;
+        /// <summary>The device frame the bake last destroyed pages, scratch or cubes in.</summary>
+        public long LetGoFrame = -ReleaseFrames;
         /// <summary>The ladder's page cap the pool was sized under; -1 for none.</summary>
         public int PoolCap = -1;
         /// <summary>The page arrays' move-back count the pool last saw: a move starts their contents over.</summary>
@@ -134,10 +136,11 @@ internal static unsafe partial class LightmapBake
     /// first upload, and in the A/B's frames, whose GL half has no records to read.</summary>
     internal static BufferId VkChart => _vkb.ChartFilled ? _vkb.View.Chart : default;
 
-    /// <summary><c>uLmPages</c> for a Vulkan lit bind: the resident layers when the lightmap reads this frame, else 0.
-    /// The A/B's frames read none, as GL's half does.</summary>
+    /// <summary><c>uLmPages</c> for a Vulkan lit bind: the resident layers when the lightmap reads this frame, else 0,
+    /// which lights every surface in real time. An area not in yet (<see cref="Shown"/>) reads none, and neither do the
+    /// A/B's frames, as GL's half does.</summary>
     internal static int VkLivePages
-        => Enabled && !FrameInputs.Blind && _vkb.Layers > 0 && _vkb.ChartFilled ? _vkb.Layers : 0;
+        => Enabled && !FrameInputs.Blind && Shown && _vkb.Layers > 0 && _vkb.ChartFilled ? _vkb.Layers : 0;
 
     /// <summary>The page array a lit stage's sampler <paramref name="name"/> reads, and its sampler; null for any other name.</summary>
     internal static ImageId VkPage(string name, out SamplerId sampler)
@@ -320,17 +323,30 @@ internal static unsafe partial class LightmapBake
         fixed (RustAlloyLightmapView* v = &s.View) RustHost.cxrs_alloy_lightmap_free_scratch(s.Dev.Handle, v, &o);
         if (!had) return;
         CasterPass.VkDropBakeCubes();
+        s.LetGoFrame = s.Dev.Frame;
         _log?.Info("LightmapBake: the bake's scratch, cubes and readback buffer freed until the next bake");
     }
 
     /// <summary>Pages the pool takes for <c>lightmap.vram</c> on the device as last probed, under the ladder's cap.</summary>
     internal static int PoolPagesNow() => VramLadder.PoolPages(Lightmap.Vram.V);
 
+    /// <summary>MiB of video memory the bake holds now: its pages and, while it works, its scratch and its cubes.</summary>
+    internal static long HeldMib
+        => (long)_vkb.Layers * PageMiB + ((_vkb.Cols > 0 ? ScratchBytes(_vkb.Cols) : 0) + CasterPass.VkBakeCubeBytes >> 20);
+
+    /// <summary>Frames after a destroy in which the device may still count the memory: the frames in flight that read it,
+    /// with room to spare.</summary>
+    private const int ReleaseFrames = 8;
+
+    /// <summary>The device still counts memory the bake has let go, so its free figure does not match <see cref="HeldMib"/>.</summary>
+    internal static bool LettingGo(VkBackend vk) => _vkb.Dev == vk && vk.Frame - _vkb.LetGoFrame < ReleaseFrames;
+
     /// <summary>MiB the resident page pool holds (preserving the pre-revoke figure across an area edge).</summary>
     internal static long PoolHeldMib => _areaEdge ? Math.Max((long)_vkb.Layers * PageMiB, _vkb.AreaEdgeHeldMib) : (long)_vkb.Layers * PageMiB;
 
-    /// <summary>Updates the logical pool ceiling from <c>lightmap.vram</c> and <see cref="VramLadder.PoolCap"/>,
-    /// handles device move-backs, and drops resident pages only if the ceiling or knob changed underneath them.
+    /// <summary>Updates the logical pool ceiling from <c>lightmap.vram</c>, <see cref="VramLadder.PoolCap"/> and the free
+    /// memory, and handles device move-backs. Resident pages go only when the knob or the ladder's cap changed: less
+    /// free memory stops the pool from growing and takes nothing back (<c>cx_core</c>'s <c>pool_limit</c>).
     /// Vulkan page arrays allocate lazily in <see cref="VkEnsurePages"/> when pages are first needed.</summary>
     private static bool VkPool()
     {
@@ -348,18 +364,12 @@ internal static unsafe partial class LightmapBake
                 _log?.Info("LightmapBake: the page pool moved back to device memory -- its pages reland from the disk cache");
             }
         }
-        int cap = PoolPagesNow();
-        if (s.PoolLimit > 0 && s.PoolMib == Lightmap.Vram.V && s.PoolCap == VramLadder.PoolCap && s.PoolLimit == cap)
-        {
-            VkClearPages();
-            return true;
-        }
-        if (s.Layers > 0 && (s.PoolMib != Lightmap.Vram.V || s.PoolCap != VramLadder.PoolCap || s.Layers > cap))
+        if ((s.Layers > 0 || PagesUsed > 0) && (s.PoolMib != Lightmap.Vram.V || s.PoolCap != VramLadder.PoolCap))
         {
             VkFreePages();
             Revoke();
         }
-        s.PoolLimit = cap;
+        s.PoolLimit = cxrs_lm_pool_limit(PoolPagesNow(), s.Layers, PagesUsed);
         s.PoolMib = Lightmap.Vram.V;
         s.PoolCap = VramLadder.PoolCap;
         VkClearPages();
@@ -410,6 +420,7 @@ internal static unsafe partial class LightmapBake
             return _down.Fail(_log, "the page pool could not be allocated (out of video memory?)", "every surface keeps the real-time loop");
         }
         if (st == RustHost.PassRecorded) s.Cl!.AppendRust(o.Bytes);
+        if (s.Layers > 0) s.LetGoFrame = vk.Frame;   // the smaller arrays
         s.Layers = s.View.Layers;
         if (s.PoolWaits) _log?.Always($"LightmapBake: {PoolRoomTag} -- the waiting page pool grows to {target} pages");
         s.PoolWaits = false;
@@ -460,7 +471,11 @@ internal static unsafe partial class LightmapBake
             RustAlloyLightmapOut o;
             fixed (RustAlloyLightmapView* v = &s.View)
                 RustHost.cxrs_alloy_lightmap_free_pages(s.Dev.Handle, s.Cl != null ? (byte)1 : (byte)0, v, &o);
-            if (had > 0) _log?.Info($"LightmapBake: {had} Vulkan pages freed ({had * PageMiB} MiB)");
+            if (had > 0)
+            {
+                s.LetGoFrame = s.Dev.Frame;
+                _log?.Info($"LightmapBake: {had} Vulkan pages freed ({had * PageMiB} MiB)");
+            }
         }
         s.Layers = 0; s.ClearDue = false; s.PoolWaits = false;
     }
@@ -627,7 +642,7 @@ internal static unsafe partial class LightmapBake
             else s.Cl.UpdateBuffer(chart, at, all.Slice(at, n));
         }
         _dirtyLo = int.MaxValue; _dirtyHi = -1;
-        if (!s.Live && s.ChartFilled && _landed > 0)
+        if (!s.Live && s.ChartFilled && Shown)
         {
             s.Live = true;
             _log?.Always($"LightmapBake: the Vulkan lightmap is LIVE -- {_landed} rects landed ({_landedHits} from the cache) on {s.Layers} pages, "

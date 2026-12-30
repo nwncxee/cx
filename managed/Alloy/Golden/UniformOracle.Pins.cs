@@ -204,6 +204,7 @@ internal static unsafe partial class LightmapBake
                 Chart = vk.CreateBuffer(new BufferDesc(1, BufferUse.Storage, MemoryKind.Device, "lightmap charts")),
             },
         });
+        p.Hold(_show, v => _show = v, new ShowState { Step = { Open = (byte)(live ? 1 : 0) } });
     }
 }
 

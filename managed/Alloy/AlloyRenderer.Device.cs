@@ -43,6 +43,16 @@ public sealed unsafe partial class AlloyRenderer
         }
     }
 
+    /// <summary>Runs <paramref name="read"/> as on a card of <paramref name="totalMib"/> that had <paramref name="freeMib"/> free when
+    /// the lightmap bake held <paramref name="bakeMib"/>, then puts the probe's own figures back.</summary>
+    internal static T WithVram<T>(long totalMib, long freeMib, long bakeMib, Func<T> read)
+    {
+        VramState was = _vram;
+        _vram = new VramState { Probed = true, TotalKib = (int)(totalMib * 1024), FreeKib = (int)(freeMib * 1024), BakeMib = bakeMib };
+        try { return read(); }
+        finally { _vram = was; }
+    }
+
     /// <summary>Start a texture budget period from <paramref name="vk"/>'s figures now: its heaps' budget, and what
     /// Alloy holds there beyond the two texture caches.</summary>
     private static void BeginTexPeriod(VkBackend vk)
@@ -54,10 +64,12 @@ public sealed unsafe partial class AlloyRenderer
 
     private static void SampleVram(VkBackend vk, ExtenderLog? log)
     {
-        if (!RustHost.P19RendererVramBeginSample()) return;
+        // the free figure and the bake's own share of it belong to one moment
+        if (LightmapBake.LettingGo(vk) || !RustHost.P19RendererVramBeginSample()) return;
         vk.DeviceLocalBudget(out long usage, out long budget, out long size);
         RustRendererVramSampleOut res = RustHost.P19RendererVramCommitSample(usage, budget, size);
         _vram.FreeKib = res.FreeKib;
+        _vram.BakeMib = LightmapBake.HeldMib;
         if (res.FirstProbe == 0) return;
         _vram.Probed = true;
         _vram.Ext = vk.MemoryBudget ? "VK_EXT_memory_budget" : "the Vulkan allocator's estimate (no VK_EXT_memory_budget)";
@@ -125,6 +137,8 @@ public sealed unsafe partial class AlloyRenderer
     private sealed class VramState
     {
         public int FreeKib;
+        /// <summary>What the lightmap bake itself held at that moment, MiB.</summary>
+        public long BakeMib;
         public bool Probed;
         public string? Ext;
         public int TotalKib;
@@ -134,8 +148,11 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The probe's total, MiB; 0 before the probe or when the device answers nothing.</summary>
     internal static long VramTotalMib => _vram.TotalKib / 1024;
-    /// <summary>ATI_meminfo (Mesa) answers FREE, never total; at probe time that is most of the card.</summary>
-    internal static long VramFreeMib => _vram.FreeKib / 1024;
+    /// <summary>Free of that, MiB: 0 for a card used up to its budget or past it, -1 before the probe or when the device
+    /// answers nothing.</summary>
+    internal static long VramFreeMib => _vram.TotalKib > 0 ? _vram.FreeKib / 1024 : -1;
+    /// <summary>MiB the lightmap bake held when <see cref="VramFreeMib"/> was read, which is not free but is the bake's to use.</summary>
+    internal static long VramBakeMib => _vram.BakeMib;
 
     /// <summary>The <c>/knobs</c> residency line: what Alloy is holding, and what the device will say about
     /// the pool it is holding it in. Null until the bracket has probed, which is the honest answer before a

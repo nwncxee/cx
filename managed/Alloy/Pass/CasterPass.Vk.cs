@@ -953,6 +953,9 @@ public sealed unsafe partial class CasterPass
     /// <summary>The lightmap bake's scratch cubes on Vulkan, as the last flush left them; null before the first.</summary>
     internal static ImageId VkBakeCubes => _vk.Bake;
 
+    /// <summary>Bytes of video memory those cubes hold: four a texel, as <see cref="VkArray"/> makes them.</summary>
+    internal static long VkBakeCubeBytes => (long)_vk.BakeCubes * CubeFaces * _vk.BakeSize * _vk.BakeSize * 4;
+
     /// <summary>The lightmap bake is idle: its cube array goes back, and the next queued cube remakes it.</summary>
     internal static void VkDropBakeCubes()
     {

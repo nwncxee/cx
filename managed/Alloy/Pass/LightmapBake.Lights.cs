@@ -230,7 +230,11 @@ internal static unsafe partial class LightmapBake
             return false;
         }
         ulong place = Place(pos);
-        if (_drift.RemovalCloses >= SwitchedCloses && _drift.Left.Contains(place)) { CensusDynamic++; return false; }
+        if (_drift.RemovalCloses >= SwitchedCloses && _drift.Left.Contains(place) || _drift.LampsOut.Contains(place) || Shown && !InSet(pos, adjR))
+        {
+            CensusDynamic++;
+            return false;
+        }
         ulong key = Mix(place, Q(adjR, 0.05f));
         if (_seen.ContainsKey(key)) { CensusStatic++; setIndex = SetIndexOf(id, pos, adjR); return true; }
         CensusStatic++;
@@ -243,6 +247,14 @@ internal static unsafe partial class LightmapBake
         _seen[key] = _stN; _seenPtr[Row(id)] = _stN; _drift.Whose[_stN] = id;
         _stPosR[_stN] = new Vector4(pos, adjR); _stCol[_stN++] = color;
         return true;
+    }
+
+    /// <summary>Is a light of the set that is shown here? One that is not has no part in the baked light, which the surfaces
+    /// it reaches keep until they are baked anew. It would go dark there if it joined, so it is lit in real time.</summary>
+    private static bool InSet(Vector3 pos, float adjR)
+    {
+        for (int i = 0; i < _setN; i++) if (Near(_setPosR[i], pos, adjR)) return true;
+        return false;
     }
 
     /// <summary>Where a light stands, to 0.05 u.</summary>
@@ -344,6 +356,8 @@ internal static unsafe partial class LightmapBake
         public readonly System.Collections.Generic.HashSet<IntPtr> EverGone = new();
         /// <summary>The places (<see cref="Place"/>) that a set light has gone from.</summary>
         public readonly System.Collections.Generic.HashSet<ulong> Left = new();
+        /// <summary>The places of the lamps that the pool had no room for (<see cref="LightmapBake.LampsOut"/>).</summary>
+        public readonly System.Collections.Generic.HashSet<ulong> LampsOut = new();
     }
     private static DriftState _drift = new();
 

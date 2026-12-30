@@ -22,7 +22,7 @@ use super::types::{
     LM_HOLD_RELEASE_SILENT_CAP, LM_IDLE_PRESENTS, LM_IDLE_SECONDS, LM_MAX_DRIFT_CLOSES,
     LM_MAX_PAGES, LM_MAX_REMOVAL_CLOSES, LM_MAX_TIERS, LM_OUTDOOR_GROUND,
     LM_PACK_BUDGET_MS_DEN, LM_PACK_BUDGET_MS_NUM, LM_PAGE_SIZE, LM_READ_COPY_PER_FRAME,
-    LM_TEXEL_BYTES, LmHoldEvalOut,
+    LM_SHOW_DETAIL_MS, LM_SHOW_FEW, LM_TEXEL_BYTES, LmHoldEvalOut, LmShow,
 };
 
 // ===========================================================================
@@ -217,6 +217,70 @@ pub const fn lm_hold_step_verdict(
         _pad0: 0,
         _pad1: 0,
     }
+}
+
+#[cfg(verus_keep_ghost)]
+verus! {
+    /// At most one in `LM_SHOW_FEW` of `all`.
+    pub open spec fn spec_lm_few(some: int, all: int) -> bool {
+        some * (LM_SHOW_FEW as int) <= all
+    }
+}
+
+/// Whether `some` of `all` surfaces are few enough to change on their own, by `LM_SHOW_FEW`: more of them at a time
+/// show as a patchwork.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r == spec_lm_few(some as int, all as int),
+))]
+pub const fn lm_few(some: i32, all: i32) -> bool {
+    (some as i64) * LM_SHOW_FEW <= all as i64
+}
+
+/// One frame of an area's change from real-time to baked light (`LightmapBake.ShowStep`).
+///
+/// The two do not look alike, so an area that changed one surface at a time would show as squares. It changes as a
+/// whole: `landed` of its baseline rects are in and few are on their way (`coming`), and that holds for
+/// `sweep_frames`, in which the bake is offered every surface there is. Then the detailed light round the player
+/// has `LM_SHOW_DETAIL_MS` to be in as well (`detail_in`), because the baseline alone is as coarse as a texel a metre.
+/// No step takes the baked light back.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        s.open != 0 ==> r == s,
+        // never with a share of the area missing, nor before everything was offered
+        (s.open == 0 && r.open != 0) ==> (
+            landed > 0
+            && spec_lm_few(coming as int, landed as int)
+            && frame - s.busy_frame >= sweep_frames
+        ),
+        // and never kept back for longer than the detail may take
+        (s.open == 0 && landed > 0 && spec_lm_few(coming as int, landed as int) && frame - s.busy_frame >= sweep_frames
+            && (detail_in || now_ms - s.busy_ms >= LM_SHOW_DETAIL_MS)) ==> r.open != 0,
+        // the wait starts over while the baseline is not in, and only then
+        (s.open == 0 && !(landed > 0 && spec_lm_few(coming as int, landed as int))) ==> r.busy_frame == frame && r.busy_ms == now_ms,
+        (landed > 0 && spec_lm_few(coming as int, landed as int)) ==> r.busy_frame == s.busy_frame && r.busy_ms == s.busy_ms,
+))]
+pub const fn lm_show_step(
+    s: LmShow,
+    landed: i32,
+    coming: i32,
+    detail_in: bool,
+    frame: i32,
+    now_ms: i64,
+    sweep_frames: i32,
+) -> LmShow {
+    if s.open != 0 {
+        return s;
+    }
+    if landed <= 0 || !lm_few(coming, landed) {
+        return LmShow { busy_ms: now_ms, busy_frame: frame, open: 0, _pad0: 0, _pad1: 0, _pad2: 0 };
+    }
+    let swept = (frame as i64) - (s.busy_frame as i64) >= sweep_frames as i64;
+    let waited = (now_ms as i128) - (s.busy_ms as i128) >= LM_SHOW_DETAIL_MS as i128;
+    let open = swept && (detail_in || waited);
+    LmShow { busy_ms: s.busy_ms, busy_frame: s.busy_frame, open: if open { 1 } else { 0 }, _pad0: 0, _pad1: 0, _pad2: 0 }
 }
 
 // ===========================================================================
@@ -806,6 +870,24 @@ pub fn lm_desired_tier(dist: f32, near: f32, baseline: i32) -> i32 {
         t += 1;
     }
     t
+}
+
+/// Metres of one ring round the player (`lm_pack_ring`): a street's width, so that what is close is packed before what is
+/// not, with enough rects in each ring to fill its shelves.
+pub const LM_PACK_RING: f32 = 10.0;
+
+/// Which ring round the player a rect at distance `dist` packs in (`LightmapBake.SortToPack`): `-1` for the baseline,
+/// which goes before all of them. A distance that is none comes last.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn lm_pack_ring(dist: f32, tier: i32, baseline: i32) -> i32 {
+    if tier >= baseline {
+        -1
+    } else if dist.is_finite() {
+        (dist / LM_PACK_RING) as i32
+    } else {
+        i32::MAX
+    }
 }
 
 /// Whether sphere `(c, r)` reaches into window `(centre, radius)` (`LightmapBake.InWindow`).

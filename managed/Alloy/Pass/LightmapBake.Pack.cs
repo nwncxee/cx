@@ -31,6 +31,8 @@ internal static unsafe partial class LightmapBake
         internal int Halved;
         /// <summary>The distance tier (0 = full density, <see cref="Baseline"/> = the coarsest, area-wide).</summary>
         internal int Tier;
+        /// <summary>Its place in the pack order (<see cref="SortToPack"/>), good for the pass that set it.</summary>
+        internal int Ring;
         /// <summary>A baseline rect whose readers moved to a finer one; it keeps its page space as their
         /// fallback (an evicted fine rect hands them back) and is no orphan to the repack scans.</summary>
         internal bool Refined;
@@ -74,7 +76,8 @@ internal static unsafe partial class LightmapBake
     }
 
     [DllImport("cxrs")] private static extern int cxrs_lm_cell(int n);
-    [DllImport("cxrs")] private static extern int cxrs_lm_pool_pages(int vramMib, long totalMib, long freeMib);
+    [DllImport("cxrs")] private static extern int cxrs_lm_pool_pages(int vramMib, long totalMib, long freeMib, long ownMib);
+    [DllImport("cxrs")] private static extern int cxrs_lm_pool_limit(int pages, int held, int used);
     [DllImport("cxrs")] private static extern uint cxrs_lm_pool_alloc_layers(uint need, uint held, uint cap, byte exact);
     [DllImport("cxrs")] private static extern int cxrs_lm_halves(long placed, long demand, long cap, int areaHalve);
     [DllImport("cxrs")] private static extern IntPtr cxrs_lm_packer_new();
@@ -207,10 +210,11 @@ internal static unsafe partial class LightmapBake
     /// <summary>The walk. Landed rects coarser than their distance asks re-enrol their readers at the finer
     /// tier -- a new rect (cache hit or bake) while the baseline record stays live. Round-robin over the rects
     /// while nothing is pending, so one wave of fine rects lands before the next is asked, and never inside a
-    /// refusal's back-off. Not under the hold: the player is not placed yet.</summary>
+    /// refusal's back-off. The loading hold is for the baseline, and the player may not be placed yet: under it only while the
+    /// load's wait keeps the picture up for something else (<see cref="LoadProgress.WaitStep"/>).</summary>
     private static void RefineSweep()
     {
-        if (Hold || Baseline == 0 || _rectN == 0 || _pending > 0 || _frame < _refineAt || SetHash == 0) return;
+        if (Hold && !_hold.Wait.Stays || Baseline == 0 || _rectN == 0 || _pending > 0 || _frame < _refineAt || SetHash == 0) return;
         Vector3 p = AlloyRenderer.PlayerPos;
         for (int k = 0; k < RefinePerFrame; k++)
         {
@@ -251,14 +255,37 @@ internal static unsafe partial class LightmapBake
             float rel = PastReach(r, p);
             if (rel < score[r.Page]) score[r.Page] = rel;
         }
-        int best = -1, n = 0; float bs = 0f;
+        int best = -1; float bs = 0f;
         for (int i = 0; i < MaxPages; i++)
             if (score[i] >= (cxrs_lm_packer_page_class(_packer, i) == ClassBase ? MathF.Max(margin, 1f) : margin) && (best < 0 || score[i] > bs)) { bs = score[i]; best = i; }
         if (best < 0) return -1;
+        int n = ClearPage(best);
+        _evicted += n;
+        if (_logLeft > 0) _log?.Info($"LightmapBake: page {best} evicted -- {n} rects, {bs:F1}x past their reach");
+        return best;
+    }
+
+    /// <summary>Re-opens every page none of whose rects a surface reads any more. A re-key of the whole area leaves the old
+    /// light on all of them, and the new light would ask for as many pages again.</summary>
+    private static void DropUnreadPages()
+    {
+        uint read = _bakePage >= 0 ? 1u << _bakePage : 0u;
+        for (int ri = 0; ri < _rectN; ri++)
+            if (_rects[ri].Page >= 0 && _rects[ri].State != RState.PastCap && _owners[ri] is { Count: > 0 }) read |= 1u << _rects[ri].Page;
+        int pages = 0, n = 0;
+        for (int i = 0; i < MaxPages; i++)
+            if (cxrs_lm_packer_page_class(_packer, i) != 0 && (read & (1u << i)) == 0) { n += ClearPage(i); pages++; }
+        if (pages > 0 && _logLeft > 0) _log?.Info($"LightmapBake: {pages} page(s) of the light before are free again -- {n} rects");
+    }
+
+    /// <summary>Forget the rects of <paramref name="page"/> and open it for new ones: how many there were.</summary>
+    private static int ClearPage(int page)
+    {
+        int n = 0;
         for (int ri = 0; ri < _rectN; ri++)
         {
             ref Rect r = ref _rects[ri];
-            if (r.Page != best || r.State == RState.PastCap) continue;
+            if (r.Page != page || r.State == RState.PastCap) continue;
             if (r.State != RState.Landed) _pending--;
             _placedArea -= Area(r); r.Page = -1;
             var o = _owners[ri];
@@ -273,24 +300,24 @@ internal static unsafe partial class LightmapBake
                 }
                 o.Clear();
             }
-            Kill(ri); _evicted++; n++;
+            Kill(ri); n++;
         }
         TouchEnrolEpoch();
         // CX-102: the page's shelves re-open, so its texels are the next rect's -- a landing stashed off this
         // page would read someone else's pixels into its own keys' blob
-        if (_defW > 0 && _defPage == best) { _uncached += _defRects.Count; _defW = 0; _defRects.Clear(); }
+        if (_defW > 0 && _defPage == page) { _uncached += _defRects.Count; _defW = 0; _defRects.Clear(); }
         // and the plan's unions on it describe texels the next tenants overwrite
-        for (int u = _areaUnions.Count - 1; u >= 0; u--) if (_areaUnions[u].Page == best) _areaUnions.RemoveAt(u);
-        for (int u = _areaSnapUnions.Count - 1; u >= 0; u--) if (_areaSnapUnions[u].Page == best) _areaSnapUnions.RemoveAt(u);
-        cxrs_lm_packer_evict_page(_packer, best);
-        if (_logLeft > 0) _log?.Info($"LightmapBake: page {best} evicted -- {n} rects, {bs:F1}x past their reach");
-        return best;
+        for (int u = _areaUnions.Count - 1; u >= 0; u--) if (_areaUnions[u].Page == page) _areaUnions.RemoveAt(u);
+        for (int u = _areaSnapUnions.Count - 1; u >= 0; u--) if (_areaSnapUnions[u].Page == page) _areaSnapUnions.RemoveAt(u);
+        cxrs_lm_packer_evict_page(_packer, page);
+        return n;
     }
 
     /// <summary>The one re-key edge: the static-set fingerprint moved, or the density knob. Every seen slot
-    /// forgets its rect and enrols again; a key that comes out the same keeps its rect, page and record, a
-    /// changed one reads unbaked at once and never a stale page. The orphans a re-key leaves are reclaimed by
-    /// one <see cref="Repack"/> when a page first refuses.</summary>
+    /// forgets its rect and enrols again; a key that comes out the same keeps its rect, page and record, and one that
+    /// changed its old record until the new rect lands. When that is more than a few of them, the area is lit in real
+    /// time meanwhile (<see cref="ShowOver"/>) and the pages of the old light are free at once. The orphans a smaller
+    /// re-key leaves are reclaimed by one <see cref="Repack"/> when a page first refuses.</summary>
     internal static void RekeyAll() => _rekeyPending = true;
 
     private static void Rekey()
@@ -298,10 +325,11 @@ internal static unsafe partial class LightmapBake
         _rekeyPending = false;
         AbortBake();   // a page in flight is baking rects its readers are about to leave
         for (int ri = 0; ri < _rectN; ri++) _rects[ri].Refined = false;   // every key moves: nothing is anyone's fallback
-        int changed = 0;
+        int changed = 0, seen = 0;
         for (int i = 0; i < _slotRect.Length; i++)
         {
             if (_slotRect[i] < 0) { if (_slotRect[i] == -2) _slotRect[i] = -1; continue; }
+            seen++;
             int ri = _slotRect[i];
             _slotRect[i] = -1;
             Disown(ri, i);
@@ -314,7 +342,16 @@ internal static unsafe partial class LightmapBake
             // touched surface through the live loop, the "rebuild" of run 21 as the camera zoomed out
             if (_slotRect[i] != ri) changed++;
         }
-        _log?.Info($"LightmapBake: re-keyed (static set {SetHash:x16}) -- {changed} instances re-bake");
+        bool whole = Shown && !Few(changed, seen);
+        _log?.Info($"LightmapBake: re-keyed (static set {SetHash:x16}) -- {changed} of {seen} instances re-bake{(whole ? ", and the area is lit in real time until they have" : "")}");
+        if (whole) ShowOver();
+        // unseen, an old record is of no use, and by the time the area is shown it may lack a lamp that has joined the set
+        if (!Shown)
+        {
+            for (int i = 0; i < _slotRect.Length; i++)
+                if (_slotRect[i] >= 0 && _rects[_slotRect[i]].State != RState.Landed && HasRecord(i)) SetRecord(i, -1f, 0f, 0f, 0f, Pick.None);
+            DropUnreadPages();
+        }
         TouchEnrolEpoch();
     }
 
@@ -326,6 +363,7 @@ internal static unsafe partial class LightmapBake
         for (int i = 0; i < _rec.Length; i += RecFloats) if (_rec[i] >= 0f) { _rec[i] = -1f; _dirtyLo = 0; _dirtyHi = _slotRect.Length - 1; }
         _rectN = 0; _byKey.Clear(); _toPack.Clear(); _free.Clear(); _pending = 0; _placedArea = 0;
         cxrs_lm_packer_clear(_packer); _refineCursor = 0;
+        ShowOver();
         TouchEnrolEpoch();
         AbortBake();
         AreaSnapAbandon();   // the packing goes here: a plan waiting on one more readback is written as it stands
@@ -369,9 +407,23 @@ internal static unsafe partial class LightmapBake
     internal static bool PackOverBudget(long elapsedTicks, long frequency, bool hold)
         => RustHost.P18PassLightLmPackOverBudget(elapsedTicks, frequency, hold);
 
-    /// <summary>Shelf-pack the new rects, tallest first (so the cap drops the smallest last), once no
-    /// newcomer has arrived for the settle window: an enrolment drains over many frames, and a shelf opened
-    /// per frame's trickle packed an area's 3.7 pages of rects into 8.</summary>
+    /// <summary>The order the new rects are packed in: the baseline first, then the detail from the player outward, a ring
+    /// at a time (<c>cx_core</c>'s <c>lm_pack_ring</c>), and the tallest first within a ring, which fills the shelves. A
+    /// pool too small for all of the detail then holds what the player sees closest.</summary>
+    private static void SortToPack()
+    {
+        Vector3 p = AlloyRenderer.PlayerPos;
+        for (int k = 0; k < _toPack.Count; k++)
+        {
+            ref Rect r = ref _rects[_toPack[k]];
+            r.Ring = RustHost.P18PassLightLmPackRing((r.C - p).Length(), r.Tier, Baseline);
+        }
+        _toPack.Sort(static (a, b) => _rects[a].Ring != _rects[b].Ring ? _rects[a].Ring.CompareTo(_rects[b].Ring) : _rects[b].H.CompareTo(_rects[a].H));
+    }
+
+    /// <summary>Shelf-pack the new rects (<see cref="SortToPack"/>), once no newcomer has arrived for the settle window: an
+    /// enrolment drains over many frames, and a shelf opened per frame's trickle packed an area's 3.7 pages of rects
+    /// into 8.</summary>
     private static void Pack()
     {
         // CX-102: a union uploads as ONE rectangle -- the bbox of the plan's rects on that page -- and Place
@@ -385,7 +437,7 @@ internal static unsafe partial class LightmapBake
         // baseline demand at once instead of committing early and triggering a full Repack() on late arrivals.
         if (Hold && MeshChart.InFlight > 0 && _frame - _newAt < SettleFrames) return;
         if (!FitDensity()) return;
-        _toPack.Sort((a, b) => _rects[b].H.CompareTo(_rects[a].H));
+        SortToPack();
         int placedN = 0;
         bool noEvictFine = false, noEvictBase = false;
         _probes.Pending.Clear();
@@ -405,7 +457,7 @@ internal static unsafe partial class LightmapBake
             if (!Place(ref r))
             {
                 if (PackTryEvict(r.Tier < Baseline, ref noEvictFine, ref noEvictBase) && Place(ref r)) goto placed;
-                if (r.Tier < Baseline) { Drop(ri, queued: false); _refineAt = _frame + RefuseBackoffFrames; continue; }
+                if (r.Tier < Baseline) { _show.Tight |= Close(r); Drop(ri, queued: false); _refineAt = _frame + RefuseBackoffFrames; continue; }
                 // the pages are full of re-key orphans (a shelf cannot free): repack everything from nothing
                 // once, and only then refuse. The slots re-enrol next frame and adopt their files from the cache.
                 if (_rectN > _toPack.Count && !_repacked) { _probes.Pending.Clear(); _repacked = true; Repack(); return; }
@@ -420,7 +472,7 @@ internal static unsafe partial class LightmapBake
                 }
                 var pastOwners = _owners[ri];
                 if (pastOwners != null) for (int m = 0; m < pastOwners.Count; m++) SetRecord(pastOwners[m], -1f, 0f, 0f, 0f, Pick.None);
-                r.State = RState.PastCap; _pastCap++;
+                r.State = RState.PastCap; _pastCap++; _show.Tight = true;
                 continue;
             }
             placed:

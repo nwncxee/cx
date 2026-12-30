@@ -186,7 +186,7 @@ internal static unsafe partial class LightmapBake
     internal static void Enrol(int i, int vao, int item)
     {
         // the per-frame census of what viz 43 shows: a charted draw is baked, or unbaked for one of four reasons
-        if (_rec[i * RecFloats] >= 0f) _drewBaked++;
+        if (HasRecord(i)) _drewBaked++;
         else if (_slotRect[i] == -1) _drewNoRect++;
         else if (_slotRect[i] == -2) _drewRefused++;
         else if (_rects[_slotRect[i]].State == RState.Landed) _drewLandedUnbaked++;
@@ -266,10 +266,13 @@ internal static unsafe partial class LightmapBake
         Enrolled(minted: false);   // CX-54: a standing rect is not an arrival -- see Enrolled
     }
 
+    /// <summary>Does slot <paramref name="i"/>'s record name a page?</summary>
+    private static bool HasRecord(int i) => _rec[i * RecFloats] >= 0f;
+
     /// <summary>Diagnostic: does this slot have a baked lightmap record? A class-1 part with none is
     /// lit by nothing if the live loop also passes it over, which is what a black tile looks like.</summary>
     internal static bool HasRecordForSelfCheck(int i)
-        => (uint)i < (uint)_slotRect.Length && _rec[i * RecFloats] >= 0f;
+        => (uint)i < (uint)_slotRect.Length && HasRecord(i);
 
     /// <summary>Gives slot <paramref name="i"/> a baked record of no rect, as one that enrolled and landed has.</summary>
     internal static void RecordForCheck(int i) => SetRecord(i, 0f, 0f, 0f, 1f, Pick.None);
@@ -282,7 +285,7 @@ internal static unsafe partial class LightmapBake
         _slotRect[i] = -1;
         if (ri != -1) TouchEnrolEpoch();
         if (ri >= 0) Disown(ri, i);
-        if (_rec[i * RecFloats] >= 0f) SetRecord(i, -1f, 0f, 0f, 0f, Pick.None);
+        if (HasRecord(i)) SetRecord(i, -1f, 0f, 0f, 0f, Pick.None);
     }
 
     /// <summary>Retire a rect that cannot be drawn: its readers forget it and enrol again next frame.</summary>
@@ -636,7 +639,7 @@ internal static unsafe partial class LightmapBake
         if (!Enabled || (_rectN == 0 && CensusStatic == 0)) { PhaseReset(); return ""; }
         frames = Math.Max(frames, 1);
         string s = $"lightmap pages {PagesUsed}/{Layers}, bakes {_landed} landed ({_landedHits} cached) / {_pending} pending / {_refused + _pastCap} refused"
-                   + (_pastCap > 0 ? $" ({_pastCap} past the cap)" : "") + $", static {CensusStatic} of {CensusStatic + CensusDynamic} lights skipped on baked surfaces"
+                   + (_pastCap > 0 ? $" ({_pastCap} past the cap)" : "") + (Shown || _landed == 0 ? "" : ", the area NOT shown baked yet") + $", static {CensusStatic} of {CensusStatic + CensusDynamic} lights skipped on baked surfaces"
                    + (_pageMsN > 0 ? $", {_pageMs / _pageMsN:F0} ms wall per page" : "")
                    + (_bakeSkips > 0 ? $", {_bakeSkips} steps skipped (no gather)" : "")
                    + (_cache.Stale > 0 ? $", {_cache.Stale} stale bake blobs dropped" : "")

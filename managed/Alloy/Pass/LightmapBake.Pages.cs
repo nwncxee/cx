@@ -5,15 +5,17 @@ using CX.Graphics;
 
 namespace CX.Alloy;
 
-/// <summary>The resident pages: one fixed pool, sized from <c>lightmap.vram</c>, the card and the VRAM ladder's page
-/// cap and kept across areas unless the ladder moves that cap at an area change. A rect finds its page through its
-/// slot's chart record. A knob change or a lost context reallocates; the main menu or the pass off frees it.</summary>
+/// <summary>The resident pages: one pool a session, sized from <c>lightmap.vram</c>, the card's free memory and the VRAM
+/// ladder's page cap. It grows as an area asks for pages and gives none back before the area ends, unless the knob or
+/// the ladder's cap moves. A rect finds its page through its slot's chart record. A lost context reallocates; the main
+/// menu or the pass off frees it.</summary>
 internal static unsafe partial class LightmapBake
 {
-    /// <summary>Pure: pool pages for a budget of <paramref name="vramMib"/>, at most a quarter of the card and what
-    /// its free memory leaves past <see cref="VramReserveMiB"/> (either 0 = unknown), 1..<see cref="MaxPages"/>.</summary>
-    internal static int PoolPages(int vramMib, long totalMib, long freeMib)
-        => cxrs_lm_pool_pages(vramMib, totalMib, freeMib);
+    /// <summary>Pure: pool pages for a budget of <paramref name="vramMib"/>, at most a quarter of the card (0 = unknown)
+    /// and what <see cref="VramReserveMiB"/> leaves of its free memory (negative = unknown) and of the
+    /// <paramref name="ownMib"/> the bake held when that was read, 1..<see cref="MaxPages"/>.</summary>
+    internal static int PoolPages(int vramMib, long totalMib, long freeMib, long ownMib)
+        => cxrs_lm_pool_pages(vramMib, totalMib, freeMib, ownMib);
 
     /// <summary>Free VRAM, MiB, the pool must leave for what streams in after it: a high-asset server's textures
     /// arrive with each creature, long after the bake. The larger of this and an eighth of the card.</summary>
