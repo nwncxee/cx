@@ -84,9 +84,9 @@ internal static class CameraKnobs
         check.Expect(KnobGroup.Find("photo.replacekey") == PhotoMode.ReplaceKey && PhotoMode.ReplaceKey.Default == "R" && PhotoMode.ReplaceKey.KeysOnly
           && PhotoMode.ReplaceKey.KeyScope == "photo" && KnobGroup.KeyHolder('r', PhotoMode.PanelKey, KeyNames.Code) == PhotoMode.ReplaceKey,
           "photo.replacekey replaces the selected key, R by default, a photo-mode-only bind no other photo key holds");
-        check.Expect(PhotoMode.HidePointer.Default && PhotoMode.HideHover.Default && !PhotoMode.Walk.Default && !PhotoMode.Lines.Default
+        check.Expect(PhotoMode.HidePointer.Default && PhotoMode.HideHover.Default && PhotoMode.HideMarkers.Default && !PhotoMode.Walk.Default && !PhotoMode.Lines.Default
           && PhotoMode.ShowPath.Default && PhotoMode.Smooth.Default == 0f && PhotoMode.PointGap.Default == 4f,
-          "photo mode keeps the pointer and its highlight out of the picture, and flies as it did until smoothing is asked for");
+          "photo mode keeps the pointer, its highlight and the game's markers out of the picture, and flies as it did until smoothing is asked for");
         check.Expect(KnobGroup.Find("free.enabled") == PhotoMode.Enabled && KnobGroup.Find("FREE.Speed") == PhotoMode.Speed
           && KnobGroup.Find("free.panelkey") == PhotoMode.PanelKey && PhotoMode.Enabled.FormerKey == "free.enabled" && PhotoMode.G.Formerly == "free",
           "the old free.* keys still find the photo rows (server policy, scripts)");
@@ -321,7 +321,7 @@ internal static class ActionCam
 internal static class PhotoMode
 {
     internal static readonly KnobGroup G;
-    internal static readonly Knob<bool> Enabled, ExitOnCombat, HidePointer, HideHover, Walk, Lines, ShowPath;
+    internal static readonly Knob<bool> Enabled, ExitOnCombat, HidePointer, HideHover, HideMarkers, Walk, Lines, ShowPath;
     internal static readonly KnobButton Enter;
     internal static readonly Knob<float> Speed, Leash, Fov, Sens, Turn, Roll, Smooth, PointGap, PanelWidth, PanelHeight;
     internal static readonly Knob<string> ToggleKey, UpKey, DownKey, RollLeftKey, RollRightKey, PanelKey, PlayKey, PointKey, ReplaceKey;
@@ -394,6 +394,8 @@ internal static class PhotoMode
                                help: "While the photo mode toolset is hidden, the mouse pointer is hidden too, so it is not in your screenshots and videos.");
         HideHover = G.Toggle("hidehover", "No highlight under the pointer", true,
                              help: "In photo mode nothing in the world lights up or shows its name under the mouse pointer, also when the pointer is outside the window.");
+        HideMarkers = G.Toggle("hidemarkers", "No walk and target rings", true,
+                               help: "In photo mode the game does not draw the ring where your character walks to, or the rings around the creatures and objects you act on.");
         Walk = G.Toggle("walk", "Walk while the camera's path plays", false,
                         help: "While the timeline plays a camera path, the move keys walk your character instead of doing nothing, so you can act in your own shot.");
         Lines = G.Toggle("lines", "Framing lines", false,

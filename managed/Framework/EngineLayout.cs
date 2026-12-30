@@ -1488,6 +1488,12 @@ public static unsafe partial class EngineLayout
     public static readonly int ObjMouseOverSlot = Field("CNWCObject", "vtbl.MouseOver", Expect.VtblSlot, sig: "void(int on)");
     /// <inheritdoc cref="ObjMouseOverSlot"/>
     public static readonly int ObjMouseOffSlot = Field("CNWCObject", "vtbl.MouseOff", Expect.VtblSlot, sig: "void()");
+    /// <summary>Virtual slot of <c>CNWCObject::AttachToScene(CAurScene*)</c>; null takes the object's model out of the scene.
+    /// <c>ShowWalkToRingVFX</c> calls it on <see cref="InternalWalkRing"/> on both builds (Linux nm @0x663750, Windows rva 0x6f1c20).</summary>
+    public static readonly int ObjAttachToSceneSlot = Field("CNWCObject", "vtbl.AttachToScene", Expect.VtblSlot, sig: "void(IntPtr scene)");
+    /// <summary>CClientExoAppInternal -&gt; the walk ring (<c>CNWCVisualEffect*</c>, model <c>gui_walkto</c>), null until the first
+    /// click to walk. <c>ShowWalkToRingVFX</c> makes it once and moves it after that; same offset on both builds.</summary>
+    public static readonly int InternalWalkRing = Field<CX.Engine.CNWCObject>("CClientExoAppInternal", "walkRing");
     /// <summary>Virtual slot of <c>CGameObject::AsNWCObject()</c> -- what the area walk calls on every id it
     /// resolves. Linux <c>vtbl+0x20</c>, Windows <c>vtbl+0x18</c>: the usual Itanium two-dtor-slot shift.</summary>
     public static readonly int GameObjAsNWCObjectSlot = Field("CGameObject", "vtbl.AsNWCObject", Expect.VtblSlot, sig: "CNWCObject()");

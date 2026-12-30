@@ -82,6 +82,7 @@ static FREE_ROLL: KnobRef = KnobRef::new(b"photo.roll");
 static FREE_SMOOTH: KnobRef = KnobRef::new(b"photo.smooth");
 static FREE_HIDE_POINTER: KnobRef = KnobRef::new(b"photo.hidepointer");
 static FREE_HIDE_HOVER: KnobRef = KnobRef::new(b"photo.hidehover");
+static FREE_HIDE_MARKERS: KnobRef = KnobRef::new(b"photo.hidemarkers");
 static FREE_WALK: KnobRef = KnobRef::new(b"photo.walk");
 static FREE_POINT_GAP: KnobRef = KnobRef::new(b"photo.pointgap");
 /// A path's step in one frame past which it is a cut, not a flight: metres, and degrees of yaw or pitch.
@@ -764,6 +765,7 @@ unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
 }
 
 unsafe extern "C" fn on_frame_end(_ctx: usize) {
+    crate::services::camera::photo_markers::frame_end();
     let why = PENDING_WHY.swap(WHY_NONE, Ordering::AcqRel);
     if why == WHY_NONE {
         return;
@@ -880,6 +882,12 @@ pub fn keys_on_screen(out: &mut [[f32; 2]]) -> usize {
 #[inline]
 pub fn hover_off() -> bool {
     active() && FREE_HIDE_HOVER.bool_or(true)
+}
+
+/// The walk ring and the rings round action targets are out of the world (`photo.hidemarkers`).
+#[inline]
+pub fn markers_off() -> bool {
+    active() && FREE_HIDE_MARKERS.bool_or(true)
 }
 
 /// The pointer goes with the toolset (`photo.hidepointer`).
@@ -1138,6 +1146,7 @@ pub fn init(ctx: &mut HostContext<'_>) -> bool {
         0,
         "PhotoMode",
     );
+    crate::services::camera::photo_markers::init(ctx);
     let keymap_ok = ctx.builds.require_classes(&KEYMAP_CLASSES);
     let mut st = STATE.lock();
     st.keymap_ok = keymap_ok;
@@ -1242,16 +1251,18 @@ mod tests {
     fn a_clean_picture_is_photo_modes_alone_and_the_pointer_goes_with_the_toolset() {
         let _guard = TEST_LOCK.lock();
         reset_for_test();
-        assert!(!hover_off() && !pointer_off() && !walks(), "outside photo mode the game is as it was");
+        assert!(!hover_off() && !markers_off() && !pointer_off() && !walks(), "outside photo mode the game is as it was");
         ACTIVE.store(true, Ordering::Release);
-        assert!(hover_off() && !pointer_off(), "the toolset needs its pointer");
+        assert!(hover_off() && markers_off() && !pointer_off(), "the toolset needs its pointer");
         set_panel_hidden(true);
         assert!(hover_off() && pointer_off());
         let _ = knobs::bind_bool(b"photo.hidehover", false, false);
         let _ = knobs::bind_bool(b"photo.hidepointer", false, false);
-        assert!(!hover_off() && !pointer_off());
+        let _ = knobs::bind_bool(b"photo.hidemarkers", false, false);
+        assert!(!hover_off() && !markers_off() && !pointer_off());
         let _ = knobs::bind_bool(b"photo.hidehover", true, true);
         let _ = knobs::bind_bool(b"photo.hidepointer", true, true);
+        let _ = knobs::bind_bool(b"photo.hidemarkers", true, true);
         reset_for_test();
     }
 

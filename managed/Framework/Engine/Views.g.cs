@@ -548,6 +548,9 @@ global using unsafe SendInputSplitItemFn = delegate* unmanaged<nint, uint, int, 
 global using unsafe SendInputMergeItemFn = delegate* unmanaged<nint, uint, uint, void>;
 global using unsafe SendInputCancelActionFn = delegate* unmanaged<nint, ushort, ushort, void>;
 global using unsafe ActionQueueAddActionFn = delegate* unmanaged<nint, ushort, ushort, uint, CX.Engine.VectorArg, nint, void>;
+global using unsafe ActionQueueShowMarkerFn = delegate* unmanaged<nint, void>;
+global using unsafe ActionQueueRefreshMarkersFn = delegate* unmanaged<nint, void>;
+global using unsafe ShowWalkRingFn = delegate* unmanaged<nint, float, float, float, int, void>;
 global using unsafe DoorToggleStateFn = delegate* unmanaged<nint, void>;
 global using unsafe SendInputAttackFn = delegate* unmanaged<nint, uint, void>;
 global using unsafe PartyMemberPortraitClickFn = delegate* unmanaged<nint, void>;
@@ -1345,6 +1348,8 @@ public readonly unsafe partial struct CClientExoAppInternal(IntPtr ptr)
     public ref int ReachedMainMenu => ref *(int*)(Ptr + EngineLayout.InternalReachedMainMenu);
     /// <inheritdoc cref="SymbolMap.SetHitcheckIgnoreList"/>
     public void SetHitcheckIgnoreList(IntPtr ignoreList) => EngineFn.SetHitcheckIgnoreList(Ptr, ignoreList);
+    /// <inheritdoc cref="SymbolMap.ShowWalkRing"/>
+    public void ShowWalkRing(float x, float y, float z, int show) => EngineFn.ShowWalkRing(Ptr, x, y, z, show);
     /// <inheritdoc cref="SymbolMap.UpdateDriveMode"/>
     public void UpdateDriveMode() => EngineFn.UpdateDriveMode(Ptr);
     /// <inheritdoc cref="SymbolMap.UpdateMouseCursorAppearance"/>
@@ -1353,6 +1358,8 @@ public readonly unsafe partial struct CClientExoAppInternal(IntPtr ptr)
     public void UpdateQuickBarAppearance() => EngineFn.UpdateQuickBarAppearance(Ptr);
     /// <inheritdoc cref="SymbolMap.WalkPlayerToPoint"/>
     public int WalkPlayerToPoint(float x, float y, float z, int flags, uint obj, int extra) => EngineFn.WalkPlayerToPoint(Ptr, x, y, z, flags, obj, extra);
+    /// <inheritdoc cref="EngineLayout.InternalWalkRing"/>
+    public ref CNWCObject WalkRing => ref *(CNWCObject*)(Ptr + EngineLayout.InternalWalkRing);
 }
 
 /// <summary>Typed view of an engine <c>CClientOptions*</c>.</summary>
@@ -3038,6 +3045,10 @@ public readonly unsafe partial struct CNWCObject(IntPtr ptr)
     public ref short Animation => ref *(short*)(Ptr + EngineLayout.ObjAnimation);
     /// <inheritdoc cref="EngineLayout.ObjAreaPtr"/>
     public ref IntPtr AreaPtr => ref *(IntPtr*)(Ptr + EngineLayout.ObjAreaPtr);
+    /// <inheritdoc cref="EngineLayout.ObjAttachToSceneSlot"/>
+    public void AttachToScene(IntPtr scene) => ((delegate* unmanaged<IntPtr, IntPtr, void>)AttachToSceneFn)(Ptr, scene);
+    /// <inheritdoc cref="EngineLayout.ObjAttachToSceneSlot"/>
+    public IntPtr AttachToSceneFn => *(IntPtr*)(*(IntPtr*)Ptr + EngineLayout.ObjAttachToSceneSlot);
     /// <inheritdoc cref="EngineLayout.ObjBubble"/>
     public ref CGuiInGamePopUpBubble Bubble => ref *(CGuiInGamePopUpBubble*)(Ptr + EngineLayout.ObjBubble);
     /// <inheritdoc cref="EngineLayout.ObjDialogTarget"/>
@@ -3636,6 +3647,8 @@ public readonly unsafe partial struct CPanelActionQueue(IntPtr ptr)
     public readonly IntPtr Ptr = ptr;
     /// <summary>No object.</summary>
     public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="SymbolMap.ActionQueueRefreshMarkers"/>
+    public void ActionQueueRefreshMarkers() => EngineFn.ActionQueueRefreshMarkers(Ptr);
     /// <inheritdoc cref="EngineLayout.ActionQueueCurrent"/>
     public ref IntPtr Current => ref *(IntPtr*)(Ptr + EngineLayout.ActionQueueCurrent);
     /// <inheritdoc cref="EngineLayout.ActionQueueCount"/>
@@ -3651,6 +3664,8 @@ public readonly unsafe partial struct CPanelActionQueueButton(IntPtr ptr)
     public readonly IntPtr Ptr = ptr;
     /// <summary>No object.</summary>
     public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="SymbolMap.ActionQueueShowMarker"/>
+    public void ActionQueueShowMarker() => EngineFn.ActionQueueShowMarker(Ptr);
     /// <inheritdoc cref="EngineLayout.ActionQueueBtnType"/>
     public ref ushort ActionType => ref *(ushort*)(Ptr + EngineLayout.ActionQueueBtnType);
     /// <inheritdoc cref="EngineLayout.ActionQueueBtnGroup"/>
@@ -7796,6 +7811,18 @@ public static unsafe class EngineFn
     private static bool _ActionQueueAddActionDone;
     /// <inheritdoc cref="SymbolMap.ActionQueueAddAction"/>
     public static ActionQueueAddActionFn ActionQueueAddAction => (ActionQueueAddActionFn)(_ActionQueueAddActionDone ? _ActionQueueAddAction : Resolve(ref _ActionQueueAddAction, ref _ActionQueueAddActionDone, SymbolMap.ActionQueueAddAction));
+    private static IntPtr _ActionQueueShowMarker;
+    private static bool _ActionQueueShowMarkerDone;
+    /// <inheritdoc cref="SymbolMap.ActionQueueShowMarker"/>
+    public static ActionQueueShowMarkerFn ActionQueueShowMarker => (ActionQueueShowMarkerFn)(_ActionQueueShowMarkerDone ? _ActionQueueShowMarker : Resolve(ref _ActionQueueShowMarker, ref _ActionQueueShowMarkerDone, SymbolMap.ActionQueueShowMarker));
+    private static IntPtr _ActionQueueRefreshMarkers;
+    private static bool _ActionQueueRefreshMarkersDone;
+    /// <inheritdoc cref="SymbolMap.ActionQueueRefreshMarkers"/>
+    public static ActionQueueRefreshMarkersFn ActionQueueRefreshMarkers => (ActionQueueRefreshMarkersFn)(_ActionQueueRefreshMarkersDone ? _ActionQueueRefreshMarkers : Resolve(ref _ActionQueueRefreshMarkers, ref _ActionQueueRefreshMarkersDone, SymbolMap.ActionQueueRefreshMarkers));
+    private static IntPtr _ShowWalkRing;
+    private static bool _ShowWalkRingDone;
+    /// <inheritdoc cref="SymbolMap.ShowWalkRing"/>
+    public static ShowWalkRingFn ShowWalkRing => (ShowWalkRingFn)(_ShowWalkRingDone ? _ShowWalkRing : Resolve(ref _ShowWalkRing, ref _ShowWalkRingDone, SymbolMap.ShowWalkRing));
     private static IntPtr _DoorToggleState;
     private static bool _DoorToggleStateDone;
     /// <inheritdoc cref="SymbolMap.DoorToggleState"/>
@@ -11548,6 +11575,24 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.ActionQueueAddAction"/>; returns the slot holding the next layer, or null.</summary>
     public static ActionQueueAddActionFn* ChainActionQueueAddAction(this HookService h, ActionQueueAddActionFn handler, int priority) =>
         (ActionQueueAddActionFn*)h.Chain(SymbolMap.ActionQueueAddAction, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ActionQueueShowMarker"/>; returns the original, or null.</summary>
+    public static ActionQueueShowMarkerFn InstallActionQueueShowMarker(this HookService h, ActionQueueShowMarkerFn handler) =>
+        (ActionQueueShowMarkerFn)h.Install(SymbolMap.ActionQueueShowMarker, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ActionQueueShowMarker"/>; returns the slot holding the next layer, or null.</summary>
+    public static ActionQueueShowMarkerFn* ChainActionQueueShowMarker(this HookService h, ActionQueueShowMarkerFn handler, int priority) =>
+        (ActionQueueShowMarkerFn*)h.Chain(SymbolMap.ActionQueueShowMarker, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ActionQueueRefreshMarkers"/>; returns the original, or null.</summary>
+    public static ActionQueueRefreshMarkersFn InstallActionQueueRefreshMarkers(this HookService h, ActionQueueRefreshMarkersFn handler) =>
+        (ActionQueueRefreshMarkersFn)h.Install(SymbolMap.ActionQueueRefreshMarkers, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ActionQueueRefreshMarkers"/>; returns the slot holding the next layer, or null.</summary>
+    public static ActionQueueRefreshMarkersFn* ChainActionQueueRefreshMarkers(this HookService h, ActionQueueRefreshMarkersFn handler, int priority) =>
+        (ActionQueueRefreshMarkersFn*)h.Chain(SymbolMap.ActionQueueRefreshMarkers, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ShowWalkRing"/>; returns the original, or null.</summary>
+    public static ShowWalkRingFn InstallShowWalkRing(this HookService h, ShowWalkRingFn handler) =>
+        (ShowWalkRingFn)h.Install(SymbolMap.ShowWalkRing, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ShowWalkRing"/>; returns the slot holding the next layer, or null.</summary>
+    public static ShowWalkRingFn* ChainShowWalkRing(this HookService h, ShowWalkRingFn handler, int priority) =>
+        (ShowWalkRingFn*)h.Chain(SymbolMap.ShowWalkRing, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.DoorToggleState"/>; returns the original, or null.</summary>
     public static DoorToggleStateFn InstallDoorToggleState(this HookService h, DoorToggleStateFn handler) =>
         (DoorToggleStateFn)h.Install(SymbolMap.DoorToggleState, (IntPtr)handler);
