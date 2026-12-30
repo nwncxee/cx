@@ -15,19 +15,21 @@ use core::ffi::{c_char, CStr};
 use core::fmt::Write;
 
 use cx_core::graphics::vk::backend::{
-    vk_compute_heap_limits, vk_has_lazy_memory, vk_host_shares_device, vk_is_unified_memory, vk_pick_low_latency, HeapLimitResult,
+    vk_compute_heap_limits, vk_d32_copies_blit, vk_has_lazy_memory, vk_host_shares_device, vk_is_unified_memory,
+    vk_pick_low_latency, HeapLimitResult,
 };
 use cx_core::graphics::vk::sync::{pick_async_family, pick_transfer_family};
 use cx_host::runtime::log::global_always;
 
 use crate::backend::{Backend, Gpu, Shared};
+use crate::convert;
 use crate::device::latency::{self, AntiLagFn, LatencyKind, PhysicalDeviceAntiLagFeaturesAmd, ANTI_LAG_NAME};
 use crate::device::probe::{self, on, DeviceProps, API_FLOOR, SWAPCHAIN_EXT};
 use crate::device::sync::{self, Lane};
 use crate::device::{fault, interlude, labels, present, timing};
 use crate::error::{LineBuf, Outcome, Refusal};
 use crate::toolchain::{vma, Toolchain};
-use crate::types::{DeviceCaps, DeviceFeatures, OpenParams};
+use crate::types::{DeviceCaps, DeviceFeatures, Format, OpenParams};
 
 /// One queue and its family.
 #[derive(Clone, Copy, Debug)]
@@ -336,6 +338,7 @@ pub(crate) fn open(params: &OpenParams, why: &mut LineBuf) -> Outcome<Gpu> {
             caps: b.caps,
             features: b.features,
             mesh_stages: b.mesh_stages,
+            d32_copies_blit: b.d32_copies_blit,
         }),
         Err(e) => {
             // SAFETY: nothing made on the instance is left (`build` destroys its device on every refusal).
@@ -355,6 +358,15 @@ struct Built {
     caps: DeviceCaps,
     features: DeviceFeatures,
     mesh_stages: u64,
+    d32_copies_blit: bool,
+}
+
+/// Does this device take its D32F copies as blits (`cx_core` `vk_d32_copies_blit`)?
+fn d32_copies_blit(instance: &ash::Instance, phys: vk::PhysicalDevice, vendor_id: u32) -> bool {
+    let both = vk::FormatFeatureFlags::BLIT_SRC | vk::FormatFeatureFlags::BLIT_DST;
+    // SAFETY: a query on the live instance's physical device; every argument is a plain value.
+    let p = unsafe { instance.get_physical_device_format_properties(phys, convert::format(Format::D32F)) };
+    vk_d32_copies_blit(vendor_id, p.optimal_tiling_features.contains(both))
 }
 
 /// The device on `phys`, up to the allocator. On `Err` the device, if made, is destroyed again;
@@ -723,7 +735,8 @@ fn build(
     };
     let mesh_stages =
         if mesh { (vk::PipelineStageFlags2::TASK_SHADER_EXT | vk::PipelineStageFlags2::MESH_SHADER_EXT).as_raw() } else { 0 };
-    Ok(Built { device, queues, ext, vma, props, caps, features, mesh_stages })
+    let d32_copies_blit = d32_copies_blit(instance, phys, props.probe.vendor_id);
+    Ok(Built { device, queues, ext, vma, props, caps, features, mesh_stages, d32_copies_blit })
 }
 
 /// `VK_AMD_anti_lag`'s one function.

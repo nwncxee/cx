@@ -50,6 +50,8 @@ pub struct Gpu {
     /// The `VK_PIPELINE_STAGE_2_TASK/MESH_SHADER_BIT_EXT` bits when mesh shaders are on, else 0
     /// (`BarrierBatch::new`'s argument).
     pub(crate) mesh_stages: u64,
+    /// D32F copies are recorded as blits (`cx_core` `vk_d32_copies_blit`).
+    pub(crate) d32_copies_blit: bool,
 }
 
 /// The device state any thread may touch: the GPU, and the few cross-thread books, each behind its own lock.
