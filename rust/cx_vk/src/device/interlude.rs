@@ -5,8 +5,8 @@
 //! floats follow the clock. Once that frame is presented ([`presented`]) and no other follows within [`GAP_MS`], the thread
 //! draws the look onto window images of its own, [`STEP_MS`] apart, until the game thread is back ([`rest`]).
 //!
-//! **The game thread never waits for the picture**, save for the one call the thread may be inside. The graphics queue and
-//! the swapchain take one caller at a time, under [`Shared::graphics`]: the thread takes the lock only when it is free, asks
+//! **The game thread never waits for the picture**, save for the one call the thread may be inside. The queues and the
+//! swapchain take one caller at a time, under [`Shared::graphics`]: the thread takes the lock only when it is free, asks
 //! the window for an image without waiting, and records and submits nothing it was not given one for.
 //!
 //! It draws with the game thread's images, samplers and pipeline. Whatever frees one of them asks [`let_go`] first.
@@ -104,6 +104,8 @@ struct WindowImage {
 /// A look in the thread's hands: everything it draws with, as handles.
 struct Showing {
     chain: vk::SwapchainKHR,
+    /// Where the chain is presented.
+    queue: vk::Queue,
     images: ArrayVec<WindowImage, MAX_CHAIN>,
     extent: vk::Extent2D,
     flip: bool,
@@ -170,6 +172,7 @@ pub(crate) struct Interlude {
     dev: ash::Device,
     swapchain: Option<ash::khr::swapchain::Device>,
     eds3: Option<ash::ext::extended_dynamic_state3::Device>,
+    /// The graphics queue, which draws its frames.
     queue: vk::Queue,
     mesh_stages: u64,
     graphics: Arc<WindowMutex<()>>,
@@ -288,7 +291,7 @@ impl Interlude {
         let shown = Shown { image: index, ready: w.ready, present_id: 0 };
         // SAFETY: the lock makes this the queue's and the chain's only caller; the image was just acquired, and the submit
         // above signals its `ready`.
-        let r = unsafe { present::queue_image(sc, self.queue, s.chain, &shown) };
+        let r = unsafe { present::queue_image(sc, s.queue, s.chain, &shown) };
         drop(one);
         let end = monotonic_ticks();
         b.tally.shown += 1;
@@ -541,7 +544,7 @@ pub(crate) fn presented(sh: &Shared, b: &mut Backend, ok: bool) {
     if !ok || sh.is_lost() || pacer::busy(b) {
         return;
     }
-    let Some((s, bound, names)) = resolve(b, p.pipeline, &p) else { return };
+    let Some((s, bound, names)) = resolve(sh, b, p.pipeline, &p) else { return };
     let mut guard = it.body.lock();
     let body = &mut *guard;
     let Some(m) = body.made.as_mut() else { return };
@@ -564,7 +567,7 @@ pub(crate) fn presented(sh: &Shared, b: &mut Backend, ok: bool) {
 
 /// The look as handles, with what its set binds and every object it names. `None` when an object is gone, an image is not
 /// readable where the frame left it, or the window is not one the thread can draw.
-fn resolve(b: &Backend, pipeline: PipelineId, p: &Pending) -> Option<(Showing, Bound, [u64; NAMES])> {
+fn resolve(sh: &Shared, b: &Backend, pipeline: PipelineId, p: &Pending) -> Option<(Showing, Bound, [u64; NAMES])> {
     let (mut bound, mut names) = (Bound::new(), [0u64; NAMES]);
     for (k, &(id, sampler)) in p.images.iter().enumerate() {
         let i = b.res.images.get(id.0)?;
@@ -591,6 +594,7 @@ fn resolve(b: &Backend, pipeline: PipelineId, p: &Pending) -> Option<(Showing, B
     let layouts = &b.pipe.layouts;
     let s = Showing {
         chain: swap.swapchain,
+        queue: swap.queue(sh.gpu.queues.graphics).queue,
         images,
         extent: swap.extent,
         flip,
