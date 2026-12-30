@@ -144,9 +144,10 @@ fn session(seed: u32, frames: usize) {
                 }
                 6 => {
                     s.settle();
-                    // who rode it stays where it was, for the game takes it off
+                    // who rode it stays where it was, whether the game takes it off or not
+                    let off = d.roll(2) == 0;
                     for &c in &of {
-                        if s.w.obj_attach_to(index(c)) == a {
+                        if off && s.w.obj_attach_to(index(c)) == a {
                             s.leaves(c);
                             s.set(s.w.obj_seam_flags, index(c), 0);
                             s.moved(c, XFORM);

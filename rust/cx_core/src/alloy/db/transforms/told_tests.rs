@@ -297,6 +297,31 @@ fn the_interfaces_scale_is_heard_once() {
     assert!(s.x.settled(&s.w.clone(), 2.0));
 }
 
+/// Whoever rode somebody larger is of his own size once that one is gone, and not when something moves him next.
+#[test]
+fn nobody_has_the_size_of_one_that_is_gone() {
+    let mut s = Stage::new(16, 64);
+    let (ogre, label, small) = (s.make([4.0, 0.0, 0.0], 2, false), s.make([0.0; 3], 1, false), s.make([0.0; 3], 1, false));
+    s.x.rows[index(ogre)].vis_scale = 3.0;
+    s.rides(label, ogre, 1, 0);
+    s.rides(small, label, 0, 0);
+    s.settle();
+    s.taken();
+    let size = |s: &Stage, id| scale_of(&s.w.obj_world(index(id)));
+    let at = s.at(label);
+    assert_eq!([label, small].map(|id| size(&s, id)), [3.0; 2]);
+    s.drop(ogre);
+    s.settle();
+    assert_eq!([label, small].map(|id| size(&s, id)), [1.0; 2]);
+    assert_eq!(s.at(label), at, "it stays where it was");
+    s.x.audit_all(&s.w.clone());
+    assert_eq!((0..).map_while(|k| s.x.audited(k)).map(|a| a.1).sum::<i32>(), 0);
+    // who was of his own size all along is not looked at again
+    s.taken();
+    s.drop(label);
+    assert_eq!(s.w.objects().dirty_at(index(small)), 0);
+}
+
 /// Every row there is, had by one that was all that a row can be, and handed on.
 #[test]
 fn a_new_object_is_nothing_that_the_last_of_its_row_was() {

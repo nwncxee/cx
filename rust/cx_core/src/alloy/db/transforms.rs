@@ -416,7 +416,7 @@ impl Xforms {
         self.levels[i].far = 0.0;
     }
 
-    /// Row `i` is off its carrier, carries nobody, was on no part, and has no levels.
+    /// Row `i` is off its carrier, carries nobody, was on no part, and has no levels. Who had a scale of it is composed without.
     pub fn let_go(&mut self, w: &World, i: usize) {
         self.unlink(i);
         self.forget_levels(w, i);
@@ -428,7 +428,12 @@ impl Xforms {
         while c != 0 {
             let k = &mut self.rows[c];
             k.kid_of = 0;
-            c = core::mem::take(&mut k.kid_next) as usize;
+            let next = core::mem::take(&mut k.kid_next) as usize;
+            // (a piece may be as large as before when who is on it is not)
+            if (k.from_attach != 1.0 || w.is_piece(c)) && w.objects().live_at(c) {
+                w.mark_object(c, compose::XFORM);
+            }
+            c = next;
         }
     }
 

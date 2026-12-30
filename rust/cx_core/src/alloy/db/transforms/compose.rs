@@ -8,7 +8,7 @@ use super::world::{WIND, World, index, list_mark};
 use super::{Ask, MAX_CHAIN, Xforms, ask, cause, event, flag, how, mark};
 
 /// `Dirty`: what a record was marked for.
-const XFORM: u32 = 1;
+pub(super) const XFORM: u32 = 1;
 const ANIM: u32 = 1 << 3;
 const TREE: u32 = 1 << 4;
 const TEXT: u32 = 1 << 6;

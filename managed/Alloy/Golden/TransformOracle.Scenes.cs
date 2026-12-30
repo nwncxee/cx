@@ -50,6 +50,7 @@ internal sealed unsafe partial class TransformScript
         Chapter("a long session", LongSession);
         Chapter("parts of pieces", OfPieces);
         Chapter("pieces that are not shown", PiecesNotShown);
+        Chapter("a carrier that goes", CarrierGoes);
     }
 
     private void Standing()
@@ -721,6 +722,19 @@ internal sealed unsafe partial class TransformScript
         _call.Gate(Shell(man), "head_g", true); Frame("and shown"); _check.Expect(Boxed(), "and has it again");
         _call.Gate(Shell(man), "head_g", false); Frame("his face is not shown again");
         Grows(man, "tfo_hand", "hair"); Frame("something grows on his hair, for which his face is shown"); _check.Expect(Boxed(), "whatever something grows on is there to be pointed at");
+    }
+
+    /// <summary>What an ogre of thrice the size carried is of its own size when he is gone, whether it is moved or not.</summary>
+    private void CarrierGoes()
+    {
+        DbId ogre = Being("tfo_man", new Vector3(0, 4, 0)), crate = Make("tfo_crate"), label = Label("his name", _world);
+        DbAnim.SetVisualScale(ogre, 3f, 0f);
+        Rides(crate, ogre, "rhand"); TextSlots.AttachToObject(label, ogre, PartOf(ogre, 1), 0);
+        Frames("before", 2);
+        float Size(DbId id) => SceneDb.ObjWorld[id.Index].GetRow(0).Length();
+        void Are(float x) => _check.Expect(MathF.Abs(Size(crate) - x) < 1e-3f && MathF.Abs(Size(label) - x) < 1e-3f, $"what he carried is {x} large, not {Size(crate)} and {Size(label)}");
+        Are(3f); Ends(ogre); Frame("he goes"); Are(1f); Frames("and nothing moves", 2);
+        Goes(crate, new Vector3(1, 1, 0)); Frame("the crate is moved"); Are(1f);
     }
 
     private void Crowd()
