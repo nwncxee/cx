@@ -99,7 +99,7 @@ pub fn turn_of(m: &Mat) -> Quat {
 }
 
 /// `r`, then `l`, the products in .NET's order.
-fn turned(l: Quat, r: Quat) -> Quat {
+pub fn turned(l: Quat, r: Quat) -> Quat {
     const SIGNS: [Quat; 3] = [[1.0, -1.0, 1.0, -1.0], [1.0, 1.0, -1.0, -1.0], [-1.0, 1.0, 1.0, -1.0]];
     const FROM: [[usize; 4]; 3] = [[3, 2, 1, 0], [2, 3, 0, 1], [1, 0, 3, 2]];
     let mut to = r.map(|c| c * l[3]);
