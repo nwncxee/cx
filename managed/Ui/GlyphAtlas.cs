@@ -30,6 +30,21 @@ public sealed class GlyphAtlas
     private float[] _sparseAdv = Array.Empty<float>();
     private int _sparseCount;
     internal float SpaceAdvance;
+    /// <summary>The look of the game's own text, when this face draws as that does: its glyphs carry the game's outline as
+    /// their black layer, and its pen moves in whole px.</summary>
+    internal GameText? Look { get; private set; }
+    /// <summary>The px the game adds after a glyph before it rounds the pen.</summary>
+    private float _penGap;
+
+    /// <summary>Draws this face, <paramref name="px"/> high, as the game draws its own text. Before the first glyph.</summary>
+    internal void UseGameLook(GameText look, float px)
+    {
+        Look = look;
+        _penGap = RustHost.GameTextPenGap(look.Spacing, px, look.Px);
+        SpaceAdvance = RustHost.GameTextPenStep(SpaceAdvance, _penGap);
+    }
+    /// <summary>The advance of this face's widest digit: the cell <see cref="UiText.DrawFigures"/> sets every digit in.</summary>
+    internal float FigureAdvance { get; private set; }
 
     internal ReadOnlySpan<float> DenseAdv => _denseAdv;
     internal ReadOnlySpan<byte> DenseOk => _denseOk;
@@ -51,14 +66,19 @@ public sealed class GlyphAtlas
     public float AdvanceOf(System.Text.Rune r)
         => RustHost.UiGlyphLookupAdvance(r.Value, _denseAdv, _denseOk, SparseCp, SparseAdv, SpaceAdvance);
 
+    /// <summary>A digit 0 to 9: the characters a changing number is made of.</summary>
+    internal static bool IsFigure(int cp) => cp is >= '0' and <= '9';
+
     internal void Store(int cp, Glyph g)
     {
+        if (Look != null) g.Advance = RustHost.GameTextPenStep(g.Advance, _penGap);
         int slot = RustHost.UiGlyphDenseSlot(cp);
         if (slot >= 0)
         {
             _dense[slot] = g;
             _denseOk[slot] = 1;
             _denseAdv[slot] = g.Advance;
+            if (IsFigure(cp)) FigureAdvance = MathF.Max(FigureAdvance, g.Advance);
         }
         else
         {

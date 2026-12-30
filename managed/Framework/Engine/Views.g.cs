@@ -43,10 +43,9 @@ global using unsafe SendDeviceAdvertisePropertyFn = delegate* unmanaged<nint, ni
 global using unsafe SendAreaLoadedFn = delegate* unmanaged<nint, void>;
 global using unsafe AreaSetTileFn = delegate* unmanaged<nint, nint, int, int, int, void>;
 global using unsafe StartLoadBarFn = delegate* unmanaged<nint, int, nint, int, nint>;
-global using unsafe AppendToChatBufferFn = delegate* unmanaged<nint, nint, long>;
-global using unsafe ChatWindowSetFilterFn = delegate* unmanaged<nint, long>;
-global using unsafe ChatWindowShowFn = delegate* unmanaged<nint, long>;
-global using unsafe ChatPromptShowFn = delegate* unmanaged<nint, long>;
+global using unsafe ChatWindowSetFilterFn = delegate* unmanaged<nint, uint, nint, uint, void>;
+global using unsafe ChatWindowShowFn = delegate* unmanaged<nint, void>;
+global using unsafe ChatPromptShowFn = delegate* unmanaged<nint, void>;
 global using unsafe ShowDialogEntryFn = delegate* unmanaged<nint, nint, uint, uint, long>;
 global using unsafe ShowDialogRepliesFn = delegate* unmanaged<nint, int, nint, nint, int, uint, int, long>;
 global using unsafe ShowReplyChosenFn = delegate* unmanaged<nint, uint, uint, nint, long>;
@@ -182,6 +181,7 @@ global using unsafe SdlGetVersionFn = delegate* unmanaged<byte*, void>;
 global using unsafe SdlGetWindowWmInfoFn = delegate* unmanaged<nint, byte*, int>;
 global using unsafe SdlCreateWindowFn = delegate* unmanaged<byte*, int, int, int, int, uint, nint>;
 global using unsafe RiShutdownFn = delegate* unmanaged<int, void>;
+global using unsafe ClientQuitFn = delegate* unmanaged<void>;
 global using unsafe SdlGlCreateContextFn = delegate* unmanaged<nint, nint>;
 global using unsafe SdlGlSetSwapIntervalFn = delegate* unmanaged<int, int>;
 global using unsafe SdlGlGetDrawableSizeFn = delegate* unmanaged<nint, int*, int*, void>;
@@ -5737,10 +5737,6 @@ public static unsafe class EngineFn
     private static bool _StartLoadBarDone;
     /// <inheritdoc cref="SymbolMap.StartLoadBar"/>
     public static StartLoadBarFn StartLoadBar => (StartLoadBarFn)(_StartLoadBarDone ? _StartLoadBar : Resolve(ref _StartLoadBar, ref _StartLoadBarDone, SymbolMap.StartLoadBar));
-    private static IntPtr _AppendToChatBuffer;
-    private static bool _AppendToChatBufferDone;
-    /// <inheritdoc cref="SymbolMap.AppendToChatBuffer"/>
-    public static AppendToChatBufferFn AppendToChatBuffer => (AppendToChatBufferFn)(_AppendToChatBufferDone ? _AppendToChatBuffer : Resolve(ref _AppendToChatBuffer, ref _AppendToChatBufferDone, SymbolMap.AppendToChatBuffer));
     private static IntPtr _ChatWindowSetFilter;
     private static bool _ChatWindowSetFilterDone;
     /// <inheritdoc cref="SymbolMap.ChatWindowSetFilter"/>
@@ -6302,6 +6298,10 @@ public static unsafe class EngineFn
     private static bool _RiShutdownDone;
     /// <inheritdoc cref="SymbolMap.RiShutdown"/>
     public static RiShutdownFn RiShutdown => (RiShutdownFn)(_RiShutdownDone ? _RiShutdown : Resolve(ref _RiShutdown, ref _RiShutdownDone, SymbolMap.RiShutdown));
+    private static IntPtr _ClientQuit;
+    private static bool _ClientQuitDone;
+    /// <inheritdoc cref="SymbolMap.ClientQuit"/>
+    public static ClientQuitFn ClientQuit => (ClientQuitFn)(_ClientQuitDone ? _ClientQuit : Resolve(ref _ClientQuit, ref _ClientQuitDone, SymbolMap.ClientQuit));
     private static IntPtr _SdlGlCreateContext;
     private static bool _SdlGlCreateContextDone;
     /// <inheritdoc cref="SymbolMap.SdlGlCreateContext"/>
@@ -8545,12 +8545,6 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.StartLoadBar"/>; returns the slot holding the next layer, or null.</summary>
     public static StartLoadBarFn* ChainStartLoadBar(this HookService h, StartLoadBarFn handler, int priority) =>
         (StartLoadBarFn*)h.Chain(SymbolMap.StartLoadBar, (IntPtr)handler, priority);
-    /// <summary>Hooks <see cref="SymbolMap.AppendToChatBuffer"/>; returns the original, or null.</summary>
-    public static AppendToChatBufferFn InstallAppendToChatBuffer(this HookService h, AppendToChatBufferFn handler) =>
-        (AppendToChatBufferFn)h.Install(SymbolMap.AppendToChatBuffer, (IntPtr)handler);
-    /// <summary>Chains onto <see cref="SymbolMap.AppendToChatBuffer"/>; returns the slot holding the next layer, or null.</summary>
-    public static AppendToChatBufferFn* ChainAppendToChatBuffer(this HookService h, AppendToChatBufferFn handler, int priority) =>
-        (AppendToChatBufferFn*)h.Chain(SymbolMap.AppendToChatBuffer, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.ChatWindowSetFilter"/>; returns the original, or null.</summary>
     public static ChatWindowSetFilterFn InstallChatWindowSetFilter(this HookService h, ChatWindowSetFilterFn handler) =>
         (ChatWindowSetFilterFn)h.Install(SymbolMap.ChatWindowSetFilter, (IntPtr)handler);
@@ -9379,6 +9373,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.RiShutdown"/>; returns the slot holding the next layer, or null.</summary>
     public static RiShutdownFn* ChainRiShutdown(this HookService h, RiShutdownFn handler, int priority) =>
         (RiShutdownFn*)h.Chain(SymbolMap.RiShutdown, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ClientQuit"/>; returns the original, or null.</summary>
+    public static ClientQuitFn InstallClientQuit(this HookService h, ClientQuitFn handler) =>
+        (ClientQuitFn)h.Install(SymbolMap.ClientQuit, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ClientQuit"/>; returns the slot holding the next layer, or null.</summary>
+    public static ClientQuitFn* ChainClientQuit(this HookService h, ClientQuitFn handler, int priority) =>
+        (ClientQuitFn*)h.Chain(SymbolMap.ClientQuit, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.SdlGlCreateContext"/>; returns the original, or null.</summary>
     public static SdlGlCreateContextFn InstallSdlGlCreateContext(this HookService h, SdlGlCreateContextFn handler) =>
         (SdlGlCreateContextFn)h.Install(SymbolMap.SdlGlCreateContext, (IntPtr)handler);

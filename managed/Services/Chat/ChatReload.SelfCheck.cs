@@ -17,11 +17,11 @@ internal static class ChatReloadChecks
         old.Windows[1].AddTab(tell);
         old.EnterWorld("10.0.0.1:5121");
 
-        ChatLayout fresh = ChatService.Rebuilt(old, ChatConfig.From(
+        ChatLayout fresh = ChatService.Rebuilt(old,
         [
             new("w0.x", "60"), new("w0.y", "70"), new("w0.w", "420"), new("w0.h", "310"),
             new("w0.t0.label", "Talk"), new("w0.t0.mask", "1"),
-        ]));
+        ]);
         check.Expect(fresh.Persists && fresh.Count == 1 && fresh.Main.W == 420f && fresh.Main.H == 310f,
             $"the pasted windows replace the old ones, and are the player's own to save: {fresh.Count} window(s), {fresh.Main.W}x{fresh.Main.H}");
         check.Expect(fresh.Main.Tabs.Count == 2 && fresh.Main.Tabs[0].Label == "Talk" && fresh.Main.Tabs[1] == tell,
@@ -29,9 +29,9 @@ internal static class ChatReloadChecks
         check.Expect(!fresh.WorldPending && fresh.EnterWorld("10.0.0.2:5121") && fresh.Main.Tabs.Count == 1,
             "the tell still goes when the player moves to another server");
 
-        ChatLayout plain = ChatService.Rebuilt(new ChatLayout(new ChatWindow(10, 10, 400, 300, [new Tab("Old", 1u)])), ChatConfig.From([]));
-        check.Expect(plain.Count == 1 && plain.Main.Tabs.Count == 1 && plain.Main.Tabs[0].Label == "All" && plain.WorldPending,
-            "a setup that says nothing of chat gives the default window with its All tab");
+        ChatLayout plain = ChatService.Rebuilt(new ChatLayout(new ChatWindow(10, 10, 400, 300, [new Tab("Old", 1u)])), []);
+        check.Expect(plain.Untouched && plain.Count == 2 && plain.Main.Tabs.Count == 1 && plain.Main.Tabs[0].Label == "Chat" && plain.WorldPending,
+            "a setup that says nothing of chat gives the default windows, talk and log");
         log.Info(check.Ok ? "ChatReload.SelfCheck: passed" : "ChatReload.SelfCheck: FAILED");
     }
 }

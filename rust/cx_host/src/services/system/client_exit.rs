@@ -3,7 +3,7 @@
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 
-use crate::engine::engine_gen::fns::{CrashHandlerLinuxFn, RiShutdownFn};
+use crate::engine::engine_gen::fns::{CrashHandlerLinuxFn, RiShutdownFn, client_quit};
 use crate::runtime::service::{HostContext, RustService};
 
 pub type QuitCb = unsafe extern "C" fn();
@@ -41,6 +41,18 @@ unsafe extern "C" fn on_shutdown(final_flag: i32) {
     if let Some(orig) = unsafe { crate::services::read_trampoline::<RiShutdownFn>(&ORIG_SHUTDOWN) } {
         unsafe { orig(final_flag) };
     }
+}
+
+/// Asks the client to quit: the main loop ends after this frame, and [`on_shutdown`] saves what a quit saves. False
+/// where the engine's `Quit()` did not resolve. Game thread.
+pub fn request_quit() -> bool {
+    let Some(quit) = client_quit() else {
+        crate::runtime::log::global_always("ClientExit: the engine's Quit() did not resolve, so CX cannot close the client");
+        return false;
+    };
+    crate::runtime::log::global_always("ClientExit: CX was asked to quit the client");
+    unsafe { quit() };
+    true
 }
 
 pub struct ClientExitRustService;

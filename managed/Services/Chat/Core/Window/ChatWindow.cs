@@ -85,7 +85,8 @@ public sealed partial class ChatWindow
     /// scrollbar, padding, and input bar independently of other chat windows.</summary>
     public float Scale = DefaultScale;
     /// <summary>Live chrome scale for this window: <see cref="Metrics.Scale"/> multiplied by its clamped <see cref="Scale"/>.</summary>
-    public float ChromeScale => Metrics.Scale * (float.IsFinite(Scale) ? System.Math.Clamp(Scale, MinScale, MaxScale) : DefaultScale);
+    public float ChromeScale => Metrics.Scale * ClampedScale;
+    private float ClampedScale => float.IsFinite(Scale) ? System.Math.Clamp(Scale, MinScale, MaxScale) : DefaultScale;
     /// <summary>Per-window background opacity in [0,1]: 0 hides the background and frame, 1 draws solid (opaque).</summary>
     public float BgOpacity = DefaultBgOpacity;
     /// <summary>Gradient direction in degrees: 0 runs left to right, 90 top to bottom (Radial ignores it).</summary>
@@ -129,8 +130,8 @@ public sealed partial class ChatWindow
     /// Build reads it to highlight the hovered frame.</summary>
     public int HoveredPortrait = -1;
 
-    /// <summary>The shell sets this each rebuild = own-input && typing. The input strip + dropdown only
-    /// exist (render + hit-test) while it's true.</summary>
+    /// <summary>The shell sets this each rebuild: typing in this window, or an input line that always shows. The input strip
+    /// + dropdown only exist (render + hit-test) while it's true.</summary>
     public bool FooterVisible;
 
     /// <summary>Put the input strip at the top of the window, under the tab bar, instead of along its bottom edge.
@@ -217,6 +218,9 @@ public sealed partial class ChatWindow
         SendChannel = ch;
         if (isSticky(ch)) Active.StickyChannel = ch;
     }
+
+    /// <summary>A channel picked in the list (<see cref="PickStays"/>).</summary>
+    internal void PickChannel(Channel ch) => SelectChannel(ch, PickStays ? static c => c != Channel.Tell : ChatKnobs.IsSticky);
 
     /// <summary>Advance <see cref="SendChannel"/> to the next selectable channel in <see cref="SendChannels"/> order
     /// (<paramref name="back"/>: previous), wrapping around. Leaves <see cref="Tab.StickyChannel"/> untouched so
@@ -436,21 +440,21 @@ public sealed partial class ChatWindow
     /// <summary>Whether the tab bar drew in the last build: an Input-on-top strip takes its place while it hides.</summary>
     public bool HeaderShown = true;
 
-    /// <summary>Top y of the one-row input strip, inside the frame: along its bottom edge, or with
+    /// <summary>Top y of the one-row input strip: the bar's, or inside the frame along its bottom edge, or with
     /// <see cref="InputOnTop"/> under the tab bar -- in its place while it hides. Only live while <see cref="FooterVisible"/>.</summary>
-    public float StripTop => InputOnTop ? Y + (HeaderShown ? HeaderH : 0f) : Y + H - WinFooterH;
+    public float StripTop => InputMode == InputMode.Bar ? BarRect.Y : InputOnTop ? Y + (HeaderShown ? HeaderH : 0f) : Y + H - WinFooterH;
     /// <summary>The dropdown button (closed state) on the strip's top row (where the renderer draws it).</summary>
-    public bool OverDropdownButton(float mx, float my)
-        => mx >= X && mx < X + WinDropdownW && my >= StripTop && my < StripTop + WinFooterH;
+    public bool OverDropdownButton(float mx, float my) => StripZoneAt(mx, my) == ChatStripZone.Button;
     /// <summary>Top y of channel-list item <paramref name="i"/>. The list stacks over the body, away from the window
     /// edge the strip sits on: up from the strip along the bottom, down from it under the tab bar.</summary>
-    public float ChannelItemTop(int i) => InputOnTop ? StripTop + WinFooterH * (i + 1) : StripTop - WinFooterH * (i + 1);
+    public float ChannelItemTop(int i) => ListDown ? StripTop + WinFooterH * (i + 1) : StripTop - WinFooterH * (i + 1);
     /// <summary>Channel-list item under the pointer while open: returns the <see cref="SendChannels"/>
     /// index of the hit channel, or -1. Only selectable rows are hit-testable (Tell hidden when other
     /// channels exist); the row counter runs over visible entries so the geometry matches the renderer.</summary>
     public int ChannelItemAt(float mx, float my)
     {
-        if (mx < X || mx >= X + WinDropdownW) return -1;
+        float x = Strip.X;
+        if (mx < x || mx >= x + WinDropdownW) return -1;
         int row = 0;
         for (int i = 0; i < SendChannels.Length; i++)
         {
@@ -483,8 +487,9 @@ public sealed partial class ChatWindow
     /// drag activates.</summary>
     private const float TabDragThreshold = 6f;
 
-    /// <summary>Whether this window has a grab bar that stretches it.</summary>
-    internal bool StretchesFromTop => ChatKnobs.StretchTop.V;
+    /// <summary>Whether this window has a grab bar that stretches it: one where the game has its chat stands on the input line,
+    /// so up is the only way.</summary>
+    internal bool StretchesFromTop => Pane != null || ChatKnobs.StretchTop.V;
 
     /// <summary>The pointer is on the grab bar, as <see cref="SetHoverTab"/> last saw it.</summary>
     private bool _grabHover;
@@ -526,6 +531,7 @@ public sealed partial class ChatWindow
             ThresholdResizes = false,
             InclusiveThreshold = true,
             MoveHandle = (mx, my) => !HasTabRow || (my <= Y + HeaderH && TabAt(mx, my) < 0),
+            OnApplied = Dragged,
         };
     }
 
@@ -642,19 +648,8 @@ public sealed partial class ChatWindow
     public bool HitTestFull(float mx, float my)
     {
         if (ClickThrough) return false;
-        if (Contains(mx, my)) return true;
-        if (!FooterVisible) return false;
-        if (ChannelListOpen)
-        {
-            int rows = 0;
-            foreach (Channel ch in SendChannels) if (CanSelect(ch)) rows++;
-            for (int i = 0; i < rows; i++)
-            {
-                float top = ChannelItemTop(i);
-                if (mx >= X && mx < X + WinDropdownW && my >= top && my < top + WinFooterH) return true;
-            }
-        }
-        return false;
+        if (Contains(mx, my) || StripZoneAt(mx, my) != ChatStripZone.None) return true;
+        return FooterVisible && ChannelListOpen && ChannelItemAt(mx, my) >= 0;
     }
 
     /// <summary>Grow the rect to the current scaled minimum. Called when Metrics.Scale or per-window Scale changes so a
@@ -711,6 +706,10 @@ public sealed partial class ChatWindow
 
     public bool OverResizeGrip(float mx, float my)
         => mx >= X + W - WinResizeGrip && mx <= X + W && my >= Y + H - WinResizeGrip && my <= Y + H;
+
+    /// <summary>The corner grip lies on the input strip here: an always visible strip must leave it reachable.</summary>
+    internal bool GripOverStrip(float mx, float my)
+        => InputMode == InputMode.Attached && !InputOnTop && !Locked && OverResizeGrip(mx, my);
 
     /// <summary>Set by the shell while a tab is dragged anywhere: a window with no tab row draws where one can be dropped.</summary>
     internal bool ShowDropRow;
@@ -788,14 +787,14 @@ public sealed partial class ChatWindow
             if (ChannelListOpen)
             {
                 int item = ChannelItemAt(mx, my);
-                if (item >= 0) { SelectChannel(SendChannels[item], ChatKnobs.IsSticky); UiSound.PlaySelect(); }
+                if (item >= 0) { PickChannel(SendChannels[item]); UiSound.PlaySelect(); }
                 ChannelListOpen = false;                           // any click closes the list
                 _pressConsumed = true;
                 return true;
             }
-            if (OverDropdownButton(mx, my)) { ChannelListOpen = true; UiSound.PlayButton(); _pressConsumed = true; return true; }
-            if (mx >= X && mx < X + W && my >= StripTop && my < StripTop + WinFooterH)
-            { _pressConsumed = true; return true; }                // click in the input strip: consume, no-op
+            ChatStripZone zone = GripOverStrip(mx, my) ? ChatStripZone.None : StripZoneAt(mx, my);
+            if (zone == ChatStripZone.Button) { ChannelListOpen = true; UiSound.PlayButton(); }
+            if (zone != ChatStripZone.None) { _pressConsumed = true; return true; }   // a click in the line itself is a no-op here
         }
 
         if (!TakesPointer(mx, my)) { _pressConsumed = false; return false; }
@@ -907,7 +906,7 @@ public sealed partial class ChatWindow
     public void BodyRect(out float bx, out float by, out float bw, out float bh, bool headerVisible = true)
     {
         float edge = FrameEdge, top = headerVisible ? HeaderH : 0f;
-        bool stripTop = FooterVisible && InputOnTop, stripBottom = FooterVisible && !InputOnTop;
+        bool strip = FooterVisible && InputMode != InputMode.Bar, stripTop = strip && InputOnTop, stripBottom = strip && !InputOnTop;
         bx = X; bw = W;
         by = stripTop ? StripTop + WinFooterH : Y + (top > 0f ? top : edge);
         bh = Y + H - (stripBottom ? WinFooterH : edge) - by;

@@ -179,26 +179,23 @@ internal static unsafe class SymbolMap
     public const string StartLoadBar = "_ZN13CClientExoApp12StartLoadBarEiPKci";
     // chat-render probe -- Linux-only throwaway; no Windows anchors (skip + log there).
     public const string AppendToMsgBuffer   = "_ZN10CGuiInGame17AppendToMsgBufferE10CExoStringjji7CResRef"; // inbound tap
-    // chat-render suppression: SkipOriginal these so vanilla draws nothing. AppendToChatBuffer stops
+    // chat-render suppression: while the CX chatbox is the chat these skip the original so vanilla draws nothing, and
+    // while it is off they hand every call on (cx_host::services::hud::chat). AppendToChatBuffer stops
     // new lines reaching the docked windows' text model; SetFilter stops any filter/split re-rendering the
-    // backlog (and both births of CReplyButton). The by-value CExoString param is freed by the CALLER
-    // (AppendToMsgBuffer, kept running) -- verified in the disasm -- so skipping is data- and leak-safe.
-    /// <summary>Declared as the SKIP shape, not the full ABI: nothing calls these, only installs a handler that
-    /// returns without forwarding, so the trailing arguments are never read and <c>long</c> leaves rax readable as
-    /// false/null (the Itanium mangling hides each real return type).</summary>
-    [Fn("long(IntPtr self, IntPtr text)")]
+    // backlog (and both births of CReplyButton).
+    /// <summary>CGuiInGameChatWindow::AppendToChatBuffer(CExoString, uint, uint, int, CResRef) -> void, both classes by
+    /// value: the callee frees the string on Win64, the caller on Linux. No [Fn]: it cannot spell a by-value class, so
+    /// the handler carries the shape, as for <see cref="AppendToMsgBuffer"/>.</summary>
     public const string AppendToChatBuffer  = "_ZN20CGuiInGameChatWindow18AppendToChatBufferE10CExoStringjji7CResRef";
-    /// <inheritdoc cref="AppendToChatBuffer"/>
-    [Fn("long(IntPtr self)")]
+    /// <summary>CGuiInGameChatWindow::SetFilter(uint mask, CGuiInGameMessage** messages, uint count) -> void.</summary>
+    [Fn("void(IntPtr self, uint mask, IntPtr messages, uint count)")]
     public const string ChatWindowSetFilter = "_ZN20CGuiInGameChatWindow9SetFilterEjPP17CGuiInGameMessagej";
-    // ...and the chrome: SkipOriginal Show on the docked window + input prompt so they never activate into
+    // ...and the chrome: Show on the docked window + input prompt, skipped so they never activate into
     // the render tree (Show pairs with Activate, Hide with Deactivate). The gate reads module-presence, not
     // the window's IsVisible flag, so keeping the window un-shown doesn't hide our own box.
-    /// <inheritdoc cref="AppendToChatBuffer"/>
-    [Fn("long(IntPtr self)")]
+    [Fn("void(IntPtr self)")]
     public const string ChatWindowShow      = "_ZN20CGuiInGameChatWindow4ShowEv";
-    /// <inheritdoc cref="AppendToChatBuffer"/>
-    [Fn("long(IntPtr self)")]
+    [Fn("void(IntPtr self)")]
     public const string ChatPromptShow      = "_ZN20CGuiInGameChatPrompt4ShowEv";
 
     // dialog reimplementation (#dialog): SkipOriginal the three GUI-layer entry points so the vanilla
@@ -832,6 +829,10 @@ internal static unsafe class SymbolMap
     /// before the services stop and SDL quits: the client is quitting, and nothing is drawn after it.</summary>
     [Fn("void(int final)")]
     public const string RiShutdown = "_ZN15RenderInterface8ShutdownEi";
+    /// <summary>The free function <c>Quit()</c> @0x42b160: raises <c>g_bExitProgram</c> and returns, so the main loop ends
+    /// after this frame and the client shuts down as it does behind the main menu's Exit button.</summary>
+    [Fn("void()")]
+    public const string ClientQuit = "_Z4Quitv";
     /// <summary><c>SDL_GL_CreateContext</c>, called once from <c>main</c> right after the window: a Vulkan session
     /// answers it with a token and no context. C linkage.</summary>
     [Fn("IntPtr(IntPtr window)")]
@@ -3822,6 +3823,7 @@ internal static unsafe class SymbolMap
         [SdlGetWindowWmInfo] = Nm("SDL_GetWindowWMInfo"),
         [SdlCreateWindow] = Nm("SDL_CreateWindow"),
         [RiShutdown] = Nm("?Shutdown@RenderInterface@@SAXH@Z"),
+        [ClientQuit] = Nm("?Quit@@YAXXZ"),
         [CrashHandlerLinux] = LinuxOnly("a signal handler: the Windows client crashes through its unhandled-exception filter instead"),
         [SdlGlCreateContext] = Nm("SDL_GL_CreateContext"),
         [SdlGlSetSwapInterval] = Nm("SDL_GL_SetSwapInterval"),

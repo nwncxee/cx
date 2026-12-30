@@ -18,11 +18,18 @@ public sealed class FontCatalog
     /// for a static font. A resource of the module's content carries its <see cref="Bytes"/>, and its resref as the path.</summary>
     public sealed record Face(string Family, int Weight, bool Italic, int Width, string Path, int Index, int VarMin, int VarMax, byte[]? Bytes = null)
     {
+        /// <summary>The image resource a font CX ships is read from; null for any other.</summary>
+        public string? Resource { get; init; }
         public bool Variable => VarMax > VarMin;
     }
 
     /// <summary>A catalog of no fonts.</summary>
     public static readonly FontCatalog Empty = new(new List<Face>(), new Dictionary<string, Face>());
+
+    /// <summary>The fonts CX ships as one <paramref name="family"/>, each named by its image resource and read when first drawn.</summary>
+    internal static FontCatalog Shipped(string family, IEnumerable<(string Resource, int Weight, bool Italic)> files)
+        => new(files.Select(f => new Face(family, f.Weight, f.Italic, NormalWidth, $"embedded {f.Resource}", 0, 0, 0) { Resource = f.Resource }).ToList(),
+               new Dictionary<string, Face>());
 
     /// <summary>The OS/2 width class of normal letters; any other width is a family of its own.</summary>
     internal const int NormalWidth = 5;

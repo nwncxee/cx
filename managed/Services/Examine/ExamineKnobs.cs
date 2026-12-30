@@ -1,5 +1,6 @@
 using CX.Framework;
 using CX.Ui;
+using CX.Services.Setup;
 
 namespace CX.Services.Examine;
 
@@ -21,7 +22,7 @@ internal static class ExamineKnobs
         G = KnobGroup.Declare("examine", "Interface", "Examine", master: "CX examine windows",
             masterHelp: "Examining an item, creature, object, spell or feat opens a CX window you can move, scale, keep open and copy text from. Off, the game's own panels open.",
             masterDefault: true, masterChanged: ExamineService.EnabledChanged, order: 248, title: "Examine windows");
-        Enabled = G.Master!;
+        Enabled = G.Master!.Ladder(SetupKnobs.Interface, false, true, true);
         Enabled.AllowServer();
         Size = G.Slider("size", "Window scale", MinSize, MaxSize, SizeStep, 1f, "x",
             help: "Scales the examine windows and their text. 1x is the size of the game's own examine panel. Ctrl+mouse wheel over one does the same.",

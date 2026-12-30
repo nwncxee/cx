@@ -211,9 +211,26 @@ internal static class HudPanelDraw
     /// and grip above the rows, <paramref name="foot"/> anything below.</summary>
     internal static void CentreAnchor(int vw, int vh, float minX, float minY, float maxX, float maxY, float spanX, int direction,
                                       float pad, float head, bool above, out float ax, out float ay, float foot = 0f)
-        => RustHost.HudHomeAnchor(vw, vh, minX, minY, maxX, maxY, spanX, direction, pad, head, foot, CentreGapPx * Metrics.Scale,
-                                  above, ChatWindow.DefaultX, ChatWindow.DefaultY, ChatWindow.DefaultW, ChatWindow.DefaultH,
-                                  out ax, out ay);
+    {
+        float ground = vh - Services.Quickbar.QuickbarService.ChatLift(vw, vh, Metrics.GameUiScale);
+        CxRect chat = RustHost.ChatStockWindow(vw, ground, Metrics.GameUiScale, ChatPane.Whole, 0f);
+        float bottom = RustHost.ChatStockStrip(vw, ground, Metrics.GameUiScale).Bottom;
+        RustHost.HudHomeAnchor(vw, vh, minX, minY, maxX, maxY, spanX, direction, pad, head, foot, CentreGapPx * Metrics.Scale,
+                               above, chat.X, chat.Y, chat.W, bottom - chat.Y, out ax, out ay);
+    }
+
+    /// <summary>The default anchor under a layout like the game's: where the game queues actions (the top left corner), or
+    /// where it shows effects (left of the portrait, growing away from it). The screen's edge moves a panel with a grip
+    /// down by the grip's height.</summary>
+    internal static void GameAnchor(int vw, float minX, float minY, float maxX, bool effects, out float ax, out float ay)
+    {
+        float gui = Metrics.GameUiScale;
+        ax = effects ? vw - PortraitPx * gui - maxX : EdgePx * gui - minX;
+        ay = EdgePx * gui - minY;
+    }
+
+    /// <summary>GUI px from the screen's edges to the game's first icon, and from the right edge to the portrait's left.</summary>
+    private const float EdgePx = 4f, PortraitPx = 83f;
 
     /// <summary>The room a panel's rows may fill next frame, relative to its anchor, for its layout's <c>room</c>
     /// (Rust <c>hud_panel::panel_room</c>): the screen less the panel's pad, head and foot, and short of the quickbar (each

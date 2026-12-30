@@ -1,5 +1,6 @@
 using CX.Framework;
 using CX.Ui;
+using CX.Services.Setup;
 
 namespace CX.Services.Radial;
 
@@ -34,7 +35,7 @@ internal static class RadialKnobs
             masterHelp: "Replaces the game's circular right-click menu with a fast, customizable dropdown menu. Off uses the stock radial menu.",
             order: 235, title: "Radial menu",
             header: "Drag items to reorder or promote them to the top menu; right-click any item to edit, hide, or reset it.");
-        Enabled = G.Master!.AllowServer();
+        Enabled = G.Master!.Ladder(SetupKnobs.Interface, false, true, true).AllowServer();
 
         G.Section("Behavior");
         Mode = G.Dropdown("mode", "Submenu style", new[] { ModeCascade, ModeDrill }, ModeCascade, new[] { "Cascade beside the row", "Drill down in place" },

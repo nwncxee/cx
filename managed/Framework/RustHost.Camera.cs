@@ -413,7 +413,7 @@ public static unsafe partial class RustHost
     // ---- HotkeyInput ----
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_hotkey_input_init(nint hooks, nint frames, byte chatEnabled);
+    private static extern byte cxrs_hotkey_input_init(nint hooks, nint frames);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_hotkey_input_wants_key(int key);
@@ -738,8 +738,8 @@ public static unsafe partial class RustHost
         return r;
     }
 
-    internal static bool HotkeyInputInit(HookService hooks, bool chatEnabled)
-        => cxrs_hotkey_input_init(hooks.RustHandle, FrameRegistry.Global.RustHandle, chatEnabled ? (byte)1 : (byte)0) != 0;
+    internal static bool HotkeyInputInit(HookService hooks)
+        => cxrs_hotkey_input_init(hooks.RustHandle, FrameRegistry.Global.RustHandle) != 0;
 
     internal static bool HotkeyInputWantsKey(int key) => cxrs_hotkey_input_wants_key(key) != 0;
     internal static bool HotkeyInputEmit(int code) => cxrs_hotkey_input_emit(code) != 0;

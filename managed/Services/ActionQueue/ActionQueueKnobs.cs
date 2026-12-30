@@ -1,5 +1,6 @@
 using CX.Framework;
 using CX.Ui;
+using CX.Services.Setup;
 
 namespace CX.Services.ActionQueue;
 
@@ -37,7 +38,7 @@ internal static class ActionQueueKnobs
         G = KnobGroup.Declare("actionqueue", "Interface", "Action Queue", master: "Enable CX action queue",
             masterHelp: "Replaces the action queue with a CX panel that names each action, its spell and target, how far away the target is, and how long similar actions took before.",
             masterDefault: false, order: 224, title: "Action queue");
-        Enabled = G.Master!;
+        Enabled = G.Master!.Ladder(SetupKnobs.Interface, false, false, true);
 
         G.Section("Display");
         Preview = HudPanelKnobs.Preview(G, "queue of actions", "actions.2da and the spell table");
@@ -85,7 +86,7 @@ internal static class ActionQueueKnobs
             help: "Hides the engine's own action queue while the CX panel is drawing. It comes back within a second of the CX panel stopping.");
         Anchor = HudPanelKnobs.Anchor(G, ActionQueueService.Reanchor);
         G.Button("resetpos", "Reset position", ActionQueueService.ResetPosition,
-            help: "Puts the panel back in the middle of the screen, just above the centre, where it sits until you move it. The effects panel sits just below.");
+            help: "Puts the panel back where it sits until you move it: just above the middle of the screen, or at the top left when Window layout is Like the game.");
 
         G.Section("Learned timings");
         G.Button("forget", "Forget learned timings", ActionQueueService.ForgetLearned, confirm: true,

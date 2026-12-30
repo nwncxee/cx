@@ -1,9 +1,10 @@
 using CX.Framework;
+using CX.Services.Setup;
 
 namespace CX.Services.Chat.Core;
 
-/// <summary>The <c>chat</c> group: the Restart master (<see cref="Enabled"/>, read through <c>Boot</c> -- off,
-/// <c>ChatService.Initialize</c> installs nothing and the stock chat window runs), the User rows, the Advanced
+/// <summary>The <c>chat</c> group: the master (<see cref="Enabled"/>, which <see cref="ChatService.Enabled"/>
+/// follows at the main menu -- off, the stock chat window runs), the User rows, the Advanced
 /// input-line toys, the Chat-only markup colours, and the Hidden per-window state (<see cref="Windows"/>: every
 /// <c>w&lt;N&gt;.*</c> key <see cref="ChatConfig"/> writes, edited on a window's gear, outside <c>/chat reset</c>).</summary>
 internal static class ChatKnobs
@@ -29,15 +30,19 @@ internal static class ChatKnobs
     internal static readonly CX.Ui.WindowPlacement VoicePlacement;
     internal static readonly Knob<float> VoiceX, VoiceY, VoiceBottom, VoiceW;
     internal static readonly Knob<bool> VoicePlaced;
+    /// <summary>Where the input line that is a bar of its own was dragged, and its width (0 = the chat's).</summary>
+    internal static readonly CX.Ui.WindowPlacement InputPlacement;
+    /// <summary>That bar stays where it is: it has no handles.</summary>
+    internal static readonly Knob<bool> InputLocked;
     internal static readonly KnobBag Windows;
 
     static ChatKnobs()
     {
         G = KnobGroup.Declare("chat", "Interface", "Chat", master: "Enable CX chatbox",
-            masterHelp: "Replaces the stock chat with multi-window, tabbed chat, portraits, and tell routing. Off uses the stock chat window.",
-            masterEffect: Effect.Restart, order: 210, title: "Chatbox",
+            masterHelp: "Replaces the stock chat with multi-window, tabbed chat, portraits, and tell routing. Off uses the stock chat window. A change made in a running game waits until you are back at the main menu.",
+            order: 210, title: "Chatbox",
             header: "Per-window size, opacity, tabs, and animations live on each chat window's gear icon.");
-        Enabled = G.Master!;
+        Enabled = G.Master!.Ladder(SetupKnobs.Interface, false, true, true);
 
         G.Section("Messages & alerts");
         TellOpen = G.Dropdown("tellopen", "When a tell arrives", new[] { 0, 1, 2 }, 0,
@@ -118,6 +123,9 @@ internal static class ChatKnobs
         VoiceX = VoicePlacement.X; VoiceY = VoicePlacement.Y; VoiceW = VoicePlacement.W!; VoicePlaced = VoicePlacement.Placed;
         VoiceBottom = G.Slider("voicebottom", "voicebottom", 0f, CX.Ui.WindowPlacement.RectMax, 1f, 0f, tier: Tier.Hidden).Share(Sharing.Always);
 
+        InputPlacement = new CX.Ui.WindowPlacement(G, prefix: "input", hasW: true, defaultW: 0f, minW: 0f);
+        InputLocked = G.Toggle("inputlocked", "inputlocked", false, Tier.Hidden);
+
         Windows = G.Bag("w");
         Windows.Shared = true;
     }
@@ -160,7 +168,7 @@ internal static class SnippetKnobs
         G = KnobGroup.Declare("snippets", "Interface", "Chat", master: "Enable text shortcuts",
             masterHelp: "Automatically expands short abbreviations when you press Space or Enter (press Ctrl+Z right after to undo).",
             parent: "chat.enabled", order: 212, title: "Text shortcuts");
-        Enabled = G.Master!.AllowServerDisableOnly();
+        Enabled = G.Master!.Ladder(SetupKnobs.Interface, false, true, true).AllowServerDisableOnly();
         List = G.List("list", "Shortcuts", hint: "Add one:  ;bow *bows deeply*",
                       help: "Enter a trigger word, a space, and its replacement text. Press Enter to add another, or click × to remove one.")
                 .Share(Sharing.Never);   // Enter expands and sends in one step, so a stranger's shortcut could run any command unseen

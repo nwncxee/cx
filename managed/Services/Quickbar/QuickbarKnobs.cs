@@ -1,5 +1,6 @@
 using CX.Framework;
 using CX.Ui;
+using CX.Services.Setup;
 
 namespace CX.Services.Quickbar;
 
@@ -44,11 +45,11 @@ internal static class QuickbarKnobs
             masterHelp: "Enables the custom CX quickbar and layout tweaks for the stock quickbar and compass. Off leaves the stock HUD unchanged.",
             masterChanged: QuickbarService.LayoutChanged, order: 230, title: "Quickbar & compass",
             header: "Turn on \"Use CX quickbar\" to drag the bar anywhere, show multiple rows at once, and bind keys by hovering slots.");
-        Enabled = G.Master!.AllowServer();
+        Enabled = G.Master!.Ladder(SetupKnobs.Interface, false, true, true).AllowServer();
 
         G.Section("CX quickbar");
         Replace = G.Toggle("replace", "Use CX quickbar", false, changed: QuickbarService.LayoutChanged,
-                           help: "Replaces the game's quickbar with CX's draggable, multi-row bar with hover keybinding. Clicks, menus, and drag-and-drop work normally.").AllowServer();
+                           help: "Replaces the game's quickbar with CX's draggable, multi-row bar with hover keybinding. Clicks, menus, and drag-and-drop work normally.").Ladder(SetupKnobs.Interface, false, false, true).AllowServer();
         Rows = G.Dropdown("rows", "Visible rows", new[] { 1, 2, 3 }, 1, new[] { "1 (as vanilla)", "2 (+ Shift)", "3 (+ Shift, Ctrl)" }, changed: QuickbarService.Relayout,
                           help: "Shows 1, 2, or all 3 quickbar sets (Plain, Shift, Ctrl) at once. With 1 row, holding Shift or Ctrl swaps sets like the stock bar.").AllowServer();
         Arrange = G.Dropdown("arrange", "Row layout", new[] { Stacked, SideBySide, Loose }, Stacked,
@@ -84,7 +85,7 @@ internal static class QuickbarKnobs
                         help: "Scales the CX quickbar buttons relative to your UI size.", changed: QuickbarService.Relayout).AllowServer();
         CellWidth = G.Slider("cellwidth", "Slot width", 1f, 2f, 0.05f, 1f, "x",
                              help: "Width of each CX quickbar button relative to its height. 1x is square; 2x matches vanilla's 2:1 wide buttons.",
-                             changed: QuickbarService.Relayout).AllowServer();
+                             changed: QuickbarService.Relayout).Ladder(SetupKnobs.Layout, 1f, 2f).AllowServer();
         Opacity = G.Slider("opacity", "Background opacity", 0.20f, 1f, 0.05f, 0.92f, "",
                            help: "Background opacity of the CX quickbar.").AllowServer();
         Labels = G.Toggle("labels", "Show key labels", true,

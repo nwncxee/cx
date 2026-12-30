@@ -80,7 +80,7 @@ internal static class SettingsShare
             .ShowIf = static () => _state.Pending != null;
         Button("undopaste", "Undo the last paste", UndoPaste, confirm: true,
             "Brings back the setup from before the last paste. Press it again to swap back.")
-            .ShowIf = static () => BackupPath() is string p && File.Exists(p);
+            .ShowIf = static () => Saved(BackupName);
         g.Section("");
 
         void Part(SetupParts part, string key, string label, string help)
@@ -107,8 +107,29 @@ internal static class SettingsShare
     }
 
     /// <summary>Where the replaced setup is kept, or null off-device, where <c>cx.cfg</c>'s folder is the real user's.</summary>
-    private static string? BackupPath()
-        => EngineLink.InClient() && Path.GetDirectoryName(Settings.Path) is { Length: > 0 } dir ? Path.Combine(dir, BackupName) : null;
+    private static string? BackupPath(string name = BackupName)
+        => EngineLink.InClient() && Path.GetDirectoryName(Settings.Path) is { Length: > 0 } dir ? Path.Combine(dir, name) : null;
+
+    /// <summary>Save the present setup as <paramref name="name"/> beside <c>cx.cfg</c>: null, or why it could not be.</summary>
+    internal static string? Save(string name)
+    {
+        if (BackupPath(name) is not string path) return "only in the game";
+        return KnobFile.TryWriteAtomically(path, Compose(KnobGroup.All, out _), allowRetry: false, out string? error) ? null : error ?? "";
+    }
+
+    /// <summary>Whether <see cref="Save"/> or <see cref="SwapBack"/> left a setup under <paramref name="name"/>.</summary>
+    internal static bool Saved(string name) => BackupPath(name) is string p && File.Exists(p);
+
+    /// <summary>Bring back the whole setup saved as <paramref name="name"/> and save the present one there, so a second
+    /// time swaps back. Answers what it did, from <paramref name="done"/>, or why nothing changed.</summary>
+    internal static string SwapBack(string name, string done)
+    {
+        if (BackupPath(name) is not string path || !File.Exists(path)) return "There is no earlier setup to bring back.";
+        string text;
+        try { text = File.ReadAllText(path); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return $"Could not read {name}: {e.Message}"; }
+        return Read(KnobGroup.All, text, out Reading read) ?? Use(read, SetupParts.All, done, name);
+    }
 
     private static string CopySetup()
     {
@@ -161,17 +182,13 @@ internal static class SettingsShare
 
     private static string UndoPaste()
     {
-        if (BackupPath() is not string path) return "There is no paste to undo.";
-        string text;
-        try { text = File.ReadAllText(path); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return $"Could not read {BackupName}: {e.Message}"; }
         _state.Pending = null;
-        return Read(KnobGroup.All, text, out Reading read) ?? Use(read, SetupParts.All, "Your earlier setup is back");
+        return SwapBack(BackupName, "Your earlier setup is back");
     }
 
-    private static string Use(Reading read, SetupParts parts, string done)
+    private static string Use(Reading read, SetupParts parts, string done, string backupName = BackupName)
     {
-        if (BackupPath() is not string backup) return "Settings can only be replaced in the game.";
+        if (BackupPath(backupName) is not string backup) return "Settings can only be replaced in the game.";
         Outcome o = Replace(KnobGroup.All, read, parts, backup);
         if (o.Refused != null) return o.Refused;
         Applied?.Invoke(parts);

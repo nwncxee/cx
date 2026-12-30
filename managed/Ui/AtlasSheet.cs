@@ -8,8 +8,10 @@ namespace CX.Ui;
 
 /// <summary>A face to bake: TTF bytes, or a packed bitmap font's (keyed by their path), at a pixel height, and <paramref name="Index"/>, the font's
 /// place in a collection. <paramref name="IconsOnly"/> bakes only the <c>icon</c> rows -- a sprite face at 100+ px,
-/// where a full text face would eat the whole sheet; such a face is its own icon source and takes no part in the fills.</summary>
-public readonly record struct FaceRequest(string Typeface, byte[] Font, float Px, bool IconsOnly = false, int Index = 0);
+/// where a full text face would eat the whole sheet; such a face is its own icon source and takes no part in the fills.
+/// <paramref name="Fill"/> bakes only what the faces before it at its height send it: the icon rows and the letters their
+/// own fonts lack.</summary>
+public readonly record struct FaceRequest(string Typeface, byte[] Font, float Px, bool IconsOnly = false, int Index = 0, bool Fill = false);
 
 /// <summary>
 /// The one shared glyph sheet every face lives in, two planes over one layout: the coverage bitmap text at its baked
@@ -152,7 +154,7 @@ public sealed unsafe partial class AtlasSheet
     }
 
     /// <summary>One measured glyph awaiting placement: its face, codepoint, box, and (after packing) its texel origin. A
-    /// bitmap font's holds its own <see cref="Texels"/>, and its black layer is the box after it (<see cref="Under"/>).</summary>
+    /// bitmap font's holds its own <see cref="Texels"/>; its black layer, or the game's outline, is the box after it (<see cref="Under"/>).</summary>
     private struct Box { public int Face, Cp, W, H, X0, Y0, X, Y, Cx0, Cy0, Cx1, Cy1; public float Advance, Scale; public IntPtr Field; public byte[]? Texels; public bool Under; }
 
     /// <summary>Pack boxes into a square, doubling the side on overflow. Returns the side that fit, or 0 past the ceiling.
@@ -216,6 +218,21 @@ public sealed unsafe partial class AtlasSheet
         return RustHost.UiAtlasSdfBudgetStep(sdfWork, x0, y0, x1, y1, pts, budget, out sdfWork);
     }
 
+    /// <summary>The codepoints the faces measured so far at <paramref name="px"/> could not draw themselves.</summary>
+    private static HashSet<int> SentTo(float px, IReadOnlyList<FaceRequest> reqs, List<(int Face, int Cp, int Range, float Advance)> missing)
+    {
+        var sent = new HashSet<int>();
+        foreach ((int f, int cp, _, _) in missing) if (reqs[f].Px == px) sent.Add(cp);
+        return sent;
+    }
+
+    private static bool IsEmpty(byte* fi, int cp, float scale)
+    {
+        int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+        EngineFn.StbttGetCodepointBitmapBox(fi, cp, scale, scale, &x0, &y0, &x1, &y1);
+        return x1 <= x0 || y1 <= y0;
+    }
+
     /// <summary>Measure glyphs for each request in <paramref name="reqs"/> using native <c>stbtt_fontinfo</c> buffers.</summary>
     private static bool MeasureFaces(IReadOnlyList<FaceRequest> reqs, (int lo, int hi, string name, bool icon)[] ranges,
                                      string iconTypeface, ExtenderLog? log, IntPtr[] infos, IntPtr[] fonts,
@@ -262,13 +279,15 @@ public sealed unsafe partial class AtlasSheet
             face.LineHeight = (asc - desc + gap) * scale;
             int adv = 0, lsb = 0;
             if (EngineFn.StbttGetCodepointHMetrics != null) { EngineFn.StbttGetCodepointHMetrics(fi, ' ', &adv, &lsb); face.SpaceAdvance = adv * scale; }
+            if (FontRegistry.LookOf(r.Typeface) is GameText look) face.UseGameLook(look, r.Px);
 
-            bool isIconSrc = r.IconsOnly || r.Typeface == iconTypeface;
+            bool isIconSrc = r.IconsOnly || r.Fill || r.Typeface == iconTypeface;
+            HashSet<int>? sent = r.Fill ? SentTo(r.Px, reqs, missing) : null;
             long sdfWork = 0, sdfBudget = SdfWorkPerPx2 * (long)(r.Px * r.Px) + SdfWorkFloor;
             for (int ri = 0; ri < ranges.Length; ri++)
                 for (int cp = ranges[ri].lo; cp <= ranges[ri].hi; cp++)
                 {
-                    if (r.IconsOnly && !ranges[ri].icon) continue;
+                    if (r.IconsOnly && !ranges[ri].icon || sent != null && !sent.Contains(cp)) continue;
                     int ax = 0, al = 0;
                     if (EngineFn.StbttGetCodepointHMetrics != null) EngineFn.StbttGetCodepointHMetrics(fi, cp, &ax, &al);
                     float advance = ax * scale;
@@ -279,6 +298,8 @@ public sealed unsafe partial class AtlasSheet
                         if (r.IconsOnly) { face.Store(cp, new Glyph { Advance = advance }); continue; }   // no fill source: blank
                         missing.Add((f, cp, ri, advance)); continue;
                     }
+                    // An empty outline falls back like an unmapped glyph; known here, so a fill face after this one bakes it.
+                    if (!r.IconsOnly && !IsBlankCodepoint(cp) && IsEmpty(fi, cp, scale)) { missing.Add((f, cp, ri, advance)); continue; }
                     if (glyph > 0 && !CheckSdfBudget(fi, fn, r, cp, glyph, scale, ref sdfWork, sdfBudget))
                     {
                         log?.Always($"AtlasSheet: refused font '{r.Typeface}' at {r.Px} px -- its glyphs' distance fields pass the bake budget ({sdfBudget} pixel-points)");
@@ -346,7 +367,12 @@ public sealed unsafe partial class AtlasSheet
         for (int i = 0; i < total; i++)
         {
             Box b = results[i];
-            if (b.Field != IntPtr.Zero) { boxes.Add(b); continue; }
+            if (b.Field != IntPtr.Zero)
+            {
+                boxes.Add(b);
+                if (faces[b.Face].Look != null) boxes.Add(b with { Field = IntPtr.Zero, Under = true });
+                continue;
+            }
             var item = work[i];
             // A non-blank codepoint whose glyph outline is empty (zero contours) falls back like an unmapped glyph.
             if (b.W == 0 && !reqs[item.Face].IconsOnly && !IsBlankCodepoint(item.Cp))
@@ -362,11 +388,17 @@ public sealed unsafe partial class AtlasSheet
                                        out int dirtyY0, out int dirtyY1)
     {
         dirtyY0 = 0; dirtyY1 = 0;
-        foreach (ref Box b in bs)
+        for (int i = 0; i < bs.Length; i++)
         {
+            ref Box b = ref bs[i];
             if (b.Texels != null)
             {
                 PlaceBitmap(b, pixels, field, side, faces[b.Face]);
+                RustHost.UiAtlasDirtyBandUnion(dirtyY0, dirtyY1, b.Y, b.Y + b.H, side, out dirtyY0, out dirtyY1);
+                continue;
+            }
+            if (b.Under)   // the letter before it filled this box
+            {
                 RustHost.UiAtlasDirtyBandUnion(dirtyY0, dirtyY1, b.Y, b.Y + b.H, side, out dirtyY0, out dirtyY1);
                 continue;
             }
@@ -381,12 +413,19 @@ public sealed unsafe partial class AtlasSheet
             }
             RustHost.UiAtlasDirtyBandUnion(dirtyY0, dirtyY1, b.Y, b.Y + b.H, side, out dirtyY0, out dirtyY1);
             (float u0, float v0, float u1, float v1) = RustHost.UiGlyphUvRect(b.X, b.Y, b.W, b.H, side);
-            faces[b.Face].Store(b.Cp, new Glyph
+            var g = new Glyph
             {
                 U0 = u0, V0 = v0,
                 U1 = u1, V1 = v1,
                 W = b.W, H = b.H, XOff = b.X0, YOff = b.Y0, Advance = b.Advance,
-            });
+            };
+            if (faces[b.Face].Look is GameText look && i + 1 < bs.Length && bs[i + 1].Under)
+            {
+                ref Box under = ref bs[i + 1];
+                if (RustHost.GameTextFilter(pixels, side, b.X, b.Y, under.X, under.Y, b.W, b.H, look.Contrast, look.Outline))
+                    (g.UnderU, g.UnderV) = ((under.X - b.X) / (float)side, (under.Y - b.Y) / (float)side);
+            }
+            faces[b.Face].Store(b.Cp, g);
         }
     }
 
@@ -412,15 +451,15 @@ public sealed unsafe partial class AtlasSheet
         for (int i = 0; i < list.Count; i++) if (!list[i].IconsOnly && list[i].Typeface == list[0].Typeface) defaultByPx[list[i].Px] = i;
         for (int i = 0; i < list.Count; i++)
             if (!list[i].IconsOnly && !defaultByPx.ContainsKey(list[i].Px)) { defaultByPx[list[i].Px] = list.Count; list.Add(list[0] with { Px = list[i].Px }); }
-        // the icon rows' source face per px -- the default's twins when the default is the icon font, else
-        // an icon-font twin per px (only a font.default= override pays for these).
+        // the icon rows' source face per px -- the default's twins when the default is the icon font, else an icon-font
+        // face asked for at that px, or a fill twin, last in the list so every face that sends it glyphs is measured first.
         Dictionary<float, int> iconByPx = defaultByPx;
         if (icon.Font != null && !ReferenceEquals(icon.Font, list[0].Font))
         {
             iconByPx = new Dictionary<float, int>();
             for (int i = 0; i < list.Count; i++) if (list[i].Typeface == icon.Name) iconByPx[list[i].Px] = i;
             foreach (float px in defaultByPx.Keys)
-                if (!iconByPx.ContainsKey(px)) { iconByPx[px] = list.Count; list.Add(new FaceRequest(icon.Name, icon.Font, px)); }
+                if (!iconByPx.ContainsKey(px)) { iconByPx[px] = list.Count; list.Add(new FaceRequest(icon.Name + FillSuffix, icon.Font, px, Fill: true)); }
         }
         reqs = list;
         string iconTypeface = icon.Font != null && !ReferenceEquals(icon.Font, list[0].Font) ? icon.Name : list[0].Typeface;
@@ -480,6 +519,9 @@ public sealed unsafe partial class AtlasSheet
         }
     }
 
+    /// <summary>What a fill twin's name ends in, so no ask for the icon font itself is answered with a face of a few glyphs.</summary>
+    private const string FillSuffix = "|fill";
+
     /// <summary>Try to pack and rasterize ONLY <paramref name="req"/> (plus missing default/icon twins at the same px)
     /// into the remaining space of this sheet's live shelf cursor. Returns true without altering <c>Default</c> or
     /// existing glyph UVs when all new glyphs fit, leaving <paramref name="dirtyY0"/>..<paramref name="dirtyY1"/> set to
@@ -495,9 +537,10 @@ public sealed unsafe partial class AtlasSheet
             && !_faces.ContainsKey((_defaultReq.Typeface, req.Px)))
             added.Add(_defaultReq with { Px = req.Px });
         bool customIcon = _icon.Font != null && !ReferenceEquals(_icon.Font, _defaultReq.Font);
-        string iconTypeface = customIcon ? _icon.Name : _defaultReq.Typeface;
-        if (!req.IconsOnly && customIcon && req.Typeface != _icon.Name && !_faces.ContainsKey((_icon.Name, req.Px)))
-            added.Add(new FaceRequest(_icon.Name, _icon.Font!, req.Px));
+        bool ownIcons = req.Typeface == _icon.Name || _faces.ContainsKey((_icon.Name, req.Px));
+        string iconTypeface = !customIcon ? _defaultReq.Typeface : ownIcons ? _icon.Name : _icon.Name + FillSuffix;
+        if (!req.IconsOnly && customIcon && !ownIcons && !_faces.ContainsKey((iconTypeface, req.Px)))
+            added.Add(new FaceRequest(iconTypeface, _icon.Font!, req.Px, Fill: true));
 
         var missing = new List<(int Face, int Cp, int Range, float Advance)>();
         var faces = new GlyphAtlas[added.Count];
@@ -658,6 +701,11 @@ public sealed unsafe partial class AtlasSheet
                      "default twin also fills from embedded");
         check.Expect(fc2[0].TryGet(0x0416, out Glyph gx2) && gx2.W == 7,
                      "extra face skips a zero-width default entry and fills from embedded");
+
+        // A fill twin bakes what the faces at its own height lack, from either face and once each, and nothing of another height's.
+        var rq3 = new[] { new FaceRequest("default", new byte[1], 30f), new FaceRequest("custom", new byte[1], 30f), new FaceRequest("default", new byte[1], 18f) };
+        var miss3 = new List<(int, int, int, float)> { (0, 0x2699, 0, 1f), (1, 0x2699, 0, 1f), (1, 0x0414, 0, 1f), (2, 0x0416, 0, 1f) };
+        check.Expect(SentTo(30f, rq3, miss3).SetEquals(new[] { 0x2699, 0x0414 }), "a fill twin bakes only what the faces at its height send it");
 
         check.Expect(IsBlankCodepoint(0x0020) && IsBlankCodepoint(0x00A0) && IsBlankCodepoint(0x00AD)
                   && !IsBlankCodepoint(0x00D7) && !IsBlankCodepoint('x') && !IsBlankCodepoint(0x2014),

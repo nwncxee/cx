@@ -17,9 +17,9 @@ namespace CX.Ui;
 /// </summary>
 public static unsafe partial class TextRig
 {
-    /// <summary>The UI typeface's <see cref="FontRegistry"/> name: the embedded DejaVuSans (third_party/dejavu,
-    /// Bitstream Vera licence) unless <c>font.default=</c> overrides it. Shipped rather than searched:
-    /// a per-machine font meant per-machine metrics. Whatever it is bound to only ever decides how TEXT looks --
+    /// <summary>The UI typeface's <see cref="FontRegistry"/> name: the game's own font, or the embedded DejaVuSans
+    /// (third_party/dejavu, Bitstream Vera licence) before the game's content is read. Neither is searched for on the
+    /// machine: a per-machine font meant per-machine metrics. Whatever it is bound to only ever decides how TEXT looks --
     /// the chrome's icons come from <see cref="Icons"/>.</summary>
     private const string DefaultFace = FontRegistry.DefaultName;
 
@@ -47,7 +47,11 @@ public static unsafe partial class TextRig
         (0x0100, 0x017F, "Latin Extended-A", false),
         (0x0400, 0x04FF, "Cyrillic", false),
         (0x2013, 0x2014, "– — dashes", false),
+        (0x2018, 0x201E, "‘ ’ “ ” „ quotes", false),
+        (0x2022, 0x2022, "• bullet", false),
         (0x2026, 0x2026, "… ellipsis", false),
+        (0x20AC, 0x20AC, "€ euro", false),
+        (0x2122, 0x2122, "™ trade mark", false),
         (0x21BB, 0x21BB, "↻ restart", true),
         (0x25B8, 0x25B8, "▸ disclosure", true),
         (0x25BE, 0x25BE, "▾ arrow", true),
@@ -855,31 +859,91 @@ public static unsafe partial class TextRig
     }
 
     /// <summary>Re-reads every face the sheet is baked from, the default's binding included, and re-bakes when any font
-    /// changed under its name: the module's content brought or took a family. Cold, main thread.</summary>
-    public static void Refont()
+    /// changed under its name: the content was read, or the module's brought or took a family. A font the bake refuses is
+    /// dropped (<see cref="FontRegistry.Refuse"/>) and the rest baked without it, so one bad file in a hak neither keeps the
+    /// UI on its old fonts nor sinks every later bake. <paramref name="renamed"/> re-bakes though no font changed: a name
+    /// now stands for another font, and every owner of a face has to ask again. Cold, main thread.</summary>
+    public static void Refont(bool renamed = false)
     {
         lock (_bakeLock)
         {
             if ((_sheet == null && _batchDepth == 0) || _log == null || _requests.Count == 0) return;
-            if (!FontRegistry.Bind(_typeface)) { FontRegistry.Bind(DefaultFace); _typeface = DefaultFace; }   // its family left with the content
-            bool moved = false;
+            List<FaceRequest> before = new(_requests);
+            if (!Reread() && !renamed) return;
+            bool ok = BakeWithoutRefused(BakeAll, () => RefusedFonts(before), DropFont, () => Reread());
+            if (ok) { if (_sheet != null) _log.Info("TextRig: the content's fonts changed; sheet re-baked"); return; }
             for (int i = 0; i < _requests.Count; i++)
-            {
-                FaceRequest r = _requests[i];
-                if (r.IconsOnly) continue;
-                if (FontRegistry.Bytes(r.Typeface) is not byte[] b || b.AsSpan().SequenceEqual(r.Font)) continue;   // the same font re-read is no change
-                _requests[i] = r with { Font = b, Index = FontRegistry.Index(r.Typeface) };
-                moved = true;
-            }
-            if (!moved) return;
-            BeginBatch();
-            _batchDirty = true;
-            _batchFullRebake = true;
-            if (_sheet != null) FontChanged?.Invoke();
-            else _batchFontChanged = true;
-            if (EndBatch()) { if (_sheet != null) _log.Info("TextRig: the content's fonts changed; sheet re-baked"); }
-            else _log.Info("TextRig: the content's fonts changed but the re-bake was refused; the old sheet stays");
+                if (before.FindIndex(b => b.Typeface == _requests[i].Typeface && b.Px == _requests[i].Px && b.IconsOnly == _requests[i].IconsOnly) is >= 0 and int at)
+                    _requests[i] = before[at];
+            _log.Always("TextRig: the content's fonts changed but the re-bake was refused; the old sheet stays");
         }
+    }
+
+    /// <summary>Points every request at the font its name draws now. False when none moved. Under <see cref="_bakeLock"/>.</summary>
+    private static bool Reread()
+    {
+        if (!FontRegistry.Bind(_typeface)) { FontRegistry.Bind(DefaultFace); _typeface = DefaultFace; }   // its family left with the content
+        bool moved = false;
+        for (int i = 0; i < _requests.Count; i++)
+        {
+            FaceRequest r = _requests[i];
+            if (r.IconsOnly) continue;
+            if (FontRegistry.Bytes(r.Typeface) is not byte[] b || b.AsSpan().SequenceEqual(r.Font)) continue;   // the same font re-read is no change
+            _requests[i] = r with { Font = b, Index = FontRegistry.Index(r.Typeface) };
+            moved = true;
+        }
+        return moved;
+    }
+
+    /// <summary>One full bake of the requests as they stand; false when it is refused.</summary>
+    private static bool BakeAll()
+    {
+        BeginBatch();
+        _batchDirty = true;
+        _batchFullRebake = true;
+        if (_sheet != null) FontChanged?.Invoke();
+        else _batchFontChanged = true;
+        return EndBatch();
+    }
+
+    /// <summary>The typefaces whose font is not the one <paramref name="before"/> held and cannot be baked alone.</summary>
+    private static List<string> RefusedFonts(List<FaceRequest> before)
+    {
+        var refused = new List<string>();
+        foreach (FaceRequest r in _requests.ToArray())
+        {
+            if (r.IconsOnly || refused.Contains(r.Typeface) || before.Exists(b => ReferenceEquals(b.Font, r.Font))) continue;
+            if (AtlasSheet.Bake(new[] { r }, Ranges, Icons, StartSide, _log!, buildMips: false) == null) refused.Add(r.Typeface);
+        }
+        return refused;
+    }
+
+    /// <summary>Gives up the font behind <paramref name="typeface"/>, out loud: <c>default</c>'s is the UI typeface's when one is picked.</summary>
+    private static void DropFont(string typeface)
+    {
+        string name = typeface == DefaultFace ? _typeface : typeface;
+        _log?.Always($"TextRig: the font {name} now draws cannot be used; drawing the one it falls back to");
+        FontRegistry.Refuse(name);
+    }
+
+    /// <summary>How many times <see cref="BakeWithoutRefused"/> gives up fonts before it gives up the bake: the picked
+    /// typeface, then the game's font under <c>default</c>, then whatever a window asks for.</summary>
+    private const int DropRounds = 3;
+
+    /// <summary><paramref name="bake"/>, and while it is refused: <paramref name="drop"/> each font <paramref name="refused"/>
+    /// blames, <paramref name="reread"/> what the names draw now, and bake again. False, with nothing baked, when no font is to
+    /// blame or <see cref="DropRounds"/> were not enough.</summary>
+    internal static bool BakeWithoutRefused(Func<bool> bake, Func<List<string>> refused, Action<string> drop, Action reread)
+    {
+        for (int round = 0; round < DropRounds; round++)
+        {
+            if (bake()) return true;
+            List<string> bad = refused();
+            if (bad.Count == 0) return false;
+            foreach (string name in bad) drop(name);
+            reread();
+        }
+        return bake();
     }
 
     /// <summary>Point every request of the default typeface at font <paramref name="index"/> of <paramref name="font"/> (the

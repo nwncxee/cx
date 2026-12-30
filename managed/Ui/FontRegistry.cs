@@ -7,12 +7,24 @@ namespace CX.Ui;
 /// <summary>
 /// The typefaces the UI may ask for by short name: <c>font.&lt;name&gt;=&lt;path&gt;</c> in <c>cx.cfg</c>, plus
 /// every font installed on the machine under its full name from the <c>name</c> table. <c>default</c> is the
-/// embedded DejaVuSans unless <c>font.default=</c> in the file or <c>ui.typeface</c> (<see cref="Bind"/>) rebinds
+/// game's own font (<see cref="UseGameFonts"/>), and the embedded DejaVu Sans until the game's content has been read or
+/// when it has no such font; <c>font.default=</c> in the file or <c>ui.typeface</c> (<see cref="Bind"/>) rebinds
 /// it. A name that fails to load is a logged refusal resolving to the default face, never a missing-text frame.
 /// </summary>
 public static class FontRegistry
 {
     public const string DefaultName = "default";
+    /// <summary>The reserved name of the font the game's own chat draws in: <see cref="GameLargeFont"/> while the game's
+    /// Large Font option is on, <see cref="GameFont"/> while it is off, and <see cref="DefaultName"/> until the game's content
+    /// has been read or when it has neither.</summary>
+    public const string ChatName = "game chat";
+    /// <summary>What the Typeface lists call <see cref="ChatName"/>.</summary>
+    public const string ChatLabel = "Game chat font";
+    /// <summary>The resrefs of the game's two text fonts: the one its edit boxes, small dialog text and every unnamed font
+    /// use, and the one its Large Font option puts on chat and conversations.</summary>
+    internal const string GameFont = "fnt_default", GameLargeFont = "fnt_default_hr";
+    /// <summary>The family of the fonts CX ships, a choice on every machine: an installed copy wins over them.</summary>
+    internal const string ShippedFamily = "DejaVu Sans";
     /// <summary>The weight of regular letters: a font that says no weight is this one.</summary>
     public const int Regular = 400;
     /// <summary>The embedded DejaVuSans under its own reserved name: always loaded, never overridable from the
@@ -22,8 +34,9 @@ public static class FontRegistry
     /// in the cfg overrides it like any declared name.</summary>
     public const string MonospaceName = "monospace";
     private const string EmbeddedResource = "DejaVuSans";
-    /// <summary>The built-in DejaVu Sans files CX ships, each with its weight and whether it slants: the faces
-    /// <c>default</c> offers while no <c>font.default=</c> line rebinds it. The first is the embedded regular.</summary>
+    /// <summary>The built-in DejaVu Sans files CX ships, each with its weight and whether it slants: the family
+    /// <see cref="ShippedFamily"/>, and the bold, light and slanted faces of <c>default</c> while no <c>font.default=</c>
+    /// line rebinds it, since the game's own font is one upright weight. The first is the embedded regular.</summary>
     private static readonly (string Resource, int Weight, bool Italic)[] BuiltIn =
     {
         (EmbeddedResource, Regular, false), ("DejaVuSans-Bold", 700, false), ("DejaVuSans-ExtraLight", 200, false),
@@ -39,13 +52,32 @@ public static class FontRegistry
         public string? Refusal;
         /// <summary>The font's index inside a collection; 0 for a single font.</summary>
         public int Index;
+        /// <summary>How the game draws this font; null for a font that is not the game's chat's.</summary>
+        internal GameText? Look;
     }
 
     private static readonly Dictionary<string, Entry> _entries = new(StringComparer.OrdinalIgnoreCase);
     private static bool _loaded;
     private static ExtenderLog? _log;
-    /// <summary>What <c>default</c> was bound to at load: the embedded font or the <c>font.default=</c> file.</summary>
+    /// <summary>What <c>default</c> is bound to while <c>ui.typeface</c> names no other: <see cref="_loadTime"/>, or the game's font.</summary>
     private static Entry? _boot;
+    /// <summary>What <c>default</c> was bound to at load: the embedded font or the <c>font.default=</c> file.</summary>
+    private static Entry? _loadTime;
+
+    private sealed class GameFontState
+    {
+        /// <summary>A <c>font.default=</c> line loaded, and wins over the game's font.</summary>
+        public bool Declared;
+        /// <summary>The game's fonts under their face names, null while the content has none that can be drawn.</summary>
+        public Entry? Plain, Large;
+        /// <summary>The game's Large Font option, on by default as in the game.</summary>
+        public bool LargeOn = true;
+        public Entry? Chat => (LargeOn ? Large : Plain) ?? Plain ?? Large;
+    }
+
+    private static readonly GameFontState _game = new();
+    /// <summary>The fonts CX ships, under every installed font.</summary>
+    private static readonly FontCatalog _shippedFonts = FontCatalog.Shipped(ShippedFamily, BuiltIn);
     /// <summary>The installed fonts, scanned once on first ask (or handed in by <see cref="UseCatalog"/>).</summary>
     private static FontCatalog? _catalog;
     private static string[]? _names;
@@ -73,8 +105,9 @@ public static class FontRegistry
 
     private static readonly ScanState _scan = new();
 
-    /// <summary>The <c>ui.typeface</c> choices: <c>default</c>, then the base game's own families, sorted, then every other
-    /// cfg-declared name and family, sorted; a cfg name shadows a family of the same name. Rebuilt whenever the fonts change.</summary>
+    /// <summary>The <c>ui.typeface</c> choices: <c>default</c>, then <see cref="ChatName"/> once the game's fonts are read, then
+    /// the base game's own families, sorted, then every other cfg-declared name and family, sorted; a cfg name shadows a
+    /// family of the same name. Rebuilt whenever the fonts change.</summary>
     public static string[] Names
     {
         get
@@ -91,7 +124,7 @@ public static class FontRegistry
             if (_catalog == null && !SelfCheckGuard.Enabled)
             {
                 StartInstalledScan();
-                fonts = _content;
+                fonts = _content.Over(_shippedFonts);
             }
             else
             {
@@ -99,9 +132,16 @@ public static class FontRegistry
             }
             foreach (string n in fonts.Families) set.Add(n);
             string[] game = fonts.GameFamilies.Where(set.Remove).ToArray();
-            return _names = game.Prepend(DefaultName).Concat(set).ToArray();
+            string[] first = _game.Chat != null ? [DefaultName, ChatName] : [DefaultName];
+            return _names = first.Concat(game).Concat(set).ToArray();
         }
     }
+
+    /// <summary>What the lists call each of <see cref="Names"/>, index-aligned.</summary>
+    public static string[] Labels => Array.ConvertAll(Names, LabelOf);
+
+    /// <summary>What a list calls <paramref name="name"/>.</summary>
+    public static string LabelOf(string name) => name == ChatName ? ChatLabel : name;
 
     private static void StartInstalledScan()
     {
@@ -159,8 +199,8 @@ public static class FontRegistry
         return _catalog ??= FontCatalog.Scan(Fontconfig("fc-list", "--format", FcListFormat), FontDirs(), d => _log?.Info($"FontRegistry: {d} not walked"));
     }
 
-    /// <summary>The fonts a name may draw: the loaded module's content laid over the installed fonts.</summary>
-    private static FontCatalog Catalog() => _merged ??= _content.Over(Installed());
+    /// <summary>The fonts a name may draw: the loaded module's content laid over the installed fonts, over those CX ships.</summary>
+    private static FontCatalog Catalog() => _merged ??= _content.Over(Installed()).Over(_shippedFonts);
 
     /// <summary>The entry for <paramref name="name"/>: declared, or an installed font read on this first ask
     /// (a read failure is its refusal). Null for a name nobody knows.</summary>
@@ -168,11 +208,13 @@ public static class FontRegistry
     {
         lock (_entries)
         {
+            if (name == ChatName || name.StartsWith(ChatName + KeySep, StringComparison.Ordinal)) return ChatEntry(name);
             if (_entries.TryGetValue(name, out Entry? e) || _faces.TryGetValue(name, out e)) return e;
             if (name.Equals(MonospaceName, StringComparison.OrdinalIgnoreCase)) return _entries[MonospaceName] = LoadSystemMonospace();
             if (Settings.Raw(Prefix + name) is string declared && name != EmbeddedName) return _entries[name] = Declared(name, declared);
             if (name.StartsWith(DefaultName + KeySep, StringComparison.Ordinal)) return _faces[name] = Shipped(name, name[(DefaultName.Length + 1)..]);
             if (Face(name) is not (FontCatalog.Face face, int weight)) return null;
+            if (face.Resource is string shipped) return _faces[name] = Shipped(name, shipped);
             e = new Entry { Name = name, Source = face.Path, Index = face.Index };
             try { e.Bytes = face.Bytes ?? File.ReadAllBytes(face.Path); } catch (Exception ex) { e.Refusal = ex.GetType().Name; }
             if (e.Bytes != null && face.Variable && weight != face.Weight)
@@ -187,6 +229,12 @@ public static class FontRegistry
         }
     }
 
+    /// <summary>The game font behind <see cref="ChatName"/> or one of its two face names; null while the content has none.</summary>
+    private static Entry? ChatEntry(string name)
+        => name == ChatName ? _game.Chat
+         : name == _game.Plain?.Name ? _game.Plain
+         : name == _game.Large?.Name ? _game.Large : null;
+
     /// <summary>The installed face a face name stands for, and the weight it draws at; null for any other name.</summary>
     private static (FontCatalog.Face, int)? Face(string name)
     {
@@ -195,8 +243,68 @@ public static class FontRegistry
         return Catalog().Pick(Encoding.UTF8.GetString(utf8, 0, famLen), weight, italic);
     }
 
+    /// <summary>Takes the game's two text fonts from the content just read, whatever file won for each resref; null for one
+    /// the content lacks or CX cannot draw. <c>default</c> draws <paramref name="plain"/> from the next <see cref="Bind"/> on
+    /// unless a <c>font.default=</c> line named a font, and CX's own again when it is null.</summary>
+    internal static void UseGameFonts(byte[]? plain, byte[]? large, GameText? plainLook = null, GameText? largeLook = null)
+    {
+        lock (_entries)
+        {
+            _game.Plain = GameEntry(GameFont, plain, plainLook);
+            _game.Large = GameEntry(GameLargeFont, large, largeLook);
+            _boot = plain == null || _game.Declared ? _loadTime
+                  : new Entry { Name = DefaultName, Source = $"{GameFont}.ttf, the game's font", Bytes = plain };
+            Forget();
+        }
+        Offer();
+    }
+
+    private static Entry? GameEntry(string resref, byte[]? bytes, GameText? look)
+        => bytes == null ? null : new Entry { Name = $"{ChatName}{KeySep}{resref}", Source = resref + ".ttf", Bytes = bytes, Look = look };
+
+    /// <summary>How the game draws the font behind <paramref name="name"/>, when it is <see cref="ChatName"/> or one of its two
+    /// face names; null for every other font.</summary>
+    internal static GameText? LookOf(string name)
+    {
+        lock (_entries) return ChatEntry(name)?.Look;
+    }
+
+    /// <summary>Follows the game's Large Font option. True when <see cref="ChatName"/> now draws another font.</summary>
+    internal static bool UseLargeChat(bool on)
+    {
+        lock (_entries)
+        {
+            if (_game.LargeOn == on) return false;
+            _game.LargeOn = on;
+            _keys.Clear();
+            return _game.Chat != null;
+        }
+    }
+
+    /// <summary>The heights the game's chat asks its two fonts at.</summary>
+    internal const int LargePx = 16, PlainPx = 14;
+
+    /// <summary>Never draw the font behind the face name <paramref name="name"/> again, which the bake refused: the name falls
+    /// back as an unknown one does, and <c>default</c> to the font it was bound to at load.</summary>
+    internal static void Refuse(string name)
+    {
+        const string why = "its glyphs could not be drawn";
+        lock (_entries)
+        {
+            if (name == DefaultName)
+            {
+                if (_entries.TryGetValue(name, out Entry? now) && ReferenceEquals(now, _boot)) _boot = _loadTime;
+                if (_boot != null) _entries[name] = _boot;
+                return;
+            }
+            if (Find(name) is not { Bytes: not null } e) return;
+            e.Refusal = why;
+            e.Bytes = null;
+        }
+    }
+
     /// <summary>Bind <c>default</c> to <paramref name="name"/> (<c>ui.typeface</c>); <c>default</c> itself restores
-    /// the load-time binding. False, and nothing moves, for an unknown or refused name.</summary>
+    /// the game's font, or the load-time binding. False, and nothing moves, for an unknown or refused name.</summary>
     public static bool Bind(string name)
     {
         Entry? e = name.Equals(DefaultName, StringComparison.OrdinalIgnoreCase) ? _boot : Find(name);
@@ -218,6 +326,7 @@ public static class FontRegistry
             string name = key.Substring(Prefix.Length);
             if (name.Length == 0) continue;
             if (name.Equals(EmbeddedName, StringComparison.OrdinalIgnoreCase)) { log.Info($"FontRegistry: {EmbeddedName} is reserved for the embedded font; {key} ignored"); continue; }
+            if (name.Equals(ChatName, StringComparison.OrdinalIgnoreCase)) { log.Info($"FontRegistry: {ChatName} is reserved for the game's font; {key} ignored"); continue; }
             _entries[name] = Declared(name, path);
         }
         var emb = new Entry { Name = EmbeddedName, Source = "embedded " + EmbeddedResource };
@@ -234,13 +343,15 @@ public static class FontRegistry
             if (d != null) { log.Info($"FontRegistry: {DefaultName} override refused ({d.Refusal}); using the embedded font"); e.Source = $"{e.Source} ({d.Source} REFUSED: {d.Refusal})"; }
             _entries[DefaultName] = e;
         }
-        _boot = _entries[DefaultName];
+        else _game.Declared = true;
+        _boot = _loadTime = _entries[DefaultName];
     }
 
     /// <summary>The entry of a font CX ships, read from the image: one of the built-in DejaVu Sans files.</summary>
     private static Entry Shipped(string name, string resource)
     {
         var e = new Entry { Name = name, Source = $"embedded {resource}" };
+        if (resource == EmbeddedResource && _entries.TryGetValue(EmbeddedName, out Entry? regular)) { e.Bytes = regular.Bytes; e.Refusal = regular.Refusal; return e; }
         using Stream? s = typeof(FontRegistry).Assembly.GetManifestResourceStream(resource);
         if (s == null) e.Refusal = "resource missing from the image";
         else { e.Bytes = new byte[s.Length]; s.ReadExactly(e.Bytes); }
@@ -439,12 +550,12 @@ public static class FontRegistry
     /// <summary>Offers <see cref="Names"/> to every Typeface row still alive.</summary>
     private static void Offer()
     {
-        string[] names = Names;
+        string[] names = Names, labels = Array.ConvertAll(names, LabelOf);
         lock (_lists)
         {
             _lists.RemoveAll(w => !w.TryGetTarget(out _));
             foreach (WeakReference<Knob<string>> w in _lists)
-                if (w.TryGetTarget(out Knob<string>? k)) k.Offer(names, names);
+                if (w.TryGetTarget(out Knob<string>? k)) k.Offer(names, labels);
         }
     }
 
@@ -464,11 +575,13 @@ public static class FontRegistry
 
     /// <summary>The registry name of <paramref name="family"/> at <paramref name="weight"/> and <paramref name="style"/>: a face
     /// name for an installed family, else <paramref name="family"/> itself -- a declared name, <c>default</c> or a font a hak
-    /// supplies is one face, drawn as it is.</summary>
+    /// supplies is one face, drawn as it is. <see cref="ChatName"/>'s says which of the game's fonts it is, or is
+    /// <c>default</c>'s regular face while there is none, so a move of either asks for a new face.</summary>
     public static string FaceKey(string family, int weight, int style)
     {
         lock (_entries)
         {
+            if (family == ChatName) return _game.Chat?.Name ?? DefaultName;
             if (_keys.TryGetValue((family, weight, style), out string? key)) return key;
             bool isDefault = family == DefaultName;
             bool declaredOrEntry = !isDefault && (_entries.ContainsKey(family) || Settings.Raw(Prefix + family) != null);
@@ -487,6 +600,7 @@ public static class FontRegistry
     {
         bool isDefault = name == DefaultName;
         if (isDefault) return RustHost.UiFontIsFamilySelectable(true, BuiltInDefault, false, false);
+        if (name == ChatName) return false;
         lock (_entries)
         {
             bool declaredOrEntry = _entries.ContainsKey(name) || Settings.Raw(Prefix + name) != null;
@@ -495,10 +609,10 @@ public static class FontRegistry
         }
     }
 
-    /// <summary>True while <c>default</c> is the built-in DejaVu Sans, which no <c>font.default=</c> line rebound.</summary>
+    /// <summary>True while no <c>font.default=</c> line names a font: <c>default</c>'s other weights and slants are then DejaVu Sans's.</summary>
     private static bool BuiltInDefault => Settings.Raw(Prefix + DefaultName) == null;
 
-    /// <summary>The built-in face a weight and style pick: <c>default</c> itself for the regular, else its file's name.</summary>
+    /// <summary>The face of <c>default</c> a weight and style pick: <c>default</c> itself for the regular, else a DejaVu Sans file's name.</summary>
     private static string BuiltInKey(int weight, int style)
     {
         if (!BuiltInDefault) return DefaultName;

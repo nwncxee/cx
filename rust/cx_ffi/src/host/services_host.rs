@@ -11,7 +11,7 @@ use cx_host::services::camera::drive::{
     CameraDriveRustService, CameraDriveStats, stats as camera_drive_stats,
 };
 use cx_host::services::system::client_exit::{
-    ClientExitRustService, CrashQuittingCb, CrashSetOrigCb, QuitCb, configure as exit_configure,
+    ClientExitRustService, CrashQuittingCb, CrashSetOrigCb, QuitCb, configure as exit_configure, request_quit,
 };
 use cx_host::services::hotkeys::server_link::{
     ArmSetCb, HotkeyServerLinkRustService, PolicyApplyCb, PresentTokenCb,
@@ -79,6 +79,12 @@ pub unsafe extern "C" fn cxrs_prompt_command_init(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_prompt_echo(ptr: *const u8, len: usize) {
     prompt_echo(unsafe { slice_or_empty(ptr, len) });
+}
+
+/// Quits the client after this frame; 0 where it cannot.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_client_quit() -> u8 {
+    request_quit() as u8
 }
 
 #[unsafe(no_mangle)]

@@ -7,9 +7,9 @@ namespace CX.Ui;
 internal static partial class FontRegistryApprovedExamples
 {
     /// <summary>The full name (name id 4) of the font a registry name draws, read from its own bytes; null for none.</summary>
-    private static string? FullNameOf(string name) => FontRegistry.Bytes(name) is byte[] b ? Sfnt.Read(b, 0)?.FullName : null;
+    internal static string? FullNameOf(string name) => FontRegistry.Bytes(name) is byte[] b ? Sfnt.Read(b, 0)?.FullName : null;
 
-    /// <summary>The built-in DejaVu Sans's own weights and slanted letters, from the files CX ships.</summary>
+    /// <summary>The weights and slanted letters of <c>default</c>, from the DejaVu Sans files CX ships.</summary>
     private static void BuiltIn(Checker check, string dir)
     {
         // E34 Given the UI typeface left at default, the built-in DejaVu Sans When the player sets the UI Default weight to
@@ -36,8 +36,9 @@ internal static partial class FontRegistryApprovedExamples
                 .SequenceEqual(new[] { "DejaVu Sans Oblique", "DejaVu Sans Bold Oblique", "DejaVu Sans Oblique" }));
 
         // E49 Given the UI typeface left at default, and a player who touches no Default weight or Default style row When the
-        // client starts after the update Then the UI draws the built-in DejaVu Sans exactly as before
-        Example(check, "E49 an untouched built-in face is the same face", () =>
+        // client starts after the update Then the UI draws the default face as it is: the built-in DejaVu Sans until the
+        // game's content is read, and the game's own font from then on (GameFontChecks)
+        Example(check, "E49 an untouched default is one face, drawn as it is", () =>
             FontRegistry.FaceKey(FontRegistry.DefaultName, FontRegistry.Regular, FontRegistry.StyleNormal) == FontRegistry.DefaultName
             && WithUi(FontRegistry.DefaultName, FontRegistry.Regular, FontRegistry.StyleNormal, () => FontRegistry.UiFace() == FontRegistry.DefaultName));
 

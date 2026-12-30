@@ -67,7 +67,7 @@ public sealed class TextStyle
             if (allowServer) Size.AllowServer();
         }
         FontRegistry.MigrateStored($"{g.Name}.{prefix}typeface", $"{g.Name}.{prefix}weight", $"{g.Name}.{prefix}style");
-        Typeface = FontRegistry.Lists(g.Dropdown(prefix + "typeface", "Typeface", FontRegistry.Names, FontRegistry.DefaultName, layout: true, tier: tier,
+        Typeface = FontRegistry.Lists(g.Dropdown(prefix + "typeface", "Typeface", FontRegistry.Names, FontRegistry.DefaultName, FontRegistry.Labels, layout: true, tier: tier,
                               changed: changed, open: true, help: $"Font for {what}. \"default\" matches the main UI typeface. Type to search."));
         Weight = g.Dropdown(prefix + "weight", "Default weight", RowWeights, 0, WeightNames, layout: true, tier: tier, changed: changed,
                             help: $"Font weight for {what} (400 regular, 700 bold). \"as UI\" matches the main UI.");

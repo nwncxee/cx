@@ -31,7 +31,11 @@ With both offsets at 0 the camera sits where the game puts it, and this setting 
 
 ## Choosing a font
 
-**Interface → Theme & fonts → Typeface** (`ui.typeface`) sets the font of every CX window, and most windows have a Typeface row of their own. The list starts with `default`, then the game's own fonts, then the fonts installed on your computer. A server's hak can add more while you play there.
+**Interface → Theme & fonts → Typeface** (`ui.typeface`) sets the font of every CX window, and most windows have a Typeface row of their own. The list starts with `default`, then **Game chat font**, then the game's own fonts, then the fonts installed on your computer. A server's hak can add more while you play there.
+
+- `default` is the font the game itself uses. In a window's own Typeface row it means the font you picked for all of them. Bold, light and italic text in `default` is drawn in DejaVu Sans, because the game's font has no such letters.
+- **Game chat font** is what the game's own chat draws in: one font while the game's **Large Font** option is on, another while it is off.
+- **DejaVu Sans** comes with CX, so it is always in the list. It is the font CX windows used before they moved to the game's own; pick it if you liked that look better.
 
 The game's fonts include the classic bitmap ones: **Classic Dialog**, **Classic Dialog Small**, **Classic Dialog Medium**, **Classic Galahad** and **Classic Console**. These are small pictures of letters, drawn pixel for pixel, so they behave a little differently:
 
@@ -153,6 +157,8 @@ To pin a window to a specific corner, edge, or centre instead of **Auto**:
 - **HUD widgets:** Open `/settings` and set **Anchor point** / **Minimap anchor** / **Quickcast anchor** / **Target frame anchor** (under Advanced settings) for the quickbar, minimap, Quickcast widget, FPS overlay, or tab-target frame, and **Anchor point** under **Action Queue** or **Effects List** for those panels, which anchor the corner they grow from ([HUD panels](hud-panels.md#where-the-panels-sit)).
 
 ## Chat window header and stretching
+
+Chat windows in the game's own look already stretch from the bar on top: see [Chatbox](chatbox.md). This part is about windows in CX's look.
 
 Drag the grip in a chat window's bottom-right corner to resize it. To pull it taller from the top instead, as in the stock chat, turn on **Stretch chat from the top edge** (`chat.stretchtop`, off by default) under **Chatbox** in `/settings`. Each chat window's header then gets a full-width grab bar above its tabs. Drag the bar anywhere along its length, and the bottom of the window stays where it is. The bar works on a locked window too; the lock still stops moving it and resizing it by the corner. With **Auto-hide header** on, the bar hides with the rest of the header until the pointer is over the window.
 

@@ -38,7 +38,7 @@ internal static class HudPanelKnobs
     /// until it is moved, or until a point is picked, which pins it where it is (<see cref="WindowPlacement.Reanchor"/>).</summary>
     internal static Knob<string> Anchor(KnobGroup g, Action changed)
         => g.Dropdown("anchor", "Anchor point", UiAnchor.ModeKeys, UiAnchor.ModeAuto, UiAnchor.ModeLabels, tier: Tier.Advanced,
-            help: "The screen point the panel keeps its distance to when the game window resizes, measured to the corner it grows from (where its first action or effect sits). Auto picks the nearest corner, edge middle or the centre whenever you move the panel, so one moved to the bottom right stays there on a bigger screen. Until you move it the panel keeps its home in the middle of the screen; picking a point pins it where it is.",
+            help: "The screen point the panel keeps its distance to when the game window resizes, measured to the corner it grows from (where its first action or effect sits). Auto picks the nearest corner, edge middle or the centre whenever you move the panel, so one moved to the bottom right stays there on a bigger screen. Until you move it the panel keeps its first place; picking a point pins it where it is.",
             changed: changed).AllowServer();
 
     /// <summary>The <c>overflow</c> dropdown.</summary>

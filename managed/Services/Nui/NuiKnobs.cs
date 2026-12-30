@@ -1,4 +1,5 @@
 using CX.Framework;
+using CX.Services.Setup;
 
 namespace CX.Services.Nui;
 
@@ -20,7 +21,7 @@ internal static class NuiKnobs
         G = KnobGroup.Declare("nui", "Interface", "Server Windows (NUI)", master: "Improve server windows (NUI)",
             masterHelp: "Enables smoother scrolling, faster list performance, and richer server-built UI features. Off uses stock NUI behavior.",
             order: 250, title: "Server windows (NUI)");
-        Enabled = G.Master!.AllowServer();
+        Enabled = G.Master!.Ladder(SetupKnobs.Interface, false, true, true).AllowServer();
 
         G.Section("Feel & appearance");
         NuiSounds = G.Toggle("sounds", "Window & button sounds", true,

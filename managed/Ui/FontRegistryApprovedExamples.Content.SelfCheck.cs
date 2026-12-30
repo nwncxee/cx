@@ -7,10 +7,12 @@ namespace CX.Ui;
 
 internal static partial class FontRegistryApprovedExamples
 {
-    /// <summary>The DejaVu Sans fixtures as a hak's resources: regular, bold, oblique and bold oblique, each under a resref.</summary>
+    /// <summary>The DejaVu fixtures as a hak's resources, each under a resref: DejaVu Sans regular, bold, oblique and bold
+    /// oblique, and DejaVu Sans Condensed, a family CX does not ship.</summary>
     private static readonly (string ResRef, string Fixture)[] HakDejaVu =
     {
         ("hakdv_r", "DejaVuSans.ttf"), ("hakdv_b", "DejaVuSans-Bold.ttf"), ("hakdv_i", "DejaVuSans-Oblique.ttf"), ("hakdv_bi", "DejaVuSans-BoldOblique.ttf"),
+        ("hakdc_r", "DejaVuSansCondensed.ttf"),
     };
 
     /// <summary>Server content holding the named resrefs of <see cref="HakDejaVu"/>, each from a hak.</summary>
@@ -38,7 +40,8 @@ internal static partial class FontRegistryApprovedExamples
     /// <summary>Fonts a hak, the module or NWSync supply: listed by family, drawn from their own bytes, held by a server's policy.</summary>
     private static void Content(Checker check, string dir)
     {
-        // a machine whose only installed family is Noto Sans, so DejaVu Sans comes from the hak alone
+        // a machine whose only installed family is Noto Sans; CX's own DejaVu Sans lies under a hak's, so where Old Fell has
+        // to be a font nobody else has it is played by DejaVu Sans Condensed
         FontCatalog noto = FontCatalog.Scan(null, new[] { Path.Combine(dir, "narrow") });
         FontCatalog all = FontCatalog.Scan(null, new[] { dir });
         string[] hakFour = { "hakdv_r", "hakdv_b", "hakdv_i", "hakdv_bi" };
@@ -76,13 +79,13 @@ internal static partial class FontRegistryApprovedExamples
         // Then it is not offered in any Typeface list; the base game's own fonts, a hak's, the module's and NWSync's are
         Example(check, "E56 a loose override font is not listed", () =>
         {
-            FontCatalog loose = FontCatalog.FromContent(new[] { ("ovrdv", FontSource.Loose, Fixture("DejaVuSans.ttf")) });
-            FontCatalog game = FontCatalog.FromContent(new[] { ("ovrdv", FontSource.Loose, Fixture("DejaVuSans.ttf")), ("basedv", FontSource.Game, Fixture("DejaVuSans-Bold.ttf")) });
-            FontCatalog mixed = FontCatalog.FromContent(new[] { ("ovrdv", FontSource.Loose, Fixture("DejaVuSans.ttf")), ("hakdv_b", FontSource.Server, Fixture("DejaVuSans-Bold.ttf")) });
+            FontCatalog loose = FontCatalog.FromContent(new[] { ("ovrdc", FontSource.Loose, Fixture("DejaVuSansCondensed.ttf")) });
+            FontCatalog game = FontCatalog.FromContent(new[] { ("ovrdc", FontSource.Loose, Fixture("DejaVuSansCondensed.ttf")), ("basedc", FontSource.Game, Fixture("DejaVuSansCondensed-Bold.ttf")) });
+            FontCatalog mixed = FontCatalog.FromContent(new[] { ("ovrdc", FontSource.Loose, Fixture("DejaVuSansCondensed.ttf")), ("hakdc_b", FontSource.Server, Fixture("DejaVuSansCondensed-Bold.ttf")) });
             return loose.Families.Length == 0
-                && WithFonts(noto, loose, () => !UiKnobs.Typeface.Choices.Contains(DejaVu))
-                && WithFonts(noto, game, () => UiKnobs.Typeface.Choices.Contains(DejaVu) && Drawn(FontRegistry.FaceKey(DejaVu, 400, FontRegistry.StyleNormal)) == "basedv.ttf#0@700")
-                && WithFonts(noto, mixed, () => Drawn(FontRegistry.FaceKey(DejaVu, 400, FontRegistry.StyleNormal)) == "hakdv_b.ttf#0@700");
+                && WithFonts(noto, loose, () => !UiKnobs.Typeface.Choices.Contains(DejaVuCondensed))
+                && WithFonts(noto, game, () => UiKnobs.Typeface.Choices.Contains(DejaVuCondensed) && Drawn(FontRegistry.FaceKey(DejaVuCondensed, 400, FontRegistry.StyleNormal)) == "basedc.ttf#0@700")
+                && WithFonts(noto, mixed, () => Drawn(FontRegistry.FaceKey(DejaVuCondensed, 400, FontRegistry.StyleNormal)) == "hakdc_b.ttf#0@700");
         });
 
         // E57 Given the player has Old Fell installed, and the server's hak supplies its own Old Fell When the player picks Old
@@ -98,13 +101,13 @@ internal static partial class FontRegistryApprovedExamples
         // module loads the UI draws Old Fell without the player picking it again
         Example(check, "E58 a saved hak font waits for its content", () => WithFonts(noto, FontCatalog.Empty, () =>
         {
-            Settings.Read("cx-fontcheck-e58.typeface=DejaVu Sans\n");
+            Settings.Read($"cx-fontcheck-e58.typeface={DejaVuCondensed}\n");
             try
             {
                 TextStyle w = Window("cx-fontcheck-e58");
-                bool menu = w.Typeface.V == DejaVu && w.Typeface.FormatStored() == DejaVu && FontRegistry.Effective(w.FaceName) == FontRegistry.DefaultName;
-                FontCatalog was = FontRegistry.UseContent(Hak(hakFour));
-                try { return menu && w.Typeface.V == DejaVu && Drawn(w.FaceName) == "hakdv_r.ttf#0@400"; }
+                bool menu = w.Typeface.V == DejaVuCondensed && w.Typeface.FormatStored() == DejaVuCondensed && FontRegistry.Effective(w.FaceName) == FontRegistry.DefaultName;
+                FontCatalog was = FontRegistry.UseContent(Hak("hakdc_r"));
+                try { return menu && w.Typeface.V == DejaVuCondensed && Drawn(w.FaceName) == "hakdc_r.ttf#0@400"; }
                 finally { FontRegistry.UseContent(was); }
             }
             finally { foreach (string k in new[] { "typeface", "weight", "style" }) Settings.Forget("cx-fontcheck-e58." + k); }
@@ -112,16 +115,16 @@ internal static partial class FontRegistryApprovedExamples
 
         // E59 Given the player picked Old Fell from a server's hak When they leave for a server or a module without that hak
         // Then Old Fell leaves every Typeface list, the UI draws the built-in face, and cx.cfg still holds Old Fell
-        Example(check, "E59 a hak's font leaves when its content does", () => WithFonts(noto, Hak(hakFour), () =>
-            WithUi(DejaVu, 400, FontRegistry.StyleNormal, () =>
+        Example(check, "E59 a hak's font leaves when its content does", () => WithFonts(noto, Hak("hakdc_r"), () =>
+            WithUi(DejaVuCondensed, 400, FontRegistry.StyleNormal, () =>
             {
                 TextStyle w = Window("cx-fontcheck-e59");
-                bool listed = UiKnobs.Typeface.Choices.Contains(DejaVu) && w.Typeface.Choices.Contains(DejaVu);
+                bool listed = UiKnobs.Typeface.Choices.Contains(DejaVuCondensed) && w.Typeface.Choices.Contains(DejaVuCondensed);
                 FontCatalog was = FontRegistry.UseContent(FontCatalog.Empty);
                 try
                 {
-                    return listed && !UiKnobs.Typeface.Choices.Contains(DejaVu) && !w.Typeface.Choices.Contains(DejaVu)
-                        && FontRegistry.Effective(FontRegistry.UiFace()) == FontRegistry.DefaultName && UiKnobs.Typeface.FormatStored() == DejaVu;
+                    return listed && !UiKnobs.Typeface.Choices.Contains(DejaVuCondensed) && !w.Typeface.Choices.Contains(DejaVuCondensed)
+                        && FontRegistry.Effective(FontRegistry.UiFace()) == FontRegistry.DefaultName && UiKnobs.Typeface.FormatStored() == DejaVuCondensed;
                 }
                 finally { FontRegistry.UseContent(was); }
             })));
@@ -172,7 +175,7 @@ internal static partial class FontRegistryApprovedExamples
             {
                 try
                 {
-                    bool refused = ServerPolicy.Apply("ui.typeface=DejaVu Sans") == 0 && !UiKnobs.Typeface.Enforced && UiKnobs.Typeface.V == Noto
+                    bool refused = ServerPolicy.Apply("ui.typeface=" + DejaVuCondensed) == 0 && !UiKnobs.Typeface.Enforced && UiKnobs.Typeface.V == Noto
                         && PolicyRefusals.All().Any(r => r.Key == "ui.typeface" && r.Reason.Length > 0);
                     // the same row takes a font that is there, so the refusal is the missing font's and not the row's
                     return refused && ServerPolicy.Apply("ui.typeface=Noto Sans") == 1 && UiKnobs.Typeface.Enforced;

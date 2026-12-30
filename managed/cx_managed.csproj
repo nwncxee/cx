@@ -79,7 +79,8 @@
   </ItemGroup>
 
   <!-- SMAA's precomputed area/search tables (third_party/smaa/LICENSE.txt), read once per context, and the
-       UI typeface (third_party/dejavu/LICENSE.txt). All three ride inside the image so the shipped artifact
+       DejaVu Sans files (third_party/dejavu/LICENSE.txt) the UI draws its icons, its bold and any letter the
+       game's font lacks from. All of them ride inside the image so the shipped artifact
        is one file per platform and the glyphs are the same on every machine. -->
   <ItemGroup>
     <EmbeddedResource Include="Alloy/Pass/SmaaArea.bin" LogicalName="SmaaArea" />

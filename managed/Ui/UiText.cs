@@ -62,6 +62,42 @@ public static class UiText
                                     ChromeCol col, float clipX, float alpha = 1f)
         => DrawTyped(b, atlas, s, from, startX, baseline, col.Rgb, clipX, alpha * col.A);
 
+    /// <summary>Draws a number that changes while it is on screen: as <see cref="DrawTyped(VertexBatch, GlyphAtlas, ReadOnlySpan{char}, float, float, uint, float, float)"/>,
+    /// with each digit centred in the widest one's cell, so a count or a timer never shifts what stands beside it. The game's
+    /// own font has digits of different widths. Zero-alloc.</summary>
+    internal static float DrawFigures(VertexBatch b, GlyphAtlas atlas, ReadOnlySpan<char> s, float startX, float baseline,
+                                      ChromeCol col, float clipX, float alpha = 1f)
+    {
+        uint rgb = col.Rgb;
+        float r = ((rgb >> 16) & 0xFF) / 255f, g = ((rgb >> 8) & 0xFF) / 255f, bl = (rgb & 0xFF) / 255f;
+        float penX = startX, y = RustHost.UiSnapCoord(baseline, true);
+        foreach (Rune ru in s.EnumerateRunes())
+        {
+            if (penX >= clipX) break;
+            float cell = FigureCell(atlas, ru, out float inset);
+            if (atlas.TryGet(ru.Value, out Glyph gl)) b.Glyph(gl, RustHost.UiSnapCoord(penX + inset, true), y, r, g, bl, alpha * col.A);
+            penX += cell;
+        }
+        return penX;
+    }
+
+    /// <summary>Advance width of <paramref name="s"/> as <see cref="DrawFigures"/> sets it (no draw); zero-alloc.</summary>
+    internal static float MeasureFigures(GlyphAtlas atlas, ReadOnlySpan<char> s)
+    {
+        float w = 0f;
+        foreach (Rune ru in s.EnumerateRunes()) w += FigureCell(atlas, ru, out _);
+        return w;
+    }
+
+    /// <summary>The room a character of a changing number takes, and how far into it its glyph starts.</summary>
+    internal static float FigureCell(GlyphAtlas atlas, Rune ru, out float inset)
+    {
+        float advance = atlas.AdvanceOf(ru);
+        float cell = GlyphAtlas.IsFigure(ru.Value) ? MathF.Max(atlas.FigureAdvance, advance) : advance;
+        inset = (cell - advance) * 0.5f;
+        return cell;
+    }
+
     /// <summary>
     /// As <see cref="Draw(VertexBatch, GlyphAtlas, string, float, float, uint, float, float)"/>, laid down the way a NUI skin
     /// lays its text: <paramref name="spacing"/> extra px after each glyph, and with <paramref name="snap"/> every glyph and
@@ -164,6 +200,18 @@ public static class UiText
         for (int k = 0; k < 100; k++) { b.Clear(); Draw(b, atlas, s, 0f, 15f, 0x336699, float.MaxValue); Measure(atlas, s); }
         long delta = before.Delta();
         check.Expect(delta == 0, $"100 token draws allocate nothing ({delta} bytes)");
+        // digits of two widths, as the game's own font has: a changing number keeps its width and its other characters' places
+        var uneven = new GlyphAtlas { LineHeight = 20, Ascent = 15 };
+        uneven.SetTestGlyph('1', 6f, 6, 12);
+        uneven.SetTestGlyph('8', 10f, 10, 12);
+        uneven.SetTestGlyph(':', 4f, 4, 12);
+        check.Expect(MeasureFigures(uneven, "1:11") == 34f && MeasureFigures(uneven, "8:88") == 34f && Measure(uneven, "1:11") == 22f,
+                     $"a number is as wide whatever its digits ({MeasureFigures(uneven, "1:11")}, {MeasureFigures(uneven, "8:88")})");
+        b.Clear();
+        float penEnd = DrawFigures(b, uneven, "1:8", 0f, 15f, ChromeCol.Opaque(0x336699), float.MaxValue);
+        v = b.ToArray();
+        check.Expect(penEnd == 24f && v[0] == 2f && v[6 * VertexBatch.Floats] == 10f && v[12 * VertexBatch.Floats] == 14f,
+                     $"a narrow digit stands in the middle of the widest one's cell ({v[0]}, {v[6 * VertexBatch.Floats]}, {v[12 * VertexBatch.Floats]}, pen {penEnd})");
         log.Info(check.Ok ? "UiText.SelfCheck: passed" : "UiText.SelfCheck: FAILED");
     }
 }

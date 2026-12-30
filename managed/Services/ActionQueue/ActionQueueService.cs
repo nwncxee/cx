@@ -2,6 +2,7 @@ using System;
 using System.Runtime.CompilerServices;
 using System.Text;
 using CX.Framework;
+using CX.Services.Setup;
 using CX.Ui;
 using static CX.Ui.PanelChrome;
 
@@ -202,9 +203,10 @@ public sealed class ActionQueueService : IExtenderService
     /// anchor, or the home band), so the panel caps what it shows instead of running off the screen.</summary>
     private static void FitRoom()
     {
-        bool held = _s.Frame is { Active: true }, home = !held && !ActionQueueKnobs.Placement.IsPlaced;
+        bool held = _s.Frame is { Active: true }, placed = ActionQueueKnobs.Placement.IsPlaced;
+        bool home = !held && !placed && !SetupKnobs.LikeGame;
         float ax = _s.Ax, ay = _s.Ay, sx0 = 0f, sx1 = 0f;
-        if (!held && !home)
+        if (!held && placed)
         {
             ActionQueueKnobs.Placement.EnsureAnchored(_s.Vw, _s.Vh, 0f, 0f);
             ActionQueueKnobs.Placement.ResolvePosition(_s.Vw, _s.Vh, 0f, 0f, 0f, 0f, out ax, out ay);
@@ -263,6 +265,7 @@ public sealed class ActionQueueService : IExtenderService
         {
             HudPanelDraw.CentreAnchor(vw, vh, minX, minY, maxX, maxY, NominalSpan(), (int)_s.Layout.Direction, pad, head,
                                       true, out float dx, out float dy);
+            if (SetupKnobs.LikeGame) HudPanelDraw.GameAnchor(vw, minX, minY, maxX, effects: false, out dx, out dy);
             ActionQueueKnobs.Placement.EnsureAnchored(vw, vh, 0f, 0f);
             ActionQueueKnobs.Placement.ResolvePosition(vw, vh, 0f, 0f, dx, dy, out ax, out ay);
             ax = Window.ClampAxis(ax + minX - pad, w, vw) - minX + pad;
@@ -433,10 +436,10 @@ public sealed class ActionQueueService : IExtenderService
     {
         if (n <= 0) return right;
         ReadOnlySpan<char> all = _s.Line.AsSpan(0, n);
-        float x = right - UiText.Measure(atlas, all);
+        float x = right - UiText.MeasureFigures(atlas, all);
         float pen = x;
-        if (tilde > 0) pen = UiText.DrawTyped(b, atlas, all[..tilde], pen, baseline, Accent2, float.MaxValue, a);
-        UiText.DrawTyped(b, atlas, all[tilde..], pen, baseline, warn ? Warn : tilde > 0 ? Accent2 : Tx2, float.MaxValue, a);
+        if (tilde > 0) pen = UiText.DrawFigures(b, atlas, all[..tilde], pen, baseline, Accent2, float.MaxValue, a);
+        UiText.DrawFigures(b, atlas, all[tilde..], pen, baseline, warn ? Warn : tilde > 0 ? Accent2 : Tx2, float.MaxValue, a);
         return x;
     }
 

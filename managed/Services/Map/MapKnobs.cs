@@ -1,5 +1,6 @@
 using CX.Framework;
 using CX.Ui;
+using CX.Services.Setup;
 
 namespace CX.Services.Map;
 
@@ -32,11 +33,12 @@ internal static class MapKnobs
             master: "Custom area map & minimap",
             masterHelp: "Replaces the stock area map with a resizable, smooth-zooming map, a persistent MMO-style circular or square minimap, tile discovery animations, and a full multiline map-pin editor.",
             masterDefault: false, masterChanged: MapService.MasterChanged, order: 246, title: "Area map & minimap");
-        Enabled = G.Master!.AllowServer();
+        Enabled = G.Master!.Ladder(SetupKnobs.Interface, false, false, true).AllowServer();
 
         G.Section("Minimap");
         Minimap = G.Toggle("minimap", "Show persistent minimap", true,
-            help: "Keeps a compact MMO-style minimap open on your HUD while in-game.").AllowServerDisableOnly();
+            help: "Keeps a compact MMO-style minimap open on your HUD while in-game. Starts off when Window layout is Like the game.")
+            .Ladder(SetupKnobs.Layout, true, false).AllowServerDisableOnly();
         Shape = G.Dropdown("shape", "Minimap shape",
             new[] { ShapeCircle, ShapeSquare, ShapeClock }, ShapeCircle,
             new[] { "Circle", "Square", "Clock only" },

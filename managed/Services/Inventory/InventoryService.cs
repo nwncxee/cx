@@ -5,6 +5,7 @@ using CX.Engine;
 using CX.Framework;
 using CX.Services.Camera;
 using CX.Services.Radial;
+using CX.Services.Setup;
 using CX.Ui;
 
 namespace CX.Services.Inventory;
@@ -237,6 +238,15 @@ public sealed unsafe partial class InventoryService : IExtenderService
         if (_inv.Open) Close(notify: false);
     }
 
+    /// <summary>Where the player put the window; else the middle of the screen, or the top left corner as the game has it.</summary>
+    private static void PlaceWindow(int vw, int vh)
+    {
+        (float x, float y) = SetupKnobs.LikeGame ? (0f, 0f) : ((vw - _inv.W) / 2f, (vh - _inv.H) / 2f);
+        InventoryKnobs.Placement.EnsureAnchored(vw, vh, _inv.W, _inv.H);
+        InventoryKnobs.Placement.ResolvePosition(vw, vh, _inv.W, _inv.H, x, y, out _inv.X, out _inv.Y);
+        _inv.ClampOnScreen(vw, vh);
+    }
+
     private static void Open()
     {
         _scale.OpenedByServer = GuiPanels.OpenedOverDisable(GuiPanel.Inventory);
@@ -247,9 +257,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
         int vw = TextRig.ViewportW, vh = TextRig.ViewportH;
         if (vw > 0 && vh > 0 && _inv.W > 0f && _inv.H > 0f)
         {
-            InventoryKnobs.Placement.EnsureAnchored(vw, vh, _inv.W, _inv.H);
-            InventoryKnobs.Placement.ResolvePosition(vw, vh, _inv.W, _inv.H, (vw - _inv.W) / 2f, (vh - _inv.H) / 2f, out _inv.X, out _inv.Y);
-            _inv.ClampOnScreen(vw, vh);
+            PlaceWindow(vw, vh);
         }
         else if (!InventoryKnobs.Placement.IsPlaced) { _inv.X = -1f; _inv.Y = -1f; }
         else { _inv.X = InventoryKnobs.Placement.X.V; _inv.Y = InventoryKnobs.Placement.Y.V; }
@@ -642,9 +650,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
         if (needsPos)
         {
             _scale.PositionDirty = false;
-            InventoryKnobs.Placement.EnsureAnchored(vw, vh, _inv.W, _inv.H);
-            InventoryKnobs.Placement.ResolvePosition(vw, vh, _inv.W, _inv.H, (vw - _inv.W) / 2f, (vh - _inv.H) / 2f, out _inv.X, out _inv.Y);
-            _inv.ClampOnScreen(vw, vh);
+            PlaceWindow(vw, vh);
         }
         float tp = FacePx(TextPx, _inv.S), sp = FacePx(SmallPx, _inv.S);
         string face = InventoryKnobs.Text.Typeface.V;

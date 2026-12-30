@@ -1237,7 +1237,7 @@ public sealed unsafe partial class DialogService : IExtenderService
         {
             float s = builtScale;
             panelW = System.Math.Clamp(vpW * 0.52f, System.Math.Min(vpW, 420f * s), System.Math.Min(vpW, 820f * s));
-            panelX = (vpW - panelW) * 0.5f;
+            panelX = Setup.SetupKnobs.LikeGame ? 0f : (vpW - panelW) * 0.5f;   // the game's own opens in the top left corner
         }
 
         float textX = panelX + PanelPad;
@@ -1345,12 +1345,13 @@ public sealed unsafe partial class DialogService : IExtenderService
         // panelY: top-anchored. Placed = the user's y, clamped so the panel stays fully on-screen -- against the
         // ACTUAL rest height (content, capped at the breakpoint), NOT the full breakpoint, so it can be dragged
         // right to the top (y=0) and bottom (panel bottom at vpH). A taller next node re-clamps it up to stay on
-        // screen. Default = a fixed slot above the bottom margin, sized for the breakpoint so the top never jumps.
+        // screen. Default = a fixed slot above the bottom margin, sized for the breakpoint so the top never jumps, or
+        // the top of the screen in a layout like the game's.
         float restPanelH = titleH + System.Math.Min(contentH, maxBodyH);
         float bottomMargin = System.Math.Min(BottomMarginPx * builtScale, vpH * 0.15f);
         float panelY = placed
             ? Window.ClampAxis(rawPanelY, restPanelH, vpH)   // framework on-screen clamp
-            : System.Math.Max(0f, vpH - bottomMargin - refH);
+            : Setup.SetupKnobs.LikeGame ? 0f : System.Math.Max(0f, vpH - bottomMargin - refH);
 
         // Title band: the speaker name only (nothing else), truncated at the right pad -- screen coords, fixed.
         var tb = new VertexBatch(atlas.SolidU, atlas.SolidV) { Outline = b.Outline };

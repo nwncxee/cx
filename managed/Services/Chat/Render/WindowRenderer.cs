@@ -503,7 +503,7 @@ public static partial class WindowRenderer
         int skinOver = sk?.Count ?? 0;   // the art from here on sits over the body, where the list covers it
         if (showFooter && win.ChannelListOpen)
         {
-            float fh = win.WinFooterH, lx0 = win.X, lx1 = win.X + win.WinDropdownW;
+            float fh = win.WinFooterH, lx0 = win.Strip.X, lx1 = lx0 + win.WinDropdownW;
             float minTop = float.MaxValue, maxBot = float.MinValue;
             int row = 0;
             for (int i = 0; i < ChatWindow.SendChannels.Length; i++)
@@ -771,23 +771,24 @@ public static partial class WindowRenderer
 
         List<Rune> runes = _runesScratch ??= new List<Rune>();
         InputStripLayout.Layout(win, atlas, editText, runes, counter, out float startX, out float editW);
-        int caretR = InputStripLayout.RuneIndex(runes, caret);
+        int caretR = InputStripLayout.RuneIndex(runes, System.Math.Max(0, caret));
         float penX = startX - InputStripLayout.Follow(win, atlas, runes, caretR, editW);
-        float fy = win.StripTop;
+        CxRect r = win.Strip;
+        float fy = r.Y;
 
         // Strip background, framed like the window; the channel chip at its left.
         // Native: the engine's edit-box art for the strip, a NUI button for the chip.
-        float cx0 = win.X + ins, cx1 = win.X + win.WinDropdownW - ins;
+        float cx0 = r.X + ins, cx1 = r.X + win.WinDropdownW - ins;
         if (sk != null)
         {
-            sk.Add(new SkinCmd(NativeChrome.Edit, win.X, fy, win.X + win.W, fy + fh, Tint(inputA)));
+            sk.Add(new SkinCmd(NativeChrome.Edit, r.X, fy, r.Right, fy + fh, Tint(inputA)));
             sk.Add(new SkinCmd(NativeChrome.Button, cx0, fy + ins, cx1, fy + fh - ins, ArtWhite));
         }
         else
         {
-            b.Rect(win.X, fy, win.X + win.W, fy + fh, p.Footer.r, p.Footer.g, p.Footer.b, p.Footer.a);
-            Outline(b, win.X, fy, win.X + win.W, fy + fh, Border, p.Footer.a);
-            Bevel(b, win.X, fy, win.X + win.W, fy + fh, raised: false, p.Footer.a);
+            b.Rect(r.X, fy, r.Right, fy + fh, p.Footer.r, p.Footer.g, p.Footer.b, p.Footer.a);
+            Outline(b, r.X, fy, r.Right, fy + fh, Border, p.Footer.a);
+            Bevel(b, r.X, fy, r.Right, fy + fh, raised: false, p.Footer.a);
             Fill(b, cx0, fy + ins, cx1, fy + fh - ins, NavOn);
             Outline(b, cx0, fy + ins, cx1, fy + fh - ins, Frame2);
             Bevel(b, cx0, fy + ins, cx1, fy + fh - ins, raised: true);
@@ -810,15 +811,29 @@ public static partial class WindowRenderer
         else EmitRunes(b, atlas, runes, line, penX, fy + baseDrop, EditRgb);
         b.ClearClip();
         float cx = RowAlign.Measure(atlas, runes, 0, caretR, penX);
-        b.Rect(cx, fy + ins + 1f, cx + 2f, fy + fh - ins - 1f, p.TabActive.r, p.TabActive.g, p.TabActive.b, 1f);
+        if (caret >= 0) b.Rect(cx, fy + ins + 1f, cx + 2f, fy + fh - ins - 1f, p.TabActive.r, p.TabActive.g, p.TabActive.b, 1f);
 
         if (counter)
         {
             bool near = editText.Length >= InputStripLayout.CounterWarn;
             string txt = near ? $"{editText.Length}/{EditBuffer.MaxLength}" : editText.Length.ToString();
-            float right = win.X + win.W - win.WinPad;
+            float right = win.StripTextRight;
             UiText.Draw(b, atlas, txt, right - UiText.Measure(atlas, txt), fy + baseDrop, near ? Warn : Tx2, right);
         }
+        if (win.StripMovable && win.StripHover != ChatStripZone.None) EmitStripHandles(b, win.StripHandles, chromeScale, win.StripHover);
+    }
+
+    /// <summary>Three ridges that move an input line of its own, and the edge that changes its width.</summary>
+    private static void EmitStripHandles(VertexBatch b, in CxStripHandles parts, float s, ChatStripZone hot)
+    {
+        float w = System.MathF.Max(1f, System.MathF.Round(s)), inset = System.MathF.Round(5f * s);
+        CxRect h = parts.Move, e = parts.Edge;
+        for (int i = -1; i <= 1; i++)
+        {
+            float x = System.MathF.Round(h.X + h.W * 0.5f + i * 4f * s);
+            Fill(b, x, h.Y + inset, x + w, h.Bottom - inset, hot == ChatStripZone.Move ? Hi : GripRgb);
+        }
+        Fill(b, e.Right - 2f * w, e.Y + inset, e.Right, e.Bottom - inset, hot == ChatStripZone.Width ? Hi : GripRgb);
     }
 
     /// <summary>Per-rune colours for the edit text: each <see cref="InputMarkup"/> class mapped to its swatch,

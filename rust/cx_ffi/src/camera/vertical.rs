@@ -829,12 +829,8 @@ pub unsafe extern "C" fn cxrs_interact_init(
 pub unsafe extern "C" fn cxrs_hotkey_input_init(
     hooks: *mut HookManager,
     frames: *mut FrameHost,
-    chat_enabled: u8,
 ) -> u8 {
-    let ok = unsafe {
-        with_ffi_host_ctx(hooks, frames, |ctx| hotkey_input::init(ctx, chat_enabled != 0))
-    }
-    .unwrap_or(false);
+    let ok = unsafe { with_ffi_host_ctx(hooks, frames, hotkey_input::init) }.unwrap_or(false);
     u8::from(ok)
 }
 
@@ -919,7 +915,7 @@ mod tests {
 
             let mut ires = InteractInitResult::default();
             assert_eq!(cxrs_interact_init(core::ptr::null_mut(), core::ptr::null_mut(), 0, 0, 0, &mut ires), 0);
-            assert_eq!(cxrs_hotkey_input_init(core::ptr::null_mut(), core::ptr::null_mut(), 0), 0);
+            assert_eq!(cxrs_hotkey_input_init(core::ptr::null_mut(), core::ptr::null_mut()), 0);
             assert_eq!(cxrs_hotkey_input_emit(42), 0);
             assert_eq!(cxrs_hotkey_input_wants_code(42), 0);
             assert_eq!(cxrs_hotkey_code(-4, 0), (1 << 28) + 4);

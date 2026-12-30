@@ -1267,9 +1267,9 @@ public sealed partial class KnobPanel
     {
         string def = k.FormatDefaultDisplay();
         if (k.Kind == KnobKind.Key && def.Length == 0) def = UnboundText;
-        if (k.Driver != null)
+        if (k.Driver is { WholeSetup: false } driver)
         {
-            string preset = k.Driver.FormatChoice();
+            string preset = driver.FormatChoice();
             if (preset.Length > 0)
                 return def.Length > 0 && !string.Equals(preset, def, StringComparison.OrdinalIgnoreCase)
                     ? $"Reset to {preset} preset ({def})"

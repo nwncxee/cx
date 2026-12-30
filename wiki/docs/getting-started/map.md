@@ -99,7 +99,7 @@ All settings live under **`/settings` → Interface → Map** and apply live:
 | Key | Label | Default | Server hold | What it does |
 | --- | --- | --- | --- | --- |
 | `map.enabled` | Custom area map & minimap | `off` | Holdable | Master switch for the CX area map and persistent minimap. |
-| `map.minimap` | Show persistent minimap | `on` | Disable-only | Keeps the compact HUD minimap open while in-game. |
+| `map.minimap` | Show persistent minimap | `on` (`off` with **Window layout** set to **Like the game**) | Disable-only | Keeps the compact HUD minimap open while in-game. |
 | `map.shape` | Minimap shape | `Circle` (`Circle` / `Square`) | Holdable | Circular compass bezel or framed square minimap. |
 | `map.label` | Minimap label position | `Below` (`Below` / `Above`) | Holdable | Places the area name, coordinates, and clock bar below or above the minimap. |
 | `map.rotate` | Rotate minimap with camera | `off` | Holdable | Rotates the minimap to match camera facing, with orbiting N/E/S/W badges. |

@@ -110,7 +110,13 @@ public static unsafe partial class RustHost
     // ---- Chat & VoiceMenu host hooks ----
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_chat_init(nint hooks, nint frames, nuint ingestCb, nuint openCb, nuint openTellCb, nuint openSetFocusCb);
+    private static extern byte cxrs_chat_init(nint hooks, nint frames, byte on, nuint ingestCb, nuint openCb, nuint openTellCb, nuint openSetFocusCb);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_chat_active();
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_chat_follow(byte wanted, byte atMainMenu);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_chat_init_tap(nint hooks, nint frames);
@@ -127,8 +133,16 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_voice_menu_reset();
 
-    internal static bool ChatInit(HookService hooks, nuint ingestCb, nuint openCb, nuint openTellCb, nuint openSetFocusCb)
-        => cxrs_chat_init(hooks.RustHandle, FrameRegistry.Global.RustHandle, ingestCb, openCb, openTellCb, openSetFocusCb) != 0;
+    internal static bool ChatInit(HookService hooks, bool on, nuint ingestCb, nuint openCb, nuint openTellCb, nuint openSetFocusCb)
+        => cxrs_chat_init(hooks.RustHandle, FrameRegistry.Global.RustHandle, on ? (byte)1 : (byte)0,
+                          ingestCb, openCb, openTellCb, openSetFocusCb) != 0;
+
+    /// <summary>Whether the CX chatbox is the chat now; off, its hooks hand every call to the engine.</summary>
+    internal static bool ChatActive() => cxrs_chat_active() != 0;
+
+    /// <summary>Follow <c>chat.enabled</c>, which only the main menu lets through; true when the chat changed hands.</summary>
+    internal static bool ChatFollow(bool wanted, bool atMainMenu)
+        => cxrs_chat_follow(wanted ? (byte)1 : (byte)0, atMainMenu ? (byte)1 : (byte)0) != 0;
 
     internal static bool ChatInitTap(HookService hooks)
         => cxrs_chat_init_tap(hooks.RustHandle, FrameRegistry.Global.RustHandle) != 0;

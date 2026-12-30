@@ -1,4 +1,5 @@
 using CX.Framework;
+using CX.Services.Setup;
 
 namespace CX.Services.Store;
 
@@ -49,7 +50,7 @@ internal static class StoreKnobs
             masterDefault: true,
             order: 244,
             title: "Fast buying & selling");
-        Enabled = G.Master!.AllowServer();
+        Enabled = G.Master!.Ladder(SetupKnobs.Interface, false, true, true).AllowServer();
 
         G.Section("Buying");
         FastBuy = G.Dropdown("fastbuy", "Store click to buy",

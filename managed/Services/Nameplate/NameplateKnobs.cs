@@ -1,5 +1,6 @@
 using CX.Framework;
 using CX.Ui;
+using CX.Services.Setup;
 
 namespace CX.Services.Nameplate;
 
@@ -39,7 +40,7 @@ internal static class NameplateKnobs
         G = KnobGroup.Declare("nameplate", "Interface", "Nameplates & Combat", master: "Enable CX nameplates & chat bubbles",
             masterHelp: "Draws sharper nameplates, portraits, and stacked speech bubbles over characters. Off uses the stock game's names and bubbles. The game's own \"Text bubble mode: Off\" hides chat bubbles here too.",
             order: 220, title: "Nameplates & chat bubbles");
-        Enabled = G.Master!.AllowServer();
+        Enabled = G.Master!.Ladder(SetupKnobs.Interface, false, true, true).AllowServer();
 
         G.Section("Nameplates");
         Portraits = G.Toggle("portraits", "Show portraits", true,

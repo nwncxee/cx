@@ -449,6 +449,17 @@ pub unsafe extern "C" fn cxrs_vk_dev_probed_driver(buf: *mut u8, cap: usize) -> 
     unsafe { text_total(buf, cap, api::dev_probed_driver) }
 }
 
+/// The probed GPU's kind (3 discrete, 2 integrated, 1 virtual, 0 anything else; 255 before a probe) and its own memory
+/// into `local_bytes` (nullable). **Thread:** static.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_vk_dev_probed_class(local_bytes: *mut u64) -> u8 {
+    let (kind, bytes) = api::dev_probed_class().unwrap_or((u8::MAX, 0));
+    if !local_bytes.is_null() && local_bytes.is_aligned() {
+        unsafe { *local_bytes = bytes };
+    }
+    kind
+}
+
 /// The device limits. **Thread:** any.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_vk_dev_caps(dev: *const Device, out: *mut DeviceCaps) -> u8 {

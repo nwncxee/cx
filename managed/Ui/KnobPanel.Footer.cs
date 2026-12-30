@@ -63,9 +63,22 @@ public sealed partial class KnobPanel
         return In(mx, my, x0, x1, y0, y1);
     }
 
-    /// <summary>True when the active submenu has at least one off-default User or Advanced knob.</summary>
+    /// <summary>Whether the page's Reset puts this knob back.</summary>
+    private static bool PageResets(Knob k) => k.Tier is Tier.User or Tier.Advanced && !k.WholeSetup;
+
+    /// <summary>True when the page's Reset would change something. Per frame: allocates nothing.</summary>
     private bool ActiveSubDirty()
-        => Sub >= 0 && Sub < _subs.Length && SubDirty(_subs[Sub]);
+    {
+        if (Sub < 0 || Sub >= _subs.Length) return false;
+        SubMenu sub = _subs[Sub];
+        for (int i = 0; i < sub.Slices.Length; i++)
+        {
+            Knob[] ks = sub.Slices[i].Knobs;
+            for (int j = 0; j < ks.Length; j++)
+                if (PageResets(ks[j]) && !ks[j].IsDefault) return true;
+        }
+        return false;
+    }
 
     /// <summary>Reset only the User and Advanced knobs belonging to the active submenu's slices.</summary>
     private void ResetActiveSubmenu()
@@ -78,7 +91,7 @@ public sealed partial class KnobPanel
             for (int j = 0; j < ks.Length; j++)
             {
                 Knob k = ks[j];
-                if (k.Tier == Tier.User || k.Tier == Tier.Advanced) k.Reset();
+                if (PageResets(k)) k.Reset();
             }
         }
     }

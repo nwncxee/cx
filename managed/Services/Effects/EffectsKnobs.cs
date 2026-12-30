@@ -1,5 +1,6 @@
 using CX.Framework;
 using CX.Ui;
+using CX.Services.Setup;
 
 namespace CX.Services.Effects;
 
@@ -41,7 +42,7 @@ internal static class EffectsKnobs
         G = KnobGroup.Declare("activeeffects", "Interface", "Effects List", master: "Enable CX effects panel",
             masterHelp: "Replaces the effect icons with a CX panel that names each effect, shows how long it has been on you, and learns roughly how long it lasts.",
             masterDefault: false, order: 226, title: "Effects list");
-        Enabled = G.Master!;
+        Enabled = G.Master!.Ladder(SetupKnobs.Interface, false, false, true);
 
         G.Section("Display");
         Preview = HudPanelKnobs.Preview(G, "set of effects", "effecticons.2da");
@@ -52,7 +53,8 @@ internal static class EffectsKnobs
             new[] { "Oldest first", "Newest first", "By name", "Expiring first" },
             help: "Expiring first puts effects with the least estimated time left first, then flashing ones (the game flashes an effect that is about to run out).");
         Direction = HudPanelKnobs.Direction(G,
-            "Where each next effect goes from the panel's corner. The panel grows away from where you placed it, and a wrapped line starts back at that side.");
+            "Where each next effect goes from the panel's corner. The panel grows away from where you placed it, and a wrapped line starts back at that side.")
+            .Ladder(SetupKnobs.Layout, RustHost.HudDirRight, RustHost.HudDirLeft);
         IconPx = HudPanelKnobs.IconSize(G, "Size of each effect icon before UI scale. The action queue uses the same size by default.");
         Backdrop = G.Dropdown("backdrop", "Background", new[] { 0, 1, 2 }, 1,
             new[] { "None", "Subtle", "Panel" },
@@ -95,7 +97,7 @@ internal static class EffectsKnobs
             help: "Hides the engine's own effect icons while the CX panel is drawing. They come back within a second of the CX panel stopping.");
         Anchor = HudPanelKnobs.Anchor(G, EffectsService.Reanchor);
         G.Button("resetpos", "Reset position", EffectsService.ResetPosition,
-            help: "Puts the panel back in the middle of the screen, just below the centre, where it sits until you move it. The action queue sits just above.");
+            help: "Puts the panel back where it sits until you move it: just below the middle of the screen, or beside your portrait when Window layout is Like the game.");
 
         G.Section("Learned timings");
         G.Button("forget", "Forget learned timings", EffectsService.ForgetLearned, confirm: true,

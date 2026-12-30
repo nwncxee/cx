@@ -1,5 +1,6 @@
 using CX.Framework;
 using CX.Ui;
+using CX.Services.Setup;
 
 namespace CX.Services.Inventory;
 
@@ -24,7 +25,7 @@ internal static class InventoryKnobs
         G = KnobGroup.Declare("inventory", "Interface", "Inventory", master: "Enable CX inventory window",
             masterHelp: "Replaces the stock inventory with a sharp, scalable window featuring search and optional continuous scrolling. Off uses the stock inventory.",
             masterDefault: false, masterChanged: InventoryService.MasterChanged, order: 242, title: "Inventory window");
-        Enabled = G.Master!.AllowServer();
+        Enabled = G.Master!.Ladder(SetupKnobs.Interface, false, false, true).AllowServer();
 
         G.Section("Layout");
         Size = G.Slider("size", "Window scale", 0.75f, 3f, 0.05f, 1f, "x",

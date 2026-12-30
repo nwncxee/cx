@@ -63,6 +63,7 @@ internal static unsafe class VkNative
     [DllImport(Lib)] internal static extern nuint cxrs_vk_dev_probed_vendor(byte* buf, nuint cap);
     [DllImport(Lib)] internal static extern nuint cxrs_vk_dev_probed_device(byte* buf, nuint cap);
     [DllImport(Lib)] internal static extern nuint cxrs_vk_dev_probed_driver(byte* buf, nuint cap);
+    [DllImport(Lib)] internal static extern byte cxrs_vk_dev_probed_class(ulong* localBytes);
     [DllImport(Lib)] internal static extern byte cxrs_vk_dev_caps(IntPtr dev, DeviceCapsFfi* @out);
     [DllImport(Lib)] internal static extern byte cxrs_vk_dev_features(IntPtr dev, DeviceFeaturesFfi* @out);
     [DllImport(Lib)] internal static extern uint cxrs_vk_dev_bindless_cap(IntPtr dev);

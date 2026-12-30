@@ -762,6 +762,15 @@ public sealed partial class KnobPanel
                 check.Expect(p.Tip.Text == "Reset to Classic preset (off)", $"Classic toggle dot tooltip names Classic & off ({p.Tip.Text})");
                 PressDot(R(qFlag));
                 check.Expect(!qFlag.V && qFlag.IsDefault, "clicking laddered toggle dot resets to Classic rung (off)");
+
+                // The same driver as a choice about the whole setup: a page reset keeps it and puts back what follows it.
+                qPreset.WholeSetup = true;
+                qFlag.Set(true);
+                check.Expect(ResetTip(qFlag) == "Reset to default (off)", $"what follows a setup choice resets to its default ({ResetTip(qFlag)})");
+                check.Expect(p.ActiveSubDirty(), "a changed follower: the page has something to reset");
+                p.ResetActiveSubmenu();
+                check.Expect(qPreset.V == "classic" && !qFlag.V && !p.ActiveSubDirty(), $"a page reset leaves the setup choice alone ({qPreset.V}, {qFlag.V})");
+                qPreset.WholeSetup = false;
                 PressDot(R(qArea));
                 check.Expect(qArea.V == "low" && qArea.IsDefault && qDens.V == 1f,
                              $"clicking area driver dot resets area to Classic rung and cascades ({qArea.V}, dens={qDens.V})");

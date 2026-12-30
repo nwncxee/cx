@@ -36,6 +36,9 @@ public sealed class ChatConfig
 
     private const string FilterNameSuffix = "+name";
 
+    /// <summary>An input mode's and a pane's name in the file, indexed by <see cref="InputMode"/> and <see cref="ChatPane"/>.</summary>
+    private static readonly string[] InputModeNames = { "typing", "attached", "bar" }, PaneNames = { "whole", "left", "right" };
+
     /// <summary>Split a filter's file value <c>&lt;kind&gt;[+name]:&lt;text&gt;</c>; false when it names no kind or holds no text.</summary>
     private static bool TryReadFilter(string val, out FilterKind kind, out bool withName, out string pattern)
     {
@@ -103,6 +106,9 @@ public sealed class ChatConfig
             if (w.TellsHere is bool th) Put(p + "tellshere", th ? "1" : "0");
             if (w.ClickThrough) Put(p + "clickthrough", "1");
             if (w.AboveNui) Put(p + "abovenui", "1");
+            if (w.InputMode != InputMode.Typing) Put(p + "inputmode", InputModeNames[(int)w.InputMode]);
+            if (w.Pane is ChatPane pane) Put(p + "pane", PaneNames[(int)pane]);
+            if (w.PaneH > 0f) Put(p + "paneh", w.PaneH.ToString(ci));
             if (w.Anchor is int am && am > 0 && am <= (int)UiAnchorMode.BottomRight)
                 Put(p + "anchor", UiAnchor.ModeToKey((UiAnchorMode)am));
             if (w.AnchorPoint is byte ap && ap <= RustHost.UiAnchorBottomRight
@@ -215,6 +221,9 @@ public sealed class ChatConfig
             case "tellshere": w.TellsHere = val != "0"; break;
             case "clickthrough": w.ClickThrough = wi > 0 && val != "0"; break;
             case "abovenui": w.AboveNui = val != "0"; break;
+            case "inputmode": if (wi == 0) w.InputMode = (InputMode)Math.Max(0, Array.IndexOf(InputModeNames, val)); break;
+            case "pane": if (Array.IndexOf(PaneNames, val) is >= 0 and int pn) w.Pane = (ChatPane)pn; break;
+            case "paneh": if (float.TryParse(val, ci, out float phv) && float.IsFinite(phv)) w.PaneH = Math.Clamp(phv, 0f, WindowPlacement.RectMax); break;
             case "anchor":
                 if (UiAnchor.TryParseMode(val, out UiAnchorMode amode)) w.Anchor = (int)amode;
                 else if (int.TryParse(val, out int ai) && ai >= 0 && ai <= (int)UiAnchorMode.BottomRight) w.Anchor = ai;

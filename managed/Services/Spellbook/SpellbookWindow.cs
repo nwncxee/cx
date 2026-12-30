@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Text;
 using CX.Engine;
 using CX.Framework;
+using CX.Services.Setup;
 using CX.Ui;
 using static CX.Ui.PanelChrome;
 
@@ -242,6 +243,7 @@ internal sealed partial class SpellbookWindow
         long now = Stopwatch.GetTimestamp();
         _fade.Start(now);
         _lastFrameTick = now;
+        _positioned = false;   // the window layout may have changed, or the window been put back, since it was last open
         _loadoutDrop.Close();
         _newLoadoutModal = false;
         _newLoadoutInput.Clear();
@@ -262,8 +264,8 @@ internal sealed partial class SpellbookWindow
         {
             SpellbookKnobs.BookPlacement.EnsureAnchored(_vw, _vh, W, H);
             SpellbookKnobs.BookPlacement.ResolvePosition(_vw, _vh, W, H,
-                MathF.Floor(MathF.Max(0f, (_vw - W) * 0.5f)),
-                MathF.Floor(MathF.Max(0f, (_vh - H) * 0.5f)),
+                SetupKnobs.LikeGame ? 0f : MathF.Floor(MathF.Max(0f, (_vw - W) * 0.5f)),
+                SetupKnobs.LikeGame ? 0f : MathF.Floor(MathF.Max(0f, (_vh - H) * 0.5f)),
                 out X, out Y);
             _positioned = true;
         }

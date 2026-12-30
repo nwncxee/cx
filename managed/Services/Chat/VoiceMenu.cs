@@ -122,9 +122,11 @@ internal static unsafe class VoiceMenu
         return rows.ToArray();
     }
 
-    /// <summary>Hot: follow the engine's menu, lay the panel out and draw it faded.</summary>
+    /// <summary>Hot: follow the engine's menu, lay the panel out and draw it faded. With the chatbox off the stock panel
+    /// shows the menu.</summary>
     private static void Draw()
     {
+        if (!ChatService.Enabled) return;
         CClientExoAppInternal intern = UiHostService.LiveInternal();
         Observe(intern.IsNull ? default : intern.QuickChat);
         Frame(Environment.TickCount64, TextRig.Atlas, !GameGate.InGame, TextRig.ViewportW, TextRig.ViewportH, true);
@@ -204,7 +206,7 @@ internal static unsafe class VoiceMenu
         return was;
     }
 
-    /// <summary>Forget the open menu, for a self-check's clean start.</summary>
+    /// <summary>Forget the open menu: the chatbox was turned off, or a self-check wants a clean start.</summary>
     internal static void Reset()
     {
         RustHost.VoiceMenuReset();

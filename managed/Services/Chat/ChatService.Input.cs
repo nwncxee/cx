@@ -33,7 +33,11 @@ public sealed unsafe partial class ChatService
     {
         ChatWindow[] wins = _layout?.Windows ?? System.Array.Empty<ChatWindow>();
         foreach (ChatWindow w in wins)
+        {
             if (!ReferenceEquals(w, sink.Exclude)) sink.Add(w.X, w.Y, w.W, w.H);
+            if (w.InputMode == InputMode.Bar && w.FooterVisible && !ReferenceEquals(_gameChat.Bar, sink.Exclude))
+                sink.Add(w.BarRect.X, w.BarRect.Y, w.BarRect.W, w.BarRect.H);
+        }
     }
 
     /// <summary>The framework Window mouse-button delegate: pointer press/release, true when it lands on any chat
@@ -94,6 +98,22 @@ public sealed unsafe partial class ChatService
                         _settings.Layout(fwin);
                     }
                 }
+                if (_settings.LayoutPicked != SettingsWindow.GamePick.None)
+                {
+                    bool split = _settings.LayoutPicked == SettingsWindow.GamePick.Split;
+                    _settings.Reset();
+                    if (IsTyping) CloseChat(false);
+                    UseGameLayout(split);
+                    return true;
+                }
+                if (_settings.BarResetRequested) { _settings.BarResetRequested = false; ChatKnobs.InputPlacement.Reset(); _settings.Layout(fwin); }
+                if (_settings.BarLockToggled)
+                {
+                    _settings.BarLockToggled = false;
+                    ChatKnobs.InputLocked.Set(!ChatKnobs.InputLocked.V);
+                    _settings.Layout(fwin);
+                    DirtyAll();
+                }
                 // The shared knob and a window font pick apply here, on the input thread (the face bakes cold).
                 if (_settings.TellOpenPicked >= 0) { ChatKnobs.TellOpen.Set(_settings.TellOpenPicked); _settings.TellOpenPicked = -1; }
                 if (_settings.AnchorChanged)
@@ -115,7 +135,7 @@ public sealed unsafe partial class ChatService
                 if (IsTyping && (!fwin.HasSendable || fwin.ClickThrough)) CloseChat(false);
                 Rebuild(); return cs;
             }
-            if (EditPress(fwin, x, y)) return true;
+            if (EditPress(fwin, x, y) || StripPress(x, y)) return true;
             // Check focused first: it owns the strip and a channel list that can stack past its frame.
             if (DownOnWindow(_layout.FocusedIndex, x, y)) return true;
             int hit = FocusAt(_layout, x, y);
@@ -125,6 +145,7 @@ public sealed unsafe partial class ChatService
         }
         // Up: an edit-text press, then settings, then tab-drag cross-window drop, then generic grabs.
         if (_editPress) { _editPress = _editDrag = false; return true; }
+        if (_gameChat.Bar.Release(x, y)) { PlaceBar(_layout.Main); Rebuild(); return true; }
         if (_settings.MouseUp())
         {
             if (_settings.FontChanged && _focused != null) { _settings.FontChanged = false; EnsureFace(_focused); }
@@ -182,6 +203,7 @@ public sealed unsafe partial class ChatService
         bool settingsHeld = _settings.Panel.SliderDragging || _settings.Panel.Moving;
         _settings.Panel.CancelDrags();
         if (settingsHeld) { SaveConfig(); held = true; }
+        held |= _gameChat.Bar.Cancel();
         if (_layout != null)
         {
             float vpW = TextRig.ViewportW, vpH = TextRig.ViewportH;
@@ -280,7 +302,7 @@ public sealed unsafe partial class ChatService
         if (cd)
         {
             _layout.FocusedIndex = index;
-            if (IsTyping && !win.HasSendable) CloseChat(false);
+            if (IsTyping && !win.HasSendable) LeaveLine();
             Rebuild();
         }
         return cd;
@@ -318,10 +340,7 @@ public sealed unsafe partial class ChatService
     private static void CreateWindow(ChatWindow? copyFrom = null)
     {
         if (_layout == null) return;
-        ChatWindow main = _layout.Main;
-        float offset = _layout.Count * 30f;
-        var win = new ChatWindow(main.X + offset, main.Y + offset, main.W, main.H,
-            new[] { new Tab("All", 0xffffffff) });
+        ChatWindow win = WindowNearMain(new Tab("All", 0xffffffff));
         if (copyFrom != null) { win.CopySettingsFrom(copyFrom); EnsureFace(win); }
         if (_layout.AddWindow(win) == null)
         {
@@ -357,6 +376,13 @@ public sealed unsafe partial class ChatService
             return true;
         }
         ChatWindow[] wins = _layout.Windows;
+        if (_gameChat.Bar.Active)
+        {
+            _gameChat.Bar.Motion(x, y);
+            PlaceBar(wins[0]);
+            Rebuild();
+            return true;
+        }
         bool consumed = false;
         for (int i = 0; i < wins.Length; i++)
         {
@@ -395,7 +421,8 @@ public sealed unsafe partial class ChatService
         bool hoverChanged = newHover != _hoverIndex || newPortraitHover != oldPortraitHover;
         System.DateTime hnow = System.DateTime.UtcNow;
         for (int i = 0; i < wins.Length; i++)
-            if (wins[i].SetHoverTab(i == newHover ? x : float.NaN, y, hnow)) { wins[i].Dirty = true; hoverChanged = true; }
+            if (wins[i].SetHoverTab(i == newHover ? x : float.NaN, y, hnow) | wins[i].TrackStrip(newHover <= 0 ? x : float.NaN, y))
+            { wins[i].Dirty = true; hoverChanged = true; }
         if (consumed || hoverChanged)
         {
             // Mark the windows that actually changed dirty.
