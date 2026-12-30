@@ -263,6 +263,24 @@ pub unsafe extern "C" fn cxrs_hud_home_anchor(
     1
 }
 
+/// Where a HUD panel's body and its header go (`hud_panel::place_head`): the body's top goes to `out_y`; 1 when the
+/// header hangs below it. `held` is the header's side during a drag (0 above, 1 below), anything else none.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_hud_place_head(
+    body_y: f32, body_h: f32, head: f32, reach: f32, vh: f32, held: u8, out_y: *mut f32,
+) -> u8 {
+    let held = match held {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    };
+    let (y, below) = cx_core::services::hud_panel::place_head(body_y, body_h, head, reach, vh, held);
+    if !out_y.is_null() && out_y.is_aligned() {
+        unsafe { out_y.write(y) };
+    }
+    u8::from(below)
+}
+
 /// The room a HUD panel's rows may fill (`hud_panel::panel_room`): `bars` holds `n_bars` quickbar rects
 /// (x, y, w, h each: the bar, or each loose row; none when hidden); the answer (min x, min y, max x, max y from the anchor) goes to `out_room`. 0 when a pointer
 /// is unusable.

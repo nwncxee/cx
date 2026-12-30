@@ -311,6 +311,10 @@ internal sealed class WindowFrame
     /// <summary>Whether a lock stops a grab by <paramref name="edges"/> (0: a move).</summary>
     private bool LockStops(byte edges) => edges == 0 || (LockStopsResize && (edges & ~LockFreeEdges) != 0);
 
+    /// <summary>Whether a grab by <paramref name="edges"/> is stopped now: by this window's own lock, or, for a move, by
+    /// the player's lock on every window (<c>ui.lockwindows</c>), which leaves resizing alone.</summary>
+    private bool Stopped(byte edges) => (edges == 0 && UiKnobs.LockWindows.V) || (IsLocked && LockStops(edges));
+
     private float Scale => ZoneScale?.Invoke() ?? Metrics.Scale;
 
     /// <summary>The resize edges under a point, 0 for none: <see cref="ResizeHandle"/> when set, else a grip corner first,
@@ -357,7 +361,7 @@ internal sealed class WindowFrame
         if (Cursor == FrameCursor.None || IsLocked) return CursorKind.None;
         if (CursorVeto != null && CursorVeto(px, py)) return CursorKind.None;
         if (EdgesAt(px, py) != 0) return CursorKind.Resize;
-        return MoveAt(px, py) ? CursorKind.Move : CursorKind.None;
+        return !UiKnobs.LockWindows.V && MoveAt(px, py) ? CursorKind.Move : CursorKind.None;
     }
 
     /// <summary>A left press at a point the owner found inside its window: true when the frame took it (a grab, with a
@@ -368,9 +372,8 @@ internal sealed class WindowFrame
         LastX = mx; LastY = my;
         byte edges = EdgesAt(mx, my);
         if (edges == 0 && !MoveAt(mx, my)) return false;
-        bool locked = IsLocked;
-        if (edges != 0 && locked && SwallowLockedZones && LockStops(edges)) return true;
-        return Take(mx, my, edges, locked);
+        if (edges != 0 && SwallowLockedZones && Stopped(edges)) return true;
+        return Take(mx, my, edges);
     }
 
     /// <summary>A grab the owner's own hit test chose: <paramref name="edges"/> 0 moves, else resizes by those edges.
@@ -378,12 +381,12 @@ internal sealed class WindowFrame
     public bool Grab(float mx, float my, byte edges)
     {
         LastX = mx; LastY = my;
-        return Take(mx, my, (byte)(edges & 15), IsLocked);
+        return Take(mx, my, (byte)(edges & 15));
     }
 
-    private bool Take(float mx, float my, byte edges, bool locked)
+    private bool Take(float mx, float my, byte edges)
     {
-        bool lockHere = locked && LockStops(edges);
+        bool lockHere = Stopped(edges);
         bool pending = DragThreshold > 0f && (edges == 0 || ThresholdResizes);
         if (!RustHost.UiFrameGrabPress(ref _grab, edges, lockHere, pending))
         {
@@ -428,7 +431,7 @@ internal sealed class WindowFrame
         if (_grab.Kind == RustHost.FrameGrabNone) return false;
         bool passed = _grab.Kind != RustHost.FrameGrabPending
             || RustHost.UiFrameDragPassed(mx - _pressX, my - _pressY, DragThreshold, InclusiveThreshold);
-        bool locked = IsLocked && LockStops(_grab.Edges);
+        bool locked = Stopped(_grab.Edges);
         byte step = RustHost.UiFrameGrabMotion(ref _grab, passed, locked, CancelOnLock);
         if (step == RustHost.FrameStepCancelled)
         {

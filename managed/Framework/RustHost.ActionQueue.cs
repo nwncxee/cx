@@ -162,6 +162,19 @@ public static unsafe partial class RustHost
                                                    float gap, byte above, NuiSnapRect* bars, uint nBars, float spanX0, float spanX1,
                                                    float* outRoom);
 
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_hud_place_head(float bodyY, float bodyH, float head, float reach, float vh, byte held, float* outY);
+
+    /// <summary>Where a HUD panel's body and header go (Rust <c>hud_panel::place_head</c>): the body's top, and true when
+    /// the header hangs below it. <paramref name="held"/> is the header's side during a drag, null otherwise.</summary>
+    internal static bool HudPlaceHead(float bodyY, float bodyH, float head, float reach, float vh, bool? held, out float y)
+    {
+        float at = bodyY;
+        bool below = cxrs_hud_place_head(bodyY, bodyH, head, reach, vh, held is bool b ? (b ? (byte)1 : (byte)0) : byte.MaxValue, &at) != 0;
+        y = at;
+        return below;
+    }
+
     /// <summary>The way both HUD panels grow until you pick one, as Rust has it.</summary>
     internal static int HudDefaultDirection() => (int)cxrs_hud_default_direction();
 

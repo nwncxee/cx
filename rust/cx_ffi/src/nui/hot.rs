@@ -17,6 +17,7 @@ use cx_host::services::nui::scrollbars as nui_scrollbars;
 use cx_host::services::nui::scrollbars::{NoticeCb as ScrollNoticeCb};
 use cx_host::services::nui::widget as nui_widget;
 use cx_host::services::nui::widget::{NoticeCb as WidgetNoticeCb, RowSave, WidgetBox};
+use cx_host::services::nui::window_lock as nui_window_lock;
 use cx_host::services::nui::window_place as nui_window_place;
 use cx_host::services::nui::window_place::SnapRectsCb;
 use cx_core::nui::window_place::PlaceRect;
@@ -423,6 +424,64 @@ pub extern "C" fn cxrs_nui_place_placing() -> u8 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_nui_place_rects(out: *mut PlaceRect, cap: usize) -> usize {
     unsafe { nui_window_place::window_rects(out, cap) }
+}
+
+// ---------------------------------------------------------------------------
+// NuiWindowLock
+// ---------------------------------------------------------------------------
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_nui_lock_init(hooks: *mut HookManager, frames: *mut FrameHost) -> u8 {
+    unsafe { with_ffi_host_ctx(hooks, frames, |ctx| nui_window_lock::init(ctx)) }
+        .map(u8::from)
+        .unwrap_or(0)
+}
+
+/// Takes the locked windows from the text of `nui.lockedwindows`.
+///
+/// # Safety
+/// `text` is readable for `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_nui_lock_load(text: *const u8, len: usize) {
+    nui_window_lock::load(unsafe { slice_or_empty(text, len) });
+}
+
+/// Locks or unlocks one window by its id and copies the setting's new text to `dst`: the length of that text, which
+/// was not copied when it is over `cap`.
+///
+/// # Safety
+/// `id` is readable for `id_len` bytes and `dst` writable for `cap`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_nui_lock_toggle(id: *const u8, id_len: usize, dst: *mut u8, cap: usize) -> usize {
+    let text = nui_window_lock::toggle(unsafe { slice_or_empty(id, id_len) });
+    if !dst.is_null() && text.len() <= cap {
+        unsafe { core::ptr::copy_nonoverlapping(text.as_ptr(), dst, text.len()) };
+    }
+    text.len()
+}
+
+/// The server window whose title bar is under the pointer: its id's length, copied to `dst`, and whether it is
+/// locked. 0 for none.
+///
+/// # Safety
+/// `dst` is writable for `cap` bytes and `out_locked` for one.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_nui_lock_title_at_pointer(dst: *mut u8, cap: usize, out_locked: *mut u8) -> usize {
+    if dst.is_null() || out_locked.is_null() {
+        return 0;
+    }
+    let Some((id, locked)) = (unsafe { nui_window_lock::title_at_pointer(cx_host::platform::sdl::nuklear_ctx()) }) else {
+        return 0;
+    };
+    let src = id.as_bytes();
+    if src.len() > cap {
+        return 0;
+    }
+    unsafe {
+        core::ptr::copy_nonoverlapping(src.as_ptr(), dst, src.len());
+        *out_locked = u8::from(locked);
+    }
+    src.len()
 }
 
 #[unsafe(no_mangle)]

@@ -52,6 +52,7 @@ pub type CxRectsCb = unsafe extern "C" fn(out: *mut PlaceRect, cap: usize) -> us
 pub type SavePosCb = unsafe extern "C" fn(ptr: *const u8, len: usize);
 
 static K_NATIVE_MOVE: KnobRef = KnobRef::new(b"ui.nativemove");
+static K_LOCK_WINDOWS: KnobRef = KnobRef::new(b"ui.lockwindows");
 static K_EDGE_SNAP: KnobRef = KnobRef::new(b"ui.edgesnap");
 static K_GRID_SNAP: KnobRef = KnobRef::new(b"ui.snap");
 static K_GRID_PX: KnobRef = KnobRef::new(b"ui.gridpx");
@@ -220,6 +221,12 @@ fn active_snap_settings(vp_w: i32, vp_h: i32) -> SnapSettings {
 #[inline]
 fn enabled() -> bool {
     K_NATIVE_MOVE.bool_or(false)
+}
+
+/// Whether a press may begin to move a panel: moved panels keep their places while the player has windows locked.
+#[inline]
+fn can_begin_move() -> bool {
+    enabled() && !K_LOCK_WINDOWS.bool_or(false)
 }
 
 /// Walks `CGuiObject::m_pParent` up to the root `CGuiPanel*` (returns 0 if none).
@@ -802,7 +809,7 @@ pub fn on_shift_changed() -> bool {
 /// Handles `SDL_MOUSEBUTTONDOWN` with Alt held after CX windows declined. Starts an immediate
 /// drag on the topmost native panel under `(mx, my)` (if not covered by a server NUI window).
 pub fn on_sdl_alt_mouse_down(btn: u8, mods: i32, mx: i32, my: i32) -> bool {
-    if btn != 1 || (mods & KMOD_ALT) == 0 || !enabled() {
+    if btn != 1 || (mods & KMOD_ALT) == 0 || !can_begin_move() {
         return false;
     }
     if point_in_any_nui_window(mx as f32, my as f32) {
@@ -1030,7 +1037,7 @@ unsafe extern "C" fn on_gui_l_mouse_down(gm_ptr: isize, dbl_click: i32) -> i32 {
     };
     let had_captor = gm_ptr != 0 && unsafe { CGuiMan::new(gm_ptr).mouse_capture() } != 0;
     let ret = unsafe { next(gm_ptr, dbl_click) };
-    if ret == 0 || gm_ptr == 0 || had_captor || !enabled() {
+    if ret == 0 || gm_ptr == 0 || had_captor || !can_begin_move() {
         return ret;
     }
 

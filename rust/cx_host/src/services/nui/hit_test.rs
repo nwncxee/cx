@@ -119,7 +119,7 @@ impl WindowId {
     }
 
     /// The id in a nuklear window's name, cut to what the name has room for; empty for a window no server made.
-    fn of_name(name: &[u8]) -> Self {
+    pub(super) fn of_name(name: &[u8]) -> Self {
         let mut id = Self::none();
         if let Some(shown) = gui::name_bytes(name).strip_prefix(gui::JSON_PREFIX) {
             id.len = shown.len();
@@ -269,6 +269,7 @@ pub fn init(ctx: &mut HostContext<'_>) -> bool {
 unsafe extern "C" fn on_window_render(self_ptr: isize) {
     let outer = CUR_WINDOW.swap(self_ptr, Ordering::AcqRel);
     unsafe { super::window_place::before_render() };
+    unsafe { super::window_lock::note_title_bar(crate::platform::sdl::nuklear_ctx()) };
     unsafe { super::overlay::window_begin(self_ptr) };
     unsafe { super::window_keys::window_render(self_ptr) };
     if !unsafe { super::hydration::on_render(self_ptr) }

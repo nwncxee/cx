@@ -783,6 +783,8 @@ offset	Nui::JSON::JsonWindow	bindIngest	0x440	0x4a0	# NuiWinIngest
 offset	Nui::JSON::JsonWindow	initialized	0x78	0xb8	# NuiWinInitialized
 offset	Nui::JSON::JsonWindow	pendingOpen	0xd8	0x118	# NuiWinPendingOpen
 offset	Nui::JSON::JsonWindow	closed	0xdc	0x11c	# NuiWinClosed
+offset	Nui::JSON::JsonWindow	nkName	0x80	0xc0	# NuiWinNkName
+offset	Nui::JSON::JsonWindow	flags	0x138	0x178	# NuiWinFlags
 offset	Nui::JSON::BindUpdate	name	0x8	0x8	# NuiBindUpdateName
 offset	Nui::JSON::BindUpdate	json	0x28	0x28	# NuiBindUpdateJson
 offset	Nui::JSON::BindUpdate	stride	0x40	0x40	# NuiBindUpdateStride
@@ -1080,6 +1082,7 @@ rva	_ZN11CNWCMessage30SendPlayerToServerInput_AttackEj	0x7bf180	# SendInputAttac
 rva	_ZN17CPanelPartyMember19HandlePortraitClickEv	0x852390	# PartyMemberPortraitClick
 rva	_ZN3Nui6Layout6Widget6RenderEP10nk_context	0x9528e0	# NuiWidgetRender
 rva	_ZN3Nui4JSON10JsonWindow6RenderEv	0x74b810	# NuiJsonWindowRender
+rva	_ZN3Nui6Window12RenderWindowEv	0x6c5350	# NuiWindowRenderWindow
 rva	_ZN3Nui6Window17GetImageWithCacheERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt8functionIFSt10shared_ptrI7NkImageEvEE	0x6c24b0	# NuiGetImageWithCache
 rva	Nui::JSON::DynamicBinding::s_array_index	0x129728c	# NuiArrayIndex (DATA)
 rva	nk_layout_widget_space	0xa6c0b0	# NkLayoutWidgetSpace

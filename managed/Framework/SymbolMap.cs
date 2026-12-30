@@ -482,6 +482,11 @@ internal static unsafe class SymbolMap
     /// <see cref="NuiWidgetRender"/> of that window runs inside it, so its <c>this</c> is the window a widget belongs to.</summary>
     [Fn("void(IntPtr self)")]
     public const string NuiJsonWindowRender = "_ZN3Nui4JSON10JsonWindow6RenderEv";
+    /// <summary><c>Nui::Window::RenderWindow()</c> @0x845410 (Windows rva 0x6c5350, the caller of <c>nk_begin_titled</c>
+    /// that builds the window's flags) -- one NUI window's whole frame, called by <c>Window::RenderAll</c> for each open
+    /// window: nuklear's begin with the window's own flags, its <see cref="NuiJsonWindowRender"/>, nuklear's end.</summary>
+    [Fn("void(IntPtr self)")]
+    public const string NuiWindowRenderWindow = "_ZN3Nui6Window12RenderWindowEv";
     /// <summary><c>Nui::Window::GetImageWithCache(string const&amp; key, std::function loader)</c> @0x8487c0 -- an image widget's per-frame look-up of
     /// the window's image cache; <c>key</c> is the image's resref and type. Returns a <c>shared_ptr</c> by value: Itanium <c>(sret, this, key, loader)</c>, Win64 <c>(this, sret, key, loader)</c> (rva 0x6c24b0).
     /// It is how a hit learns which <c>@item:</c> or <c>@look:</c> image a widget drew.</summary>
@@ -3875,6 +3880,7 @@ internal static unsafe class SymbolMap
         [NkClear] = At(),                 // the call right after the draw-command walk
         [NkCmds] = At(),                  // DATA: the `lea rdx` of the nk_convert call
         [NuiJsonWindowRender] = At(),     // the vftable slot whose body is the "m_id" profiler zone around one Window::Render call (docs/windows-symbols.md)
+        [NuiWindowRenderWindow] = At(),   // reads the collapsed byte (+0x134) and the flags (+0x178), then begins the nuklear window named at +0xc0
         [NuiGetImageWithCache] = At(),    // the caller of CExoTimers::GetMillisecondTimer that hashes a string key into the window's cache at +0x180; its one caller builds the "<resref>.<type>" key
         [NkLayoutWidgetSpace] = At(),     // the one function with the row-type switch (cases 0..8) and the +0x41e4/+0x41e8 spacing reads; Windows takes the window as a third argument, Linux reads it from ctx
         [NuiArrayIndex] = At(),           // DATA: the global the inlined Set/GetArrayIndex touch; the list draw at rva 0x73e9d0 writes first+i, then -1

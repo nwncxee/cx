@@ -879,7 +879,7 @@ public sealed unsafe partial class QuickbarService
         _cx.AppliedScale = Metrics.Scale;
         bool loose = QuickbarKnobs.IsLoose;
         int rows = _cx.Binding ? QuickbarLayout.Sets : Math.Clamp(QuickbarKnobs.Rows.V, 1, QuickbarLayout.Sets);
-        bool grip = !QuickbarKnobs.Locked.V;
+        bool grip = !QuickbarKnobs.Locked.V && !UiKnobs.LockWindows.V;
         if (loose != _cx.LooseMode || (loose && rows < _cx.LooseCount) || !grip) CancelMovers();
         _cx.LooseMode = loose;
         _cx.LooseCount = rows;

@@ -11,7 +11,7 @@ internal static class NuiKnobs
 {
     internal static readonly KnobGroup G;
     internal static readonly Knob<bool> Enabled, NuiSounds, WindowShadows, PressFeedback, Loader, Cull, ItemIcons, ModelView, Smooth, AutoHide, HoverBars, Solve, SolveCheck, Explain, HitDebug, Cards, HeldImage, Drag, CxJson, ColorTokens, Snap, FitScreen;
-    internal static readonly Knob<string> CardFile, CardLateFile, CardForce, HeldProbe;
+    internal static readonly Knob<string> LockedWindows, CardFile, CardLateFile, CardForce, HeldProbe;
     internal static readonly Knob<int> CardLateSec;
     internal static readonly Knob<float> Thumb, WindowOpacity;
     internal static readonly Knob<string> PolicyProbe;
@@ -38,6 +38,8 @@ internal static class NuiKnobs
             help: "Moved or resized server windows snap the way CX windows do, to whatever Snap to screen edges and Snap windows to grid allow.").AllowServer();
         FitScreen = G.Toggle("fitscreen", "Fit windows to the screen", true,
             help: "Shrinks a movable server window that is larger than your screen, so its title bar cannot end up off-screen and out of reach.").AllowServer();
+        LockedWindows = G.Text("lockedwindows", "Locked server windows", "", Tier.Hidden,
+            changed: NuiWindowLock.Load);
 
         G.Section("Scrolling");
         Smooth = G.Toggle("smooth", "Smooth scrolling", true,

@@ -174,6 +174,16 @@ internal static class ActionQueueSelfCheck
         check.Expect(ReferenceEquals(HudPanelDraw.Grown(small, 4), small), "a buffer that held everything stays");
         check.Expect(HudPanelDraw.Grown(small, 5).Length == 8 && HudPanelDraw.Grown(small, 100).Length == 100,
                      "a short buffer grows to max(need, twice)");
+        float grip = HudPanelDraw.HeadH(0f, locked: false);
+        PanelHead mid = HudPanelDraw.PlaceHead(300f, 40f, 20f, false, 720, null), top = HudPanelDraw.PlaceHead(grip, 40f, 0f, false, 720, null);
+        check.Expect(!mid.Below && mid.BodyY == 300f && mid.WindowY == 280f - grip && mid.TagY == mid.WindowY && mid.GripY == 280f + 20f - grip
+                     && mid.WindowH == 60f + grip && mid.Holds(299f) && !mid.Holds(300f), "a panel's tag and grip sit above it where there is room");
+        check.Expect(top.Below && top.BodyY == 0f && top.WindowY == 0f && top.GripY == 40f && top.WindowH == 40f + grip && top.Holds(40f) && !top.Holds(39f),
+                     "a panel whose grip met the top edge sits flush with it, the grip underneath");
+        PanelHead locked = HudPanelDraw.PlaceHead(grip, 40f, 0f, true, 720, null);
+        check.Expect(locked.BodyY == top.BodyY && locked.H == 0f, "locking a panel at the top does not move it");
+        PanelHead drag = HudPanelDraw.PlaceHead(1f, 40f, 0f, false, 720, mid);
+        check.Expect(!drag.Below && drag.BodyY == 0f && drag.DragMargins.T == -grip && drag.DragMargins.B == 0f, "a dragged panel keeps its grip on the side it was taken by");
         check.Expect(ActionQueueService.ExitWord(RustHost.AqExitCompleted) == "done" && ActionQueueService.ExitWord(RustHost.AqExitCancelled) == "cancelled"
                      && ActionQueueService.ExitWord(RustHost.AqExitCleared) == "cleared" && ActionQueueService.ExitWord(RustHost.AqExitDropped) == "dropped",
                      "exit words");

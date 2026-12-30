@@ -13,4 +13,5 @@ pub mod text_wrap;
 pub mod widget;
 pub mod window_keys;
 pub mod window_style;
+pub mod window_lock;
 pub mod window_place;

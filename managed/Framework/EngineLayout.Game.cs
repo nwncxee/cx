@@ -707,6 +707,11 @@ public static unsafe partial class EngineLayout
     public static readonly int NuiWinPendingOpen = Field<byte>("Nui::JSON::JsonWindow", "pendingOpen");
     /// <inheritdoc cref="NuiWinInitialized"/>
     public static readonly int NuiWinClosed = Field<byte>("Nui::JSON::JsonWindow", "closed");
+    /// <summary>Base <c>Nui::Window</c>: the name its nuklear window has, <c>JsonWindow::</c> and the server's id for a
+    /// server window: an embedded std::string (its address).</summary>
+    public static readonly int NuiWinNkName = Field<byte>("Nui::JSON::JsonWindow", "nkName");
+    /// <summary>Base <c>Nui::Window</c>: the <c>nk_panel_flags</c> every begin of the window is given.</summary>
+    public static readonly int NuiWinFlags = Field<uint>("Nui::JSON::JsonWindow", "flags");
     /// <summary>A server bind update's bind name: an embedded std::string (its address).</summary>
     public static readonly int NuiBindUpdateName = Field<byte>("Nui::JSON::BindUpdate", "name");
     /// <summary>A server bind update's new value: an embedded nlohmann value (its address).</summary>

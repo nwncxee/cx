@@ -211,7 +211,10 @@ unsafe fn frame_pass(st: &mut WindowPlaceState, ctx: isize, seq: u32) {
         {
             let mut b = unsafe { bounds_of(win) };
             let held = w == active && left_down;
-            if fit && (flags & NK_WIN_MOVABLE) != 0 && !held && w as usize != placing {
+            // A window locked in place is drawn as an unmovable one, and still has to fit.
+            let movable = (flags & NK_WIN_MOVABLE) != 0
+                || super::window_lock::is_locked(unsafe { core::slice::from_raw_parts(win.name_ptr(), NkWindow::NAME_COUNT) });
+            if fit && movable && !held && w as usize != placing {
                 match fit_to_screen(b, vp.0, vp.1) {
                     Some(r) if st.fits.allow(w as usize) => {
                         let p = win.bounds_ptr();

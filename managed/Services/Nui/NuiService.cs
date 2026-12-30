@@ -72,6 +72,7 @@ public sealed unsafe class NuiService : IExtenderService
             NuiColorTokensApprovedExamples.Run(log);
             NuiColorTokensRegressions.Run(log);
             NuiHitTest.SelfCheck(log);
+            NuiWindowLock.SelfCheck(log);
             NuiHapticsService.SelfCheck(log);
             NuiJsonRead.SelfCheck(log);
             CxTranslate.SelfCheck(log);
@@ -86,6 +87,7 @@ public sealed unsafe class NuiService : IExtenderService
         CxWindows.Init(log, hooks);
         NuiHitTest.Init(log, hooks);
         NuiWindowPlace.Init(log, hooks);
+        NuiWindowLock.Init(log, hooks);
         NuiHapticsService.Init(log, hooks);
         RustHost.NuiWidgetInit(hooks, (nuint)(delegate* unmanaged[Cdecl]<byte*, nuint, void>)&OnFailNotice);
     }
