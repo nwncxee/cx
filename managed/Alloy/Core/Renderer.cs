@@ -149,9 +149,9 @@ internal static class Renderer
         LowLatency = G.Toggle("lowlatency", "Low-latency pacing", true, Tier.User, Effect.Live,
                               help: "Keeps the CPU from queueing frames ahead of the GPU to lower input lag "
                                   + "(uses NVIDIA low-latency or AMD Anti-Lag when supported; has no effect on other GPUs).");
-        ShareScreen = G.Toggle("sharescreen", "Always share the screen", true, Tier.Advanced, Effect.Restart,
-                               help: "Asks the graphics driver never to give the game the whole screen to itself, which can make videos and other "
-                                   + "windows stutter while you play. Windows only; requires a restart.");
+        ShareScreen = G.Toggle("sharescreen", "Always share the screen", false, Tier.Advanced, Effect.Restart,
+                               help: "Try this if videos or other windows stutter while the game runs. Asks the graphics driver never to give "
+                                   + "the game the whole screen to itself. Windows only; requires a restart.");
 
         TexPreview = G.Toggle("texpreview", "Texture streaming previews", true, Tier.Advanced, Effect.Live,
                               help: "Show quick blurry previews while area textures finish loading. Off shows plain grey until ready.").AllowServer();
