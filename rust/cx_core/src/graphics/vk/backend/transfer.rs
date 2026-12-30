@@ -232,6 +232,45 @@ pub const fn vk_copy_size_mismatch(src_fmt: u8, dst_fmt: u8) -> u8 {
     }
 }
 
+/// Does this device take its D32F-to-D32F copies as blits? NVIDIA's driver leaves garbage in the destination of a
+/// `vkCmdCopyImage` between two D32F images that follows a compute dispatch, when the destination shares its memory
+/// with other resources (seen on 595.112.07). A nearest blit of the same block writes the same bits and has no such fault.
+/// `can_blit` = the device offers D32F as a blit source and destination.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r <==> (vendor_id == VENDOR_NVIDIA && can_blit),
+))]
+pub const fn vk_d32_copies_blit(vendor_id: u32, can_blit: bool) -> bool {
+    vendor_id == VENDOR_NVIDIA && can_blit
+}
+
+/// Is this copy recorded as a blit on a device whose [`vk_d32_copies_blit`] is `d32_blits`? Only what a blit may do:
+/// one slice of two single-sampled images of one format, on a queue that draws.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r <==> (d32_blits && !on_async && src_fmt == FMT_D32F && dst_fmt == FMT_D32F && src_samples == 1
+            && dst_samples == 1 && slices == 1),
+))]
+pub const fn vk_copy_takes_blit(
+    d32_blits: bool,
+    on_async: bool,
+    src_fmt: u8,
+    dst_fmt: u8,
+    src_samples: i32,
+    dst_samples: i32,
+    slices: i32,
+) -> bool {
+    d32_blits
+        && !on_async
+        && src_fmt == FMT_D32F
+        && dst_fmt == FMT_D32F
+        && src_samples == 1
+        && dst_samples == 1
+        && slices == 1
+}
+
 /// Convert copy extent from source texel space to destination texel space for block-compressed <->
 /// uncompressed size-compatible copies (`VkBackend.CopyImg`).
 #[inline]

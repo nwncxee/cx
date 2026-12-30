@@ -250,6 +250,17 @@ fn transfer_copy_readback_and_ffx() {
     assert_eq!(vk_copy_size_mismatch(FMT_BC1, FMT_BC7), COPY_SIZE_DIFF_BLOCKS);
     assert_eq!(vk_copy_size_mismatch(FMT_R8, FMT_RGBA8), COPY_SIZE_DIFF_TEXELS);
 
+    assert!(vk_d32_copies_blit(VENDOR_NVIDIA, true));
+    assert!(!vk_d32_copies_blit(VENDOR_NVIDIA, false), "a format that cannot blit keeps its copy");
+    assert!(!vk_d32_copies_blit(VENDOR_AMD, true));
+    assert!(vk_copy_takes_blit(true, false, FMT_D32F, FMT_D32F, 1, 1, 1));
+    assert!(!vk_copy_takes_blit(false, false, FMT_D32F, FMT_D32F, 1, 1, 1));
+    assert!(!vk_copy_takes_blit(true, true, FMT_D32F, FMT_D32F, 1, 1, 1), "the async queue cannot blit");
+    assert!(!vk_copy_takes_blit(true, false, FMT_RGBA16F, FMT_RGBA16F, 1, 1, 1));
+    assert!(!vk_copy_takes_blit(true, false, FMT_D32F, FMT_D32FS8, 1, 1, 1));
+    assert!(!vk_copy_takes_blit(true, false, FMT_D32F, FMT_D32F, 4, 4, 1));
+    assert!(!vk_copy_takes_blit(true, false, FMT_D32F, FMT_D32F, 1, 1, 2));
+
     let reg = vk_image_region_inside(IMAGE_KIND_TEX2D, 64, 64, 1, 4, 1, 1, 0, 0, 0, 32, 32, 1);
     assert_eq!((reg.code, reg.lw, reg.lh), (REGION_OK, 32, 32));
     let bad_xy = vk_image_region_inside(IMAGE_KIND_TEX2D, 64, 64, 1, 4, 1, 1, 1, 0, 0, 32, 32, 1);

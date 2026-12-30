@@ -18,9 +18,9 @@ use arrayvec::{ArrayString, ArrayVec};
 use ash::vk;
 use cx_core::graphics::vk::backend::{
     vk_blit_filter_is_linear, vk_clear_depth_layers_valid, vk_copy_buf_range_valid, vk_copy_dst_extent,
-    vk_copy_size_mismatch, vk_covers_whole_mip, vk_depth_range_clamp, vk_flip_rows, vk_image_region_inside,
-    vk_level_bytes, vk_needs_full_alias_init, ImageRegionCheck, COPY_SIZE_BLOCK_VS_TEXEL, COPY_SIZE_DIFF_BLOCKS,
-    COPY_SIZE_OK, REGION_BAD_LAYER, REGION_BAD_MIP, REGION_BAD_SLICE, REGION_OK,
+    vk_copy_size_mismatch, vk_copy_takes_blit, vk_covers_whole_mip, vk_depth_range_clamp, vk_flip_rows,
+    vk_image_region_inside, vk_level_bytes, vk_needs_full_alias_init, ImageRegionCheck, COPY_SIZE_BLOCK_VS_TEXEL,
+    COPY_SIZE_DIFF_BLOCKS, COPY_SIZE_OK, REGION_BAD_LAYER, REGION_BAD_MIP, REGION_BAD_SLICE, REGION_OK,
 };
 use cx_core::graphics::vk::barriers as cb;
 use cx_core::graphics::vk::set_cache::BindingKey;
@@ -1462,6 +1462,31 @@ fn copy_image(sh: &Shared, b: &mut Backend, cx: Ctx, c: &CopyImageCmd) -> Outcom
     transition(b, c.src, vk::ImageLayout::TRANSFER_SRC_OPTIMAL, false);
     transition(b, c.dst, vk::ImageLayout::TRANSFER_DST_OPTIMAL, true);
     barriers::flush(sh, b, cx.cmd);
+    let (sd, td) = (&s.desc, &t.desc);
+    if vk_copy_takes_blit(sh.gpu.d32_copies_blit, cx.on_async, sd.fmt, td.fmt, sd.samples, td.samples, c.d) {
+        let corners = |o: vk::Offset3D| [o, vk::Offset3D { x: o.x + c.w, y: o.y + c.h, z: o.z + 1 }];
+        let region = vk::ImageBlit {
+            src_subresource: sub(sd, &c.from),
+            src_offsets: corners(at(sd, &c.from)),
+            dst_subresource: sub(td, &c.to),
+            dst_offsets: corners(at(td, &c.to)),
+        };
+        // SAFETY: as the copy below, on the graphics queue; both images are single-sampled D32F, which the device
+        // offers as a blit source and destination.
+        unsafe {
+            sh.gpu.device.cmd_blit_image(
+                cx.cmd,
+                s.image,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                t.image,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                &[region],
+                vk::Filter::NEAREST,
+            )
+        };
+        written(b, c.dst);
+        return Ok(());
+    }
     let region = vk::ImageCopy {
         src_subresource: sub(&s.desc, &c.from),
         src_offset: at(&s.desc, &c.from),
