@@ -46,6 +46,8 @@ fn a_shadow_that_lands_in_view_counts() {
     g.light([0.0; 3], 0.0, lamps.into_iter());
     assert_eq!(g.lamps_n, 1, "only a lamp whose light reaches the view");
     assert!(g.reached(at, 1.5) && !g.reached([300.0, 50.0, 0.0], 1.5));
+    // the ball's own size counts for whether the lamp's light reaches it
+    assert!(!g.reached([62.5, 50.0, 0.0], 0.1) && g.reached([62.5, 50.0, 0.0], 9.0));
     g.light([0.0; 3], 30.0, lamps.into_iter());
     assert_eq!(g.lamps_n, 0, "too far from the focus");
     g.light([0.0; 3], 0.0, (0..200).map(|k| ([0.0, 10.0 + k as f32 * 0.1, 0.0], 5.0)));

@@ -10,6 +10,7 @@ use crate::alloy::db::record_table::RecordTable;
 mod churn;
 mod levels;
 mod step;
+mod told;
 mod view;
 
 const XFORM: u32 = 1;
