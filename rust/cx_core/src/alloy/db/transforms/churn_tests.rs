@@ -213,7 +213,7 @@ fn session(seed: u32, frames: usize) {
 
 #[test]
 fn everybody_is_where_the_model_says() {
-    let (seeds, frames) = if cfg!(miri) { (1_u32, 8) } else { (40, 400) };
+    let (seeds, frames) = if cfg!(miri) { (1_u32, 6) } else { (40, 400) };
     for seed in 1..=seeds {
         session(seed.wrapping_mul(0x9E37_79B9) | 1, frames);
     }

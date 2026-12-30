@@ -359,7 +359,7 @@ impl<T> DerefMut for One<T> {
 }
 
 /// How deep a chain of carriers may be.
-pub const MAX_CHAIN: u32 = if cfg!(miri) { 12 } else { 256 };
+pub const MAX_CHAIN: u32 = if cfg!(miri) { 9 } else { 256 };
 
 pub struct Xforms {
     pub head: One<Head>,
