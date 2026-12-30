@@ -2174,6 +2174,7 @@ internal static class SpellbookSelfCheck
             bool savedLocked = SpellbookKnobs.QuickcastLocked.V;
             bool savedReadyOnly = SpellbookKnobs.QuickcastReadyOnly.V;
             bool savedGrowBottom = SpellbookKnobs.QuickcastGrowBottom.V;
+            bool savedAscending = SpellbookKnobs.QuickcastAscending.V;
             bool savedClickThrough = SpellbookKnobs.QuickcastClickThrough.V;
             float savedOpacity = SpellbookKnobs.QuickcastOpacity.V;
             string savedCtx = SpellbookKnobs.QuickcastContext.V;
@@ -2196,6 +2197,7 @@ internal static class SpellbookSelfCheck
                 SpellbookKnobs.QuickcastContext.Set(SpellbookKnobs.ContextOff);
                 SpellbookKnobs.QuickcastOpacity.Set(0f);
                 SpellbookKnobs.QuickcastGrowBottom.Set(true);
+                SpellbookKnobs.QuickcastAscending.Set(false);
                 SpellbookKnobs.QuickcastClickThrough.Set(true);
 
                 var qc = new QuickcastWindow { Open = true, LookupSpell = QcLookup };
@@ -2253,6 +2255,34 @@ internal static class SpellbookSelfCheck
                 qc.MouseButton(true, 1, tileX, lv1Y, 0);
                 qc.MouseButton(false, 1, tileX, lv1Y, 0);
                 check.Expect(castId == 107, $"Level 1 stays pinned at the exact same bottom Y after upward growth (cast={castId})");
+
+                // spellbook.qcascending: levels read 1, 4, 6 downward, wherever the block is anchored.
+                uint CastAt(float cy)
+                {
+                    castId = 0;
+                    qc.MouseButton(true, 1, tileX, cy, 0);
+                    qc.MouseButton(false, 1, tileX, cy, 0);
+                    return castId;
+                }
+                void Redraw()
+                {
+                    qBg.Clear(); qFg.Clear(); qIcons.Clear();
+                    qc.Draw(snap2, excl, null, qBg, qFg, body, small, qIcons);
+                }
+                float topY = bodyY0 + 21f;
+                SpellbookKnobs.QuickcastAscending.Set(true);
+                Redraw();
+                (uint, uint, uint) ascBottom = (CastAt(lv6Y), CastAt(lv4Y), CastAt(lv1Y));
+                SpellbookKnobs.QuickcastGrowBottom.Set(false);
+                Redraw();
+                (uint, uint, uint) ascTop = (CastAt(topY), CastAt(topY + 40f), CastAt(topY + 80f));
+                SpellbookKnobs.QuickcastAscending.Set(false);
+                Redraw();
+                (uint, uint, uint) descTop = (CastAt(topY), CastAt(topY + 40f), CastAt(topY + 80f));
+                check.Expect(ascBottom == (107, 358, 601) && ascTop == (107, 358, 601) && descTop == (601, 358, 107),
+                    $"qcascending lists the lowest level first from either anchor, and off lists the highest first (bottom={ascBottom}, top={ascTop}, off={descTop})");
+                SpellbookKnobs.QuickcastGrowBottom.Set(true);
+                Redraw();
 
                 // Click-through non-spells: empty top space, space to the right of a tile, and level gutter all pass through.
                 float emptyTopX = qc.X + 40f, emptyTopY = bodyY0 + 20f;
@@ -2374,6 +2404,16 @@ internal static class SpellbookSelfCheck
                 check.Expect(castId == 703 && wheelOverflow,
                     $"overflowing grow-from-bottom pins lowest spell (L0_3=703) at bottom and consumes wheel on spell (cast={castId}, wheel={wheelOverflow})");
 
+                // Flipping the order of a scrolled list puts it back at its anchor: the last Level 9 row at the bottom.
+                SpellbookKnobs.QuickcastAscending.Set(true);
+                qBg.Clear(); qFg.Clear(); qIcons.Clear();
+                qc.Draw(manySnap, excl, null, qBg, qFg, body, small, qIcons);
+                castId = 0;
+                qc.MouseButton(true, 1, bottomRowX, bottomRowY, 0);
+                qc.MouseButton(false, 1, bottomRowX, bottomRowY, 0);
+                check.Expect(castId == 793, $"qcascending in the list view ends on L9_3=793 and returns the scroll to its anchor (cast={castId})");
+                SpellbookKnobs.QuickcastAscending.Set(false);
+
                 // Turning click-through off restores whole-window capture and right-click window menu.
                 SpellbookKnobs.QuickcastCompact.Set(true);
                 SpellbookKnobs.QuickcastLocked.Set(true);
@@ -2392,6 +2432,7 @@ internal static class SpellbookSelfCheck
                 SpellbookKnobs.QuickcastLocked.Set(savedLocked);
                 SpellbookKnobs.QuickcastReadyOnly.Set(savedReadyOnly);
                 SpellbookKnobs.QuickcastGrowBottom.Set(savedGrowBottom);
+                SpellbookKnobs.QuickcastAscending.Set(savedAscending);
                 SpellbookKnobs.QuickcastClickThrough.Set(savedClickThrough);
                 SpellbookKnobs.QuickcastOpacity.Set(savedOpacity);
                 SpellbookKnobs.QuickcastContext.Set(savedCtx);

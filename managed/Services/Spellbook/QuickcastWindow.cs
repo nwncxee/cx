@@ -93,6 +93,7 @@ internal sealed class QuickcastWindow
     private readonly ScrollColumn _scrollCol = new();
     private float _prevMaxOffset;
     private bool _lastGrowBottom;
+    private bool _lastAscending;
     private bool _hasScrollLayout;
     private bool _scrollAnchorReset;
     private readonly WindowOpenFade _fade = new();
@@ -649,6 +650,7 @@ internal sealed class QuickcastWindow
             _scrollCol.Reset();
             _prevMaxOffset = 0f;
             _lastGrowBottom = SpellbookKnobs.QuickcastGrowBottom.V;
+            _lastAscending = SpellbookKnobs.QuickcastAscending.V;
             _hasScrollLayout = true;
             _scrollAnchorReset = false;
             _hoverHitIdx = -1;
@@ -662,6 +664,7 @@ internal sealed class QuickcastWindow
         // Scrollable clipped body draw
         bool compact = SpellbookKnobs.QuickcastCompact.V;
         bool growBottom = SpellbookKnobs.QuickcastGrowBottom.V;
+        bool ascending = SpellbookKnobs.QuickcastAscending.V;
         float innerPad = 4f * s;
         float contentX0 = _bodyRect.X0 + innerPad;
 
@@ -681,7 +684,7 @@ internal sealed class QuickcastWindow
 
         _scrollCol.ContentH = contentH;
         float newMax = _scrollCol.MaxOffset;
-        bool resetAnchor = _scrollAnchorReset || !_hasScrollLayout || growBottom != _lastGrowBottom;
+        bool resetAnchor = _scrollAnchorReset || !_hasScrollLayout || growBottom != _lastGrowBottom || ascending != _lastAscending;
         if (resetAnchor || (growBottom && MathF.Abs(newMax - _prevMaxOffset) > 0.001f))
         {
             _scrollCol.Offset = RustHost.SpellQuickcastAdjustScrollOffset(
@@ -691,6 +694,7 @@ internal sealed class QuickcastWindow
         _scrollCol.Clamp();
         _prevMaxOffset = newMax;
         _lastGrowBottom = growBottom;
+        _lastAscending = ascending;
         _hasScrollLayout = true;
         _scrollAnchorReset = false;
 
@@ -704,8 +708,9 @@ internal sealed class QuickcastWindow
         float curY = RustHost.SpellQuickcastContentStartY(
             _bodyRect.Y0, _bodyRect.H, innerPad, contentH, _scrollCol.DisplayOffset, growBottom);
 
-        for (int lv = SpellbookSnapshot.MaxLevels - 1; lv >= 0; lv--)
+        for (int i = 0; i < SpellbookSnapshot.MaxLevels; i++)
         {
+            int lv = ascending ? i : SpellbookSnapshot.MaxLevels - 1 - i;
             List<VisibleItem> list = _byLevel[lv];
             if (list.Count == 0) continue;
 

@@ -103,37 +103,50 @@ mod tests {
     const LAPS: u32 = if cfg!(miri) { 10 } else { 20_000 };
     const NAMES: u32 = 7;
     const PARTS: u32 = if cfg!(miri) { 3 } else { 16 };
+    /// Every so many laps the game thread waits for a worker to file its word. Workers that fell behind catch up there: until
+    /// they do, every image they read for is gone.
+    const MEET: u32 = if cfg!(miri) { 5 } else { 100 };
 
     /// The game thread acquires, leaves parts, lands, resets and lets go while two workers file what they read for images that may
     /// be gone by then: the parts all arrive, the columns keep saying what the table does, and no worker's word outlives its image.
     #[test]
     fn workers_and_the_game_thread_share_the_slots() {
         let had = slots().set_aside();
-        let (to, from) = mpsc::channel::<(u32, u32)>();
+        let (to, from) = mpsc::channel::<(u32, u32, Option<mpsc::Sender<bool>>)>();
         let from = std::sync::Mutex::new(from);
         let mut told = 0;
-        let taken = std::thread::scope(|s| {
+        std::thread::scope(|s| {
             let worker = || {
-                let mut taken = 0;
                 loop {
-                    let Ok((id, revision)) = from.lock().unwrap().recv() else { return taken };
+                    let Ok((id, revision, met)) = from.lock().unwrap().recv() else { return };
+                    let mut taken = false;
                     let path = [id as u16; 5];
                     let file = Place { kind: 2, res_type: 3, table: id, offset: 0, stored: 1, plain: 1, path: &path, stamp: 0 };
                     let txi = WorkerTxi { which: 7, sampler: Sampler(3), blend: 2, decal: true };
                     if slots().wants(id, revision) {
                         let got = slots().worker_txi(id, revision, txi, Some(file));
                         assert!(matches!(got, None | Some(Sampler(3))));
-                        taken += u32::from(got.is_some());
+                        taken = got.is_some();
+                    }
+                    if let Some(met) = met {
+                        met.send(taken).unwrap();
                     }
                 }
             };
-            let workers = [s.spawn(worker), s.spawn(worker)];
+            s.spawn(worker);
+            s.spawn(worker);
             for lap in 0..LAPS {
                 let name = [u16::from(b'a') + (lap % NAMES) as u16];
                 let id = slots().acquire(&name, 0, 1, false, 0).id;
                 let (i, columns) = (slot_of(id), lent());
                 let revision = columns.revision[i].get();
-                to.send((id, revision)).unwrap();
+                if lap % MEET == 0 {
+                    let (met, meeting) = mpsc::channel();
+                    to.send((id, revision, Some(met))).unwrap();
+                    assert_eq!(meeting.recv(), Ok(true), "a worker's word for an image still on its way is taken");
+                } else {
+                    to.send((id, revision, None)).unwrap();
+                }
                 for part in 1..=PARTS {
                     let n = columns.head.inbox.get();
                     columns.inbox[2 * n as usize].set(id);
@@ -161,10 +174,8 @@ mod tests {
                 t.take_dying(&mut [0; 4]);
             }
             drop(to);
-            workers.map(|w| w.join().unwrap()).iter().sum::<u32>()
         });
         assert_eq!(told, LAPS * PARTS, "a part is told once, at its image's reset or landing");
-        assert!(cfg!(miri) || taken > 0, "no worker was ever in time");
         slots().put_back(had);
     }
 }
