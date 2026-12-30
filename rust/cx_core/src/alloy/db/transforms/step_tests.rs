@@ -514,7 +514,7 @@ fn what_the_audit_counts() {
         s.settle();
         frames += 1;
     }
-    assert_eq!((frames, s.x.audit.walk), (super::audit::SHARES, walk + 1));
+    assert_eq!((frames, s.x.audit.walk), (super::audit::FRAMES, walk + 1));
 
     // another part each walk; a size nobody said; one that stands among the levels of another
     let mut s = Stage::new(16, 64);

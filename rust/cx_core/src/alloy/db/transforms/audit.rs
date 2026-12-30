@@ -1,12 +1,14 @@
-//! Looks for an object that is drawn where it is not any more, or that hangs on somebody who is gone: a share of the rows a frame, when that was
+//! Looks for an object that is drawn where it is not any more, or that hangs on somebody who is gone: a share of the rows every few frames, when that was
 //! settled. It counts and changes nothing. In a sound session every count is 0 but that of the objects somebody wrote to without a mark.
 
 use super::math::{abs, build, times};
 use super::world::{World, index};
 use super::{Xforms, flag, mark};
 
-/// Frames one walk takes: each row is a jump out of the cache, and what is wrong stays wrong.
-pub const SHARES: usize = if cfg!(miri) { 64 } else { 4096 };
+/// Frames one walk takes: what is wrong stays wrong.
+pub const FRAMES: usize = if cfg!(miri) { 64 } else { 4096 };
+/// It goes on in every so many of them. The first row is a jump out of the cache, and those beside it are not: a row a frame costs more than twice.
+const EVERY: usize = 8;
 
 /// How far a matrix may be off, of its size: a small move of what lies still is not written.
 const OFF: f32 = 1e-3;
@@ -51,14 +53,18 @@ fn other(a: &[f32], b: &[f32]) -> bool {
 }
 
 impl Xforms {
-    /// Walks one share, and closes the walk after its last.
+    /// Another frame: walks one share when it is time for that, and closes the walk after its last.
     pub(super) fn audit(&mut self, w: &World) {
-        let (n, turn) = (w.objects().head().high.max(0) as usize, self.audit.turn);
-        let found = self.audit_share(w, n * turn / SHARES..n * (turn + 1) / SHARES);
+        self.audit.turn += 1;
+        let turn = self.audit.turn;
+        if !turn.is_multiple_of(EVERY) {
+            return;
+        }
+        let n = w.objects().head().high.max(0) as usize;
+        let found = self.audit_share(w, n * (turn - EVERY) / FRAMES..n * turn / FRAMES);
         let a = &mut self.audit;
         a.found.iter_mut().zip(found).for_each(|(to, n)| *to += n);
-        a.turn += 1;
-        if a.turn == SHARES {
+        if turn == FRAMES {
             *a = Audit { last: a.found, walk: a.walk.wrapping_add(1), ..Audit::default() };
         }
     }

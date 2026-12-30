@@ -243,7 +243,7 @@ public static unsafe partial class DbAnim
     internal static int* ComposeCounts => _place.Counts;
 
     /// <summary>What the last whole walk through the objects found that is drawn where it is not any more, or hangs on somebody who is gone, by
-    /// kind; the kinds it found none of are left out. The frame's end looks at a share of them, and at all of them in 4096.</summary>
+    /// kind; the kinds it found none of are left out. Every eighth frame's end looks at a share of them, and 4096 frames at all of them.</summary>
     internal static string XformsAudited()
     {
         var said = new System.Text.StringBuilder();
