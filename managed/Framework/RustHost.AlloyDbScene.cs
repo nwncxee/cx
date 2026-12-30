@@ -423,12 +423,6 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_db_scene_xform_round_bbox(float vx, float vy, float vz, float grid, RustVec3F32* outV);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_scene_xform_snap_changed(
-        float cpx, float cpy, float cpz, float cqx, float cqy, float cqz, float cqw,
-        float npx, float npy, float npz, float nqx, float nqy, float nqz, float nqw,
-        float posEpsSq, float rotDotMin);
-
     internal static bool P18DbScenePartMergeCanAdd(int headVerts, int addVerts)
         => cxrs_p18_db_scene_part_merge_can_add(headVerts, addVerts) != 0;
 
@@ -449,14 +443,6 @@ public static unsafe partial class RustHost
         cxrs_p18_db_scene_xform_round_bbox(v.X, v.Y, v.Z, grid, &r);
         return new Vector3(r.X, r.Y, r.Z);
     }
-
-    internal static bool P18DbSceneXformSnapChanged(in Vector3 curP, in Quaternion curQ,
-                                                    in Vector3 newP, in Quaternion newQ,
-                                                    float posEpsSq, float rotDotMin)
-        => cxrs_p18_db_scene_xform_snap_changed(
-            curP.X, curP.Y, curP.Z, curQ.X, curQ.Y, curQ.Z, curQ.W,
-            newP.X, newP.Y, newP.Z, newQ.X, newQ.Y, newQ.Z, newQ.W,
-            posEpsSq, rotDotMin) != 0;
 
     // ---- 5. DbCamera / DbKeyhole / DbInputs.Flicker / DbGui / RenderSnapshot / FrameHoist ----
 

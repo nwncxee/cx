@@ -195,13 +195,6 @@ pub unsafe extern "C" fn cxrs_xforms_out_of_view(t: *const Transforms, i: i32) -
     row(t, i).map_or(0, |i| u8::from(t.of.out_of_view(&t.world, i)))
 }
 
-/// For checks: whether a ball, or a shadow of it, lands in the view.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_xforms_reached(t: *const Transforms, x: f32, y: f32, z: f32, r: f32) -> u8 {
-    // SAFETY: the module's.
-    u8::from(unsafe { (*t).of.gate.reached([x, y, z], r) })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -319,8 +312,9 @@ mod tests {
             cxrs_xforms_look(t, &looks, &Lit { pos: null(), reach: null(), n: 9, far: 0.0, focus: [0.0; 3] });
             assert_eq!((*view.gate).lamps_n, 0);
             cxrs_xforms_look(t, &looks, &Lit { pos: at.as_ptr(), reach: reach.as_ptr(), n: 1, far: 0.0, focus: [0.0; 3] });
-            assert_eq!(((*view.gate).lamps_n, cxrs_xforms_reached(t, 0.0, -9.0, 0.0, 1.0), cxrs_xforms_reached(t, 0.0, 90.0, 0.0, 1.0)), (1, 1, 0));
-            assert_eq!(cxrs_xforms_out_of_view(t, m as i32), 0, "in view, near as it is to the eye");
+            assert_eq!(((*view.gate).lamps_n, cxrs_xforms_out_of_view(t, m as i32)), (1, 0));
+            world.obj_sphere.add(m).write([0.0, 90.0, 0.0, 1.0]);
+            assert_eq!(cxrs_xforms_out_of_view(t, m as i32), 1);
             cxrs_xforms_let_go(t, m as i32);
             assert_eq!((*head).lod_n, 0);
             cxrs_xforms_free(t);

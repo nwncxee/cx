@@ -1,5 +1,4 @@
-//! Verus-verified animation run-queue block allocator, attach-chain cycle/depth guard,
-//! and dirty-tail compose cursor (`managed/Alloy/Db/DbAnim.Runs.cs`, `DbXform.cs`, `DbXform.Attach.cs`).
+//! Verus-verified animation run-queue block allocator (`managed/Alloy/Db/DbAnim.Runs.cs`).
 
 extern crate alloc;
 
@@ -14,18 +13,6 @@ pub const MAX_BLOCKS: usize = 65_536;
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MAX_RUNS: u8 = 8;
-
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const MAX_ATTACH_SNAP: usize = 256;
-
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const ENTER_OK: u8 = 0;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const ENTER_CYCLE: u8 = 1;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const ENTER_DEEP: u8 = 2;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const ENTER_OOB: u8 = 3;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,24 +51,6 @@ pub struct RunBlockPool {
     pub queue_full: u32,
 }
 
-#[derive(Debug)]
-pub struct AttachGuard {
-    pub in_snap: Vec<bool>,
-    pub snap_depth: usize,
-    pub max_depth: usize,
-    pub cycles: u64,
-    pub deeps: u64,
-}
-
-#[derive(Debug)]
-pub struct DirtyCursor {
-    pub dirty_up_to: i32,
-    pub dirty_takes: i32,
-    pub part_dirty_up_to: i32,
-    pub part_dirty_takes: i32,
-    pub part_clock: Vec<i64>,
-}
-
 #[cfg(verus_keep_ghost)]
 verus! {
     #[verifier::external_type_specification]
@@ -92,12 +61,6 @@ verus! {
 
     #[verifier::external_type_specification]
     pub struct ExRunBlockPool(RunBlockPool);
-
-    #[verifier::external_type_specification]
-    pub struct ExAttachGuard(AttachGuard);
-
-    #[verifier::external_type_specification]
-    pub struct ExDirtyCursor(DirtyCursor);
 
     pub open spec fn count_held(block_of: Seq<i32>, n: int) -> nat
         decreases n,
@@ -140,25 +103,6 @@ verus! {
                     && (forall|i: int| 0 <= i < p.block_of.len() as int ==>
                         p.block_of[i] != p.free[k] as i32))
             && count_held(p.block_of@, p.block_of.len() as int) + p.free.len() as nat == p.block_high as nat
-    }
-
-    pub open spec fn count_bool(s: Seq<bool>, n: int) -> nat
-        decreases n,
-    {
-        if n <= 0 {
-            0nat
-        } else {
-            count_bool(s, n - 1) + if s[n - 1] { 1nat } else { 0nat }
-        }
-    }
-
-    pub open spec fn attach_guard_wf(g: &AttachGuard) -> bool {
-        g.snap_depth <= g.max_depth
-            && g.snap_depth as nat == count_bool(g.in_snap@, g.in_snap.len() as int)
-    }
-
-    pub open spec fn dirty_cursor_wf(c: &DirtyCursor) -> bool {
-        c.dirty_up_to >= 0 && c.part_dirty_up_to >= 0
     }
 
     proof fn lemma_count_held_zero(s: Seq<i32>, n: int)
@@ -221,69 +165,6 @@ verus! {
             lemma_count_held_eq(a, b, n - 1);
         } else {
             lemma_count_held_set_neg(a, b, n - 1, idx);
-        }
-    }
-
-    proof fn lemma_count_bool_zero(s: Seq<bool>, n: int)
-        requires
-            0 <= n <= s.len(),
-            forall|k: int| 0 <= k < n ==> !s[k],
-        ensures
-            count_bool(s, n) == 0nat,
-        decreases n,
-    {
-        if n > 0 {
-            lemma_count_bool_zero(s, n - 1);
-        }
-    }
-
-    proof fn lemma_count_bool_eq(a: Seq<bool>, b: Seq<bool>, n: int)
-        requires
-            0 <= n <= a.len(),
-            n <= b.len(),
-            forall|k: int| 0 <= k < n ==> a[k] == b[k],
-        ensures
-            count_bool(a, n) == count_bool(b, n),
-        decreases n,
-    {
-        if n > 0 {
-            lemma_count_bool_eq(a, b, n - 1);
-        }
-    }
-
-    proof fn lemma_count_bool_flip_true(a: Seq<bool>, b: Seq<bool>, n: int, idx: int)
-        requires
-            0 <= idx < n <= a.len(),
-            n <= b.len(),
-            !a[idx],
-            b[idx],
-            forall|k: int| 0 <= k < n && k != idx ==> a[k] == b[k],
-        ensures
-            count_bool(b, n) == count_bool(a, n) + 1,
-        decreases n,
-    {
-        if n - 1 == idx {
-            lemma_count_bool_eq(a, b, n - 1);
-        } else {
-            lemma_count_bool_flip_true(a, b, n - 1, idx);
-        }
-    }
-
-    proof fn lemma_count_bool_flip_false(a: Seq<bool>, b: Seq<bool>, n: int, idx: int)
-        requires
-            0 <= idx < n <= a.len(),
-            n <= b.len(),
-            a[idx],
-            !b[idx],
-            forall|k: int| 0 <= k < n && k != idx ==> a[k] == b[k],
-        ensures
-            count_bool(b, n) + 1 == count_bool(a, n),
-        decreases n,
-    {
-        if n - 1 == idx {
-            lemma_count_bool_eq(a, b, n - 1);
-        } else {
-            lemma_count_bool_flip_false(a, b, n - 1, idx);
         }
     }
 }
@@ -582,202 +463,6 @@ impl RunBlockPool {
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
-    ensures
-        attach_guard_wf(&r),
-        r.in_snap.len() == max_objects,
-        r.snap_depth == 0,
-))]
-pub fn new_attach_guard(max_objects: usize, max_depth: usize) -> AttachGuard {
-    let g = AttachGuard {
-        in_snap: vec![false; max_objects],
-        snap_depth: 0,
-        max_depth,
-        cycles: 0,
-        deeps: 0,
-    };
-    #[cfg(verus_keep_ghost)]
-    proof! {
-        lemma_count_bool_zero(g.in_snap@, g.in_snap.len() as int);
-    }
-    g
-}
-
-impl AttachGuard {
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
-    pub fn new(max_objects: usize, max_depth: usize) -> Self {
-        new_attach_guard(max_objects, max_depth)
-    }
-
-    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
-        requires
-            attach_guard_wf(old(self)),
-        ensures
-            attach_guard_wf(final(self)),
-            r == ENTER_OK ==> (
-                obj < final(self).in_snap.len()
-                    && !old(self).in_snap[obj as int]
-                    && final(self).in_snap[obj as int]
-                    && final(self).snap_depth == old(self).snap_depth + 1
-                    && final(self).snap_depth <= final(self).max_depth
-            ),
-            r != ENTER_OK ==> (
-                final(self).snap_depth == old(self).snap_depth
-                    && final(self).in_snap@ == old(self).in_snap@
-            ),
-    ))]
-    pub fn enter(&mut self, obj: usize) -> u8 {
-        if obj >= self.in_snap.len() {
-            return ENTER_OOB;
-        }
-        if self.in_snap[obj] {
-            self.cycles = self.cycles.saturating_add(1);
-            return ENTER_CYCLE;
-        }
-        if self.snap_depth >= self.max_depth {
-            self.deeps = self.deeps.saturating_add(1);
-            return ENTER_DEEP;
-        }
-        self.in_snap[obj] = true;
-        self.snap_depth += 1;
-        #[cfg(verus_keep_ghost)]
-        proof! {
-            lemma_count_bool_flip_true(old(self).in_snap@, self.in_snap@, self.in_snap.len() as int, obj as int);
-        }
-        ENTER_OK
-    }
-
-    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
-        requires
-            attach_guard_wf(old(self)),
-        ensures
-            attach_guard_wf(final(self)),
-            obj < final(self).in_snap.len() ==> !final(self).in_snap[obj as int],
-    ))]
-    pub fn leave(&mut self, obj: usize) {
-        if obj >= self.in_snap.len() || !self.in_snap[obj] {
-            return;
-        }
-        self.in_snap[obj] = false;
-        #[cfg(verus_keep_ghost)]
-        proof! {
-            lemma_count_bool_flip_false(old(self).in_snap@, self.in_snap@, self.in_snap.len() as int, obj as int);
-        }
-        self.snap_depth -= 1;
-    }
-
-    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
-        requires
-            attach_guard_wf(self),
-        ensures
-            obj >= self.in_snap.len() ==> !r,
-            obj < self.in_snap.len() ==> r == self.in_snap[obj as int],
-    ))]
-    pub fn is_in_snap(&self, obj: usize) -> bool {
-        obj < self.in_snap.len() && self.in_snap[obj]
-    }
-}
-
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
-    ensures
-        dirty_cursor_wf(&r),
-        r.part_clock.len() == max_objects,
-))]
-pub fn new_dirty_cursor(max_objects: usize) -> DirtyCursor {
-    DirtyCursor {
-        dirty_up_to: 0,
-        dirty_takes: 0,
-        part_dirty_up_to: 0,
-        part_dirty_takes: 0,
-        part_clock: vec![-1i64; max_objects],
-    }
-}
-
-impl DirtyCursor {
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
-    pub fn new(max_objects: usize) -> Self {
-        new_dirty_cursor(max_objects)
-    }
-
-    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
-        requires
-            dirty_cursor_wf(old(self)),
-        ensures
-            dirty_cursor_wf(final(self)),
-            r >= 0,
-            takes != old(self).dirty_takes ==> (r == 0 && final(self).dirty_takes == takes),
-    ))]
-    pub fn begin_obj_walk(&mut self, takes: i32) -> i32 {
-        if takes != self.dirty_takes {
-            self.dirty_takes = takes;
-            self.dirty_up_to = 0;
-        }
-        self.dirty_up_to
-    }
-
-    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
-        requires
-            dirty_cursor_wf(old(self)),
-        ensures
-            dirty_cursor_wf(final(self)),
-            final(self).dirty_up_to == (if up_to < 0 { 0 } else { up_to }),
-    ))]
-    pub fn set_obj_up_to(&mut self, up_to: i32) {
-        self.dirty_up_to = if up_to < 0 { 0 } else { up_to };
-    }
-
-    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
-        requires
-            dirty_cursor_wf(old(self)),
-        ensures
-            dirty_cursor_wf(final(self)),
-            r >= 0,
-            takes != old(self).part_dirty_takes ==> (r == 0 && final(self).part_dirty_takes == takes),
-    ))]
-    pub fn begin_part_walk(&mut self, takes: i32) -> i32 {
-        if takes != self.part_dirty_takes {
-            self.part_dirty_takes = takes;
-            self.part_dirty_up_to = 0;
-        }
-        self.part_dirty_up_to
-    }
-
-    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
-        requires
-            dirty_cursor_wf(old(self)),
-        ensures
-            dirty_cursor_wf(final(self)),
-            final(self).part_dirty_up_to == (if up_to < 0 { 0 } else { up_to }),
-    ))]
-    pub fn set_part_up_to(&mut self, up_to: i32) {
-        self.part_dirty_up_to = if up_to < 0 { 0 } else { up_to };
-    }
-
-    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
-        requires
-            dirty_cursor_wf(self),
-        ensures
-            obj >= self.part_clock.len() ==> !r,
-            obj < self.part_clock.len() ==> r == (mark_at > self.part_clock[obj as int]),
-    ))]
-    pub fn part_is_newer(&self, obj: usize, mark_at: i64) -> bool {
-        obj < self.part_clock.len() && mark_at > self.part_clock[obj]
-    }
-
-    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
-        requires
-            dirty_cursor_wf(old(self)),
-        ensures
-            dirty_cursor_wf(final(self)),
-            obj < final(self).part_clock.len() ==> final(self).part_clock[obj as int] == clock,
-    ))]
-    pub fn set_part_clock(&mut self, obj: usize, clock: i64) {
-        if obj < self.part_clock.len() {
-            self.part_clock[obj] = clock;
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -821,20 +506,6 @@ mod tests {
         assert_eq!(ov.insert_at, 3);
         assert_eq!(ov.new_n, 4);
         assert_eq!(p.queue_full, 1);
-    }
-
-    #[test]
-    fn attach_guard_catches_cycles_and_depth() {
-        let mut g = AttachGuard::new(8, 2);
-        assert_eq!(g.enter(1), ENTER_OK);
-        assert_eq!(g.enter(1), ENTER_CYCLE);
-        assert_eq!(g.enter(2), ENTER_OK);
-        assert_eq!(g.enter(3), ENTER_DEEP);
-        assert_eq!(g.cycles, 1);
-        assert_eq!(g.deeps, 1);
-        g.leave(2);
-        g.leave(1);
-        assert_eq!(g.snap_depth, 0);
     }
 
     #[test]

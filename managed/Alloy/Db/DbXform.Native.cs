@@ -179,7 +179,6 @@ public static unsafe partial class DbAnim
     [DllImport("cxrs")] private static extern void cxrs_xforms_choose_levels(IntPtr t, int scene, float x, float y, float z, byte enabled, float reach, float band);
     [DllImport("cxrs")] private static extern void cxrs_xforms_look(IntPtr t, XformLooks* looks, XformLit* lit);
     [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_xforms_out_of_view(IntPtr t, int i);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_xforms_reached(IntPtr t, float x, float y, float z, float r);
 
     private static readonly IntPtr _xforms = OpenXforms(out _place);
     private static readonly XformView _place;

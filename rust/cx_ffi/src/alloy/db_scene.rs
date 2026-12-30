@@ -21,7 +21,7 @@ use cx_core::alloy::db::scene_db::{
     keyhole_corridor_bounds, keyhole_pitch_deg, part_tree_is_under, part_tree_merge_can_add,
     part_tree_subtree_enabled, scene_light_atten, scene_light_owner_slot,
     scene_unique_name_prefix_len, snap_reach_far_accept, xform_bound_radius, xform_build_trs,
-    xform_near_matrix, xform_rot_of, xform_round_bbox_grid, xform_scale_of, xform_snap_pose_changed,
+    xform_near_matrix, xform_rot_of, xform_round_bbox_grid, xform_scale_of,
     xform_transform_aabb,
 };
 use cx_host::runtime::frame::FrameHost;
@@ -674,36 +674,6 @@ pub unsafe extern "C" fn cxrs_p18_db_scene_xform_round_bbox(
         };
     }
     1
-}
-
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub extern "C" fn cxrs_p18_db_scene_xform_snap_changed(
-    cpx: f32,
-    cpy: f32,
-    cpz: f32,
-    cqx: f32,
-    cqy: f32,
-    cqz: f32,
-    cqw: f32,
-    npx: f32,
-    npy: f32,
-    npz: f32,
-    nqx: f32,
-    nqy: f32,
-    nqz: f32,
-    nqw: f32,
-    pos_eps_sq: f32,
-    rot_dot_min: f32,
-) -> u8 {
-    u8::from(xform_snap_pose_changed(
-        [cpx, cpy, cpz],
-        [cqx, cqy, cqz, cqw],
-        [npx, npy, npz],
-        [nqx, nqy, nqz, nqw],
-        pos_eps_sq,
-        rot_dot_min,
-    ))
 }
 
 #[unsafe(no_mangle)]

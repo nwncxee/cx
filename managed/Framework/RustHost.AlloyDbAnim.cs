@@ -494,15 +494,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_p18_db_anim_lod_levels(byte hasLevel1, byte hasLevel2);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_lod_clamp(int want, byte levels, byte enabled);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p18_db_anim_lod_choose(float d2, float near, float far, int cur, byte enabled, float scaleFactor, float hyst, byte hasAlternate);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern float cxrs_p18_db_anim_viewgate_sun_run(float longestShadow, float radius, float sunZ);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern ulong cxrs_p18_db_anim_dyn_splitmix64(ulong z);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
@@ -578,15 +569,6 @@ public static unsafe partial class RustHost
 
     internal static byte P18DbAnimLodLevels(bool hasLevel1, bool hasLevel2)
         => cxrs_p18_db_anim_lod_levels(hasLevel1 ? (byte)1 : (byte)0, hasLevel2 ? (byte)1 : (byte)0);
-
-    internal static byte P18DbAnimLodClamp(int want, byte levels, bool enabled)
-        => cxrs_p18_db_anim_lod_clamp(want, levels, enabled ? (byte)1 : (byte)0);
-
-    internal static int P18DbAnimLodChoose(float d2, float near, float far, int cur, bool enabled, float scaleFactor, float hyst, bool hasAlternate)
-        => cxrs_p18_db_anim_lod_choose(d2, near, far, cur, enabled ? (byte)1 : (byte)0, scaleFactor, hyst, hasAlternate ? (byte)1 : (byte)0);
-
-    internal static float P18DbAnimViewGateSunRun(float longestShadow, float radius, float sunZ)
-        => cxrs_p18_db_anim_viewgate_sun_run(longestShadow, radius, sunZ);
 
     internal static ulong P18DbAnimDynSplitMix64(ulong z) => cxrs_p18_db_anim_dyn_splitmix64(z);
 
