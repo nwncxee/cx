@@ -26,6 +26,8 @@ pub mod inventory;
 pub mod light_trace;
 pub mod load_bar;
 pub mod load_wait;
+#[cfg(not(verus_keep_ghost))]
+pub mod login_identity;
 pub mod map;
 #[cfg(not(verus_keep_ghost))]
 pub mod mod_manifest;

@@ -29,6 +29,7 @@ use cx_host::services::world::halos::{
 use cx_host::services::hotkeys::handshake::{
     HotkeyHandshakeRustService, LoginAcceptedCb, set_abuse_contact, set_accepted_callback,
 };
+use cx_host::services::system::login_identity::{LoginIdentityRustService, vault_file};
 
 use crate::bytes_from_raw;
 
@@ -377,6 +378,24 @@ pub unsafe extern "C" fn cxrs_hotkey_handshake_init(
     let mut svc = HotkeyHandshakeRustService;
     let log = GlobalLogSink;
     u8::from(init_single_service(&mut svc, unsafe { &mut *hooks }, unsafe { &mut *frames }, &log).is_ok())
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_login_identity_init(hooks: *mut HookManager, frames: *mut FrameHost) -> u8 {
+    unsafe { init_rust_service(&mut LoginIdentityRustService, hooks, frames) }
+}
+
+/// Copies the vault file of the character playing on `server` to `out` and returns its length, at most 16.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_login_vault_file(
+    server: *const u8,
+    server_len: usize,
+    out: *mut u8,
+    cap: usize,
+) -> usize {
+    let mut file = [0; cx_core::services::login_identity::MAX_FILE];
+    let n = vault_file(unsafe { slice_or_empty(server, server_len) }, &mut file);
+    unsafe { copy_out(&file[..n], out, cap, core::ptr::null_mut()) }.min(cap)
 }
 
 #[unsafe(no_mangle)]

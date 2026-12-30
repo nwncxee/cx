@@ -20,11 +20,16 @@ internal static class SpellbookStore
     private const string EmptySeq = "-";
 
     private const int MaxPortDigits = 5;
+    /// <summary>Marks a vault file in a stored key. <see cref="SafeKey"/> never writes it, so no name can hold it.</summary>
+    private const string VaultMark = "~";
 
     private sealed class StoreState
     {
         /// <summary>The key whose per-port entries this session has already looked for.</summary>
         public string MigratedId = "";
+        /// <summary>The character and shown name <see cref="AdoptName"/> last looked at.</summary>
+        public string AdoptedKey = "", AdoptedName = "";
+        public int Adoptions;
     }
 
     private static readonly StoreState _st = new();
@@ -33,9 +38,9 @@ internal static class SpellbookStore
     internal static string SafeKey(string raw, int maxLen = 48) => RustHost.SpellSafeKey(raw, maxLen);
 
     /// <summary>The <c>cx.cfg</c> key segment a character's data is filed under: the server's host and the
-    /// character of <see cref="PlayerIdentity.Key"/> (<c>host:port|character</c>). The port is left out, so the
-    /// servers one world runs on one address share a character's data. A short FNV-1a hash is appended whenever
-    /// either half is truncated. The first use of a key in a session brings over what older builds filed per port.</summary>
+    /// character of <see cref="PlayerIdentity.Key()"/> (<c>host:port|character</c>). The port is left out, so the
+    /// servers one world runs on one address share a character's data. The first use in a session brings over what
+    /// older builds filed per port.</summary>
     internal static string IdentityKey(string charKey)
     {
         string id = HostIdentityKey(charKey);
@@ -47,7 +52,8 @@ internal static class SpellbookStore
         return id;
     }
 
-    /// <summary><see cref="IdentityKey"/> without the migration: the key alone, touching no bag.</summary>
+    /// <summary><see cref="IdentityKey"/> without the migration: the key alone, touching no bag. An FNV-1a hash is
+    /// appended whenever either half is truncated, or a vault file holds what <see cref="SafeKey"/> does not write.</summary>
     internal static string HostIdentityKey(string charKey)
     {
         if (string.IsNullOrWhiteSpace(charKey)) return "default";
@@ -56,8 +62,11 @@ internal static class SpellbookStore
             return SafeKey(charKey);
         string host = StripPort(charKey[..sep]);
         string chr = charKey[(sep + PlayerIdentity.Sep.Length)..];
-        string combined = SafeKey(host, 24) + "__" + SafeKey(chr, 24);
-        if (host.Length > 24 || chr.Length > 24)
+        bool vault = PlayerIdentity.IsVaultKey(charKey);
+        string named = vault ? chr[PlayerIdentity.VaultMark.Length..] : chr;
+        string safe = SafeKey(named, 24);
+        string combined = SafeKey(host, 24) + "__" + (vault ? VaultMark : "") + safe;
+        if (host.Length > 24 || named.Length > 24 || (vault && safe != named))
             combined += "_" + Fnv1aHex(host + PlayerIdentity.Sep + chr);
         return combined;
     }
@@ -89,8 +98,31 @@ internal static class SpellbookStore
         return server[..colon];
     }
 
-    /// <summary>Make the next <see cref="IdentityKey"/> look for per-port entries again, as a new session does.</summary>
-    internal static void ForgetMigrationCache() => _st.MigratedId = "";
+    /// <summary>Make the next <see cref="IdentityKey"/> and <see cref="AdoptName"/> look again, as a new session does.</summary>
+    internal static void ForgetMigrationCache() => _st.MigratedId = _st.AdoptedKey = _st.AdoptedName = "";
+
+    /// <summary>Counts the times <see cref="AdoptName"/> added entries: what was loaded for the key before is stale.</summary>
+    internal static int Adoptions => _st.Adoptions;
+
+    /// <summary>Copy what is filed under the name a vault character shows now to its own key, once per name. Older
+    /// builds filed everything by name, so each disguise had a set of its own; an entry the character already holds
+    /// is never replaced, and the name's entries stay where they were.</summary>
+    internal static void AdoptName(string charKey, string nameKey)
+    {
+        if (string.Equals(_st.AdoptedKey, charKey, StringComparison.Ordinal)
+            && string.Equals(_st.AdoptedName, nameKey, StringComparison.Ordinal)) return;
+        _st.AdoptedKey = charKey;
+        _st.AdoptedName = nameKey;
+        if (!PlayerIdentity.IsVaultKey(charKey) || !PlayerIdentity.HasCharacter(nameKey)) return;
+        string from = IdentityKey(nameKey), to = IdentityKey(charKey);
+        string mark = to + "." + from;
+        if (BagGet(SpellbookKnobs.Migrated, mark) != null) return;
+        KnobBag[] bags = MigratedBags();
+        if (!Array.Exists(bags, bag => Array.Exists(bag.Pairs, kv => OwnedBy(kv.Key, bag.Prefix + "." + from)))) return;
+        foreach (KnobBag bag in bags) CopyMissing(bag, to, from);
+        BagSet(SpellbookKnobs.Migrated, mark, "1");
+        _st.Adoptions++;
+    }
 
     /// <summary>Copy what older builds filed under this host's per-port keys for the same character to
     /// <paramref name="id"/>, once per character: the <c>mg</c> bag records that it ran, so an entry the player
@@ -100,7 +132,7 @@ internal static class SpellbookStore
     private static void MigrateLegacy(string charKey, string id)
     {
         int sep = charKey.IndexOf(PlayerIdentity.Sep, StringComparison.Ordinal);
-        if (sep < 0) return;
+        if (sep < 0 || PlayerIdentity.IsVaultKey(charKey)) return;   // those builds knew no vault files
         string srv = charKey[..sep];
         string host = StripPort(srv);
         string chr = charKey[(sep + PlayerIdentity.Sep.Length)..];
@@ -321,7 +353,7 @@ internal static class SpellbookStore
         if (sep > 0 && sep + 2 < clean.Length)
         {
             srvPart = clean[..sep].Replace('_', ' ').Trim();
-            charPart = clean[(sep + 2)..].Replace('_', ' ').Trim();
+            charPart = clean[(sep + 2)..].Replace(VaultMark, "").Replace('_', ' ').Trim();
         }
         else
         {

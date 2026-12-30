@@ -329,7 +329,8 @@ internal static unsafe class SpellbookNative
 
         uint playerOid = intern.PlayerCreatureId;
         snap.PlayerOid = playerOid;
-        snap.CharacterKey = PlayerIdentity.Key();
+        snap.CharacterKey = PlayerIdentity.Key(out string nameKey);
+        SpellbookStore.AdoptName(snap.CharacterKey, nameKey);
         if (playerOid == 0 || playerOid == TargetSnapshot.Invalid) return false;
 
         IntPtr crePtr = EngineFn.GetGameObject(app, playerOid);

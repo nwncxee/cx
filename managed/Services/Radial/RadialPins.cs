@@ -21,7 +21,7 @@ internal sealed class RadialPin
     public string Folder = "";
     /// <summary>The folder this hoist sits in ("" = the top list).</summary>
     public string In = "";
-    /// <summary>The <see cref="PlayerIdentity.Key"/> this row belongs to; "" = a row written before the key
+    /// <summary>The <see cref="PlayerIdentity.Key()"/> this row belongs to; "" = a row written before the key
     /// existed, adopted by the first identity that loads.</summary>
     public string Who = "";
     /// <summary>The Itanium name of the leaf's handler, <c>vt:&lt;off&gt;:&lt;_ZTV&gt;+&lt;n&gt;</c> for a virtual one,
@@ -60,7 +60,7 @@ internal sealed class RadialRowTag
 
 /// <summary>
 /// The persisted radial layout: the <c>radial.p&lt;N&gt;.*</c> bag parsed into <see cref="RadialPin"/> rows at first
-/// open, replaced whole on every change, one layout per (server, character) by <see cref="PlayerIdentity.Key"/>. A list
+/// open, replaced whole on every change, one layout per (server, character) by <see cref="PlayerIdentity.Key()"/>. A list
 /// is its vanilla slot rows in slot order plus this root's hoists; a persisted row claims index
 /// <see cref="RadialPin.At"/> (first free at or after it), unclaimed vanilla rows fill the gaps, and leading rows with a null tag (the item root's header) are anchored.
 /// </summary>
@@ -82,8 +82,8 @@ internal static unsafe partial class RadialPins
 
     /// <summary>Parse the bag once, then on every open split the rows by <paramref name="who"/>: the current
     /// identity's rows are the live set, the rest wait in <see cref="_other"/>. Rows with no key are adopted by the
-    /// first identity that loads and take its key at the next save.</summary>
-    public static void Load(ExtenderLog? log, string who)
+    /// first identity that loads, rows under <paramref name="nameKey"/> by a character that has none of its own.</summary>
+    public static void Load(ExtenderLog? log, string who, string nameKey)
     {
         who = PlayerIdentity.SanitizePart(who);
         if (_who == who) return;
@@ -93,15 +93,18 @@ internal static unsafe partial class RadialPins
             _other.AddRange(rows);
             log?.Info($"[radial] pins loaded n={rows.Count} bad={bad}");
         }
-        if (Split(who)) Save(log, "adopted");   // the first opener owns the old file for good, not just this session
+        if (Split(who, PlayerIdentity.SanitizePart(nameKey))) Save(log, "adopted");   // the first opener owns the rows for good, not just this session
         log?.Info($"[radial] pins for #{PlayerIdentity.LogTag(who)}: n={_rows.Count} other={_other.Count}");
     }
 
-    /// <summary>Make <paramref name="who"/>'s rows the live set. True when key-less rows were adopted.</summary>
-    private static bool Split(string who)
+    /// <summary>Make <paramref name="who"/>'s rows the live set. True when key-less rows, or those older builds filed
+    /// under the character's name, were adopted.</summary>
+    private static bool Split(string who, string nameKey = "")
     {
         _other.AddRange(_rows);
         _rows.Clear();
+        bool named = nameKey.Length > 0 && nameKey != who && PlayerIdentity.IsVaultKey(who) && PlayerIdentity.HasCharacter(nameKey)
+            && !_other.Exists(p => p.Who == who);
         bool adopt = !_adopted && PlayerIdentity.HasCharacter(who);   // a key with no character never adopts the old file
         bool adopted = false;
         _adopted |= adopt;
@@ -109,8 +112,8 @@ internal static unsafe partial class RadialPins
         for (int i = _other.Count - 1; i >= 0; i--)
         {
             RadialPin p = _other[i];
-            if (p.Who != who && !(adopt && p.Who.Length == 0)) continue;
-            adopted |= p.Who.Length == 0;
+            if (p.Who != who && !(adopt && p.Who.Length == 0) && !(named && p.Who == nameKey)) continue;
+            adopted |= p.Who != who;
             p.Who = who;
             _rows.Add(p);
             _other.RemoveAt(i);

@@ -45,6 +45,7 @@ public sealed partial class SpellbookService : IExtenderService
         public float TextPxNow, SmallPxNow, CtxHalo, AppliedScale = float.NaN;
         public string Typeface = FontRegistry.DefaultName;
         public string LoadedCharKey = "";
+        public int LoadedAdoptions;
         public int AtlasEpoch = -1, Vw, Vh;
         public int QcKeyCode, QcKeyMods, RadialKeyCode, RadialKeyMods, BuffKeyCode, BuffKeyMods;
         public bool LayoutDirty = true, Ready;
@@ -1772,8 +1773,9 @@ public sealed partial class SpellbookService : IExtenderService
     private static void EnsureCharLoaded()
     {
         string ck = _s.Snap.CharacterKey;
-        if (string.IsNullOrEmpty(ck) || ck == _s.LoadedCharKey) return;
+        if (string.IsNullOrEmpty(ck) || (ck == _s.LoadedCharKey && _s.LoadedAdoptions == SpellbookStore.Adoptions)) return;
         _s.LoadedCharKey = ck;
+        _s.LoadedAdoptions = SpellbookStore.Adoptions;
         SpellbookStore.LoadExclusions(ck, _s.Exclusions);
         BuffReload();
     }

@@ -247,6 +247,14 @@ internal static unsafe partial class RadialPins
         _other.AddRange(Parse(file.ToArray()).Rows);
         check.Expect(!Split("|") && _rows.Count == 0 && _other.Count == 3, "a key with no character adopts nothing");
         check.Expect(Split("s|a") && _rows.Count == 2, "and the next key with a character still adopts");
+        // A vault character takes the rows filed under its name when it has none of its own, and only then.
+        string vault = PlayerIdentity.KeyFor("s", "a_file", "s|a");
+        _rows.Clear(); _other.Clear(); _who = null; _adopted = true;
+        _other.AddRange(Parse(file.ToArray()).Rows);
+        check.Expect(!Split(vault) && _rows.Count == 0 && Split(vault, "s|a") && _rows.Count == 1 && _rows[0].Path[0] == 1 && _rows[0].Who == vault
+            && !Split(vault, "s|b") && _rows.Count == 1 && _other.Exists(p => p.Who == "s|b"),
+            "a vault character takes over the layout of its name, and a disguise's layout does not replace it");
+        check.Expect(!Split("s|c", "s|b") && _rows.Count == 0, "a character with no vault file takes no other key's rows");
         _rows.Clear(); _other.Clear(); _who = null; _adopted = false;
         _other.AddRange(Parse(file.ToArray()).Rows); Split("s|a");
         Hide(RootKind.Creature, new[] { 5 });

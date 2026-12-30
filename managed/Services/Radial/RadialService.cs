@@ -206,7 +206,7 @@ public sealed unsafe partial class RadialService : IExtenderService
     private static bool OpenCascade(IntPtr menu)
     {
         if (_window == null) return false;
-        RadialPins.Load(_log, PlayerIdentity.Key());
+        RadialPins.Load(_log, PlayerIdentity.Key(out string nameKey), nameKey);
         _kind = RadialTree.Classify(menu);
         Array.Clear(_levelMenu); Array.Clear(_levelPath); Array.Clear(_levelFolder);
         _levelMenu[0] = menu; _levelPath[0] = Array.Empty<int>();

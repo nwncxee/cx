@@ -176,6 +176,7 @@ internal sealed partial class SpellbookWindow
     private string _activeLoadout = "";
     private string[] _dropChoices = Array.Empty<string>();
     private string _loadedCharKey = "";
+    private int _loadedAdoptions;
     private byte _loadedClassId = byte.MaxValue;
 
     private bool _newLoadoutModal;
@@ -1928,9 +1929,11 @@ internal sealed partial class SpellbookWindow
 
     private void SyncActiveLoadout(SpellbookSnapshot snap, CasterClassView cv)
     {
-        if (string.Equals(_loadedCharKey, snap.CharacterKey, StringComparison.Ordinal) && _loadedClassId == cv.ClassId)
+        if (string.Equals(_loadedCharKey, snap.CharacterKey, StringComparison.Ordinal) && _loadedClassId == cv.ClassId
+            && _loadedAdoptions == SpellbookStore.Adoptions)
             return;
         _loadedCharKey = snap.CharacterKey;
+        _loadedAdoptions = SpellbookStore.Adoptions;
         _loadedClassId = cv.ClassId;
         RefreshActiveLoadout(cv);
     }

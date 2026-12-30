@@ -108,6 +108,7 @@ internal sealed class SpellRadialWindow
     private byte _activePage;
     private string _charKey = "default";
     private bool _profileLoaded;
+    private int _loadedAdoptions;
 
     private int _vw = 1280, _vh = 720;
     private float _cx, _cy;
@@ -1493,8 +1494,9 @@ internal sealed class SpellRadialWindow
     private void EnsureLoaded(string charKey)
     {
         string safe = SafeCharKey(charKey);
-        if (_profileLoaded && string.Equals(_charKey, safe, StringComparison.Ordinal)) return;
+        if (_profileLoaded && _loadedAdoptions == SpellbookStore.Adoptions && string.Equals(_charKey, safe, StringComparison.Ordinal)) return;
         _charKey = safe;
+        _loadedAdoptions = SpellbookStore.Adoptions;
         ActiveProfile = SpellbookStore.LoadActiveProfile(_charKey);
         LoadProfile(_charKey, ActiveProfile);
     }
