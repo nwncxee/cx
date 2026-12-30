@@ -44,7 +44,7 @@ internal sealed class SetupWindow
     private string[] _intro = [], _note = [];
     private readonly string[][] _cards = new string[SetupPages.Cards.Length][];
     private string[][] _help = [];
-    private readonly string[] _buttons = ["Use this", "Adjust", "Skip", "Back", "Quit game now", "Later"];
+    private readonly string[] _buttons = ["Use This", "Adjust", "Skip", "Back", "Quit game now", "Later"];
     private bool _stale = true, _tell;
 
     internal ref readonly RustSetupLayout At => ref _at;
@@ -61,7 +61,6 @@ internal sealed class SetupWindow
     {
         (Open, Reason, NoGraphics, Failed, Rows, Draft) = (true, reason, noGraphics, null, [], []);
         Model = RustHost.SetupOpen(reason == SetupReason.FirstRun, noGraphics != null);
-        _buttons[RustHost.SetupSkip - 1] = reason == SetupReason.FirstRun ? "Skip" : "Keep my setup";
         Changed();
     }
 
@@ -147,20 +146,13 @@ internal sealed class SetupWindow
         {
             case RustHost.SetupAdjust:
                 string from = Model.Card < SetupPages.Cards.Length ? $"You're starting from {SetupPages.Cards[Model.Card].Title}." : "This is what you have now.";
-                return ("Make it yours", from + " Change whatever you like. Nothing happens until you press Use this.", Failed ?? "");
+                return ("Make it yours", from + " Change whatever you like. Nothing happens until you press Use This.", Failed ?? "");
             case RustHost.SetupRestart:
                 return ("One restart and you're done", "Your setup is saved. These will change the next time you start the game:", "");
         }
-        (string title, string intro) = Reason switch
-        {
-            SetupReason.FirstRun => ("Welcome to CX!", "CX can fix a few bugs and stay out of your way, or give you a whole new look. Pick what sounds like you. You can change any of it later."),
-            SetupReason.Existing => ("CX has some new setups", "Want to try one? If you're happy with what you have, press Keep my setup and your settings stay the way they are."),
-            _ => ("How do you want to play?", "Pick a new setup, or keep the one you have."),
-        };
-        string note = Failed ?? (Reason == SetupReason.FirstRun
-            ? "If you skip this, you get just the fixes. You can come back to it any time from Settings."
-            : "You won't lose your current setup. CX saves it first, and you can bring it back from Settings.");
-        return (title, intro, NoGraphics != null && Failed == null ? CannotRun() + ". " + note : note);
+        const string intro = "Thanks for installing the NWN:EE client extender. CX is very extensible and has many settings to tweak, so in order to get you started quickly, choose one of the options.";
+        string note = Failed ?? "If you skip this you'll automatically get the \"Fixes only\" option. If you already configured your game, skipping doesn't change your settings. You can return to this screen any time from Settings.";
+        return ("Welcome to CX!", intro, NoGraphics != null && Failed == null ? CannotRun() + ". " + note : note);
     }
 
     /// <summary>One line with the window's place and each button's, for a scripted run to press.</summary>

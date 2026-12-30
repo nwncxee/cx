@@ -77,7 +77,7 @@ internal static partial class SetupPages
             check.Expect(!Cards[c].Graphics || Alloy.Quality.Preset.V == "medium", $"{Cards[c].Title}: a new player gets the suggested quality");
         }
 
-        // What a player had switched on themselves goes with Just the fixes, and stays with every other card.
+        // What a player had switched on themselves goes with Fixes only, and stays with every other card.
         string[] own = ["anim.enabled", "chatlog.enabled", "tabtarget.enabled", "fps.enabled", "ui.nativemove", "ui.stocktips"];
         for (int c = 0; c < Cards.Length; c++)
         {

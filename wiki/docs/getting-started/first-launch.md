@@ -9,11 +9,11 @@ The first time you reach the main menu with CX, a window welcomes you and offers
 
 | Setup | Windows | Graphics | Sound and camera |
 | --- | --- | --- | --- |
-| **Just the fixes** | The game's own | The game's own | The game's own |
+| **Fixes only** | The game's own | The game's own | The game's own |
 | **Better graphics, original interface** | The game's own | CX | CX |
-| **CX windows, original graphics** | CX, placed like the game's | The game's own | The game's own |
+| **Original graphics, CX interface** | CX, placed like the game's | The game's own | The game's own |
 | **Recommended** | CX, placed like the game's | CX | CX |
-| **Everything, CX's own layout** | CX, in CX's own places | CX | CX |
+| **Recommended+** | CX, in CX's own places | CX | CX |
 
 **Placed like the game's** means that things stay where you know them. The chat sits in its usual corner as two windows, as in multiplayer: talk on the left, combat and server messages on the right, with the line you type in always visible below them. The inventory, the spellbook and the map open at the top left, the quickbar is one row at the bottom, and what affects you shows beside your portrait. All of them are CX's windows, and so are nameplates, conversations, examine windows and the right-click menu. A minimap sits above the compass.
 
@@ -21,11 +21,11 @@ The first time you reach the main menu with CX, a window welcomes you and offers
 
 A setup with CX's windows puts all of them in place, also ones you had moved, and replaces your chat windows with those two. CX saves the setup you had first.
 
-**Just the fixes** still gives you what CX repairs in the game. You see no CX window, and a later version won't switch one on for you.
+**Fixes only** still gives you what CX repairs in the game. You see no CX window, and a later version won't switch one on for you.
 
 ## Which one is for me?
 
-- **I only installed CX for the bug fixes, or I want to build my setup from nothing.** Take **Just the fixes**, then switch on what you like, one at a time, in the settings.
+- **I only installed CX for the bug fixes, or I want to build my setup from nothing.** Take **Fixes only**, then switch on what you like, one at a time, in the settings.
 - **I want the game to look better and work as it always did.** Take **Better graphics, original interface**.
 - **I want one or two of the windows.** Take the nearest setup, press **Adjust** and switch the windows on or off there.
 - **I only want to move the game's own windows around.** Press **Adjust** and turn on **Move the game's own windows**. It works with every setup.
@@ -33,7 +33,7 @@ A setup with CX's windows puts all of them in place, also ones you had moved, an
 
 ## Adjusting before you start
 
-**Adjust** opens a list with a switch for each CX window, where the windows are, the graphics quality, the window style (the game's own art or flat colours), the text size, the sound, the camera and the character animations. It starts from the setup you had picked. Nothing changes until you press **Use this**.
+**Adjust** opens a list with a switch for each CX window, where the windows are, the graphics quality, the window style (the game's own art or flat colours), the text size, the sound, the camera and the character animations. It starts from the setup you had picked. Nothing changes until you press **Use This**.
 
 CX looks at your graphics card and suggests a quality level. If the card can't run CX's renderer, the window says why, and the setups that need it can't be picked.
 
@@ -41,8 +41,8 @@ No setup turns character animations on, and a new installation starts without th
 
 ## Skipping
 
-- **On a new installation**, skipping gives you **Just the fixes**.
-- **If you used CX before this window existed**, it appears once. Press **Keep my setup** and your settings stay as they are.
+- **On a new installation**, skipping gives you **Fixes only**.
+- **If you used CX before this window existed**, it appears once. Press **Skip** and your settings stay as they are.
 
 If you never changed your CX chat windows or your font, those two look different after the update either way. The chat now starts out as [two windows at the bottom left](chatbox.md), and CX uses the game's own fonts.
 

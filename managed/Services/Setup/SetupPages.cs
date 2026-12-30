@@ -31,16 +31,16 @@ internal static partial class SetupPages
     /// <summary>The cards, in the order <c>cx_core::ui::setup</c> numbers them.</summary>
     internal static readonly SetupCard[] Cards =
     [
-        new("Just the fixes", "The game you know, with some of its bugs fixed. It looks, sounds and plays the way it always has.", 0, 1, 0, false, false),
-        new("Better graphics, original interface", "New lighting, shadows and water, 3D sound and more camera modes. Your windows stay just as they are.", 0, 1, 1, true, true),
-        new("CX windows, original graphics", "A new chat, inventory, spellbook, map and more, right where you'd look for them. The world looks the way it always has.", 2, 1, 0, false, false),
-        new("Recommended", "Better graphics and sound, plus CX's windows in the places you already know. Not sure what to pick? Take this one.", 2, 1, 1, true, true),
-        new("Everything, CX's own layout", "Recommended, but laid out our way. Windows open mid-screen, your actions and effects stay near your character, and the minimap takes the compass's place.", 2, 0, 1, true, true),
+        new("Fixes only", "Everything is disabled and you only get bug fixes (such as the Steam Workshop fix). Choose this if you want a blank slate and work through every settings knob yourself.", 0, 1, 0, false, false),
+        new("Better graphics, original interface", "Enables Alloy, a modern graphics renderer that requires a dedicated GPU. Keeps the vanilla UI.", 0, 1, 1, true, true),
+        new("Original graphics, CX interface", "Keeps the vanilla graphics while enabling highly configurable CX UI elements, featuring many quality of life improvements.", 2, 1, 0, false, false),
+        new("Recommended", "Enables Alloy, a modern graphics renderer that requires a dedicated GPU, as well as the recommended CX UI elements.", 2, 1, 1, true, true),
+        new("Recommended+", "As Recommended, but the CX UI is arranged differently than the vanilla UI.", 2, 0, 1, true, true),
     ];
 
     internal const int Fixes = 0, Everything = 4;
 
-    /// <summary>What is off under Just the fixes and as the player has it under every other card.</summary>
+    /// <summary>What is off under Fixes only and as the player has it under every other card.</summary>
     private static readonly string[] Extras = ["anim.enabled", "chatlog.enabled", "tabtarget.enabled", "fps.enabled", "ui.nativemove", "ui.stocktips"];
 
     /// <summary>The rung of <see cref="SetupKnobs.Interface"/> with every CX window on.</summary>
@@ -124,7 +124,7 @@ internal static partial class SetupPages
         return Switch("", label, help, k, c => k.RungValue(c.Interface));
     }
 
-    /// <summary>One of <see cref="Extras"/> under a card: as the player has it, off under Just the fixes.</summary>
+    /// <summary>One of <see cref="Extras"/> under a card: as the player has it, off under Fixes only.</summary>
     private static Func<SetupCard, bool> Extra(Knob<bool> k) => c => k.V && !ReferenceEquals(c, Cards[Fixes]);
 
     private static SetupPageRow Switch(string section, string label, string help, Knob<bool> k, Func<SetupCard, bool> under)
