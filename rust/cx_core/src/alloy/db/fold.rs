@@ -10,6 +10,7 @@
 //! Every other line names its slot, and between two seatings of one slot stands the line of its release.
 
 pub mod audit;
+pub mod near;
 
 use alloc::collections::VecDeque;
 use alloc::vec;
@@ -61,6 +62,8 @@ pub trait Scene: Homes {
     fn take_dirty(&mut self, of: Of);
     fn object(&self, row: usize) -> Object;
     fn recipe_of(&self, part: usize) -> i32;
+    /// The texture `part` draws with in place of its recipe's diffuse, 0 for none.
+    fn own_diffuse(&self, part: usize) -> u32;
     /// Whether `id` names a live scene that is the world and no panel.
     fn is_world(&self, id: u32) -> bool;
 }

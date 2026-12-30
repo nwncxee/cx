@@ -93,8 +93,8 @@ internal static partial class RecipeOracle
             _stage.Lit = false; Fold("a frame without lights"); _stage.Lit = true; Fold("with them");
             AlloyRenderer.StageForCheck.Water = false; Fold("no water"); AlloyRenderer.StageForCheck.Water = true; Fold("water");
             AlloyRenderer.RecordsForgottenForCheck(); Folds("every record is asked again", 2);
-            AlloyRenderer.StageForCheck.White = false; foreach (int p in PartsOf(all[0])) AlloyRenderer.DbTexDirty(SlotOf(p)); Folds("no white picture for those without", 2);
-            AlloyRenderer.StageForCheck.White = true; Folds("and one again", 2);
+            AlloyRenderer.StageForCheck.StandIns = false; foreach (int p in PartsOf(all[0])) AlloyRenderer.DbTexDirty(SlotOf(p)); Folds("no white picture for those without", 2);
+            AlloyRenderer.StageForCheck.StandIns = true; Folds("and one again", 2);
             for (int k = 0; k < 64; k++) { FoldOnly(); _stage.Pass(); }
             _answers.Clear(); Fold("sixty-four frames later");
         }

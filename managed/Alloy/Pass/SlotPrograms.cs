@@ -46,6 +46,15 @@ internal static class SlotPrograms
         VulkanToolchain.DrainCacheDamage();
     }
 
+    /// <summary>The world's programs compiled on a thread as the resource chain now has them
+    /// (<see cref="RustHost.ProgWarmWorld"/>).</summary>
+    internal static void WarmWorld(VkBackend vk)
+    {
+        VulkanToolchain.Prepare();
+        RustHost.ProgWarmWorld(vk.Handle, VulkanToolchain.ScalarBlocks);
+        VulkanToolchain.DrainCacheDamage();
+    }
+
     /// <summary>Program <paramref name="id"/> of the table on <paramref name="vk"/> (<see cref="RustHost.ProgGet"/>).</summary>
     internal static ProgGot Get(VkBackend? vk, uint id, uint flags = 0, ulong held = 0)
     {
@@ -132,6 +141,22 @@ internal static class SlotPrograms
         ProgLoaded? p = RustHost.ProgLoadStagePass(vk?.Handle ?? 0, resref, what, images, VulkanToolchain.ScalarBlocks, out group);
         VulkanToolchain.DrainCacheDamage();
         return p;
+    }
+
+    /// <summary>A native stage's passes asked for as one set, which the workers make (<see cref="RustHost.ProgSetPasses"/>).</summary>
+    internal static ulong AskPasses(string passes, string images) => RustHost.ProgSetPasses(passes, images, VulkanToolchain.ScalarBlocks);
+
+    /// <summary>The program of a sky asked for the same way (<see cref="RustHost.ProgSetSky"/>).</summary>
+    internal static ulong AskSky(in PairNames names, string images) => RustHost.ProgSetSky(in names, images, VulkanToolchain.ScalarBlocks);
+
+    /// <summary>How far such a set is (<see cref="RustHost.ProgSetPoll"/>), the pipeline workers woken for what it asked for.</summary>
+    internal static ContentPoll Poll(VkBackend vk, ulong set, bool all)
+    {
+        VulkanToolchain.Prepare();
+        ContentPoll at = RustHost.ProgSetPoll(vk.Handle, set, all);
+        VulkanToolchain.DrainCacheDamage();
+        vk.WakeLinkerIfQueued();
+        return at;
     }
 
     /// <summary>Program <paramref name="id"/>'s stages as GL would compile them: the overrides, the program's own edits, the

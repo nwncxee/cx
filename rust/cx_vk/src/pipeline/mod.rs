@@ -4,9 +4,11 @@
 //! This file only aggregates the module's per-file state.
 
 pub mod cache;
+pub(crate) mod compute_ahead;
 pub mod jobs;
 pub mod layout;
 pub mod library;
+pub(crate) mod parts_ahead;
 pub mod pipeline;
 pub mod refused;
 pub mod set_cache;
@@ -26,6 +28,10 @@ pub struct PipelineState {
     pub(crate) library: library::Libraries,
     /// The graphics pipelines the driver refused.
     pub(crate) refused: refused::RefusedPipes,
+    /// The compute pipelines asked for ahead of their use.
+    pub(crate) ahead: compute_ahead::ComputeAhead,
+    /// The library parts asked for ahead of the first pipeline linked from them.
+    pub(crate) parts_ahead: parts_ahead::PartsAhead,
     pub(crate) cache: cache::Cache,
     pub(crate) sets: set_cache::Sets,
     pub(crate) options: pipeline::Options,
@@ -41,6 +47,8 @@ impl PipelineState {
             pipelines: Table::new(),
             library: library::Libraries::new(),
             refused: refused::RefusedPipes::new(),
+            ahead: compute_ahead::ComputeAhead::new(),
+            parts_ahead: parts_ahead::PartsAhead::new(),
             cache: cache::Cache::new(),
             sets: set_cache::Sets::new(),
             options: pipeline::Options::new(),

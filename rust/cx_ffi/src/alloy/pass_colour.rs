@@ -5,7 +5,7 @@
 
 use cx_alloy::colour::declared::Reads;
 use cx_alloy::colour::plan::{SetScratch, class, own_sampled, resolve};
-use cx_alloy::colour::program::register;
+use cx_alloy::colour::program::{Waits, register};
 use cx_alloy::colour::{COLOUR, FrameBinds, Names, Own, PlanEntry};
 use cx_alloy::frame::arena::ArenaHead;
 use cx_alloy::programs::source::on_game_thread;
@@ -26,6 +26,43 @@ use super::pass_fog::{FogBindSet, set_in};
 pub unsafe extern "C" fn cxrs_alloy_colour_prog_add(dev: *const Device, handle: u64) -> u64 {
     let Some(d) = (unsafe { dev_in(dev) }) else { return 0 };
     if on_game_thread() { register(d, handle) } else { 0 }
+}
+
+/// Which draws have a missing pipeline built on the spot from here on: a `cx_alloy::colour::program::Waits`. The frame says so
+/// for its own length; a check, which wants every draw, finds `All`.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_alloy_colour_waits(which: u8) {
+    COLOUR.lock().set_waits(Waits::of(which));
+}
+
+/// The programs of the table, by the bit of their number, a pipeline of which turned out refused for good as it was drawn with,
+/// since the last call: the pass that took it as on its way is to ask for its programs again
+/// (`cx_alloy::colour::program::ColourState::take_unheard`).
+///
+/// # Safety
+/// `dev` as [`dev_in`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_alloy_colour_unheard(dev: *const Device) -> u64 {
+    unsafe { dev_in(dev) }.map_or(0, |d| COLOUR.lock().take_unheard(d))
+}
+
+/// Has the workers build program `new` the pipelines of `old`, whose place it is to take
+/// (`cx_alloy::colour::program::ColourState::follow`). 1 while one is still to come.
+///
+/// # Safety
+/// `dev` as [`dev_in`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_alloy_colour_follow(dev: *const Device, old: u64, new: u64) -> u8 {
+    u8::from(unsafe { dev_in(dev) }.is_some_and(|d| COLOUR.lock().follow(d, old, new)))
+}
+
+/// 1 when a draw asked for program `h` since the last call (`cx_alloy::colour::program::ColourState::take_drawn`).
+///
+/// # Safety
+/// `dev` as [`dev_in`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_alloy_colour_drawn(dev: *const Device, h: u64) -> u8 {
+    u8::from(unsafe { dev_in(dev) }.is_some_and(|d| COLOUR.lock().take_drawn(d, h)))
 }
 
 /// The sampled bindings of a draw that are its own (`cx_alloy::colour::plan::own_sampled`, which every record resolves
@@ -122,6 +159,8 @@ mod tests {
     fn bad_pointers_are_refused() {
         assert_eq!(unsafe { cxrs_alloy_colour_prog_add(core::ptr::null(), 1) }, 0);
         assert_eq!(unsafe { cxrs_alloy_colour_prog_remove(core::ptr::null(), 1) }, 0);
+        assert_eq!(unsafe { cxrs_alloy_colour_follow(core::ptr::null(), 1, 2) }, 0);
+        assert_eq!(unsafe { cxrs_alloy_colour_drawn(core::ptr::null(), 1) }, 0);
     }
 
     #[test]

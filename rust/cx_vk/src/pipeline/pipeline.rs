@@ -25,8 +25,8 @@ use crate::device::{labels, tally};
 use crate::error::{LineBuf, Outcome, TextOut};
 use crate::pipeline::layout::VertexLayout;
 use crate::pipeline::library::{self, PipeKey, PipeObj};
-use crate::pipeline::refused::{self, Ask};
-use crate::pipeline::{cache, jobs, layout, set_cache, shaders};
+use crate::pipeline::refused::{self, Ask, Noted};
+use crate::pipeline::{cache, jobs, layout, parts_ahead, set_cache, shaders};
 use crate::resources::retire::{self, Dead};
 use crate::resources::tables::Table;
 use crate::toolchain::shaderc::STORAGE_BASE;
@@ -583,17 +583,29 @@ fn build_whole(sh: &Shared, b: &Backend, base: &BuildInput) -> Result<vk::Pipeli
     build_graphics(&sh.gpu.device, &inp)
 }
 
-/// Files the refused build of `key`, whose text is `why`: [`Refusal::NotYet`] when a worker tries it again
+/// Files the refused build of `key`, whose text is `why`: [`Refusal::Later`] when a worker tries it again
 /// ([`refused`]), else what stands. Its first refusal and the one that makes it stand are logged, the ones between
 /// only counted.
 pub(crate) fn refuse(b: &mut Backend, key: PipeKey, kind: Refusal, why: fmt::Arguments<'_>) -> Refusal {
     let noted = b.pipe.refused.refuse(key, kind, b.dev.sync.timeline.frames);
+    say_refused(b, noted, kind, why);
+    if noted.waits { Refusal::Later } else { kind }
+}
+
+/// Logs what a refused build came to, or only counts it, as [`refuse`] says.
+pub(crate) fn say_refused(b: &mut Backend, noted: Noted, kind: Refusal, why: fmt::Arguments<'_>) {
     match (noted.waits, noted.tries) {
         (true, 1) => b.faults.note(kind, format_args!("{why} -- tried again later")),
         (true, _) => b.faults.count_only(kind),
         (false, n) => b.faults.note(kind, format_args!("{why} -- refused {n} time(s), left out until the shaders reload")),
     };
-    if noted.waits { Refusal::NotYet } else { kind }
+}
+
+/// Logs that the last of `n` refused pipelines that waited is made.
+pub(crate) fn say_made(n: u32) {
+    let mut line = LineBuf::new();
+    let _ = write!(line, "VkBackend: {n} pipeline(s) refused earlier are made -- none waits any more");
+    global_always(line.as_str());
 }
 
 /// [`refuse`] of a whole build on the game thread.
@@ -618,9 +630,7 @@ fn hand_out(sh: &Shared, b: &mut Backend, oid: u64, what: &str, own: Option<&Pip
                 o.refs = o.refs.saturating_add(1);
             }
             if let Some(n) = key.and_then(|k| b.pipe.refused.made(&k)) {
-                let mut line = LineBuf::new();
-                let _ = write!(line, "VkBackend: {n} pipeline(s) refused earlier are made -- none waits any more");
-                global_always(line.as_str());
+                say_made(n);
             }
             Ok(PipelineId(id))
         }
@@ -636,7 +646,7 @@ fn hand_out(sh: &Shared, b: &mut Backend, oid: u64, what: &str, own: Option<&Pip
 }
 
 /// The label a pipeline is created and logged under.
-fn what_of(label: &str) -> &str {
+pub(crate) fn what_of(label: &str) -> &str {
     if label.is_empty() { "pipeline" } else { label }
 }
 
@@ -684,54 +694,74 @@ pub(crate) fn create(sh: &Shared, b: &mut Backend, desc: &PipelineDescFfi, label
     }
     let since = monotonic_ticks();
     let base = base_input(sh, b, desc, dyn_blend, r);
-    let mut linked = libraries_on(b) && desc.ms.is_null();
-    b.pipe.cache.dirty = true;
-    let mut handle = vk::Pipeline::null();
-    if linked {
-        match library::linked(sh, b, &base, what) {
-            Ok(p) => handle = p,
-            Err(_) => {
-                b.pipe.options.libraries_on = false;
-                linked = false;
-                let mut line = LineBuf::new();
-                let _ = write!(
-                    line,
-                    "VkBackend: REFUSED the pipeline library path at {what} (logged above) -- every pipeline is built whole on the frame from here on, as on a device without libraries"
-                );
-                global_always(line.as_str());
-            }
-        }
-    }
-    if !linked {
-        handle = build_whole(sh, b, &base).map_err(|r| refuse_whole(b, key, r, what))?;
-    }
+    let linked = if can_link(b, desc) { link_now(sh, b, &base, what) } else { None };
+    let handle = match linked {
+        Some(p) => p,
+        None => build_whole(sh, b, &base).map_err(|r| refuse_whole(b, key, r, what))?,
+    };
     tally::tallied(b, since, desc.prewarmed != 0, what);
-    labels::name_object(sh, handle, what);
+    file_new(sh, b, key, &base, &Fresh { handle, linked: linked.is_some(), what })
+}
+
+/// Is a pipeline of `d` linked from libraries? A mesh one is not.
+fn can_link(b: &Backend, d: &PipelineDescFfi) -> bool {
+    libraries_on(b) && d.ms.is_null()
+}
+
+/// `base`'s pipeline linked from its parts, a missing one built first. `None` when the driver refuses: every pipeline is
+/// built whole from there on, as on a device without libraries.
+fn link_now(sh: &Shared, b: &mut Backend, base: &BuildInput, what: &str) -> Option<vk::Pipeline> {
+    let linked = library::linked(sh, b, base, what).ok();
+    if linked.is_none() {
+        b.pipe.options.libraries_on = false;
+        let mut line = LineBuf::new();
+        let _ = write!(
+            line,
+            "VkBackend: REFUSED the pipeline library path at {what} (logged above) -- every pipeline is built whole from here on, as on a device without libraries"
+        );
+        global_always(line.as_str());
+    }
+    linked
+}
+
+/// What the game thread has just made: `handle`, named `what`. One that was `linked` is to be followed by its optimised link.
+struct Fresh<'a> {
+    handle: vk::Pipeline,
+    linked: bool,
+    what: &'a str,
+}
+
+/// An id for the pipeline just made of `base`, filed under its key.
+fn file_new(sh: &Shared, b: &mut Backend, key: PipeKey, base: &BuildInput, made: &Fresh<'_>) -> Outcome<PipelineId> {
+    b.pipe.cache.dirty = true;
+    labels::name_object(sh, made.handle, made.what);
     let oid = library::add_obj(
         b,
         PipeObj {
-            handle,
+            handle: made.handle,
             key: Some(key),
             refs: 0,
-            optimised: !linked,
+            optimised: !made.linked,
             dead: false,
-            desc: *desc,
-            dyn_blend,
-            what: String::from(what),
+            desc: base.desc,
+            dyn_blend: base.dyn_blend,
+            what: String::from(made.what),
             compute: false,
             write_mask: 0,
         },
     );
     b.pipe.library.shared.insert(key, oid);
-    if linked {
-        library::queue_optimised(sh, b, oid, &base, what);
+    if made.linked {
+        library::queue_optimised(sh, b, oid, base, made.what);
     }
-    hand_out(sh, b, oid, what, Some(desc))
+    hand_out(sh, b, oid, made.what, Some(&base.desc))
 }
 
-/// Creates a pipeline when its whole build is ready (the id), else queues that build for a worker and refuses
-/// with `NotYet`, which is the answer too while a refusal that may pass waits to be tried again ([`refused`]). Any
-/// other refusal stands until the shaders go.
+/// Creates a pipeline once a worker has built what takes the driver long (the id), else queues that and refuses with
+/// `NotYet`: its library parts, from which it is linked here, or the whole of it where nothing is linked. While a
+/// refusal that may pass waits to be tried again ([`refused`]) the answer is `Later`. Any
+/// other refusal stands until the shaders go. A compute desc is built now: ahead of its use a compute pipeline is asked
+/// for by its code (`compute_ahead`).
 pub(crate) fn create_async(sh: &Shared, b: &mut Backend, desc: &PipelineDescFfi, label: &str) -> Outcome<PipelineId> {
     library::swap_optimised(sh, b)?;
     if !desc.cs.is_null() {
@@ -769,10 +799,17 @@ fn ahead(
     }
     match b.pipe.refused.ask(&key, b.dev.sync.timeline.frames) {
         Ask::Build => {}
-        Ask::Wait => return Err(Refusal::NotYet),
+        Ask::Wait => return Err(Refusal::Later),
         Ask::Stands(kind) => return Err(b.faults.count_only(kind)),
     }
+    let since = monotonic_ticks();
     let base = base_input(sh, b, desc, dyn_blend, r);
+    if can_link(b, desc) && parts_ahead::ready(sh, b, &base, &key, what)? {
+        if let Some(handle) = link_now(sh, b, &base, what) {
+            tally::linked(b, since, what);
+            return file_new(sh, b, key, &base, &Fresh { handle, linked: true, what });
+        }
+    }
     // no id holds the new object yet: it starts unreferenced, so it goes with its last id
     let oid = library::add_obj(
         b,
@@ -848,6 +885,8 @@ pub(crate) fn create_compute_spirv(sh: &Shared, b: &mut Backend, spirv: &[u8], l
         let oid = library::add_obj(b, compute_obj(p, mask, what));
         return hand_out(sh, b, oid, what, None);
     }
+    // one a worker is still building is not waited for: that one is dropped when it comes
+    b.pipe.ahead.unask(key);
     let cs = shaders::create_spirv(sh, b, spirv, ShaderKind::Compute, what)?;
     let r = create_compute(sh, b, cs, what);
     let _ = shaders::destroy(sh, b, cs);
@@ -860,6 +899,8 @@ pub(crate) fn create_compute_spirv(sh: &Shared, b: &mut Backend, spirv: &[u8], l
 fn respecialize(sh: &Shared, b: &mut Backend, viz: bool) {
     library::orphan_all(sh, b);
     b.pipe.refused.clear();
+    b.pipe.ahead.clear();
+    b.pipe.parts_ahead.clear();
     // cold (one chat command): the ids are copied so each rebuild may change the books
     let ids: Vec<u64> = b.pipe.library.shared.values().copied().collect();
     let (mut made, mut kept) = (0u32, 0u32);
@@ -981,6 +1022,8 @@ pub(crate) fn close(sh: &Shared, b: &mut Backend) {
     }
     library::close(sh, b);
     b.pipe.refused.clear();
+    b.pipe.ahead.clear();
+    b.pipe.parts_ahead.clear();
     b.pipe.pipelines = Table::new();
     let mut ids = Vec::new();
     b.pipe.shaders.ids_into(&mut ids);

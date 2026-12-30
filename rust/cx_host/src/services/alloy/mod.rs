@@ -6,6 +6,8 @@ pub mod db;
 pub mod hit_test;
 pub mod kept_texels;
 pub mod light_volume;
+pub mod load_builds;
+pub mod load_wait;
 pub mod misc_services;
 pub mod model_blocks;
 pub mod model_workers;

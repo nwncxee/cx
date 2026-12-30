@@ -280,7 +280,11 @@ impl Casters {
         let mask = if r.texture == 0 {
             None
         } else if let Some(part) = self.part(slot) {
-            let mask = self.mask(p, slot, part, any);
+            let unseen = self.unseen(p, slot, part, r.cls);
+            let mask = self.mask(p, slot, part, any || unseen);
+            if unseen {
+                return None;
+            }
             if let Some(m) = mask.filter(|_| tally) {
                 self.tally(&m);
             }

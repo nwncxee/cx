@@ -13,6 +13,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use cx_core::alloy::db::stand_in::{STAND_INS, StandIn};
 use cx_core::alloy::tex_owned::{
     BORROW_FUNNEL, BORROW_KINDS, BORROW_PRE_CONTEXT, CELL_MASK, DEFER_RING_LEN, DdsInfoPod,
     MAX_WARM_CELLS, OwnedCensusSnap, OwnedDrainCountsOut, OwnedDrawOut,
@@ -295,9 +296,8 @@ struct OwnedState {
     borrow_empty: i64,
     borrow_cutout_chains: i64,
 
-    // Stand-in texture names
-    stand_in_white: u32,
-    stand_in_black: u32,
+    // Stand-in texture names, by `StandIn`
+    stand_ins: [u32; STAND_INS],
 
     // Budget & counters
     total_bytes: i64,
@@ -399,8 +399,7 @@ impl OwnedState {
             borrow_empty: 0,
             borrow_cutout_chains: 0,
 
-            stand_in_white: 0,
-            stand_in_black: 0,
+            stand_ins: [0; STAND_INS],
 
             total_bytes: 0,
             peak_bytes: 0,
@@ -929,8 +928,7 @@ impl OwnedState {
         self.idle_bytes = 0;
         self.evict_due = false;
         self.drip_frame = 0;
-        self.stand_in_white = 0;
-        self.stand_in_black = 0;
+        self.stand_ins = [0; STAND_INS];
         self.census = OwnedCensusSnap::default();
         self.bcn_fails = 0;
         self.bcn = self.bcn_wanted && self.armed;
@@ -1799,25 +1797,29 @@ pub fn owned_borrow_restore(
 
 // ---- Stand-in names ----
 
-pub fn owned_stand_in_get() -> (u32, u32) {
-    let g = host_lock().lock();
-    (g.owned.stand_in_white, g.owned.stand_in_black)
+/// The name of the stand-in with number `which` ([`StandIn`]), 0 before one was made on this device.
+pub fn owned_stand_in(which: usize) -> u32 {
+    host_lock().lock().owned.stand_ins.get(which).copied().unwrap_or(0)
 }
 
-pub fn owned_stand_in_set_white(t: u32) {
+pub fn owned_stand_in_set(which: usize, t: u32) {
     let mut g = host_lock().lock();
-    if t != 0 {
-        g.owned.owned.insert(t, ());
+    if let Some(to) = g.owned.stand_ins.get_mut(which) {
+        *to = t;
+        if t != 0 {
+            g.owned.owned.insert(t, ());
+        }
     }
-    g.owned.stand_in_white = t;
+}
+
+/// The white one and the black one.
+pub fn owned_stand_in_get() -> (u32, u32) {
+    let g = host_lock().lock();
+    (g.owned.stand_ins[StandIn::White as usize], g.owned.stand_ins[StandIn::Black as usize])
 }
 
 pub fn owned_stand_in_set_black(t: u32) {
-    let mut g = host_lock().lock();
-    if t != 0 {
-        g.owned.owned.insert(t, ());
-    }
-    g.owned.stand_in_black = t;
+    owned_stand_in_set(StandIn::Black as usize, t);
 }
 
 // ---- PLT hold counters ----

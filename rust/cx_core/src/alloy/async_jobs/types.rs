@@ -217,6 +217,16 @@ pub const CHART_BUDGET_PERCENT: u64 = 25;
 pub const CHART_MIN_BUDGET_BYTES: u64 = 16 * 1024 * 1024;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const BAKE_MIN_BUDGET_BYTES: u64 = 48 * 1024 * 1024;
+/// Free space the chart and bake cache leaves to everything else on its disk.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const CHART_DISK_RESERVE: u64 = 2 * 1024 * 1024 * 1024;
+/// Payload of the cache folder's saved tally (`chart_tally_encode`).
+pub const CHART_TALLY_BYTES: usize = 28;
+/// Bumped with the tally's layout or with which files it counts.
+pub const CHART_TALLY_VERSION: u32 = 1;
+/// How long a count of the folder is relied on. A client that was killed, an older CX and a folder changed by hand each
+/// leave the tally a little off, and nothing else would put it right in a folder that stays under its limit.
+pub const CHART_TALLY_GOOD_SECS: i64 = 30 * 86_400;
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const CHART_DESER_OK: u8 = 0;

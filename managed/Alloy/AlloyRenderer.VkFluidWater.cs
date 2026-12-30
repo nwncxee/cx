@@ -111,6 +111,8 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>This frame's view holds a captured waterfall, by <see cref="VkFluidFallInView"/>.</summary>
         public bool FallInView;
         public VkProg? WaterProg;
+        /// <summary>The surface's pipelines are there (<see cref="VkFluidWaterAsk"/>).</summary>
+        public bool SurfaceMade;
         public readonly Dictionary<string, TexId> FlowMapCache = new(StringComparer.OrdinalIgnoreCase);
 
         public VkDefStage? FftInitCs, FftSpecCs, FftHCs, FftVCs, FftPackCs, ObsCs, ObsDiffCs, ObsApplyCs, FlowIterCs, FlowGradCs, NsAdvCs, NsDivCs, NsSorCs, NsPrjCs, RipCs, WetCs, PartCs, BobCs;
@@ -231,13 +233,11 @@ public sealed unsafe partial class AlloyRenderer
     private static VkFluidWaterState _vkFluid = new();
 
     /// <summary>Drop compiled fluid water compute and graphics stages on <paramref name="vk"/> while keeping sim textures.</summary>
-    private static void VkFluidWaterDropPrograms(VkBackend vk, bool contentEdge = false)
+    private static void VkFluidWaterDropPrograms(VkBackend vk)
     {
         VkFluidWaterState s = _vkFluid;
         if (s.Dev != vk) return;
-        if (contentEdge && s.WaterProg != null && (RustHost.ProgCurrent(vk.Handle, s.WaterProg.Handle, VulkanToolchain.ScalarBlocks) & RustHost.ProgCurrentVk) != 0) return;
         VkProgFree(vk, s.WaterProg); s.WaterProg = null;
-        if (contentEdge) return;
         VkDefStageFree(vk, ref s.FftInitCs);
         VkDefStageFree(vk, ref s.FftSpecCs);
         VkDefStageFree(vk, ref s.FftHCs);
@@ -1537,7 +1537,9 @@ public sealed unsafe partial class AlloyRenderer
         bool obsCapable = !s.ObsFailed && s.ObsCs != null && !s.SolidDep.IsNull && !s.WaterDep.IsNull && !s.WallSlice.IsNull && !s.Obstacle.IsNull
                        && !s.HullMap.IsNull && c.Progs[(int)ProgId.Depth] != null && !MeshArena.VkEbo.IsNull;
         if (!obsCapable) a.ObsCaptured = false;
-        if (obsCapable && !a.ObsCaptured)
+        // a capture kept without a run whose pipeline the device had refused for now is taken anew once that is made
+        bool obsLacked = RustHost.cxrs_alloy_world_made_since(vk.Handle, WorldKindFluidObstacles) != 0;
+        if (obsCapable && (obsLacked || !a.ObsCaptured))
             FluidWater.MarkObstacleDirty();
         FluidWater.UpdateObstacleBounds(PlayerPos, EyePos);
         float obsOx = 0f, obsOy = 0f, obsSpan = 0f, obsZBot = 0f, obsZTop = 0f;
@@ -2716,12 +2718,14 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>One capture from above into <paramref name="target"/>, cleared, by the Rust world pass: the slots of
     /// <see cref="VkFluidWaterState.ObsOrderSlot"/> each format's run takes, <paramref name="solidCount"/> of them uncut and then
     /// <paramref name="cutCount"/> alpha tested (an empty span is none). No depth clamp, so what stands above the view clips
-    /// away instead of landing on open water. False when the arena or the recording refused: the capture is owed again.</summary>
+    /// away instead of landing on open water. False when the arena or the recording refused, or a run's pipeline is being built:
+    /// the capture is owed again.</summary>
     private static bool VkFluidObsDepth(CommandList cl, VkFluidWaterState s, VkColourState c, VkProg p, in Matrix4x4 vp, int* viewport,
                                         ReadOnlySpan<int> solidStart, ReadOnlySpan<int> solidCount, ReadOnlySpan<int> cutStart,
                                         ReadOnlySpan<int> cutCount, ImageId target)
     {
         int arena0 = c.ArenaUsed;
+        int builds = LoadProgress.BuildsSoFar;
         ulong prog = VkRustProg(c.Dev!, p);
         VkWorldBegin(WorldKindFluidObstacles);
         VkWorldOwnDraws(s.ObsOrderCount, s.ObsOrderOff, s.ObsOrderBase);
@@ -2733,7 +2737,8 @@ public sealed unsafe partial class AlloyRenderer
             VkFluidObsRuns(s, cutStart, cutCount, AlloyClasses.Discard((int)AlloyClass.Cutout));
         }
         var depth = new DepthAttachment(target, 0, 0, LoadOp.Clear, StoreOp.Store, WorldDepth.Clear);
-        return VkWorldFlush(cl, c, arena0, default, in depth, viewport[2], viewport[3], indirect: false, phase: 0, writesDepth: false) && bound == any;
+        return VkWorldFlush(cl, c, arena0, default, in depth, viewport[2], viewport[3], indirect: false, phase: 0, writesDepth: false)
+               && bound == any && LoadProgress.BuildsSoFar == builds;
     }
 
     /// <summary>A run a format, cut at <paramref name="cut"/>, joins the capture being gathered.</summary>
@@ -2934,6 +2939,33 @@ public sealed unsafe partial class AlloyRenderer
         planes[5] = FluidNormPlane(vp.M13, vp.M23, vp.M33, vp.M43);                                     // Far  (reversed Z >= 0)
     }
 
+    /// <summary>The engine blend pair of the water in record slot <paramref name="slot"/>, as a batch keys it.</summary>
+    private static int VkFluidRunBlend(int slot)
+        => AlloyClasses.Blends((byte)AlloyClass.Water) ? 1 + Math.Min((int)_oSrc[slot], 7) * 8 + Math.Min((int)_oDst[slot], 7) : 0;
+
+    /// <summary>The pipelines the area's water and falls draw with, asked of the workers. While the surface waits for one it
+    /// draws as stock water (<see cref="VkWaterFluidDraws"/>) and is owed.</summary>
+    private static void VkFluidWaterAsk(VkBackend vk, VkFluidWaterState s)
+    {
+        ref VkFluidArea a = ref s.Area.Current;
+        s.SurfaceMade = true;
+        if (!a.SubdivReady || s.WaterProg is not { } p) return;
+        bool waits = false;
+        for (int r = 0, last = -1; r < a.SubdivRunCount; r++)
+        {
+            ref readonly SubdivRun run = ref s.SubdivRuns[r];
+            if (run.IsWaterfall || run.VertCount <= 0) continue;
+            int blend = VkFluidRunBlend(run.Slot);
+            if (blend == last) continue;
+            last = blend;
+            WorldPipe pipe = VkWorldPipeline(vk, p, strip: false, VkTargets.Particles, blend, s.SubdivLayout);
+            waits |= pipe == WorldPipe.Building;
+            s.SurfaceMade &= pipe == WorldPipe.Made;
+        }
+        if (a.WaterfallRunCount > 0) VkWorldPipeline(vk, p, strip: false, VkTargets.Falls, 0, s.SubdivLayout);
+        if (waits) LoadProgress.BuildWaits(p.Label);
+    }
+
     /// <summary>Draw frustum-visible cached subdivided fluid water tiles into <c>c.Hdr</c> + FSR reactive mask <c>c.React</c>,
     /// coalescing contiguous visible runs with matching state so zero off-screen water vertices are shaded.</summary>
     private static void VkFluidWaterPass(VkBackend vk, CommandList cl, VkColourState c, in Matrix4x4 vp, int* viewport,
@@ -2960,7 +2992,6 @@ public sealed unsafe partial class AlloyRenderer
         int n = 0;
         bool nearWater = FluidWater.CameraNearWater;
         float camWaterZ = FluidWater.CameraWaterZ;
-        bool blend = AlloyClasses.Blends((byte)AlloyClass.Water);
         int fallbackTex = 0;
         for (int g = _gBlendEnd; g < _gWaterEnd; g++)
         {
@@ -2971,7 +3002,7 @@ public sealed unsafe partial class AlloyRenderer
             }
         }
 
-        for (int r = 0; r < a.SubdivRunCount; r++)
+        for (int r = 0; s.SurfaceMade && r < a.SubdivRunCount; r++)
         {
             ref SubdivRun run = ref s.SubdivRuns[r];
             if (run.IsWaterfall || run.VertCount <= 0) continue;
@@ -2982,7 +3013,7 @@ public sealed unsafe partial class AlloyRenderer
 
             int runTex = VkFluidResolveSlotTex(run.Slot, part, recipe, run.Tex > 0 ? run.Tex : fallbackTex);
             if (runTex > 0 && runTex != run.Tex) run.Tex = runTex;
-            int runBlend = blend ? 1 + Math.Min((int)_oSrc[run.Slot], 7) * 8 + Math.Min((int)_oDst[run.Slot], 7) : 0;
+            int runBlend = VkFluidRunBlend(run.Slot);
             CullMode runCull = _oNoCull[run.Slot] ? CullMode.None : CullMode.Back;
             int runFlowMap = run.FlowMapTex;
             if (runFlowMap == 0 && !string.IsNullOrEmpty(run.FlowMapName))
@@ -3196,8 +3227,9 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>One step of the fluid effects recorded by Rust (<c>cx_alloy::fluid_fx</c>) once <paramref name="p"/>'s loose
     /// block is staged at <paramref name="loose"/> and the pass block at <paramref name="pass"/>: the splash's strips
     /// drawn indirect from <c>s.CmdBuf</c> over the scene colour, the mask and the scene depth, or the lens's triangle over
-    /// the scene colour and the mask; <paramref name="late"/> is what is drawn into instead of the scene colour. <paramref name="warm"/> makes the step's pipeline and records nothing (<c>FluidFxWarm</c> now, for the
-    /// loading hold, <c>FluidFxWarmAhead</c> on a worker). False when the step sat out or the device refused the recording.</summary>
+    /// the scene colour and the mask; <paramref name="late"/> is what is drawn into instead of the scene colour.
+    /// <paramref name="warm"/> asks for the step's pipeline and records nothing (<c>FluidFxWarm</c>, <c>FluidFxWarmAhead</c>).
+    /// False when the step sat out or the device refused the recording.</summary>
     private static bool VkFluidFxRecord(VkBackend vk, CommandList? cl, VkColourState c, VkFluidWaterState s, VkProg p, byte step,
                                         int loose, int pass, int arena0, int w, int h, byte warm = 0, ImageId late = default)
     {

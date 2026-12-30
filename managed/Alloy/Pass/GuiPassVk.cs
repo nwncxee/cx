@@ -49,6 +49,8 @@ internal static unsafe partial class GuiPassVk
         public Format ThemeSnapFmt;
         /// <summary>The area-change effect's kept pictures (<c>GuiPassVk.AreaSwap.cs</c>).</summary>
         public AreaSwapImages Swap = new();
+        /// <summary>The game's loading picture, kept for the cover (<c>GuiPassVk.LoadPicture.cs</c>).</summary>
+        public readonly LoadPictureState LoadPicture = new();
         /// <summary>Content programs by <see cref="GuiContent.Key"/>; null = no program of its own, said once.</summary>
         public readonly Dictionary<int, GuiContent.VkPair?> Content = new();
         /// <summary>The records-and-bones storage buffer, the stream vertex and index buffers, and the growable loose arena.</summary>
@@ -189,8 +191,14 @@ internal static unsafe partial class GuiPassVk
             bool swap = windows && s.Into.IsNull;
             if (swap) AreaSwapBefore(vk, cl, log);
             ok = BeginFrame(vk, s.Into.IsNull ? vk.Screen() : s.Into) && FrameClear(vk, cl, log)
-              && CX.Ui.GuiFrame.Draw(new FlushSink(vk, cl, from, mid, front, to, windows, log), windows) && Submit(vk, cl, log);
-            if (swap && !ok) CX.Ui.AreaSwap.Cancel();
+              && CX.Ui.GuiFrame.Draw(new FlushSink(vk, cl, from, mid, front, to, windows, log), windows);
+            if (ok && swap) LoadPictureStep(vk, cl, front, to, log);
+            ok = ok && Submit(vk, cl, log);
+            if (swap && !ok)
+            {
+                CX.Ui.AreaSwap.Cancel();
+                s.LoadPicture.Whole = false;
+            }
             if (s.ThemeCapW > 0)
             {
                 if (ok) CX.Ui.ThemeTransition.CompleteCapture(s.ThemeCapW, s.ThemeCapH);
@@ -226,6 +234,7 @@ internal static unsafe partial class GuiPassVk
         _s.Dropped++;
         CX.Ui.ThemeTransition.Cancel();
         CX.Ui.AreaSwap.Cancel();
+        _s.LoadPicture.Whole = false;
     };
 
     /// <summary>The flush's one submit; a refusal is said once and counted after. A flush into the screen rides the

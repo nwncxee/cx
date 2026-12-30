@@ -289,7 +289,7 @@ impl CoverState {
     }
 
     /// Both pipelines at `samples`, made on first ask (the seed's again at a new count). `Err` when a program or a
-    /// pipeline was refused (logged by `cx_vk`), [`Refusal::NotYet`] for one the device tries again.
+    /// pipeline was refused (logged by `cx_vk`), for good unless it is to be asked for again ([`Refusal::ask_again`]).
     fn pipes(&mut self, dev: &impl PassDevice, samples: i32) -> Outcome<()> {
         let [seed, resolve] = &mut self.refl;
         let (Some(seed), Some(resolve)) = (seed.get(), resolve.get()) else {
@@ -351,7 +351,7 @@ impl CoverState {
             return;
         }
         if let Err(why) = self.pipes(dev, samples) {
-            if why == Refusal::NotYet {
+            if why.ask_again() {
                 return self.answer(out, status::FAILED);
             }
             self.stand_down(

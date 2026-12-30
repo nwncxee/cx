@@ -2,7 +2,9 @@
 
 use super::{Casters, Cell, ENV_SLOT, INDEX_MASK, Pass, Relaxed, slot_of};
 use crate::alloy::assets::tables::TXI_BLEND_PUNCHTHROUGH as PUNCHTHROUGH;
+use crate::alloy::db::stand_in::{StandIn, stand_in};
 use crate::graphics::tex_coverage::{COV_BLENDED, COV_OPAQUE, COV_UNKNOWN};
+use crate::graphics::tex_table::STATE_LOADING;
 
 /// A texture as the masked depth stage needs it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,6 +68,23 @@ impl Casters {
             _ if holes == 0.0 => Mask { holes: 1.0 / 255.0, ..whole },
             _ => Mask { holes, ..whole },
         })
+    }
+
+    /// Does `part`, of class `cls` in `slot`, draw nothing yet because its diffuse loads ([`stand_in`])? Then it casts nothing either.
+    pub(super) fn unseen(&self, p: &Pass, slot: usize, part: usize, cls: u8) -> bool {
+        // SAFETY: `over`'s caller vouches for it.
+        let t = unsafe { &*self.of.textures };
+        let r = self.recipe(slot);
+        let id = self.diffuse(part, r);
+        let i = slot_of(id);
+        if id == 0 || !t.names(id) || t.state[i].get() != STATE_LOADING || t.name[i].get() != 0 {
+            return false;
+        }
+        // SAFETY: a recipe there can be.
+        let flags = if (0..self.of.seats.recipes).contains(&r) { unsafe { (*self.of.recipes.flags.add(r as usize)).get() } } else { 0 };
+        // SAFETY: a slot there is; whoever calls with `p` vouches for its columns.
+        let env = unsafe { p.slots.add(slot).read() } & ENV_SLOT != 0 || self.env_mapped(p, part);
+        stand_in(true, cls, flags, env) == StandIn::Clear
     }
 
     /// Did the game name an environment map for the object of `part`?

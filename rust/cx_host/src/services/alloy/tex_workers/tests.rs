@@ -71,7 +71,7 @@ fn until(done: impl Fn() -> bool) {
 }
 
 fn job(job: usize, lane: Lane) -> Ticket {
-    Ticket { bytes: 0, queue_bytes: 0, id: job as u32 + 1, revision: 0, job: job as i32, device: 0, lane }
+    Ticket { bytes: 0, queue_bytes: 0, id: job as u32 + 1, revision: 0, job: job as i32, device: 0, lane, store: 0 }
 }
 
 /// Takes all a drain may: the jobs, in order.
@@ -123,7 +123,7 @@ fn no_job_is_lost_or_done_twice_whatever_happens_to_the_device() {
         }
         until(|| {
             let ran: u32 = SEEN.ran[..jobs].iter().map(|c| c.load(Ordering::SeqCst)).sum();
-            let left = gate().work.startable(false).is_some();
+            let left = gate().work.startable(false, usize::MAX).is_some();
             SEEN.held.load(Ordering::SeqCst) == 0 && !left && ran > 0
         });
         stop.store(true, Ordering::SeqCst);
@@ -162,6 +162,31 @@ fn a_stuck_worker_holds_nobody_up() {
     until(|| SEEN.ran[20].load(Ordering::SeqCst) == 1 && SEEN.held.load(Ordering::SeqCst) == 0);
     until(|| SEEN.let_go.iter().map(|c| c.load(Ordering::SeqCst)).sum::<u32>() == 4);
     until(|| drain() == [20]);
+}
+
+/// In play one job reads the NWSync store at a time, whatever the others wait for; a file of its own goes past them, and the
+/// next reads as soon as the first has its bytes out, while that is still being decoded. An area's load lets more of them in.
+#[cfg(all(not(miri), target_os = "linux"))]
+#[test]
+fn the_store_has_few_readers_and_keeps_no_other_file_waiting() {
+    let _turn = fresh();
+    SEEN.slow.store(true, Ordering::SeqCst);
+    (0..5).for_each(|k| offer(Ticket { store: 1, ..job(k, Lane::Full) }, false));
+    offer(job(5, Lane::Full), false);
+    let left = || {
+        let mut left = Vec::new();
+        gate().work.listed(2, &mut |s| left.push(s.id as usize - 1));
+        left
+    };
+    until(|| left() == [1, 2, 3, 4]);
+    until(|| SEEN.held.load(Ordering::SeqCst) == 2);
+    has_read(0);
+    until(|| left() == [2, 3, 4]);
+    area_loads(true);
+    until(|| left() == [3, 4]);
+    SEEN.slow.store(false, Ordering::SeqCst);
+    until(|| left().is_empty() && SEEN.held.load(Ordering::SeqCst) == 0);
+    until(|| drain().is_empty() && gate().work.in_flight() == 0);
 }
 
 /// With no thread to do them, jobs are done where the game asks; and with a check at the wheel nobody does any.
@@ -206,7 +231,7 @@ fn an_offer_says_whether_a_loading_screen_is_up() {
     by_hand(true);
     let piled = Ticket { queue_bytes: 40 << 20, ..job(0, Lane::Full) };
     gate().work.offer(piled);
-    gate().work.start(true);
+    gate().work.start(true, 1);
     gate().work.hand_back(piled);
     begin_drain(false, false, 0, 0);
     offer(job(1, Lane::Full), false);

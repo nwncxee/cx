@@ -6,6 +6,7 @@ pub mod fonts;
 pub mod gui_panels;
 pub mod host;
 pub mod knob_panel;
+pub mod load_picture;
 pub mod native_panels;
 pub mod registry;
 pub mod widgets;

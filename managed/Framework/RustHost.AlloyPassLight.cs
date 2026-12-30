@@ -146,7 +146,7 @@ public static unsafe partial class RustHost
     [SuppressGCTransition]
     private static extern byte cxrs_p18_pass_light_lm_hold_step_verdict(
         byte baselineIn, byte idleUnderHold, byte idleOut, byte noRectSource,
-        byte capReached, byte enabled, byte silentHold, byte silentCapReached,
+        byte capReached, byte enabled, byte silentHold, byte silentCapReached, byte waits, byte hardCapReached,
         RustLmHoldEvalOut* outRes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -412,14 +412,15 @@ public static unsafe partial class RustHost
 
     internal static RustLmHoldEvalOut P18PassLightLmHoldStepVerdict(
         bool baselineIn, bool idleUnderHold, bool idleOut, bool noRectSource,
-        bool capReached, bool enabled, bool silentHold, bool silentCapReached)
+        bool capReached, bool enabled, bool silentHold, bool silentCapReached, bool waits, bool hardCapReached)
     {
         RustLmHoldEvalOut o = default;
         cxrs_p18_pass_light_lm_hold_step_verdict(
             baselineIn ? (byte)1 : (byte)0, idleUnderHold ? (byte)1 : (byte)0,
             idleOut ? (byte)1 : (byte)0, noRectSource ? (byte)1 : (byte)0,
             capReached ? (byte)1 : (byte)0, enabled ? (byte)1 : (byte)0,
-            silentHold ? (byte)1 : (byte)0, silentCapReached ? (byte)1 : (byte)0, &o);
+            silentHold ? (byte)1 : (byte)0, silentCapReached ? (byte)1 : (byte)0,
+            waits ? (byte)1 : (byte)0, hardCapReached ? (byte)1 : (byte)0, &o);
         return o;
     }
 

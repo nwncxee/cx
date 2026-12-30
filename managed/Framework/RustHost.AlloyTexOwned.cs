@@ -465,15 +465,11 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
-    private static extern byte cxrs_p19_tex_stand_in_get(uint* outWhite, uint* outBlack);
+    private static extern uint cxrs_p19_tex_stand_in(uint which);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
-    private static extern void cxrs_p19_tex_stand_in_set_white(uint t);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern void cxrs_p19_tex_stand_in_set_black(uint t);
+    private static extern void cxrs_p19_tex_stand_in_set(uint which, uint t);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -1041,15 +1037,9 @@ public static unsafe partial class RustHost
             cxrs_p19_tex_borrow_restore(c, s, t, k, (nuint)Math.Min(whyTids.Length, whyKinds.Length));
     }
 
-    internal static void P19TexStandInGet(out uint white, out uint black)
-    {
-        uint w = 0, b = 0;
-        cxrs_p19_tex_stand_in_get(&w, &b);
-        white = w; black = b;
-    }
-
-    internal static void P19TexStandInSetWhite(uint t) => cxrs_p19_tex_stand_in_set_white(t);
-    internal static void P19TexStandInSetBlack(uint t) => cxrs_p19_tex_stand_in_set_black(t);
+    /// <summary>The name of the stand-in with number <paramref name="which"/> (<see cref="CX.Alloy.StandIn"/>), 0 before it was made.</summary>
+    internal static uint P19TexStandIn(int which) => cxrs_p19_tex_stand_in((uint)which);
+    internal static void P19TexStandInSet(int which, uint t) => cxrs_p19_tex_stand_in_set((uint)which, t);
 
     internal static bool P19TexPltOnReclear(out long forced)
     {

@@ -104,6 +104,7 @@ internal static partial class GpuGolden
         GuiTwinSpecSelfCheck(vk, check, log);
         TextBaselineSelfCheck(vk, check, log);
         GuiFlushSelfCheck(vk, check, log);
+        LoadPictureSelfCheck(vk, check, log);
         FsrSelfCheck(vk, check, log);
         FsrResolveApprovedSelfCheck(vk, check, log);
         FsrSkyRegressionSelfCheck(vk, check, log);
@@ -142,6 +143,7 @@ internal static partial class GpuGolden
         DisplayBlendSelfCheck(vk, check, log);
         PipelineLibrarySelfCheck(vk, check, log);
         PipelineLibraryLifetimeSelfCheck(vk, check, log);
+        PipelineAheadSelfCheck(vk, check, log);
         LinkedVerticesSelfCheck(vk, check, log);
         BindlessPastSelfCheck(vk, check, log);
         DeferredWalkSelfCheck(vk, check, log);
@@ -196,6 +198,7 @@ internal static partial class GpuGolden
         WarmUpSelfCheck(vk, check, log);
         ThrownLoadSelfCheck(vk, check);
         AlloyRenderer.RefusedContentSelfCheck(vk, check);
+        AlloyRenderer.SkyTakeoverSelfCheck(vk, check, log);
         EngineLayoutSelfCheck(vk, check, log);
         ResidencyApprovedSelfCheck(vk, check, log);
         MoveBackFoundSelfCheck(vk, check, log);

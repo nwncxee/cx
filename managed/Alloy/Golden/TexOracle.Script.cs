@@ -320,8 +320,8 @@ internal static unsafe partial class TexRegistry
         private void Waits()
         {
             Renderer.TexPreview.V = false;
-            Many("orc_a", 200, new(), priority: true);
-            Step("200 with one lane");
+            Many("orc_a", 1100, new(), priority: true);
+            Step("1100 with one lane");
             for (int k = 0; k < 6; k++) Frame($"frame {k}");
         }
 

@@ -16,6 +16,8 @@ struct Db {
     object: Vec<Object>,
     owner: Vec<u32>,
     recipe: Vec<i32>,
+    /// The diffuse a part has of its own.
+    own: Vec<u32>,
     seat: Vec<i32>,
 }
 
@@ -67,6 +69,9 @@ impl Scene for Db {
     fn recipe_of(&self, part: usize) -> i32 {
         self.recipe[part]
     }
+    fn own_diffuse(&self, part: usize) -> u32 {
+        self.own[part]
+    }
     fn is_world(&self, id: u32) -> bool {
         id == WORLD
     }
@@ -114,6 +119,7 @@ impl Host {
                 object: vec![Object::default(); objects],
                 owner: vec![0; parts],
                 recipe: vec![-1; parts],
+                own: vec![0; parts],
                 seat: vec![-1; parts],
             },
             seats: Seats::new(Sizes { slots, recipes: RECIPES, parts, objects }),
@@ -845,6 +851,55 @@ fn a_range_past_the_table_is_counted_and_not_walked() {
     h.frame();
     assert_eq!(h.fold.tally().bad_ranges, 1);
     assert_eq!(h.fold.made(&mut Tables { seats: &mut h.seats, grid: &mut h.grid, db: &mut h.db }, PARTS, 0), [Line::default(); 2]);
+}
+
+#[test]
+fn what_is_missing_near_the_player_is_named_once_and_the_nearest_first() {
+    use crate::alloy::db::recipe_class::{Diffuse, Routes};
+    use crate::alloy::db::recipes::{Key, Recipes, Terms};
+    let mut recipes = Recipes::new();
+    // recipe r draws with texture r + 1, and all with a normal map that is on its way as well
+    for r in 0..RECIPES {
+        assert_eq!(recipes.take(Key { model: 1, node_key: r as i32 }, None, false), Some(r));
+        let mut t = Terms::default();
+        (t.textures[0], t.textures[1]) = (r as u32 + 1, 99);
+        recipes.fill(r, &t, &[], Diffuse::default(), Routes { bumpy_water: false, glass: false });
+    }
+    let mut h = Host::new(5, 8);
+    let mut put = |scene, x: f32, models: &[i32]| {
+        let o = h.make(scene, 0, models).unwrap();
+        h.db.object[o].sphere = [100.0 + x, 0.0, 0.0, 2.0];
+    };
+    put(WORLD, -20.0, &[0, 1]);
+    put(WORLD, 7.0, &[1, -1, 2]);
+    put(PANEL, 0.0, &[3]);
+    put(WORLD, 32.5, &[4]);
+    // the table has no seat left for this one: it is not drawn
+    put(WORLD, 1.0, &[5]);
+    h.frame();
+    let look = |h: &Host, at: f32| {
+        let mut out = vec![near::Missing { id: 7, away: 0.0 }];
+        near::missing(&h.db, &h.seats, &recipes, |id| id != 3, [at, 0.0, 0.0], &mut out);
+        out.iter().map(|m| (m.id, m.away)).collect::<Vec<_>>()
+    };
+    assert_eq!(look(&h, 100.0), [(2, 5.0), (1, 18.0)], "3 is in, 4 is a panel's, 5 is 30.5 m away");
+    assert_eq!(look(&h, 101.0), [(2, 4.0), (1, 19.0), (5, 29.5)]);
+    assert_eq!(look(&h, 81.0), [(1, 0.0), (2, 0.0)], "inside a ball");
+    let gone = h.live()[0];
+    h.end(gone);
+    h.frame();
+    assert_eq!(look(&h, 81.0)[0], (2, 24.0));
+
+    // of the three parts that are left there, the first draws with 2 and the last with 3, unless they have a texture of their own
+    let first = h.db.object[h.live()[0]].first as usize;
+    let mut with = |own: [u32; 2]| {
+        [h.db.own[first], h.db.own[first + 2]] = own;
+        look(&h, 100.0)
+    };
+    assert_eq!(with([0, 0]), [(2, 5.0)]);
+    assert_eq!(with([8, 0]), [(8, 5.0)], "2 is drawn nowhere");
+    assert!(with([3, 0]).is_empty(), "its own is in, whether or not its recipe's is");
+    assert_eq!(with([3, 8]), [(8, 5.0)], "and its own is on its way where its recipe's is in");
 }
 
 /// Objects come, go, change and move in every order for many frames, on few rows, and after each frame a slot holds what the

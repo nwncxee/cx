@@ -15,7 +15,7 @@ public sealed unsafe partial class AlloyRenderer
     internal static List<string> SendRows(Action<bool, string> expect)
     {
         const int Own = 200, Names = 40;
-        const uint First = 2_000_000_000, White = First + Names, None = White + 1;
+        const uint First = 2_000_000_000, White = First + Names, None = White + 1, Clear = None + 1;
         const long FirstTable = 1L << 40;
         VkColourState s = _vkc;
         var was = (s.Dirty, s.DirtyN, s.DirtyAll, _recOwnCap);
@@ -25,17 +25,21 @@ public sealed unsafe partial class AlloyRenderer
         var device = new uint[(Own + MaxSkyDraws) * TexHandles.MaterialSlots];
         int cap = Own + MaxSkyDraws, table = 1;
         long gen = 1;
-        uint white = 0, none = 0, seed = 2463534242;
+        uint white = 0, clear = 0, none = 0, seed = 2463534242;
         int Any(int n) { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return (int)(seed % (uint)n); }
         void Seat(int name, uint at) { index[name] = at; RustHost.P19TexVkIndexSynthetic(First + (uint)name, at); }
-        void Stand(uint w, uint b) { (white, none) = (w, b); RustHost.P19TexVkIndexSynthetic(White, w); RustHost.P19TexVkIndexSynthetic(None, b); }
+        void Stand(uint w, uint c, uint b)
+        {
+            (white, clear, none) = (w, c, b);
+            foreach ((uint name, uint at) in ((uint, uint)[])[(White, w), (Clear, c), (None, b)]) RustHost.P19TexVkIndexSynthetic(name, at);
+        }
         void Name(int slot, int map, int name) => _dTexH[slot][map] = name < 0 ? 0 : First + (uint)name;
         void Marks(params int[] slots) { foreach (int slot in slots) s.Dirty[s.DirtyN++] = slot; }
         static string List(IEnumerable<string> all) { string line = string.Join(' ', all); return line.Length == 0 ? "-" : line; }
         void Frame(string step, bool checks = true)
         {
             int[] marked = s.DirtyAll ? [.. Enumerable.Range(0, cap)] : [.. s.Dirty.AsSpan(0, s.DirtyN).ToArray().Where(i => i >= 0 && i < cap).Distinct()];
-            SendTable.Sent sent = PlanSends(s, cap, s.DirtyAll, FirstTable + table, gen, White, None);
+            SendTable.Sent sent = PlanSends(s, cap, s.DirtyAll, FirstTable + table, gen, White, Clear, None);
             (s.DirtyN, s.DirtyAll) = (0, false);
             expect((s.WhiteIndex, s.NullIndex) == (white, none), $"{step}: what stands for a texture is at {s.WhiteIndex} and {s.NullIndex}");
             var held = new Lent<uint>(sent.Places, cap * TexHandles.MaterialSlots);
@@ -52,14 +56,14 @@ public sealed unsafe partial class AlloyRenderer
             int[] lost = [.. marked.Where(i => !whole && !runs.Any(r => i >= r.First && i < r.First + r.Count))];
             expect(lost.Length == 0, $"{step}: {lost.Length} marked records are not sent, the first {lost.FirstOrDefault()}");
             int wrong = marked.Count(i => Enumerable.Range(0, TexHandles.MaterialSlots).Any(k =>
-                device[i * TexHandles.MaterialSlots + k] != (_dTexH[i][k] is var h && h != 0 && index[(int)(h - First)] is var at && at != 0 ? at : k == 0 ? white : none)));
+                device[i * TexHandles.MaterialSlots + k] != (_dTexH[i][k] is var h && h != 0 && index[(int)(h - First)] is var at && at != 0 ? at : k != 0 ? none : _dTexH[i][0] != 0 ? clear : white)));
             expect(wrong == 0, $"{step}: {wrong} marked records have another texture on the device");
         }
         try
         {
             (s.Dirty, s.DirtyN, s.DirtyAll, _recOwnCap) = (new int[256], 0, true, Own);
             _dTexH.AsSpan(0, cap).Clear();
-            Stand(11, 12);
+            Stand(11, 13, 12);
             for (int k = 0; k < Names; k++) Seat(k, k < 30 ? 100u + (uint)k : 0);
             for (int i = 0; i < Own; i++) { Name(i, 0, i % 30); if (i % 3 == 0) Name(i, 1, 29 - i % 30); }
             Frame("everything");
@@ -81,8 +85,8 @@ public sealed unsafe partial class AlloyRenderer
             gen++; Marks(4, 34); Frame("and now somebody does");
             Seat(8, 0); gen++; Marks(8, 38); Frame("a texture lost its room");
             Name(8, 0, -1); Marks(8); Frame("no texture");
-            Stand(21, 12); Marks(8); Frame("another white");
-            Stand(21, 22); Marks(9); Frame("another black");
+            Stand(21, 13, 12); Marks(8); Frame("another white");
+            Stand(21, 13, 22); Marks(9); Frame("another black");
             for (int i = 0; i < 100; i++) Marks(2 * i);
             Frame("every other record");
             for (int i = 0; i < 256; i++) Marks(i * 4);
@@ -112,7 +116,7 @@ public sealed unsafe partial class AlloyRenderer
         }
         finally
         {
-            for (int k = 0; k < Names + 2; k++) RustHost.P19TexVkUnparkSynthetic(First + (uint)k);
+            for (int k = 0; k < Names + 3; k++) RustHost.P19TexVkUnparkSynthetic(First + (uint)k);
             (s.Dirty, s.DirtyN, s.DirtyAll, _recOwnCap) = was;
             rows.CopyTo(_dTexH.AsSpan());
             SendTable.Forget();

@@ -340,7 +340,7 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_ui_host_load_screen_layout(
         float w, float h, float scale, float lineHeight, float ascent, float skipW,
-        byte panel, byte skipOpen, RustLoadScreenLayout* outLayout);
+        byte on, byte skipOpen, RustLoadScreenLayout* outLayout);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern float cxrs_ui_host_gear_face_for(float scale);
@@ -689,12 +689,12 @@ public static unsafe partial class RustHost
         => cxrs_ui_host_nk_flush_from(worldDrawn ? (byte)1 : (byte)0);
 
     internal static RustLoadScreenLayout UiHostLoadScreenLayout(
-        float w, float h, float scale, float lineHeight, float ascent, float skipW, bool panel, bool skipOpen)
+        float w, float h, float scale, float lineHeight, float ascent, float skipW, byte on, bool skipOpen)
     {
         RustLoadScreenLayout res = default;
         cxrs_ui_host_load_screen_layout(
             w, h, scale, lineHeight, ascent, skipW,
-            panel ? (byte)1 : (byte)0, skipOpen ? (byte)1 : (byte)0, &res);
+            on, skipOpen ? (byte)1 : (byte)0, &res);
         return res;
     }
 

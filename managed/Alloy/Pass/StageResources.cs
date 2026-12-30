@@ -102,6 +102,10 @@ internal static unsafe partial class StageResources
         /// <summary>Put away, not failed: its host stopped drawing it (the sky engine switched off), so its images went
         /// back and its passes stopped. Declaring it again brings it back.</summary>
         public bool Retired;
+        /// <summary>Put away, and its passes are being made for it to take over with (<see cref="Prepare"/>).</summary>
+        public bool Ahead;
+        /// <summary>Its host draws something else until its passes are there (<see cref="MakePasses"/>).</summary>
+        public bool Waited;
         public string Reason = "";
         public bool Said;
         public bool Made;
@@ -222,6 +226,7 @@ internal static unsafe partial class StageResources
         if (At(id) is not { Failed: false } s) return;
         var g = _gl;
         s.Retired = true;
+        s.Ahead = false;
         Release(s);
         if (g.FogStage == id) { g.FogStage = -1; g.HaveFog = false; }
         if (g.OverlayStage == id) g.OverlayStage = -1;
@@ -292,7 +297,7 @@ internal static unsafe partial class StageResources
             if (g.Stages[i] is not { } s) continue;
             if (i > 0) sb.Append("; ");
             if (s.Failed) { sb.Append(s.Ref).Append(" FELL BACK: ").Append(s.Reason); continue; }
-            if (s.Retired) { sb.Append(s.Ref).Append(" (put away: its host stopped drawing it)"); continue; }
+            if (s.Retired) { sb.Append(s.Ref).Append(s.Ahead ? " (being made: it takes over once all of it is)" : " (put away: its host stopped drawing it)"); continue; }
             sb.Append(s.Ref).Append($" ({s.Passes.Length} pass(es), {s.Runs} ran this period, {s.FreshRuns} frame(s) with no history, "
                                      + $"{s.Images.Length} image(s), ")
               .Append($"{s.Bytes / (1024.0 * 1024.0):F1} MiB");
@@ -361,8 +366,9 @@ internal static unsafe partial class StageResources
     /// build its passes. Always hands back an id (so the period line can name a refusal), -1 only when the table is
     /// full. The declarations are read from the stage's TOP-LEVEL text alone: an include is a library.</summary>
     /// <paramref name="embedded"/>: one of CX's own stages (the sky engine), whose text is embedded and so reads as a
-    /// library to <see cref="Reserved"/>; it is declared all the same.
-    internal static int Declare(string nativeRef, ExtenderLog? log, bool embedded = false)
+    /// library to <see cref="Reserved"/>; it is declared all the same. <paramref name="ahead"/>: declared but left put away,
+    /// for <see cref="Prepare"/>; what it stands in for goes on until it is declared without.
+    internal static int Declare(string nativeRef, ExtenderLog? log, bool embedded = false, bool ahead = false)
     {
         var g = _gl;
         for (int i = 0; i < g.Count; i++)
@@ -370,9 +376,10 @@ internal static unsafe partial class StageResources
             {
                 if (have.Retired && !have.Failed)
                 {
-                    have.Retired = false;
+                    (have.Retired, have.Ahead) = (ahead, ahead);
+                    if (ahead) return i;
                     if (embedded) TakeOver(i, have, log);
-                    if (!Claim(i, have, out string refused)) Fail(i, refused, log);
+                    if (!Claim(i, have, out string refused) || !Budget(have, 0, 0, out _, out refused)) Fail(i, refused, log);
                 }
                 return i;
             }
@@ -392,10 +399,11 @@ internal static unsafe partial class StageResources
         string? text = VanillaShader.ChainText(nativeRef);
         if (text == null) { Fail(id, "the resource chain has no such file (or alloy.vanillabridge=0)", log); return id; }
         if (!ParseDecls(s, text, out string why)) { Fail(id, why, log); return id; }
-        if (embedded) TakeOver(id, s, log);
-        if (!Claim(id, s, out why) || !Units(s, out why)) { Fail(id, why, log); return id; }
+        (s.Retired, s.Ahead) = (ahead, ahead);
+        if (embedded && !ahead) TakeOver(id, s, log);
+        if (!ahead && !Claim(id, s, out why) || !Units(s, out why)) { Fail(id, why, log); return id; }
         // The fixed-size images are a build-time fact and are budgeted as one; the view-sized ones join at the make.
-        if (!Budget(s, 0, 0, out _, out why)) { Fail(id, why, log); return id; }
+        if (!ahead && !Budget(s, 0, 0, out _, out why)) { Fail(id, why, log); return id; }
         // Vulkan builds the passes at its frame's head, where the device is (VkBuildPasses)
         if (s.Images.Length > 0 || s.Passes.Length > 0)
             log?.Info($"StageResources: {nativeRef}.shd declares {s.Images.Length} image(s) and {s.Passes.Length} pass(es)");

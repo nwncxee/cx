@@ -35,6 +35,9 @@ internal static class UiKnobs
     /// <summary>How one area gives way to the next in place of the load screen (<see cref="CX.Ui.AreaSwap"/>); 0 leaves the
     /// game's own.</summary>
     internal static readonly Knob<int> AreaSwap;
+    /// <summary>The most seconds the picture of an area load stays for textures and shaders missing near the player
+    /// (<see cref="CX.Alloy.LoadProgress.WaitStep"/>); 0 waits for none. How long to wait is the player's, so no server holds it.</summary>
+    internal static readonly Knob<int> LoadWait;
     /// <summary>Settings panel (<see cref="KnobPanel"/>) scale and background opacity.</summary>
     internal static readonly Knob<float> SettingsScale, SettingsOpacity;
     /// <summary>Where the settings panel opens: the place its title bar was last dragged to, kept at its distance to
@@ -165,7 +168,9 @@ internal static class UiKnobs
                              help: "Shows a slim progress bar at the top while area textures, meshes, and lighting finish loading after a load screen.").AllowServer().NeedsAlloy();
         AreaSwap = G.Dropdown("areaswap", "Area change effect", new[] { 0, 1, 2, 3, 4, 5, 6 }, 0,
                               new[] { "Off", "Mist", "Tiles", "Sketch", "Embers", "Fade", "Just load" },
-                              help: "What you see between two areas in place of the loading screen. Mist, Tiles, Sketch and Embers are animated. Fade only dims and brightens. Just load keeps the last view still until the next area is there, and no server can change that. None of them makes a load longer. A server can give the others a look of its own.").AllowServer().NeedsAlloy();
+                              help: "What you see between two areas in place of the loading screen. Mist, Tiles, Sketch and Embers are animated. Fade only dims and brightens. Just load keeps the last view still until the next area is there, and no server can change that. A server can give the others a look of its own.").AllowServer().NeedsAlloy();
+        LoadWait = G.Slider("loadwait", "Wait for nearby textures", 0, 45, 1, 20, "s",
+                            help: "Keeps the loading screen or the area change effect up until the textures around you are in, for this long at most. It ends early when nothing more arrives, and any key or click ends it. 0 does not wait for them.").NeedsAlloy();
         ConsoleScale = G.Slider("consolescale", "Console text size", 1f, 3f, 0.25f, 1.5f, "x", Tier.Advanced,
                                 help: "Scales text in the ~ console and on-screen game messages relative to the default size.").AllowServer().NeedsAlloy();
         ConsoleOutline = G.Dropdown("consoleoutline", "Console text outline", TextStyle.OutlineLevels, 1, TextStyle.OutlineNames, tier: Tier.Advanced,

@@ -2742,7 +2742,14 @@ impl ThemeTransitionState {
     }
 }
 
-/// Compute `LoadScreen.Rebake` bar and skip-hit layout geometry.
+/// What the load screen's lines stand on (C# `LoadScreen.Backdrop`): CX's own backdrop, the game's loading screen, which
+/// has a bar of its own, or its picture as CX kept it, without that bar.
+pub const LOAD_ON_OWN: u8 = 0;
+pub const LOAD_ON_GAME: u8 = 1;
+pub const LOAD_ON_KEPT: u8 = 2;
+
+/// Compute `LoadScreen.Rebake` bar and skip-hit layout geometry. Over a picture the lines are at the foot of the screen, in
+/// the same place whether it is the game's or the kept one.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 #[allow(clippy::too_many_arguments)]
 pub fn load_screen_layout(
@@ -2752,24 +2759,34 @@ pub fn load_screen_layout(
     line_height: f32,
     ascent: f32,
     skip_w: f32,
-    panel: bool,
+    on: u8,
     skip_open: bool,
 ) -> LoadScreenLayout {
     let bar_w = (w * 0.5).min(640.0 * scale);
     let bar_h = 10.0 * scale;
     let bar_x0 = (w - bar_w) * 0.5;
-    let bar_y0 = h * 0.72;
-    let caption_y = if panel {
+    let picture = on != LOAD_ON_OWN;
+    let caption_y = if picture {
         h - line_height * (if skip_open { 3.6 } else { 2.2 })
     } else {
-        bar_y0 - line_height * 0.6
+        h * 0.72 - line_height * 0.6
     };
-    let outline = if panel {
+    let bar_y0 = if picture {
+        caption_y - ascent - line_height * 0.4 - bar_h
+    } else {
+        h * 0.72
+    };
+    let outline = if picture {
         (1.5 * scale).max(1.0)
     } else {
         0.0
     };
-    let skip_y = caption_y + line_height * 1.4;
+    // under the caption; where the bar lies between the two, clear of that
+    let skip_y = if picture {
+        caption_y + line_height * 1.4
+    } else {
+        bar_y0 + bar_h + line_height * 0.35 + ascent
+    };
     let sx = (w - skip_w) * 0.5;
     LoadScreenLayout {
         bar_w,
@@ -2941,6 +2958,29 @@ mod tests {
         let mut bad = encode_placement_record(rec);
         bad[3] = 0x80; // invalid reserved flag bit
         assert_eq!(decode_placement_record(&bad), None);
+    }
+
+    /// A line of text reaches its ascent above the height it is drawn at, and the rest of the line below.
+    #[test]
+    fn a_load_screens_lines_are_clear_of_the_bar_and_of_each_other() {
+        for (w, h, scale, line, ascent) in
+            [(1280.0, 720.0, 1.0, 18.0, 14.0), (2544.0, 1378.0, 1.5, 36.0, 28.0), (3840.0, 2160.0, 3.0, 90.0, 74.0)]
+        {
+            let below = line - ascent;
+            let own = load_screen_layout(w, h, scale, line, ascent, 300.0, LOAD_ON_OWN, true);
+            assert!(own.caption_y + below <= own.bar_y0, "{own:?}: the caption is on the bar");
+            assert!(own.skip_y - ascent >= own.bar_y0 + own.bar_h, "{own:?}: the skip line is on the bar");
+            // the game's own picture has its own bar, the kept one CX's
+            let art = load_screen_layout(w, h, scale, line, ascent, 300.0, LOAD_ON_GAME, true);
+            assert!(art.skip_y - ascent >= art.caption_y + below, "{art:?}: the skip line is on the caption");
+            let kept = load_screen_layout(w, h, scale, line, ascent, 300.0, LOAD_ON_KEPT, true);
+            assert!(kept.bar_y0 > 0.0 && kept.bar_y0 + kept.bar_h <= kept.caption_y - ascent, "{kept:?}: the bar is on the caption");
+            assert_eq!((kept.caption_y, kept.skip_y), (art.caption_y, art.skip_y), "the lines jump when the game's screen goes");
+            for l in [own, art, kept] {
+                assert!(l.skip_y + below <= h, "{l:?}: the skip line is off the screen");
+                assert!(l.skip_y0 <= l.skip_y - ascent && l.skip_y1 >= l.skip_y + below, "{l:?}: a click on it misses it");
+            }
+        }
     }
 
     #[test]

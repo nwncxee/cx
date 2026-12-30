@@ -6,6 +6,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use cx_core::graphics::vk::glsl::types::BIND_SAMPLED;
+use cx_vk::error::Refusal;
 use cx_vk::execute::stream::{Cmd, Reader};
 
 use super::*;
@@ -437,12 +438,12 @@ fn the_area_change_reads_both_kept_pictures_and_their_depths() {
     s.swap(&dev, &t, &mut o);
     let _ = seen(&o);
     assert_eq!(dev.live("pipeline"), made, "every pipeline was made ahead");
-    for later in [GuiSwap { when: [0.75, 1.0, 0.1, 1.0], ..t }, GuiSwap { alpha: 0.5, ..t }] {
+    for later in [GuiSwap { when: [0.75, 1.0, 0.1, 1.0], ..t }, GuiSwap { alpha: 0.5, ..t }, GuiSwap { words: 1, ..t }] {
         s.swap(&dev, &later, &mut o);
         let _ = seen(&o);
     }
     let looks = core::mem::take(&mut dev.s.borrow_mut().looks);
-    assert_eq!(looks.len(), 1, "not once the new area comes, nor over an interface still seen");
+    assert_eq!(looks.len(), 1, "not once the new area comes, nor over an interface still seen, nor under words");
     assert_eq!((&looks[0].1, looks[0].2), (&vec![old.0, old_depth.0, old.0, old_depth.0], t.when));
 }
 
@@ -508,7 +509,7 @@ fn a_model_view_that_waits_for_a_pipeline_says_it_is_late() {
         label
     };
     let mut s = begun(&dev, &views);
-    dev.refuse(&label, Refusal::NotYet);
+    dev.refuse(&label, Refusal::Later);
     let o = record(&mut s, &dev, &[l], &mut [draw(1)]);
     assert_eq!((o.drawn, o.late), (0, 1 << 2));
     let mut unplaced = draw(1);
@@ -531,7 +532,7 @@ fn a_draw_whose_pipeline_is_tried_again_sits_out_until_it_is_made() {
         s.release(&dev);
         label
     };
-    for (r, after) in [(Refusal::NotYet, 1), (Refusal::Driver, 0)] {
+    for (r, after) in [(Refusal::NotYet, 1), (Refusal::Later, 1), (Refusal::Driver, 0)] {
         let mut s = begun(&dev, &[]);
         dev.refuse(&label, r);
         for _ in 0..2 {

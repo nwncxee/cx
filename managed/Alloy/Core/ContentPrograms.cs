@@ -185,7 +185,7 @@ internal static unsafe class ContentPrograms
     }
 
     /// <summary>Is this pair's forward program built and its body running? Render thread. Asking is what queues the
-    /// build: a pair nothing draws never compiles.</summary>
+    /// build: a pair nothing draws never compiles, and one asked for here is owed to the screen.</summary>
     internal static bool AskReady(int feat)
     {
         Stage? s = Of(feat);
@@ -197,6 +197,7 @@ internal static unsafe class ContentPrograms
             Renew(s, "a native half stood down");
         if (s.P.Fwd != 0) return true;
         s.Wanted = true;
+        LoadProgress.BuildWaits(s.Fs);
         return false;
     }
 
@@ -383,13 +384,11 @@ internal static unsafe class ContentPrograms
              : SlotPrograms.Content(vk, pair.Handle, v, StageResources.VkImageList(s.NatVs, s.NatFs), peek: false, out handle, out why);
     }
 
-    /// <summary>Has the worker nothing left to do for the pair's <paramref name="v"/> program -- compiled, refused, or not
-    /// carried? Queues nothing.</summary>
-    internal static bool Compiled(int feat, ContentVariant v)
-    {
-        if (Of(feat) is not { Pair: { } pair } || ProgramOf(feat, v) == 0) return Settled(feat);
-        return SlotPrograms.Content(null, pair.Handle, v, "", peek: true, out _, out _) is not (ContentPoll.Unasked or ContentPoll.Waiting);
-    }
+    /// <summary>Is the pair's <paramref name="v"/> program on its way? Queues nothing. An ask goes with the pair it was made of: once the pair
+    /// is dropped, by a change of module or content, a reload or <see cref="Renew"/>, nobody compiles for it, and a pair that nothing draws
+    /// again is never built again.</summary>
+    internal static bool Compiling(int feat, ContentVariant v)
+        => Of(feat) is { Pair: { } pair } && SlotPrograms.Content(null, pair.Handle, v, "", peek: true, out _, out _) == ContentPoll.Waiting;
 
     /// <summary>Has the pair's <paramref name="v"/> program compiled ahead of its first draw.</summary>
     private static void Queue(int feat, ContentVariant v) => Ask(null, feat, v, out _, out _);

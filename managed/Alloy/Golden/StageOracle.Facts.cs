@@ -32,12 +32,14 @@ internal static partial class RecipeOracle
                 s.Stages("another's picture on a part at rest", s.StalePicture);
                 s.Stages("a hair's breadth", s.HairsBreadth);
                 s.Stages("posed where nobody looks", s.PosedOffScreen);
+                s.Stages("a picture that is not there", s.PictureNotThere);
             });
             var shared = new Script { _check = check, _log = log, _by = AlloyRenderer.StagedBy.Chunks, _asTheGame = true };
             RunSeats(() =>
             {
                 shared.Stages("no room to wait", shared.NoRoomToWait);
                 shared.Stages("no handle", shared.NoHandle);
+                shared.Stages("a picture that is not there", shared.PictureNotThere);
                 shared.Stages("a worker throws", shared.WorkerThrows);
                 shared.Stages("a worker that hung is out", shared.LateWorker);
             });
@@ -397,6 +399,53 @@ internal static partial class RecipeOracle
             _check.Expect(map != 0 && now != 0 && now != map, $"its map was {map} and is the other: {now}");
             Fold("it has one");
             _check.Expect(AlloyRenderer.StageForCheck.HandleOf(slot, 0) == white - 1, $"it draws the stand-in by its name, and not by {AlloyRenderer.StageForCheck.HandleOf(slot, 0)}");
+        }
+
+        /// <summary>What a part draws for a picture that is loading, for one that failed and for none. No file has been read while one loads,
+        /// so a leaf card is told from a wall by its mesh. Oracle: by hand; vanilla draws the last two alike.</summary>
+        private void PictureNotThere()
+        {
+            const StandIn Own = (StandIn)(-1);   // its own picture
+            static MeshDef Card(string of) { MeshDef m = Quad(of); m.TransparencyHint = 1; return m; }
+            // Given a wall, a leaf card, and a wall that reflects by the alpha of its picture, for each kind; one nobody has fails as it is asked for
+            Picture("orc_wall"); Picture("orc_leaf", TexCoverage.Cutout); Picture("orc_bad");
+            foreach (string slow in (string[])["orc_wall", "orc_leaf"]) _on.Tex.Files[slow].Busy = 3;
+            _on.Tex.Files["orc_bad"].Bad = "not a picture";
+            (MeshDef Mesh, bool Shines, StandIn Loading, StandIn After)[] all =
+            [
+                (Quad("orc_wall"), false, StandIn.Grey, Own), (Card("orc_leaf"), false, StandIn.Clear, Own), (Quad("orc_wall"), true, StandIn.Grey, Own),
+                (Quad("orc_bad"), false, StandIn.Grey, StandIn.White), (Card("orc_bad"), false, StandIn.Clear, StandIn.White), (Quad("orc_bad"), true, StandIn.Grey, StandIn.Clear),
+                (Quad("null"), false, StandIn.White, StandIn.White), (Card("null"), false, StandIn.White, StandIn.White), (Quad("null"), true, StandIn.Clear, StandIn.Clear),
+                (Quad("orc_nowhere"), false, StandIn.White, StandIn.White),
+            ];
+            int[] parts = new int[all.Length];
+            for (int k = 0; k < all.Length; k++)
+            {
+                DbId id = Thing(Model($"orc_{k}", all[k].Mesh), new Vector3(10 * k, 10, 0));
+                parts[k] = PartOf(id);
+                if (!all[k].Shines) continue;
+                ObjectTex.SetEnvMap(id, "orc_wall");
+                _stage!.AtEnd(() => SceneDb.ObjEnvMap[id.Index] = null);
+            }
+            // When none has been read
+            Fold("asked for");
+            // Then what loads is grey, or nothing where it will be seen through, and white is for what has none
+            Draws(static a => a.Loading);
+            // When all have
+            Waits("they come", 8);
+            // Then each draws its own, and one that failed as one without
+            Draws(static a => a.After);
+
+            void Draws(Func<(MeshDef Mesh, bool Shines, StandIn Loading, StandIn After), StandIn> want)
+            {
+                for (int k = 0; k < all.Length; k++)
+                {
+                    uint has = AlloyRenderer.StageForCheck.HandleOf(SlotOf(parts[k]), 0);
+                    StandIn drawn = Own;
+                    for (StandIn s = StandIn.White; s <= StandIn.Clear; s++) if (has == AlloyRenderer.StageForCheck.HandleOf(s)) drawn = s;
+                    _check.Expect(has != 0 && drawn == want(all[k]), $"{_by}: {all[k].Mesh.Textures[0]}, hint {all[k].Mesh.TransparencyHint}, shines {all[k].Shines}: draws {drawn} ({has}) for {want(all[k])}");
+                }
+            }
         }
 
         /// <summary>Two parts of one class and one pair beside each other, of which light falls on one: a pair is hosted in the lit

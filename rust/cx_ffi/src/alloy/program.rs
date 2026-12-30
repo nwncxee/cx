@@ -159,21 +159,6 @@ pub unsafe extern "C" fn cxrs_prog_free(dev: *const Device, handle: u64) -> u8 {
     u8::from(unsafe { dev_in(dev) }.is_some_and(|d| graphics::free(d, handle)))
 }
 
-/// [`cxrs_prog_current`]: an override was read that broke the program's own contract.
-pub const CURRENT_FELL_BACK: u32 = 4;
-
-/// Whether program `handle`'s text is still what the resource chain gives: 1 for the text as GL would compile it, 2 for it as
-/// Vulkan GLSL, [`CURRENT_FELL_BACK`]. **Thread:** game.
-///
-/// # Safety
-/// `dev` as [`dev_in`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_prog_current(dev: *const Device, handle: u64, flags: u32) -> u32 {
-    let Some(dev) = (unsafe { dev_in(dev) }) else { return 0 };
-    let (same, fell_back) = graphics::current(dev, handle, device(flags));
-    same | if fell_back.is_some() { CURRENT_FELL_BACK } else { 0 }
-}
-
 /// What the shim binds of a program; the buffers are the caller's to free.
 #[repr(C)]
 #[derive(Default)]
@@ -342,7 +327,6 @@ mod tests {
             cxrs_prog_build(none, &[NONE; 3], core::ptr::null(), 0, 0, &mut got);
             assert_eq!((got.handle, got.says), (0, 0));
             assert_eq!(cxrs_prog_free(none, 1), 0);
-            assert_eq!(cxrs_prog_current(none, 1, 0), 0);
             assert_eq!(cxrs_prog_declares(none, 1, &mut lay), 0);
             assert_eq!(cxrs_prog_declares(none, 1, core::ptr::null_mut()), 0);
         }

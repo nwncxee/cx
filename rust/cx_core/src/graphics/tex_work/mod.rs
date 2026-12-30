@@ -15,7 +15,11 @@ use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
 /// Whole-image loads under way at once. Past it a slot waits, and is offered again when one is done.
-pub const MAX_PENDING: i32 = 128;
+///
+/// Only the game's thread can offer, once a frame, so this is what the workers live on through a long one: 128 images are
+/// read in half a second, and a frame of a loading area can take two. A job that waits holds next to nothing, and what is
+/// decoded has a bound of its own.
+pub const MAX_PENDING: i32 = 1024;
 
 const MIB: i64 = 1 << 20;
 
@@ -47,6 +51,8 @@ pub struct Ticket {
     /// Which device the job was offered under, by count. Filled in at the offer.
     pub device: u32,
     pub lane: Lane,
+    /// Not 0 for a job that reads the NWSync store, which only so many may do at once.
+    pub store: u8,
 }
 
 /// What an upload came to. `note` is the caller's number for the words that go with it, or -1.
@@ -119,8 +125,8 @@ struct Allowance {
 
 const fn allowance(lane: Lane, hold: bool) -> Allowance {
     let (uploads, mib) = match (lane, hold) {
-        (Lane::Urgent | Lane::Fast, true) => (256, 128),
-        (Lane::Full, true) => (64, 128),
+        // A loading screen may show three frames in five seconds, so it is the bytes that bound one.
+        (_, true) => (256, 128),
         // A panel settles in one frame without waiting behind a burst of map tiles.
         (Lane::Urgent, false) => (32, 12),
         // Previews are tiny, but a small texture decoded whole on this lane is not.
@@ -136,14 +142,66 @@ const fn total_allowance(hold: bool) -> i64 {
 }
 
 /// Decoded bytes a lane may hold before the workers leave it alone, so they do not fill memory ahead of the device.
-const fn decoded_cap(lane: Lane, hold: bool) -> i64 {
-    match (lane, hold) {
+const fn decoded_cap(lane: Lane, loading: bool) -> i64 {
+    match (lane, loading) {
         (Lane::Urgent, _) => i64::MAX,
         (Lane::Fast, true) => 256 * MIB,
         (Lane::Fast, false) => 64 * MIB,
         (Lane::Full, true) => 128 * MIB,
         (Lane::Full, false) => 32 * MIB,
     }
+}
+
+/// The entries `first` names before the rest, both in the order they had.
+fn ahead<T>(q: &mut VecDeque<T>, first: impl Fn(&T) -> bool) {
+    q.make_contiguous().sort_by_key(|t| !first(t));
+}
+
+/// Queues `t` behind the last of its kind in a queue that has the entries `first` names before the rest.
+fn queue<T>(q: &mut VecDeque<T>, t: T, first: impl Fn(&T) -> bool) {
+    let at = if first(&t) { q.partition_point(first) } else { q.len() };
+    q.insert(at, t);
+}
+
+/// An area's load, as far as its textures go.
+#[repr(i32)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Area {
+    /// None loads, or no texture of the last one waits for a worker any more.
+    Settled,
+    /// The game is in its `LoadArea`, and draws next to nothing.
+    Loads,
+    /// The game has it, and textures still wait.
+    Backlog,
+}
+
+/// Textures that wait and none that comes in, for the log.
+#[repr(C)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct Stall {
+    /// How long none has come.
+    pub ms: i32,
+    /// 1 when it is over.
+    pub over: i32,
+    /// Textures that wait for a worker, that one has in its hands, that wait for the device, and that it is moving.
+    pub waiting: i32,
+    pub in_hand: i32,
+    pub decoded: i32,
+    pub moving: i32,
+}
+
+/// How long none has to come for a stall.
+const STALL_MS: i32 = 3000;
+/// What one tick adds to that at most. A longer frame is one that drew nothing, so nothing could come in it.
+const STALL_STEP_MS: i64 = 250;
+
+/// The last look at what came in.
+#[derive(Default)]
+struct Watch {
+    at: i64,
+    filed: i64,
+    ms: i32,
+    said: bool,
 }
 
 struct Queues {
@@ -174,6 +232,10 @@ pub struct TexWork {
     /// Slots that found no place in the full lane.
     waiting: VecDeque<(u32, u32)>,
     landed: VecDeque<Landed>,
+    /// Results the game thread took to file, since the start.
+    filed: i64,
+    /// Jobs the workers handed back, since the start.
+    handed_back: i64,
     /// Slots whose handle was made anew: a record staged while it had none drew black.
     reminted: VecDeque<u32>,
     /// Uploads under way, each in a place of its own; one that is done leaves its place to the next.
@@ -186,6 +248,12 @@ pub struct TexWork {
     dropped: Vec<i32>,
     dropped_jobs: Vec<i32>,
     drain: Drain,
+    area: Area,
+    /// The slots the last [`prefer`](Self::prefer) named, in order.
+    wanted: Vec<u32>,
+    /// The jobs that read the store, by number.
+    reading: Vec<i32>,
+    watch: Watch,
 }
 
 impl Default for TexWork {
@@ -206,6 +274,8 @@ impl TexWork {
             lanes: [const { Queues::new() }; 3],
             waiting: VecDeque::new(),
             landed: VecDeque::new(),
+            filed: 0,
+            handed_back: 0,
             reminted: VecDeque::new(),
             moving: Vec::new(),
             moving_free: Vec::new(),
@@ -214,6 +284,10 @@ impl TexWork {
             dropped: Vec::new(),
             dropped_jobs: Vec::new(),
             drain: Drain { hold: false, transfers: false, start: 0, budget: 0, total: 0, taken: 0, lanes: [(0, 0); 3] },
+            area: Area::Settled,
+            wanted: Vec::new(),
+            reading: Vec::new(),
+            watch: Watch { at: 0, filed: 0, ms: 0, said: false },
         }
     }
 
@@ -225,7 +299,7 @@ impl TexWork {
     }
 
     pub fn wait(&mut self, id: u32, revision: u32) {
-        self.waiting.push_back((id, revision));
+        queue(&mut self.waiting, (id, revision), |(id, _)| self.wanted.binary_search(id).is_ok());
     }
 
     /// The slot that waited longest, once there is room.
@@ -236,11 +310,60 @@ impl TexWork {
     pub fn offer(&mut self, ticket: Ticket) {
         let lane = &mut self.lanes[ticket.lane as usize];
         lane.pending += 1;
-        lane.todo.push_back(Ticket { device: self.device, ..ticket });
+        queue(&mut lane.todo, Ticket { device: self.device, ..ticket }, |t| {
+            t.lane == Lane::Full && self.wanted.binary_search(&t.id).is_ok()
+        });
+    }
+
+    /// The game starts to load an area, or has loaded it. From the first until no texture waits for a worker any more the
+    /// workers go by the rules of a loading screen, whether one is up or not.
+    pub fn area_loads(&mut self, starts: bool) {
+        self.area = if starts { Area::Loads } else { Area::Backlog };
+        if starts {
+            self.wanted.clear();
+        }
+        self.settle();
+    }
+
+    fn settle(&mut self) {
+        if self.area == Area::Backlog && self.waiting.is_empty() && self.lanes.iter().all(|l| l.todo.is_empty()) {
+            self.area = Area::Settled;
+        }
+    }
+
+    pub fn area(&self) -> Area {
+        self.area
+    }
+
+    pub fn loading(&self) -> bool {
+        self.area != Area::Settled
     }
 
     pub fn next_landed(&mut self) -> Option<Landed> {
-        self.landed.pop_front()
+        let next = self.landed.pop_front();
+        self.filed += i64::from(next.is_some());
+        next
+    }
+
+    /// Results taken by [`next_landed`](Self::next_landed) so far, failures too: it grows for as long as textures arrive.
+    pub fn filed(&self) -> i64 {
+        self.filed
+    }
+
+    /// Jobs handed back so far, which is as far as they get while the game draws nothing.
+    pub fn handed_back(&self) -> i64 {
+        self.handed_back
+    }
+
+    /// The whole images of `ids` go ahead of the others, in the lane and among the slots that wait for a place in it, and so
+    /// do those offered later, until the next call or the next area. Each group keeps the order it had.
+    pub fn prefer(&mut self, ids: &[u32]) {
+        let wanted = &mut self.wanted;
+        wanted.clear();
+        wanted.extend_from_slice(ids);
+        wanted.sort_unstable();
+        ahead(&mut self.waiting, |(id, _)| wanted.binary_search(id).is_ok());
+        ahead(&mut self.lanes[Lane::Full as usize].todo, |t| wanted.binary_search(&t.id).is_ok());
     }
 
     pub fn next_reminted(&mut self) -> Option<u32> {
@@ -261,26 +384,70 @@ impl TexWork {
             + self.moving_len()
     }
 
-    // ---- the workers' side ----
-
-    /// The next job a worker may start. A world lane with enough decoded already is left alone.
-    pub fn start(&mut self, hold: bool) -> Option<Ticket> {
-        let lane = self.startable(hold)?;
-        self.lanes[lane as usize].todo.pop_front()
+    /// Asked once a tick: what there is to say of a stall, once when none has come in for [`STALL_MS`] and once when it is over.
+    pub fn stalled(&mut self, now_ms: i64) -> Option<Stall> {
+        let idle = self.in_flight() == 0;
+        let w = &mut self.watch;
+        let step = (now_ms - w.at).clamp(0, STALL_STEP_MS) as i32;
+        w.at = now_ms;
+        let over = idle || w.filed != self.filed;
+        w.filed = self.filed;
+        let ms = w.ms + step;
+        w.ms = if over { 0 } else { ms };
+        let say = if over { w.said } else { !w.said && ms >= STALL_MS };
+        w.said = !over && (w.said || say);
+        if !say {
+            return None;
+        }
+        let sum = |f: fn(&Queues) -> usize| self.lanes.iter().map(f).sum::<usize>() as i32;
+        let (todo, decoded) = (sum(|l| l.todo.len()), sum(|l| l.done.len()));
+        Some(Stall {
+            ms,
+            over: i32::from(over),
+            waiting: todo + self.waiting.len() as i32,
+            in_hand: self.lanes.iter().map(|l| l.pending).sum::<i32>() - todo - decoded,
+            decoded,
+            moving: self.moving_len(),
+        })
     }
 
-    /// The lane [`start`](Self::start) would take from.
-    pub fn startable(&self, hold: bool) -> Option<Lane> {
-        let may = |l: &Queues, cap| !l.todo.is_empty() && l.out_bytes < cap;
-        LANES.into_iter().find(|&l| may(&self.lanes[l as usize], decoded_cap(l, hold)))
+    // ---- the workers' side ----
+
+    /// The next job a worker may start. A world lane with enough decoded already is left alone. While `readers` jobs read the
+    /// store a world's job that would too is passed over, and one with a file of its own goes first: a worker that waits for
+    /// its turn at the store does nothing else.
+    pub fn start(&mut self, hold: bool, readers: usize) -> Option<Ticket> {
+        let (lane, at) = self.startable(hold, readers)?;
+        let ticket = self.lanes[lane as usize].todo.remove(at)?;
+        if ticket.store != 0 && lane != Lane::Urgent {
+            self.reading.push(ticket.job);
+        }
+        Some(ticket)
+    }
+
+    /// The lane [`start`](Self::start) would take from, and which of its jobs.
+    pub fn startable(&self, hold: bool, readers: usize) -> Option<(Lane, usize)> {
+        let (loading, turn) = (hold || self.loading(), self.reading.len() < readers);
+        LANES.into_iter().find_map(|lane| {
+            let l = &self.lanes[lane as usize];
+            let at = l.todo.iter().position(|t| t.store == 0 || turn || lane == Lane::Urgent)?;
+            (l.out_bytes < decoded_cap(lane, loading)).then_some((lane, at))
+        })
+    }
+
+    /// The job has its bytes out of the store: another may read while they are unpacked and decoded.
+    pub fn has_read(&mut self, job: i32) {
+        self.reading.retain(|&j| j != job);
     }
 
     /// The job is decoded, and waits for the drain. False when the device it was offered under is gone: its slot was
     /// queued again, and the job is the caller's to let go of.
     pub fn hand_back(&mut self, ticket: Ticket) -> bool {
+        self.has_read(ticket.job);
         if ticket.device != self.device {
             return false;
         }
+        self.handed_back += 1;
         let lane = &mut self.lanes[ticket.lane as usize];
         lane.out_bytes += ticket.queue_bytes;
         lane.done.push_back(ticket);
@@ -292,6 +459,7 @@ impl TexWork {
     /// A drain starts at `start` and may take `budget` of the same clock. With `transfers` the world lanes go to the
     /// device's transfer lane.
     pub fn begin_drain(&mut self, hold: bool, transfers: bool, start: i64, budget: i64) {
+        self.settle();
         self.drain = Drain { hold, transfers, start, budget: if hold { i64::MAX } else { budget }, ..Drain::default() };
     }
 

@@ -1,7 +1,9 @@
 using System;
 using System.IO;
 using System.IO.Compression;
+using System.Threading;
 using CX.Framework;
+using CX.Graphics;
 
 namespace CX.Alloy;
 
@@ -124,56 +126,8 @@ internal static partial class MeshChart
             }
         }
 
-        string dir = Path.Combine(Path.GetTempPath(), $"cx-chart-selfcheck-{Environment.ProcessId}");
-        try
-        {
-            Directory.CreateDirectory(dir);
-            foreach (var f in Directory.GetFiles(dir)) File.Delete(f);
-            var t0 = DateTime.UtcNow.AddMinutes(-3);
-            for (int i = 0; i < 3; i++)
-            {
-                string f = Path.Combine(dir, $"{i}.bin");
-                File.WriteAllBytes(f, new byte[100]);
-                File.SetLastWriteTimeUtc(f, t0.AddMinutes(i));
-            }
-            long left = Prune(dir, 250);
-            check.Expect(left == 200 && !File.Exists(Path.Combine(dir, "0.bin")) && File.Exists(Path.Combine(dir, "2.bin")),
-              "the prune did not keep the budget oldest-first");
-
-            // Single-pass bake prune (.lmp + .lma) leaves .bin charts untouched
-            string keepBin = Path.Combine(dir, "keep.bin");
-            string oldLmp = Path.Combine(dir, "a.lmp");
-            string midLma = Path.Combine(dir, "b.lma");
-            string newLmp = Path.Combine(dir, "c.lmp");
-            File.WriteAllBytes(keepBin, new byte[150]);
-            File.WriteAllBytes(oldLmp, new byte[100]);
-            File.WriteAllBytes(midLma, new byte[100]);
-            File.WriteAllBytes(newLmp, new byte[100]);
-            File.SetLastWriteTimeUtc(keepBin, t0.AddMinutes(-10));
-            File.SetLastWriteTimeUtc(oldLmp, t0.AddMinutes(-5));
-            File.SetLastWriteTimeUtc(midLma, t0.AddMinutes(-4));
-            File.SetLastWriteTimeUtc(newLmp, t0.AddMinutes(-3));
-            long bakeLeft = PruneBakeBudget(dir, 250);
-            check.Expect(bakeLeft == 200 && !File.Exists(oldLmp) && File.Exists(midLma) && File.Exists(newLmp) && File.Exists(keepBin),
-              "PruneBakeBudget did not prune .lmp/.lma oldest-first while preserving .bin charts");
-
-            // Async chart prune waits out LightmapBake.Hold without blocking caller, then prunes .bin once Hold drops
-            bool prevHold = LightmapBake.Hold;
-            try
-            {
-                LightmapBake.Hold = true;
-                QueueLedgerPrune(dir, 100, budgetOverride: 250);
-                check.Expect(File.Exists(keepBin), "background chart prune ran synchronously during Hold");
-                LightmapBake.Hold = false;
-                check.Expect(WaitPruneIdleForCheck(3000), "background chart prune did not complete after Hold cleared");
-                check.Expect(!File.Exists(keepBin) && File.Exists(Path.Combine(dir, "2.bin")) && File.Exists(newLmp),
-                  "background chart prune did not trim oldest .bin charts while leaving .lmp files intact");
-            }
-            finally { LightmapBake.Hold = prevHold; }
-
-            Directory.Delete(dir, recursive: true);
-        }
-        catch (Exception e) { check.Expect(false, $"the prune check could not run ({e.Message})"); }
+        PruneSelfCheck(check);
+        FullDiskSelfCheck(check);
 
         // what the bake and the batches read, over two real arena ranges (CX-114: the places are MeshArena's, so the fixture files
         // them there and asserts against what it hands back)
@@ -238,6 +192,150 @@ internal static partial class MeshChart
 
         log.Info(check.Ok ? "MeshChart.SelfCheck: passed" : "MeshChart.SelfCheck: FAILED");
         return check.Ok;
+    }
+
+    /// <summary>The cache folder's cleanup on its own thread, over made files (their sizes set, not written) and the least the
+    /// setting allows: 16 MiB of charts and 48 of bakes.</summary>
+    private static void PruneSelfCheck(Checker check)
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"cx-chart-selfcheck-{Environment.ProcessId}"), dir = Path.Combine(root, "charts");
+        DateTime longAgo = DateTime.UtcNow.AddDays(-20);
+        string Put(string name, int mib, int day)
+        {
+            string f = Path.Combine(dir, name);
+            using (FileStream s = File.Create(f)) s.SetLength((long)mib << 20);
+            File.SetLastWriteTimeUtc(f, longAgo.AddDays(day));
+            return f;
+        }
+        (long Charts, long Bakes) Tally()
+            => CacheFile.Read(dir + ".tally") is { Length: 28 } t ? (BitConverter.ToInt64(t, 4), BitConverter.ToInt64(t, 12)) : (-1, -1);
+
+        (bool hold, int disk) = (LightmapBake.Hold, Lightmap.Disk.V);
+        using ManualResetEventSlim inside = new(), go = new();
+        var p = new LedgerPruneState { GatherMs = 1, QuietMs = 40, OnStep = () => { inside.Set(); go.Wait(10_000); } };
+        try
+        {
+            Directory.CreateDirectory(dir);
+            Lightmap.Disk.SetTransient(64);
+            string[] charts = new string[9];
+            for (int i = 0; i < charts.Length; i++) charts[i] = Put($"{0xC0 - i:x16}.bin", 2, 5 + i);
+            string[] others = [Put($"{1:x16}.lmp", 30, 0), Put($"{2:x16}.lma", 2, 1), Put("notes.bin", 1, 2)];
+
+            // Given a cache folder with more charts than their share
+            // When an area loads
+            // Then nothing is deleted until it has loaded
+            LightmapBake.Hold = true;
+            LedgerWrote(p, dir, 1, 0);
+            check.Expect(!inside.Wait(300) && Array.TrueForAll(charts, File.Exists), "the chart cache is cleaned up while an area loads");
+            LightmapBake.Hold = false;
+            check.Expect(inside.Wait(10_000), "the chart cache is not cleaned up after an area has loaded");
+
+            // Given the cleanup is in the middle of its work
+            // When a texture asks for its turn to read
+            // Then it has it at once
+            bool read = false;
+            var texture = new Thread(() =>
+            {
+                NwSyncReader.WaitBackgroundIo(acquirePermit: true);
+                read = true;
+                NwSyncReader.ReleaseBackgroundIo();
+            }) { IsBackground = true };
+            texture.Start();
+            check.Expect(texture.Join(5000) && read, "a texture waits for the chart cache's cleanup");
+            go.Set();
+            // 18 MiB are past 16, and 14 is the first sum within nine tenths of that; the bakes are older and within their 48
+            check.Expect(WaitPruneIdleForCheck(p, 10_000) && !File.Exists(charts[0]) && !File.Exists(charts[1]) && Array.TrueForAll(charts[2..], File.Exists),
+              "the cleanup did not delete the charts unused for longest, down to nine tenths of their share");
+            check.Expect(Array.TrueForAll(others, File.Exists), "the cleanup of the charts deleted a bake, or a file that is not the cache's");
+            check.Expect(Tally() == (14L << 20, 32L << 20), $"the tally does not say what the cleanup left ({Tally()})");
+
+            // Given a new session, and a cache under its limit
+            // When a chart is saved
+            // Then the tally grows by that, and the folder is not listed
+            p.Tally = null;
+            Put($"{0xFF:x16}.bin", 1, 19);   // not told to the tally: only a list finds it
+            LedgerWrote(p, dir, 1000, 0);
+            check.Expect(WaitPruneIdleForCheck(p, 10_000) && Tally() == ((14L << 20) + 1000, 32L << 20),
+              $"a session under the limit did not add to the saved tally ({Tally()})");
+
+            // Given a new session, and no tally
+            // When a chart is saved
+            // Then the folder is counted
+            p.Tally = null;
+            File.Delete(dir + ".tally");
+            LedgerWrote(p, dir, 1000, 0);
+            check.Expect(WaitPruneIdleForCheck(p, 10_000) && Tally() == (15L << 20, 32L << 20), $"a folder with no tally was not counted ({Tally()})");
+        }
+        catch (Exception e) { check.Expect(false, $"the cleanup check could not run ({e.Message})"); }
+        finally
+        {
+            go.Set();
+            LightmapBake.Hold = hold;
+            Lightmap.Disk.SetTransient(disk);
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    /// <summary>The cleanup where charts cannot be written, on a disk that says what the check has it say. The cache is far under its
+    /// limit, so nothing but that can have the cleanup delete anything.</summary>
+    private static void FullDiskSelfCheck(Checker check)
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"cx-chart-fulldisk-{Environment.ProcessId}"), dir = Path.Combine(root, "charts");
+        string taken = Path.Combine(dir, $"{0xF0:x16}.bin");   // a folder has the chart's name
+        (bool hold, int mib) = (LightmapBake.Hold, Lightmap.Disk.V);
+        (long Size, long Free) disk = (0, 0);
+        using ManualResetEventSlim deleting = new();
+        var p = new LedgerPruneState { GatherMs = 50, QuietMs = 40, Disk = _ => disk, OnStep = deleting.Set };
+        bool Fails() => !LedgerPut(p, taken, [1], bake: false);
+        try
+        {
+            Directory.CreateDirectory(taken);
+            Lightmap.Disk.SetTransient(1024);
+            LightmapBake.Hold = false;
+            string[] charts = new string[9];
+            for (int i = 0; i < charts.Length; i++)
+            {
+                charts[i] = Path.Combine(dir, $"{0xC0 - i:x16}.bin");
+                using (FileStream s = File.Create(charts[i])) s.SetLength(2L << 20);
+                File.SetLastWriteTimeUtc(charts[i], DateTime.UtcNow.AddDays(i - 20));
+            }
+
+            // Given a mount that reports 0 for its size and 0 for what it has left
+            // When a chart cannot be written
+            // Then the cleanup counts the folder and deletes nothing
+            check.Expect(Fails(), "precondition: a chart was written over a folder of its name");
+            check.Expect(WaitPruneIdleForCheck(p, 10_000) && File.Exists(dir + ".tally"), "a failed write does not wake the cleanup");
+            check.Expect(Array.TrueForAll(charts, File.Exists), "a disk that does not say what it has left is cleaned up as if it were full");
+
+            // Given a disk that has a size, and nothing left
+            // When the next chart cannot be written either
+            // Then the cleanup is not woken again so soon
+            disk = (1L << 40, 0);
+            check.Expect(Fails() && WaitPruneIdleForCheck(p, 0), "every failed write wakes the cleanup");
+
+            // Given the same disk, some time later, and a read that has the only permit
+            // When a chart cannot be written while an area loads
+            // Then the cleanup deletes the charts unused for longest, once the area has loaded, and needs no permit
+            p.FailedMs = 0;
+            LightmapBake.Hold = true;
+            _ = Fails();
+            check.Expect(!deleting.Wait(300) && Array.TrueForAll(charts, File.Exists), "a full disk is cleaned up while an area loads");
+            NwSyncReader.WaitBackgroundIo(acquirePermit: true);
+            LightmapBake.Hold = false;
+            bool done = WaitPruneIdleForCheck(p, 10_000);
+            NwSyncReader.ReleaseBackgroundIo();
+            check.Expect(done, "the cleanup of a full disk waits for a read permit");
+            // on a full disk 16 MiB of charts may stay; 18 are there, and 14 is the first sum within nine tenths of 16
+            check.Expect(!File.Exists(charts[0]) && !File.Exists(charts[1]) && Array.TrueForAll(charts[2..], File.Exists),
+              "the cleanup does not make room on a full disk");
+        }
+        catch (Exception e) { check.Expect(false, $"the full disk's check could not run ({e.Message})"); }
+        finally
+        {
+            LightmapBake.Hold = hold;
+            Lightmap.Disk.SetTransient(mib);
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
     }
 
     /// <summary>Every triangle in an optional LOD index run is in range and non-degenerate.</summary>

@@ -30,7 +30,6 @@ use cx_core::ui::area_swap::waited;
 use cx_host::platform::sync::SpinMutex;
 use cx_host::runtime::log::global_always;
 use cx_vk::device::interlude::Look;
-use cx_vk::error::Refusal;
 use cx_vk::execute::encode::{Bindings, Encoder};
 use cx_vk::types::{
     Access, AttachmentBlend, BlendFactor, BufferBinding, BufferId, ColorAttachment, ColorMask, CompareOp, CullMode,
@@ -429,13 +428,16 @@ pub struct GuiSwap {
     pub fmt: u8,
     /// Which stock look, or none of them (`cx_core::ui::area_swap`'s styles).
     pub style: u8,
-    pub _pad: [u8; 2],
+    /// Words stand over it.
+    pub words: u8,
+    pub _pad: u8,
 }
 
 impl GuiSwap {
-    /// The whole screen is the look's and the area entered is not in it yet: what a load leaves standing.
+    /// The whole screen is the look's and the area entered is not in it yet: what a load leaves standing. With words over it, it
+    /// is the frame that stands: a picture drawn between two frames is without them.
     pub fn waiting(&self) -> bool {
-        self.alpha >= 1.0 && self.when[2] <= 0.0
+        self.alpha >= 1.0 && self.when[2] <= 0.0 && self.words == 0
     }
 }
 
@@ -625,7 +627,7 @@ fn pipeline(
         Format::from_u8(fmt).unwrap_or(Format::Unknown)
     );
     let id = match p.r.pipeline(dev, &d, &label) {
-        Err(Refusal::NotYet) => return PipelineId::NULL,
+        Err(e) if e.ask_again() => return PipelineId::NULL,
         got => got.unwrap_or(PipelineId::NULL),
     };
     if id.is_null() {
@@ -645,7 +647,7 @@ fn alone_pipeline(dev: &impl PassDevice, p: &mut Prog, fmt: u8) -> PipelineId {
     let mut d = fullscreen_desc(fmt, 1, DepthState::default(), AttachmentBlend::default());
     d.targets.depth = Format::Unknown as u8;
     let id = match p.r.pipeline(dev, &d, "vk gui area change alone") {
-        Err(Refusal::NotYet) => return PipelineId::NULL,
+        Err(e) if e.ask_again() => return PipelineId::NULL,
         got => got.unwrap_or(PipelineId::NULL),
     };
     p.pipes.push((key, id));
@@ -1574,7 +1576,7 @@ impl GuiState {
             let desc = fullscreen_desc(VIEW_FMT, 1, DepthState::default(), blend);
             self.resolve_pipe = match prog_mut(&mut self.progs, PROG_MODEL_RESOLVE) {
                 Some(p) => match p.r.pipeline(dev, &desc, "vk model OIT resolve") {
-                    Err(Refusal::NotYet) => {
+                    Err(e) if e.ask_again() => {
                         self.is_late(k);
                         return false;
                     }
@@ -1676,7 +1678,7 @@ impl GuiState {
                 AttachmentBlend { masked: ColorMask::all().bits(), ..AttachmentBlend::default() },
             );
             self.seed_pipe = match p.r.pipeline(dev, &desc, &format!("vk model coverage seed {samples}x")) {
-                Err(Refusal::NotYet) => {
+                Err(e) if e.ask_again() => {
                     self.is_late(k);
                     return 1;
                 }
@@ -1689,7 +1691,7 @@ impl GuiState {
             let blend = factors(BlendFactor::One, BlendFactor::OneMinusSrcAlpha, BlendFactor::One, BlendFactor::OneMinusSrcAlpha);
             let desc = fullscreen_desc(VIEW_FMT, 1, nearer_or_equal(), blend);
             self.cover_resolve_pipe = match p.r.pipeline(dev, &desc, "vk model coverage resolve") {
-                Err(Refusal::NotYet) => {
+                Err(e) if e.ask_again() => {
                     self.is_late(k);
                     return 1;
                 }

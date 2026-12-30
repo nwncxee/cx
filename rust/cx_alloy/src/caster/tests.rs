@@ -316,19 +316,21 @@ fn what_cannot_draw_sits_out_and_the_pass_still_records() {
 }
 
 #[test]
-fn a_layer_says_which_pipelines_are_tried_again() {
+fn a_layer_says_which_pipelines_are_to_be_asked_for_again() {
     let _serial = TEST_SERIAL.lock();
-    let dev = FakeDevice::new(1);
-    let (mut s, mut c) = (CasterState::fresh(0), ColourState::fresh(0));
-    let plain = c.add(&dev, ShaderId(1), ShaderId(2), &depth_plan(), "plain");
-    let mask = c.add(&dev, ShaderId(3), ShaderId(4), &depth_plan(), "mask");
-    let batches = [batch(stage::SOLID, 0, 1), CasterBatch { fmt: 1, ..batch(stage::MASK, 0, 1) }];
-    dev.refuse("vk mask Skinned clamped", Refusal::NotYet);
-    let r = run(&mut s, &mut c, &dev, &frame(plain, mask), &batches, &[]);
-    assert_eq!((r.out.drawn, r.out.skipped, r.out.waits), (1, 1, 1 << (FORMATS + 1)));
-    assert_eq!(prewarm(&mut c, &dev, mask, frame(plain, mask).layouts[1], 1, 1), Ahead::Building);
-    dev.s.borrow_mut().refuse.clear();
-    assert_eq!(prewarm(&mut c, &dev, mask, frame(plain, mask).layouts[1], 1, 1), Ahead::Made);
-    let r = run(&mut s, &mut c, &dev, &frame(plain, mask), &batches, &[]);
-    assert_eq!((r.out.drawn, r.out.skipped, r.out.waits), (2, 0, 0));
+    for (why, at) in [(Refusal::NotYet, Ahead::Building), (Refusal::Later, Ahead::Later)] {
+        let dev = FakeDevice::new(1);
+        let (mut s, mut c) = (CasterState::fresh(0), ColourState::fresh(0));
+        let plain = c.add(&dev, ShaderId(1), ShaderId(2), &depth_plan(), "plain");
+        let mask = c.add(&dev, ShaderId(3), ShaderId(4), &depth_plan(), "mask");
+        let batches = [batch(stage::SOLID, 0, 1), CasterBatch { fmt: 1, ..batch(stage::MASK, 0, 1) }];
+        dev.refuse("vk mask Skinned clamped", why);
+        let r = run(&mut s, &mut c, &dev, &frame(plain, mask), &batches, &[]);
+        assert_eq!((r.out.drawn, r.out.skipped, r.out.waits), (1, 1, 1 << (FORMATS + 1)), "{why:?}");
+        assert_eq!(prewarm(&mut c, &dev, mask, frame(plain, mask).layouts[1], 1, 1), at);
+        dev.s.borrow_mut().refuse.clear();
+        assert_eq!(prewarm(&mut c, &dev, mask, frame(plain, mask).layouts[1], 1, 1), Ahead::Made);
+        let r = run(&mut s, &mut c, &dev, &frame(plain, mask), &batches, &[]);
+        assert_eq!((r.out.drawn, r.out.skipped, r.out.waits), (2, 0, 0), "{why:?}");
+    }
 }

@@ -6,21 +6,26 @@
 extern crate alloc;
 
 use alloc::boxed::Box;
+use alloc::vec::Vec;
 
 use cx_core::alloy::db::box_grid::BoxGrid;
 use cx_core::alloy::db::db_table::INDEX_MASK;
 use cx_core::alloy::db::draw_recipe::MAX_RECIPES;
 use cx_core::alloy::db::fold::audit::SeatAudit;
+use cx_core::alloy::db::fold::near::{self, Missing};
 use cx_core::alloy::db::fold::{Fold, Go, Line, MAX_WAITING, Object, Of, Scene, Tables, seat, vacate};
+use cx_core::alloy::db::recipes::Recipes;
 use cx_core::alloy::db::scene_columns::{SceneTable, column_named};
 use cx_core::alloy::db::seats::{Home, Homes, MAX_SEATS, Seats, Sizes};
 
 use super::scene::scene;
 use super::scene_tables::SceneRows;
+use super::textures;
 
 const PART_OBJ: usize = column_named("PartObj", 4);
 const PART_SLOT: usize = column_named("PartSlot", 4);
 const PART_RECIPE: usize = column_named("PartRecipe", 4);
+const PART_TEXTURES: usize = column_named("PartTexId", 4);
 const OBJ_SCENE: usize = column_named("ObjScene", 4);
 const OBJ_FIRST: usize = column_named("ObjPartFirst", 4);
 const OBJ_COUNT: usize = column_named("ObjPartCount", 4);
@@ -39,6 +44,8 @@ pub struct World {
     pub part_obj: *const u32,
     pub part_slot: *mut i32,
     pub part_recipe: *const i32,
+    /// Four of a part, the diffuse first.
+    pub part_textures: *const [u32; 4],
     pub obj_scene: *const u32,
     pub obj_first: *const i32,
     pub obj_count: *const i32,
@@ -71,6 +78,7 @@ impl World {
             part_obj: at(PART_OBJ).cast(),
             part_slot: at(PART_SLOT).cast(),
             part_recipe: at(PART_RECIPE).cast(),
+            part_textures: at(PART_TEXTURES).cast(),
             obj_scene: at(OBJ_SCENE).cast(),
             obj_first: at(OBJ_FIRST).cast(),
             obj_count: at(OBJ_COUNT).cast(),
@@ -161,6 +169,11 @@ impl Scene for World {
         unsafe { self.part_recipe.add(part).read() }
     }
 
+    fn own_diffuse(&self, part: usize) -> u32 {
+        // SAFETY: as in `object_of`; one element of the four, as the module's rule has it.
+        unsafe { self.part_textures.add(part).cast::<u32>().read() }
+    }
+
     fn is_world(&self, id: u32) -> bool {
         // SAFETY: the scenes' table is one of the scene database's; a valid id names a row of it.
         unsafe { (*self.scenes).valid(id) && self.scene_world.add((id & INDEX_MASK) as usize).read() != 0 }
@@ -221,6 +234,11 @@ impl SeatDesk {
     pub fn made(&mut self, grid: &mut BoxGrid, part: i32, d: u32) -> [Line; 2] {
         let Some(p) = self.part(part) else { return Default::default() };
         self.fold.made(&mut Tables { seats: &mut self.seats, grid, db: &mut self.world }, p, d)
+    }
+
+    /// See [`near::missing`].
+    pub fn missing(&self, recipes: &Recipes, from: [f32; 3], out: &mut Vec<Missing>) {
+        near::missing(&self.world, &self.seats, recipes, textures::loading, from, out);
     }
 
     /// See [`SeatAudit::step`].

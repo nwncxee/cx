@@ -24,11 +24,17 @@ pub trait PassDevice {
     fn image(&self, desc: &ImageDescFfi, label: &str, alias: &str, last_try: bool) -> Outcome<ImageId>;
     fn sampler(&self, desc: &SamplerDescFfi) -> Outcome<SamplerId>;
     fn shader(&self, spirv: &[u8], kind: ShaderKind, label: &str) -> Outcome<ShaderId>;
-    /// [`Refusal::NotYet`] for one refused that the device tries again by itself: ask again. Any other refusal stands.
+    /// One refused that may be made later is a worker's: [`Refusal::NotYet`] while it tries that again and [`Refusal::Later`]
+    /// until then ([`Refusal::ask_again`]). Any other refusal stands.
     fn pipeline(&self, desc: &PipelineDescFfi, label: &str) -> Outcome<PipelineId>;
-    /// The same, built by a worker: [`Refusal::NotYet`] until it is.
+    /// The same, but what takes the driver long is a worker's from the first: [`Refusal::NotYet`] until that is done.
     fn pipeline_ahead(&self, desc: &PipelineDescFfi, label: &str) -> Outcome<PipelineId>;
+    /// Are pipelines linked from the parts of their stages? What takes long is then a stage's once, whatever it is drawn
+    /// into.
+    fn links(&self) -> bool;
     fn compute(&self, spirv: &[u8], label: &str) -> Outcome<PipelineId>;
+    /// The same, answered as [`Self::pipeline_ahead`] does, but a refusal that stands is told once.
+    fn compute_ahead(&self, spirv: &[u8], label: &str) -> Outcome<PipelineId>;
     fn drop_buffer(&self, id: BufferId);
     fn drop_image(&self, id: ImageId);
     fn drop_sampler(&self, id: SamplerId);
@@ -71,8 +77,14 @@ impl PassDevice for Device {
     fn pipeline_ahead(&self, desc: &PipelineDescFfi, label: &str) -> Outcome<PipelineId> {
         api::pipe_create_async(self, desc, label)
     }
+    fn links(&self) -> bool {
+        api::pipe_libraries(self).unwrap_or(false)
+    }
     fn compute(&self, spirv: &[u8], label: &str) -> Outcome<PipelineId> {
         api::pipe_create_compute_spirv(self, spirv, label)
+    }
+    fn compute_ahead(&self, spirv: &[u8], label: &str) -> Outcome<PipelineId> {
+        api::pipe_create_compute_ahead(self, spirv, label)
     }
     fn drop_buffer(&self, id: BufferId) {
         if !id.is_null() {

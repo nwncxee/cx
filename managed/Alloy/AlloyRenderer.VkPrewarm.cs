@@ -7,16 +7,18 @@ using CX.Graphics.Rhi;
 namespace CX.Alloy;
 
 /// <summary>
-/// The loading hold's pipeline prewarm on Vulkan: every frame the hold is up, each colour-bracket program asks for its
-/// pipeline into the sets <see cref="VkPrewarmSets"/> pairs it with, per arena format holding a mesh, and the passes
-/// drawn beside them make theirs. Blend 0 alone covers every blend mode where blend is dynamic state and only the
-/// unblended one where it is baked. It never keeps the hold up.
+/// The loading hold's pipeline prewarm on Vulkan: every frame the hold is up, each colour-bracket program asks the workers
+/// for its pipeline into the sets <see cref="VkPrewarmSets"/> pairs it with, per arena format holding a mesh, and the
+/// passes drawn beside them ask for theirs. Blend 0 alone covers every blend mode where blend is dynamic state and only the
+/// unblended one where it is baked. The loading picture waits for the solid world's (<see cref="VkPrewarmSolid"/>), and for
+/// no other.
 /// </summary>
 public sealed unsafe partial class AlloyRenderer
 {
     /// <summary>The target sets a program's batches draw into. A copy of the pairings the issue loop makes at its call
     /// sites, kept honest by the backend's after-the-loading-screen line, which names any material pipeline it missed.
-    /// Water and grass are not on it: their pipelines count among the line's others.</summary>
+    /// Grass is not here; its pipelines, and water's, which <see cref="VkFollowChain"/> asks for by this, count among the
+    /// line's others.</summary>
     private static ReadOnlySpan<VkTargets> VkPrewarmSets(VkProg p) => (p.Feat == 0, p.Id, p.Variant) switch
     {
         (true, ProgId.Lit or ProgId.Fullbright, _) => LitSets,
@@ -31,6 +33,7 @@ public sealed unsafe partial class AlloyRenderer
         (false, _, ContentVariant.Depth) => ContentDepthSets,
         (true, ProgId.DepthFeat, _) => FeatDepthSets,
         (true, ProgId.Decal, _) or (false, _, ContentVariant.Decal) => DecalSets,
+        (true, ProgId.Water, _) => ContentForwardSets,
         (true, ProgId.HighlightMask or ProgId.GlowOcclude, _) => MaskSets,
         (true, ProgId.Motion, _) => VelocitySets,
         _ => default,
@@ -49,18 +52,60 @@ public sealed unsafe partial class AlloyRenderer
         FeatDepthSets = [VkTargets.Prepass, VkTargets.ForwardDepth, VkTargets.OitDepth], DecalSets = [VkTargets.Decal], MaskSets = [VkTargets.Mask],
         VelocitySets = [VkTargets.Velocity], GlowSets = [VkTargets.Glow];
 
+    /// <summary>The pipelines the solid world draws into <paramref name="colour"/> with, which nothing stands in for once the
+    /// picture is down.</summary>
+    private static void VkPrewarmSolid(VkColourState s, VkTargets colour)
+    {
+        ReadOnlySpan<VkTargets> solid = [colour, VkTargets.Prepass, VkTargets.Cover];
+        string? waits = null;
+        foreach (VkProg? p in s.Progs)
+            if (p != null && VkPipesWait(s, p, solid)) waits ??= p.Label;
+        if (waits != null) LoadProgress.BuildWaits(waits);
+    }
+
+    /// <summary>Asks the workers for the pipelines <paramref name="p"/> draws with into those of <paramref name="sets"/> that are
+    /// its own. True while one is still to come.</summary>
+    private static bool VkPipesWait(VkColourState s, VkProg p, ReadOnlySpan<VkTargets> sets)
+    {
+        bool waits = false;
+        for (int f = 0; f < MeshArena.Formats; f++)
+        {
+            if (MeshArena.VkVbo((MeshArena.Fmt)f).IsNull || s.Layouts[f].IsNull) continue;
+            foreach (VkTargets t in sets)
+                if (VkPrewarms(p, t)) waits |= VkPipeline(p, f, t, 0) == WorldPipe.Building;
+        }
+        return waits;
+    }
+
+    /// <summary>Does <paramref name="p"/> draw into <paramref name="t"/>, whose samples are known? The coverage layer's are once
+    /// its seed pipeline has been built.</summary>
+    private static bool VkPrewarms(VkProg p, VkTargets t)
+    {
+        foreach (VkTargets own in VkPrewarmSets(p))
+            if (own == t) return t != VkTargets.Cover || _vkCover.Samples > 0;
+        return false;
+    }
+
     /// <summary>Every pipeline the hold should leave built, under the hold: the materials' and the shadow casters' for
     /// any caster yet unseen, then the probe's, CX's windows', the optional world passes (weather, water, grass,
-    /// particles), and settled content programs within the frame budget.</summary>
-    private static void VkPrewarm(VkBackend vk, ExtenderLog log)
+    /// particles), and settled content programs, as many a frame as <see cref="VkPrewarmSpent"/> lets it ask for.
+    /// <paramref name="colour"/>: the set this frame's opaque pass draws into.</summary>
+    private static void VkPrewarm(VkBackend vk, VkTargets colour, ExtenderLog log)
     {
-        // a short loading screen ends before its turn below would come
-        if (!_capturing && !_planar && _vkc.Dev == vk && Spills.MayRun) VkPrewarmSpills(vk, log);
-        if (!vk.UnderHold) return;
         long since = Stopwatch.GetTimestamp();
         long deadline = since + (long)(VkPrewarmBudgetMs * Stopwatch.Frequency / 1000.0);
-        if (!_capturing && !_planar && _vkc.Dev == vk && !VkPrewarmSpent(since))
-            VkWarmCoverage(vk, deadline);
+        if (!_capturing && !_planar && _vkc.Dev == vk)
+        {
+            if (vk.UnderHold)
+            {
+                VkWarmCoverage(vk, deadline);
+                // programs about to be replaced are asked for nothing more
+                if (!_vkc.Follows) VkPrewarmSolid(_vkc, colour);
+            }
+            // a short loading screen ends before its turn below would come
+            if (Spills.MayRun) VkPrewarmSpills(vk, log);
+        }
+        if (!vk.UnderHold) return;
         if (VkPrewarmSpent(since) || !VkPrewarmMaterials(vk, log, since) || !CasterPass.VkPrewarm(vk, since) || VkPrewarmSpent(since)) return;
         // ponytail: the probe's three stages build in one frame, past the budget on a slow compiler; split it if one stalls
         if (EnvProbe.On) VkProbeEnsure(vk, VkProbeOwner(vk));
@@ -76,7 +121,7 @@ public sealed unsafe partial class AlloyRenderer
         VkPrewarmSettledContent(vk, log, since, deadline);
     }
 
-    /// <summary>Queue off-thread SPIR-V compilation and build pipelines for settled content pairs whose variants
+    /// <summary>Queue off-thread SPIR-V compilation and pipeline builds for settled content pairs whose variants
     /// have not yet been compiled or prewarmed on this device, within the hold frame budget.</summary>
     private static void VkPrewarmSettledContent(VkBackend vk, ExtenderLog log, long since, long deadline)
     {
@@ -121,7 +166,7 @@ public sealed unsafe partial class AlloyRenderer
         int formats = 0;
         for (int f = 0; f < MeshArena.Formats; f++) formats += (live[f] = !MeshArena.VkVbo((MeshArena.Fmt)f).IsNull && !s.Layouts[f].IsNull) ? 1 : 0;
         if (formats == 0) return true;
-        foreach (VkProg? p in s.Progs) if (p != null && !VkPrewarmProgram(p, live, since)) return false;
+        if (!s.Follows) foreach (VkProg? p in s.Progs) if (p != null && !VkPrewarmProgram(p, live, since)) return false;
         VkDecalState d = VkDecalOwner(vk);
         if (VkDecalWriter(vk, d, log) && !VkPrewarmProgram(d.Prog!, live, since)) return false;
         VkMvState mv = VkMvOwner(vk);
@@ -137,15 +182,20 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>The hold frame has spent <see cref="VkPrewarmBudgetMs"/> since <paramref name="since"/>.</summary>
-    internal static bool VkPrewarmSpent(long since) => Stopwatch.GetElapsedTime(since).TotalMilliseconds > VkPrewarmBudgetMs;
+    /// <summary>The hold frame has done its share since <paramref name="since"/>: <see cref="VkPrewarmBudgetMs"/> is spent, or
+    /// the workers have <see cref="VkPrewarmQueue"/> builds to do.</summary>
+    internal static bool VkPrewarmSpent(long since)
+        => Stopwatch.GetElapsedTime(since).TotalMilliseconds > VkPrewarmBudgetMs || _vkc.Dev?.BuildsQueued >= VkPrewarmQueue;
 
-    /// <summary>Milliseconds of building one hold frame spends before the rest waits for the next, so a device that
-    /// compiles whole pipelines keeps the loading screen drawing.</summary>
+    /// <summary>Milliseconds one hold frame spends on what is still built on its own thread, a pass's programs, before the rest
+    /// waits for the next, so the loading screen keeps drawing.</summary>
     private const double VkPrewarmBudgetMs = 25;
 
+    /// <summary>The builds the prewarm leaves the workers with: what a draw asks for next is built after them.</summary>
+    private const uint VkPrewarmQueue = 16;
+
     /// <summary>Program <paramref name="p"/> into each of its sets, for each live format. False once the frame
-    /// has spent its budget since <paramref name="since"/>.</summary>
+    /// has done its share since <paramref name="since"/>.</summary>
     private static bool VkPrewarmProgram(VkProg p, ReadOnlySpan<bool> live, long since)
     {
         ReadOnlySpan<VkTargets> sets = VkPrewarmSets(p);
@@ -154,8 +204,7 @@ public sealed unsafe partial class AlloyRenderer
             if (!live[f]) continue;
             foreach (VkTargets t in sets)
             {
-                // Coverage samples are known once the seed pipeline has been built.
-                if (t == VkTargets.Cover && _vkCover.Samples <= 0) continue;
+                if (!VkPrewarms(p, t)) continue;
                 VkPipeline(p, f, t, 0);
                 if (VkPrewarmSpent(since)) return false;
             }

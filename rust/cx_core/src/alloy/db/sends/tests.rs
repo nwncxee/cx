@@ -20,7 +20,7 @@ impl Device {
     fn new() -> Self {
         let mut d = Self {
             sends: Sends::default(),
-            keys: Keys { table: 1, moved: 1, white: 90, none: 91 },
+            keys: Keys { table: 1, moved: 1, white: 90, clear: 92, none: 91 },
             names: vec![[0; MAPS]; N],
             place: core::array::from_fn(|k| if k > 0 && k < LATE { 100 + k as u32 } else { 0 }),
             asked: Vec::new(),
@@ -53,8 +53,12 @@ impl Device {
             assert!(whole || records.iter().any(|r| (r.first..r.first + r.count).contains(&(i as i32))), "record {i} is not sent");
             for k in 0..MAPS {
                 let name = self.names[i][k] as usize;
-                let stands = if k == 0 { self.keys.white } else { self.keys.none };
-                let want = if name != 0 && self.place[name] != 0 { self.place[name] } else { stands };
+                let want = match (k, name) {
+                    _ if name != 0 && self.place[name] != 0 => self.place[name],
+                    (0, 0) => self.keys.white,
+                    (0, _) => self.keys.clear,
+                    _ => self.keys.none,
+                };
                 assert_eq!(self.places[i][k], want, "map {k} of record {i}");
             }
         }
@@ -111,7 +115,7 @@ fn a_texture_is_asked_for_once_for_as_long_as_it_stands() {
 
 #[test]
 fn whatever_the_places_hang_on_asks_anew() {
-    let turns: [fn(&mut Keys); 4] = [|k| k.moved += 1, |k| k.white += 5, |k| k.none += 5, |k| k.table += 1];
+    let turns: [fn(&mut Keys); 5] = [|k| k.moved += 1, |k| k.white += 5, |k| k.clear += 5, |k| k.none += 5, |k| k.table += 1];
     for turn in turns {
         let mut d = Device::new();
         turn(&mut d.keys);

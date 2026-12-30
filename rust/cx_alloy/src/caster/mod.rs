@@ -128,8 +128,8 @@ pub struct CasterBind {
 #[repr(C)]
 pub struct CasterOut {
     pub status: u8,
-    /// The depth pipelines batches sat out for that the device tries again, a bit each: the arena format, plus
-    /// [`FORMATS`] for the masked program's. A layer the shim keeps is baked anew once they are made.
+    /// The depth pipelines batches sat out for that are to be asked for again ([`Ahead::ask_again`]), a bit each: the arena
+    /// format, plus [`FORMATS`] for the masked program's. A layer the shim keeps is baked anew once they are made.
     pub waits: u8,
     pub _pad: [u8; 2],
     /// Batches drawn (C# `_mdiCalls`) and sat out (`_mdiSkipped`), and sets bound (`VkBindTally`'s casters).
@@ -277,7 +277,7 @@ impl CasterState {
                 let pipe = *pipes[usize::from(mask)][fmt].get_or_insert_with(|| {
                     let st = pipe_state(f.layouts[fmt], f.clamp);
                     let got = colours.try_pipeline(dev, prog, &st, label(fmt, f.clamp != 0));
-                    if got == Err(Ahead::Building) {
+                    if got.is_err_and(Ahead::ask_again) {
                         waits |= 1 << (fmt + usize::from(mask) * FORMATS);
                     }
                     got.unwrap_or(PipelineId::NULL)
@@ -340,12 +340,12 @@ impl CasterState {
 }
 
 /// The prewarm's build of program `prog`'s depth pipeline for arena format `fmt` (C# `VkPrewarm`): the one a record
-/// asks for, so the record finds it made. [`Ahead::Building`] for one the device tries again.
+/// asks for, so the record finds it made.
 pub fn prewarm(colours: &mut ColourState, dev: &impl PassDevice, prog: ProgHandle, layout: VertexLayoutId, fmt: usize, clamp: u8) -> Ahead {
     if fmt >= FORMATS || layout.is_null() {
         return Ahead::Refused;
     }
-    colours.try_pipeline(dev, prog, &pipe_state(layout, clamp), label(fmt, clamp != 0)).map_or_else(|a| a, |_| Ahead::Made)
+    colours.prewarm(dev, prog, &pipe_state(layout, clamp), label(fmt, clamp != 0))
 }
 
 /// Batch `g`'s indirect-count draw over the chunk's commands: its run for every view, its group's count. `None`

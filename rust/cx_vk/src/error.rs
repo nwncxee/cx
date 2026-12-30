@@ -28,9 +28,11 @@ pub enum Refusal {
     NoRoom = 8,
     /// A Vulkan or library call failed with a result none of the above names.
     Driver = 9,
-    /// Not ready yet (an async pipeline in flight, a pipeline refused for what may pass, a size settling, a prewarm
-    /// running); ask again later.
+    /// Not ready yet (an async pipeline in flight, a size settling, a prewarm running); ask again later.
     NotYet = 10,
+    /// A pipeline refused for what may pass, between two tries: nothing is being built, and asking again is what has it
+    /// tried again.
+    Later = 11,
 }
 
 impl Refusal {
@@ -39,7 +41,14 @@ impl Refusal {
     /// again. A bad argument, a dead id or a lost device answer the same every time.
     #[inline]
     pub const fn transient(self) -> bool {
-        matches!(self, Refusal::NoRoom | Refusal::NotYet | Refusal::Driver)
+        matches!(self, Refusal::NoRoom | Refusal::NotYet | Refusal::Driver | Refusal::Later)
+    }
+
+    /// Is the caller to do without for now and to ask again? Only one that waits for builds tells the two apart: under
+    /// [`Refusal::NotYet`] one is on its way.
+    #[inline]
+    pub const fn ask_again(self) -> bool {
+        matches!(self, Refusal::NotYet | Refusal::Later)
     }
 
     /// The byte the C ABI reports this refusal as.
@@ -297,7 +306,7 @@ mod tests {
 
     #[test]
     fn only_a_refusal_that_can_pass_is_transient() {
-        for k in [Refusal::NoRoom, Refusal::NotYet, Refusal::Driver] {
+        for k in [Refusal::NoRoom, Refusal::NotYet, Refusal::Driver, Refusal::Later] {
             assert!(k.transient(), "{k:?}");
         }
         for k in [
@@ -310,6 +319,16 @@ mod tests {
             Refusal::Unsupported,
         ] {
             assert!(!k.transient(), "{k:?}");
+        }
+    }
+
+    #[test]
+    fn a_pipeline_on_its_way_or_between_two_tries_is_asked_for_again() {
+        for k in [Refusal::NotYet, Refusal::Later] {
+            assert!(k.ask_again(), "{k:?}");
+        }
+        for k in [Refusal::NoRoom, Refusal::Driver, Refusal::Unsupported, Refusal::BadArg, Refusal::DeviceLost] {
+            assert!(!k.ask_again(), "{k:?}");
         }
     }
 

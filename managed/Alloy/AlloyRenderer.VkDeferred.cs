@@ -1,6 +1,7 @@
 using System;
 using System.Numerics;
 using System.Text;
+using CX.Alloy.Db;
 using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
@@ -430,8 +431,9 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Ensure a lazy G-buffer variant (<see cref="ProgId.LitDeferredNoSun"/> or
     /// <see cref="ProgId.LitDeferredNoSoft"/>) matches the current <see cref="ProgId.LitDeferred"/>
-    /// instance and is compiled on <paramref name="vk"/>.</summary>
-    private static bool VkDefGbufProgReady(VkBackend vk, VkColourState s, ProgId id, ref VkProg? prog, ref VkProg? baseProg,
+    /// instance and is compiled on <paramref name="vk"/>, its pipelines into <paramref name="targets"/> with it: until the
+    /// workers have them <see cref="ProgId.LitDeferred"/> draws the same, sun and all, so the frame owes nothing.</summary>
+    private static bool VkDefGbufProgReady(VkBackend vk, VkColourState s, VkTargets targets, ProgId id, ref VkProg? prog, ref VkProg? baseProg,
                                            ref bool failed)
     {
         VkProg? curBase = s.Progs[(int)ProgId.LitDeferred];
@@ -447,33 +449,37 @@ public sealed unsafe partial class AlloyRenderer
             prog = VkGet(vk, id);
             failed = prog == null;
         }
-        return prog != null;
+        if (prog == null) return false;
+        bool made = true;
+        for (int f = 0; f < MeshArena.Formats; f++)
+            if (!MeshArena.VkVbo((MeshArena.Fmt)f).IsNull && !s.Layouts[f].IsNull)
+                made &= VkPipeline(prog, f, targets, 0) == WorldPipe.Made;
+        return made;
     }
-
 
     /// <summary>Ensure the sun-stripped G-buffer program (<see cref="ProgId.LitDeferredNoSun"/>) is ready
     /// on <paramref name="vk"/> (used for dry/rain nights with zero sun diffuse without launching <c>cx_defsun_cs</c>).</summary>
-    private static bool VkDefNoSunGbufReady(VkBackend vk, VkColourState s)
+    private static bool VkDefNoSunGbufReady(VkBackend vk, VkColourState s, VkTargets targets)
     {
         VkDeferredState d = VkDefOn(vk);
-        return VkDefGbufProgReady(vk, s, ProgId.LitDeferredNoSun, ref d.SunGbuf, ref d.SunGbufBase, ref d.SunGbufFailed);
+        return VkDefGbufProgReady(vk, s, targets, ProgId.LitDeferredNoSun, ref d.SunGbuf, ref d.SunGbufBase, ref d.SunGbufFailed);
     }
 
     /// <summary>Ensure the <c>CX_SUN_SOFT</c>-stripped G-buffer program (<see cref="ProgId.LitDeferredNoSoft"/>)
     /// is ready on <paramref name="vk"/> (used whenever <c>CascadeCount == 0</c> and inline sun or snow probe terms remain active).</summary>
-    private static bool VkDefNoSoftGbufReady(VkBackend vk, VkColourState s)
+    private static bool VkDefNoSoftGbufReady(VkBackend vk, VkColourState s, VkTargets targets)
     {
         VkDeferredState d = VkDefOn(vk);
-        return VkDefGbufProgReady(vk, s, ProgId.LitDeferredNoSoft, ref d.NoSoftGbuf, ref d.NoSoftGbufBase, ref d.NoSoftGbufFailed);
+        return VkDefGbufProgReady(vk, s, targets, ProgId.LitDeferredNoSoft, ref d.NoSoftGbuf, ref d.NoSoftGbufBase, ref d.NoSoftGbufFailed);
     }
 
     /// <summary>Ensure both the dedicated deferred sun compute pass and the sun-stripped G-buffer program are ready
     /// on <paramref name="vk"/>. False falls back cleanly to inline sun in <see cref="ProgId.LitDeferred"/>.</summary>
-    private static bool VkDefSunReady(VkBackend vk, VkColourState s, ExtenderLog log)
+    private static bool VkDefSunReady(VkBackend vk, VkColourState s, VkTargets targets, ExtenderLog log)
     {
         VkDeferredState d = VkDefOn(vk);
         if (!VkDefEnsure(vk, d, RustHost.DefWantSun) || (d.Ready & RustHost.DefWantSun) == 0) return false;
-        return VkDefGbufProgReady(vk, s, ProgId.LitDeferredNoSun, ref d.SunGbuf, ref d.SunGbufBase, ref d.SunGbufFailed);
+        return VkDefGbufProgReady(vk, s, targets, ProgId.LitDeferredNoSun, ref d.SunGbuf, ref d.SunGbufBase, ref d.SunGbufFailed);
     }
 
     /// <summary>The consumers of the three surface records: the walk, its shadow pass, mover debt, the baked

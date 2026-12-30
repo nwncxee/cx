@@ -75,8 +75,7 @@ pub unsafe extern "C" fn cxrs_alloy_caster_record(
 }
 
 /// Builds program `prog`'s depth pipeline for arena format `fmt` over vertex layout `layout` (the prewarm's,
-/// C# `VkPrewarm`): 1 when made (or already), 0 when refused or for a bad argument, 2 for one
-/// refused that the device tries again.
+/// C# `VkPrewarm`): a `cx_alloy::colour::Ahead`, refused for a bad argument.
 ///
 /// # Safety
 /// `dev` as [`dev_in`].

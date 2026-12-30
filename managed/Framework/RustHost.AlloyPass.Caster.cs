@@ -65,7 +65,7 @@ internal struct RustAlloyCasterBind
 internal struct RustAlloyCasterOut
 {
     public byte Status;
-    /// <summary>A bit per depth pipeline batches sat out for that the device tries again: the arena format, the masked
+    /// <summary>A bit per depth pipeline batches sat out for that is to be asked for again: the arena format, the masked
     /// program's <c>MeshArena.Formats</c> up.</summary>
     public byte Waits;
     private byte _p0, _p1;
@@ -91,8 +91,9 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_caster_record(nint dev, RustAlloyCasterFrame* frame, RustAlloyCasterLists* lists,
                                                          RustAlloyFrameBinds* binds, RustAlloyCasterOut* output);
-    /// <summary><see cref="cxrs_alloy_caster_pipeline"/>'s answer for a refused pipeline the device tries again.</summary>
-    internal const byte PipelineWaits = 2;
+    /// <summary><see cref="cxrs_alloy_caster_pipeline"/>'s answers for one to be asked for again: a worker builds it, or it was
+    /// refused for now and is between two tries.</summary>
+    internal const byte PipelineWaits = 2, PipelineLater = 3;
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_caster_pipeline(nint dev, ulong prog, uint layout, int fmt, byte clamp);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]

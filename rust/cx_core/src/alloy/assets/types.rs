@@ -120,8 +120,13 @@ pub const NSYC_ERR_ZSTD_SUB: u8 = 5;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const NSYC_ERR_EMPTY_FRAME: u8 = 6;
 
+/// Background readers of the store at once while an area loads. Measured with 634 textures of a real store beside an engine
+/// that asks for a model every 5 ms, on a disk that gives 125 MiB/s: three that give way to it between two requests bring 115
+/// MiB/s and one brings 99, and the engine's reads take 5 ms instead of 0.7, against 20 beside six that do not give way. A disk
+/// of 600 MiB/s gives one reader half of that.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const NWSYNC_HOLD_BG_CAP: i32 = 2;
+pub const NWSYNC_LOAD_BG_CAP: i32 = 3;
+/// And in play, so that a read the game waits for finds the disk with one request before it at most.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const NWSYNC_PLAY_BG_CAP: i32 = 1;
 

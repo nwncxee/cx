@@ -34,7 +34,8 @@ public static unsafe partial class RustHost
     /// <summary><c>cx_alloy::PASS_FLUID_FX</c>, and its four steps (<c>cx_core::alloy::pass::fluid_fx</c>).</summary>
     internal const byte PassFluidFx = 58;
     internal const byte FluidFxSplash = 1, FluidFxLens = 2, FluidFxLate = 4, FluidFxMoves = 8;
-    /// <summary><c>FluidFxFrame::warm</c>: make the pipeline now, or on a worker.</summary>
+    /// <summary><c>FluidFxFrame::warm</c>: have a worker make the pipeline; a check waits for the first and not for the
+    /// second.</summary>
     internal const byte FluidFxWarm = 1, FluidFxWarmAhead = 2;
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

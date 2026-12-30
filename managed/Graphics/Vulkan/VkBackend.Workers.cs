@@ -9,16 +9,15 @@ using static CX.Graphics.Rhi.VkNative;
 namespace CX.Graphics.Rhi;
 
 /// <summary>The device's worker threads. The device in Rust owns no threads: it queues the work and exposes a worker entry point
-/// for each kind, and these threads call them -- the pipeline linker, the pipeline cache writer and the FSR context
+/// for each kind, and these threads call them -- the pipeline builders, the pipeline cache writer and the FSR context
 /// build. Every worker entry point refuses with <see cref="VkStatus.Closing"/> once the device is
 /// closed, so <see cref="Dispose"/> closes first and joins these after.</summary>
 internal sealed unsafe partial class VkBackend
 {
     private sealed class WorkerState
     {
-        /// <summary><c>cx-pipelines</c>, started on the first queued link.</summary>
-        public Thread? Linker;
-        public readonly AutoResetEvent Wake = new(false);
+        /// <summary><c>cx-pipelines</c>, each started with the first build the ones before it are too few for.</summary>
+        public readonly Linker?[] Linkers = new Linker?[Math.Clamp(Environment.ProcessorCount / 3, 1, 4)];
         public volatile bool Stop;
         /// <summary><c>cx-pipecache</c> while it writes a snapshot.</summary>
         public Thread? CacheWriter;
@@ -26,33 +25,49 @@ internal sealed unsafe partial class VkBackend
         public Thread? Fsr;
     }
 
+    /// <summary>One of <c>cx-pipelines</c>. A wake-up of its own: a shared one would wake whichever sleeps, once.</summary>
+    private sealed class Linker
+    {
+        public Thread? Thread;
+        public readonly AutoResetEvent Wake = new(false);
+    }
+
     private readonly WorkerState _work = new();
 
-    /// <summary>A link is queued: start <c>cx-pipelines</c> on the first and wake it.</summary>
-    private void WakeLinker()
+    /// <summary>A build is queued: wake as many of <c>cx-pipelines</c> as there are builds queued or running, which leaves an
+    /// idle one for each queued. Allocates nothing once they run.</summary>
+    private void WakeLinker() => WakeLinkers(Math.Max(1, cxrs_vk_pipe_jobs_pending(_dev)));
+
+    /// <summary>Wake <c>cx-pipelines</c> when Rust holds a queued build. Every call that can queue one ends with this:
+    /// a pipeline linked from libraries queues its optimised link, a changed diagnostic view queues one per
+    /// rebuilt pipeline, and a native stage's set queues all its passes.</summary>
+    internal void WakeLinkerIfQueued()
+    {
+        uint pending = cxrs_vk_pipe_jobs_pending(_dev);
+        if (pending != 0) WakeLinkers(pending);
+    }
+
+    private void WakeLinkers(uint builds)
     {
         WorkerState w = _work;
         if (w.Stop) return;
-        if (w.Linker == null)
+        for (int i = 0; i < w.Linkers.Length && i < builds; i++)
         {
-            w.Linker = new Thread(LinkWorker) { IsBackground = true, Name = "cx-pipelines" };
-            w.Linker.Start();
+            Linker? l = w.Linkers[i];
+            if (l == null)
+            {
+                Linker made = w.Linkers[i] = l = new Linker();
+                made.Thread = new Thread(() => LinkWorker(made)) { IsBackground = true, Name = "cx-pipelines" };
+                made.Thread.Start();
+            }
+            l.Wake.Set();
         }
-        w.Wake.Set();
     }
 
-    /// <summary>Wake <c>cx-pipelines</c> when Rust holds a queued link. Every call that can queue one ends with this:
-    /// a pipeline linked from libraries queues its optimised link, and a changed diagnostic view queues one per
-    /// rebuilt pipeline. Allocates nothing once the thread runs.</summary>
-    internal void WakeLinkerIfQueued()
+    /// <summary>Run queued builds until none is left, then sleep until the next wake; out at close.</summary>
+    private void LinkWorker(Linker self)
     {
-        if (cxrs_vk_pipe_jobs_pending(_dev) != 0) WakeLinker();
-    }
-
-    /// <summary>Run queued links until none is left, then sleep until the next wake; out at close.</summary>
-    private void LinkWorker()
-    {
-        Affinity.ClearThis();   // created by the (possibly pinned) main thread; the links must not share its core
+        Affinity.ClearThis();   // created by the (possibly pinned) main thread; the builds must not share its core
         WorkerState w = _work;
         while (!w.Stop)
         {
@@ -64,7 +79,7 @@ internal sealed unsafe partial class VkBackend
                 if (s == VkStatus.Closing || s == VkStatus.Lost) return;
                 if (s != VkStatus.Ok) ran = 0;
             }
-            w.Wake.WaitOne();
+            self.Wake.WaitOne();
         }
     }
 
@@ -74,9 +89,9 @@ internal sealed unsafe partial class VkBackend
     {
         WorkerState w = _work;
         w.Stop = true;
-        w.Wake.Set();
-        w.Linker?.Join();
-        w.Linker = null;
+        foreach (Linker? l in w.Linkers) l?.Wake.Set();
+        foreach (Linker? l in w.Linkers) l?.Thread!.Join();
+        Array.Clear(w.Linkers);
         w.CacheWriter?.Join();
         w.CacheWriter = null;
         w.Fsr?.Join();

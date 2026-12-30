@@ -13,13 +13,16 @@ use alloc::vec::Vec;
 use bytemuck::{Pod, Zeroable};
 use cx_host::platform::sync::SpinMutex;
 use cx_host::runtime::log::global_always;
+use cx_host::services::alloy::load_builds;
 use cx_vk::types::{
     AttachmentBlend, AttachmentFormats, BlendFactor, BufferBinding, BufferId, ColorAttachment, CullMode, DepthAttachment,
     DepthState, DrawIndexedCmd, Format, ImageBinding, ImageId, IndexBufferCmd, IndexType, LoadOp, PipelineId, RasterState,
     Rect, StoreOp, Topology, VertexLayoutId,
 };
 
-use crate::colour::{self, Arena, ColourState, Draw, FrameBinds, Names, Own, PipeState, ProgHandle, Recorder, SetScratch, plan};
+use crate::colour::{
+    self, Ahead, Arena, ColourState, Draw, FrameBinds, Names, Own, PipeState, ProgHandle, Recorder, SetScratch, plan,
+};
 use crate::device::PassDevice;
 use crate::{encoded, status};
 
@@ -48,7 +51,8 @@ pub struct SkyFrame {
     pub depth_store: u8,
     /// A probe face: its alpha (the capture's distance) is kept, which the dome leaves at the clear.
     pub probe: u8,
-    pub _pad: u8,
+    /// Nobody sees this frame: a dome whose pipeline is not made sits it out while a worker makes it.
+    pub ahead: u8,
 }
 
 /// One staged dome (C# mirror `RustAlloySkyDome`, 104 bytes).
@@ -93,8 +97,8 @@ pub struct SkyOut {
     pub status: u8,
     pub _pad: [u8; 3],
     pub drawn: i32,
-    /// Domes this call that did not draw: no program, a format not on Vulkan, a refused pipeline, a full arena, a
-    /// block the frame could not stage.
+    /// Domes this call that did not draw: no program, a format not on Vulkan, a pipeline refused or still being built, a full
+    /// arena, a block the frame could not stage.
     pub sat_out: i32,
     /// The bytes pending for `cxrs_alloy_take`.
     pub bytes: i32,
@@ -287,11 +291,30 @@ fn ready(
     if d.cover == 0 && (!has_index || d.vertices.is_null() || d.layout.is_null() || d.count <= 0) {
         return None;
     }
-    let pipe = colours.pipeline(dev, d.prog, &pipe_state(f, d), "sky")?;
+    let st = pipe_state(f, d);
+    if f.ahead != 0 && colours.pipeline_ahead(dev, d.prog, &st, LABEL) == Ahead::Building {
+        load_builds::waits(format_args!("a pipeline of the sky's"));
+        return None;
+    }
+    let pipe = colours.pipeline(dev, d.prog, &st, LABEL)?;
     plan::check(colours.prog(dev, d.prog)?.plan(), input.binds).ok()?;
     let block = slice(input.blocks, d.block_at, d.block_len);
     let loose = if block.is_empty() { None } else { Some(arena.stage(block)?) };
     Some((pipe, loose))
+}
+
+/// What the device's log calls the sky's pipelines, after their program.
+const LABEL: &str = "sky";
+
+/// Has a worker make the pipelines `d` will draw with, on the frame and on a probe's face, so that the frame it first draws in
+/// waits for neither. `compare` as [`SkyFrame::compare`]. [`Ahead::Refused`] when the frame's own is; a face whose own is
+/// refused goes without.
+pub fn ahead(colours: &mut ColourState, dev: &impl PassDevice, d: &SkyDome, compare: u8) -> Ahead {
+    let [frame, face] = [0, 1].map(|probe| {
+        let f = SkyFrame { compare, probe, ..SkyFrame::default() };
+        colours.pipeline_ahead(dev, d.prog, &pipe_state(&f, d), LABEL)
+    });
+    if frame == Ahead::Made && face.ask_again() { face } else { frame }
 }
 
 /// The pipeline state a dome draws with: blended over the scene by its material's modes, depth tested and not

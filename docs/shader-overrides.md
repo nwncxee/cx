@@ -314,11 +314,16 @@ Four functions read the two areas. `uv` is a screen position, and may be any, no
 | `vec4 CxAreaNewAt(vec2 uv)` | The same for the new area. All 0 until `arrive` is above 0. |
 
 - **The load decides how long it takes, and the look cannot change that.** `arrive` stays 0 for as long as the load
-  lasts, so give the wait something that keeps moving with `time`. Once the new area can be drawn, the interface is
+  lasts, so give the wait something that keeps moving with `time`. Once the new area comes, the interface is
   back on top within a tenth of a second and the effect is gone after half a second, whatever the function answers.
   CX fades the last quarter of `arrive` into the live area itself.
+- **The new area comes once what is around the player is there.** With textures or shaders near the player still
+  missing, `arrive` stays 0 while they keep coming, for the seconds the player gives it at most (*Wait for nearby
+  textures*, `ui.loadwait`, 20 by default). After the first second CX writes over your picture what is missing and how
+  much, and any key or click brings the area at once.
 - **The picture keeps moving while the game is busy loading.** CX goes on drawing the look between the game's own
-  frames, with only `time` and `leave` moving on. The mouse pointer is hidden for as long if the game draws it itself.
+  frames, with only `time` and `leave` moving on, until it has something to write over it. The mouse pointer is hidden
+  for as long if the game draws it itself.
 - A player who set `CX_AREA_FADE` asked for a calm change. Give them one if your look moves a lot.
 - The function runs for every pixel of every frame, on every player's machine. Keep loops short.
 - The struct and the four functions are declared for you in `cx_areachangein`. Do not declare them again. Functions
@@ -666,6 +671,13 @@ from the whole-stage environment `cx_stageenv`, one upload for both.
   every live native stage's images are made if they are not, or remade when a view resize changed a view-sized
   one, and its `once` passes run over them. They re-run after a device loss, after a module change, and
   whenever a resize remade any image.
+- Before that, once for the module, its passes are compiled. While a loading picture covers the screen that happens off the
+  frame, and the picture waits for them. A sky's are compiled off the frame on one that is seen, too: the area's dome draws
+  plainly until the stage, its passes, its pipelines and its textures are all there, and the stage then takes the sky over
+  on one frame. The plain dome wears its `texture0` when that is the mesh's own picture (the `.mtr` names none, or one of its
+  own name), and the fog's colour when it is anything else, since a hosted stage's first texture is often a table or a mask.
+  A material's have nothing to stand in for them: drawn on a seen frame before they are made, they are compiled there and
+  then, and that frame is late.
 - Then each stage drawn in the previous frame, or staged in this one, swaps its history images and runs its
   `frame` passes. The sky and the material pairs are staged ahead of the head, so their passes run before the
   frame draws them. A stage nothing draws — a sky indoors, a material none of the frame's batches use — stops costing
@@ -776,6 +788,11 @@ that keeps a dome where nothing was drawn, and `vPosWorld` is a point far along 
 area's skybox model only says that there is a sky: many servers' models are open at the top, and an engine drawn over one
 had a flat hole of the fog's colour there. A `.shd` that replaces the engine gets the screen's 0 to 1 in `vTexCoords` and no
 textures, not the dome's.
+
+It takes the sky over whole. Its passes, its program and the pipelines that draw it are built off the frame, side by side, and
+until the last of them is there the area's own sky draws on, the module's native one with its fog colour, overlay and cloud
+shadow or the game's. On the frame that finds everything built the engine takes them all over; a server that turns it on in
+the middle of play stops no frame. The same goes for switching it back on, when only the passes are to be built.
 
 Its values arrive in one std140 block, `CxSky` at binding 7 (`vec4 cxSkyV[716]`, 11456 bytes), packed each frame by
 Rust (`cx_core::alloy::sky`) and uploaded through the colour pass's buffer table. The block is declared through the

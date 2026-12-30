@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using static CX.Alloy.TexLoadRead;
 
 namespace CX.Alloy.Db;
 
@@ -23,7 +24,17 @@ internal static unsafe partial class TexRegistry
         /// <summary>The device it was offered under, by count: Rust's to write.</summary>
         public uint Device;
         public Lane Lane;
+        /// <summary>It reads the NWSync store, which only so many may do at once.</summary>
+        public bool Store;
     }
+
+    /// <summary>How far the load of an area is, for its textures: none loads, the game is in its <c>LoadArea</c>, or it is
+    /// through with that and textures still wait for a worker.</summary>
+    private enum AreaLoad { Settled, Loads, Backlog }
+
+    /// <summary>Textures that wait and none that comes in: how long, whether it is over, and where they are.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Stall { public int Ms, Over, Waiting, InHand, Decoded, Moving; }
 
     /// <summary><see cref="Landed"/> as the queue holds it, its words under a number.</summary>
     [StructLayout(LayoutKind.Sequential)]
@@ -62,6 +73,13 @@ internal static unsafe partial class TexRegistry
     [DllImport("cxrs")] private static extern TexId cxrs_work_next_reminted();
     [DllImport("cxrs")] private static extern int cxrs_work_in_flight();
     [DllImport("cxrs")] private static extern int cxrs_work_fast_in_flight();
+    [DllImport("cxrs")] private static extern long cxrs_work_filed();
+    [DllImport("cxrs")] private static extern long cxrs_work_handed_back();
+    [DllImport("cxrs")] private static extern void cxrs_work_prefer(TexId* ids, int n);
+    [DllImport("cxrs")] private static extern void cxrs_work_area_loads(int starts);
+    [DllImport("cxrs")] private static extern AreaLoad cxrs_work_area();
+    [DllImport("cxrs")] private static extern int cxrs_work_stalled(long nowMs, Stall* o);
+    [DllImport("cxrs")] private static extern void cxrs_work_has_read(int job);
     [DllImport("cxrs")] private static extern int cxrs_work_start(int hold, Ticket* o);
     [DllImport("cxrs")] private static extern int cxrs_work_hand_back(Ticket* ticket);
     [DllImport("cxrs")] private static extern void cxrs_work_begin_drain(int hold, int transfers, long start, long budget);
@@ -193,7 +211,13 @@ internal static unsafe partial class TexRegistry
 
     private static Lane LaneOf(Job j) => j.Urgent ? Lane.Urgent : j.Fast ? Lane.Fast : Lane.Full;
 
-    private static Ticket TicketOf(Job j) => new() { Bytes = j.Bytes, QueueBytes = j.QueueBytes, Id = j.Id, Revision = j.Revision, Job = j.Seat, Device = j.Device, Lane = LaneOf(j) };
+    private static Ticket TicketOf(Job j) => new()
+    {
+        Bytes = j.Bytes, QueueBytes = j.QueueBytes, Id = j.Id, Revision = j.Revision, Job = j.Seat, Device = j.Device, Lane = LaneOf(j),
+        Store = ReadsStore(j),
+    };
+
+    private static bool ReadsStore(Job j) => j.Loc.Kind == KindNwSync || j.TxiLoc.Kind == KindNwSync || j.RawLoc.Kind == KindNwSync;
 
     /// <summary>Textures on their way in: being read and decoded, transferring asynchronously, or waiting for a place. The
     /// streaming bar's texture term; 0 once an area has settled.</summary>
@@ -201,6 +225,43 @@ internal static unsafe partial class TexRegistry
 
     /// <summary>Fast-queue textures still decoding/uploading or waiting to be filed.</summary>
     internal static int FastInFlight => cxrs_work_fast_in_flight();
+
+    /// <summary>Results filed since the start, landed or failed.</summary>
+    internal static long Filed => cxrs_work_filed();
+
+    /// <summary>Textures the workers were through with since the start, uploaded or not.</summary>
+    internal static long HandedBack => cxrs_work_handed_back();
+
+    /// <summary>The whole images of <paramref name="ids"/> are the next to load.</summary>
+    internal static void Prefer(ReadOnlySpan<TexId> ids)
+    {
+        fixed (TexId* at = ids) cxrs_work_prefer(at, ids.Length);
+    }
+
+    /// <summary>The game starts to load an area, or has loaded it. From the first until no texture waits for a worker any more
+    /// they are read as fast as the disk goes, and not one at a time. Game thread.</summary>
+    internal static void AreaLoads(bool starts) => cxrs_work_area_loads(starts ? 1 : 0);
+
+    /// <summary>The game is in its <c>LoadArea</c>, or its loading screen is held: it draws next to nothing.</summary>
+    internal static bool UnderLoadingScreen => LightmapBake.Hold || cxrs_work_area() == AreaLoad.Loads;
+
+    /// <summary>As <see cref="UnderLoadingScreen"/>, and on until no texture of the area waits for a worker any more.</summary>
+    internal static bool Loading => LightmapBake.Hold || cxrs_work_area() != AreaLoad.Settled;
+
+    /// <summary>WORKER: the job in <paramref name="seat"/> has its bytes out of the NWSync store, and another may read.</summary>
+    internal static void HasRead(int seat) => cxrs_work_has_read(seat);
+
+    /// <summary>One line when textures wait and none has come in for three seconds, with what is in the way, and one when they
+    /// come again.</summary>
+    private static void SayStall()
+    {
+        Stall s;
+        if (cxrs_work_stalled(_clk.Clock.NowMs, &s) == 0) return;
+        _log?.Always(s.Over != 0
+            ? $"TexRegistry: textures come in again after {s.Ms / 1000.0:F1} s"
+            : $"TexRegistry: no texture has come in for {s.Ms / 1000.0:F1} s -- {s.Waiting} wait for a worker, {s.InHand} are being read or decoded, "
+              + $"{s.Decoded} wait for the device, {s.Moving} are on their way to it; {NwSyncReader.InTheWay()}");
+    }
 
     private static Job Rent() => _jobs.Take(cxrs_work_rent());
 

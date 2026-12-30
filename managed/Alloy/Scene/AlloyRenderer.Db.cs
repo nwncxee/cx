@@ -915,7 +915,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>A new area is a new budget. <see cref="DbBlackProbe"/>.</summary>
     internal static void DbBlackProbeAreaEdge() => _blackProbed = 0;
 
-    /// <summary>What draws BLACK: an unresolved diffuse samples the white stand-in and zero material terms
+    /// <summary>What draws BLACK: an unresolved diffuse samples a stand-in and zero material terms
     /// shade to nothing, which look identical on screen -- so this names the model, node, texture asked for,
     /// what the registry did with it, and the terms, for the first few NON-TILE offenders. One-shot per AREA,
     /// so the first area cannot spend the whole budget.</summary>

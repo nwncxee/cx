@@ -11,6 +11,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use cx_alloy::colour::COLOUR;
 use cx_alloy::programs::worker;
 use cx_alloy::programs::source::{self as chain, HostLog, ReadFn, Reply, with_chain, with_chain_if_here};
 use cx_core::alloy::shader::overrides::{self, Stage};
@@ -70,10 +71,12 @@ pub unsafe extern "C" fn cxrs_shd_sizes(sizes: *const Sizes) -> u8 {
     1
 }
 
-/// A module or content edge, or a shader reload: every override answer kept is dropped. **Thread:** any.
+/// A module or content edge, or a shader reload: every override answer kept is dropped, and what the driver refused may be
+/// asked for anew. **Thread:** any.
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_shd_edge() {
     chain::edge();
+    COLOUR.lock().edge();
 }
 
 /// Whether override regions keep their stub for the rest of the module, a content copy in one having broken a program: set for

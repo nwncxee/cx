@@ -9,7 +9,14 @@ namespace CX.Graphics.Rhi;
 /// <summary>What every <c>cxrs_vk_*</c> device call answers (Rust <c>cx_vk::error::Status</c>).</summary>
 internal enum VkStatus : byte
 {
-    Ok, OffThread, Reentered, Closing, Lost, Stale, BadArg, Unsupported, NoRoom, Driver, NotYet,
+    Ok, OffThread, Reentered, Closing, Lost, Stale, BadArg, Unsupported, NoRoom, Driver, NotYet, Later,
+}
+
+internal static class VkStatusAnswers
+{
+    /// <summary>Is a pipeline to be asked for again (Rust <c>Refusal::ask_again</c>)? A worker is at it, <see cref="VkStatus.NotYet"/>,
+    /// or it was refused for now and is between two tries, <see cref="VkStatus.Later"/>.</summary>
+    internal static bool AskAgain(this VkStatus at) => at is VkStatus.NotYet or VkStatus.Later;
 }
 
 /// <summary>
@@ -625,7 +632,7 @@ internal static unsafe class VkNative
         check.Expect(Unsafe.SizeOf<DeviceLocalFfi>() == 32, $"DeviceLocalFfi is {Unsafe.SizeOf<DeviceLocalFfi>()} bytes, Rust's DeviceLocalFfi is 32");
         check.Expect(Unsafe.SizeOf<NativeWindowFfi>() == 16, $"NativeWindowFfi is {Unsafe.SizeOf<NativeWindowFfi>()} bytes, Rust's NativeWindow is 16");
         check.Expect(Unsafe.SizeOf<LargestHeapFfi>() == 24, $"LargestHeapFfi is {Unsafe.SizeOf<LargestHeapFfi>()} bytes, Rust's LargestHeapFfi is 24");
-        check.Expect((int)VkStatus.NotYet == 10, "the status codes end at not-yet, 10");
+        check.Expect((int)VkStatus.Later == 11, "the status codes end at later, 11");
         check.Expect(OpCount == Enum.GetValues<CX.Rhi.Op>().Length, $"one op counter per recorded op: {OpCount} for {Enum.GetValues<CX.Rhi.Op>().Length}");
         log.Info(check.Ok ? "VkNative.LayoutSelfCheck: passed" : "VkNative.LayoutSelfCheck: FAILED");
     }

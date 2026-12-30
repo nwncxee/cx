@@ -255,12 +255,12 @@ impl Churn {
         self.t.located(i, 1, lane != Lane::Urgent);
         let job = self.jobs.len() as i32;
         self.jobs.push(Job { id, revision, preview: lane == Lane::Fast, device: self.device });
-        self.w.offer(Ticket { bytes: 1, queue_bytes: 1, id, revision, job, device: 0, lane });
+        self.w.offer(Ticket { bytes: 1, queue_bytes: 1, id, revision, job, device: 0, lane, store: (job % 2) as u8 });
     }
 
     fn worker(&mut self) {
         if self.hands.len() < 3
-            && let Some(t) = self.w.start(false)
+            && let Some(t) = self.w.start(false, 1)
         {
             self.hands.push(t);
         }
@@ -566,7 +566,7 @@ impl Churn {
     fn settle_down(&mut self) {
         for _ in 0..400 {
             self.now += WAITS[6];
-            while let Some(t) = self.w.start(true) {
+            while let Some(t) = self.w.start(true, 2) {
                 self.hands.push(t);
             }
             for t in core::mem::take(&mut self.hands) {

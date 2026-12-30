@@ -313,12 +313,15 @@ internal sealed unsafe partial class VkBackend : IDevice
     /// <summary>The name of the last pass the GPU began, from the breadcrumb a lost device leaves.</summary>
     internal string LastGpuCrumb => Text(_dev, &cxrs_vk_dev_last_gpu_crumb);
 
-    /// <summary>Under a load hold: passes that would build a pipeline mid-frame draw without it instead.</summary>
+    /// <summary>The frame is under the loading hold: the prewarm runs, and the pipeline tally counts it apart.</summary>
     internal bool UnderHold
     {
         get => cxrs_vk_dev_under_hold(_dev) != 0;
         set => cxrs_vk_dev_set_under_hold(_dev, B(value));
     }
+
+    /// <summary>Pipeline builds the workers still have to do.</summary>
+    internal uint BuildsQueued => cxrs_vk_pipe_jobs_pending(_dev);
 
     /// <summary>The GLSL the backend compiles: GL's vertex index under Vulkan's name.</summary>
     internal static string Translate(string glsl) => glsl.Replace("gl_VertexID", "gl_VertexIndex", StringComparison.Ordinal);

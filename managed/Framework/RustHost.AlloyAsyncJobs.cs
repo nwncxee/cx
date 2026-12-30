@@ -762,10 +762,19 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
-    private static extern ulong cxrs_p19_async_chart_budget_bytes(long totalBytes, ulong percent, ulong minBytes);
+    private static extern byte cxrs_p19_async_chart_shares(long limit, ulong held, ulong free, ulong* outCharts, ulong* outBakes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
+    private static extern byte cxrs_p19_async_chart_tally_add(
+        byte* savedPtr, nuint savedLen, long charts, long bakes, long limit, ulong free, long now, byte* outPtr, nuint outLen);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    [SuppressGCTransition]
+    private static extern byte cxrs_p19_async_chart_tally_counted(ulong charts, ulong bakes, long now, byte* outPtr, nuint outLen);
+
+    // No SuppressGCTransition: a list of half a million files would hold up a collection.
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p19_async_chart_prune_plan(ulong* sizesPtr, nuint sizesLen, ulong budget, nuint* outDel, ulong* outRem);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -796,8 +805,35 @@ public static unsafe partial class RustHost
         return ok != 0;
     }
 
-    internal static long P19AsyncChartBudgetBytes(long totalBytes, ulong percent, ulong minBytes)
-        => (long)cxrs_p19_async_chart_budget_bytes(totalBytes, percent, minBytes);
+    /// <summary>What a chart and bake cache set to <paramref name="limit"/> bytes may hold of each, given what it holds and what its
+    /// disk has <paramref name="free"/>.</summary>
+    internal static (long Charts, long Bakes) P19AsyncChartShares(long limit, long held, long free)
+    {
+        ulong charts = 0, bakes = 0;
+        return cxrs_p19_async_chart_shares(limit, (ulong)held, (ulong)free, &charts, &bakes) != 0
+            ? ((long)charts, (long)bakes) : (long.MaxValue, long.MaxValue);
+    }
+
+    /// <summary>Bytes of a saved tally: its version, bytes of charts, bytes of bakes, Unix seconds of the last count.</summary>
+    private const int ChartTallyBytes = 28;
+
+    /// <summary>The saved tally with what was written since (below zero: deleted), or null when the folder has to be counted.</summary>
+    internal static byte[]? P19AsyncChartTallyAdd(ReadOnlySpan<byte> saved, long charts, long bakes, long limit, long free, long now)
+    {
+        byte[] tally = new byte[ChartTallyBytes];
+        fixed (byte* sp = saved, tp = tally)
+            return cxrs_p19_async_chart_tally_add(sp, (nuint)saved.Length, charts, bakes, limit, (ulong)free, now, tp, (nuint)tally.Length) != 0
+                ? tally : null;
+    }
+
+    /// <summary>The tally of a folder counted at <paramref name="now"/>.</summary>
+    internal static byte[] P19AsyncChartTallyCounted(long charts, long bakes, long now)
+    {
+        byte[] tally = new byte[ChartTallyBytes];
+        fixed (byte* tp = tally)
+            _ = cxrs_p19_async_chart_tally_counted((ulong)charts, (ulong)bakes, now, tp, (nuint)tally.Length);
+        return tally;
+    }
 
     internal static bool P19AsyncChartPrunePlan(ReadOnlySpan<ulong> sizesOldestFirst, ulong budget, out int deleteCount, out ulong remaining)
     {

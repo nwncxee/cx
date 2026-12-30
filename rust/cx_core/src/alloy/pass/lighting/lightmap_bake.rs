@@ -163,12 +163,16 @@ pub const fn lm_hold_cap_seconds_i32(hold_seconds: i32) -> i32 {
 /// Unified hold-step release evaluator (`LightmapBake.Hold.cs:314-319`).
 /// Proves guaranteed termination under baseline completion, idle timeout, missing receiver source,
 /// hard cap, disabled state, or silent-hold ceiling.
+///
+/// `waits`: the load's own wait for what is missing near the player keeps the picture (`services::load_wait`). None of the bake's
+/// reasons ends a hold then, only the ceiling of every hold, `hard_cap_reached`.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(out =>
     ensures
         out.should_release == 0u8 || out.should_release == 1u8,
         out.reason == (
-            if baseline_in { LM_HOLD_RELEASE_BASELINE }
+            if waits { if hard_cap_reached { LM_HOLD_RELEASE_CAP } else { LM_HOLD_KEEP } }
+            else if baseline_in { LM_HOLD_RELEASE_BASELINE }
             else if idle_under_hold && idle_out { LM_HOLD_RELEASE_IDLE }
             else if no_rect_source { LM_HOLD_RELEASE_NO_RECTS }
             else if cap_reached { LM_HOLD_RELEASE_CAP }
@@ -187,8 +191,12 @@ pub const fn lm_hold_step_verdict(
     enabled: bool,
     silent_hold: bool,
     silent_cap_reached: bool,
+    waits: bool,
+    hard_cap_reached: bool,
 ) -> LmHoldEvalOut {
-    let reason = if baseline_in {
+    let reason = if waits {
+        if hard_cap_reached { LM_HOLD_RELEASE_CAP } else { LM_HOLD_KEEP }
+    } else if baseline_in {
         LM_HOLD_RELEASE_BASELINE
     } else if idle_under_hold && idle_out {
         LM_HOLD_RELEASE_IDLE
@@ -629,14 +637,20 @@ verus! {
         window_frames: i32,
     ) {
         // Hard cap always forces release regardless of all other flags.
-        let v_cap = lm_hold_step_verdict(false, false, false, false, true, true, false, false);
+        let v_cap = lm_hold_step_verdict(false, false, false, false, true, true, false, false, false, false);
         assert(v_cap.should_release == 1u8 && v_cap.reason == LM_HOLD_RELEASE_CAP);
+
+        // The load's wait outlasts every reason of the bake's, and not the ceiling.
+        let v_wait = lm_hold_step_verdict(true, true, true, true, true, false, true, true, true, false);
+        let v_hard = lm_hold_step_verdict(false, false, false, false, false, true, false, false, true, true);
+        assert(v_wait.should_release == 0u8);
+        assert(v_hard.should_release == 1u8 && v_hard.reason == LM_HOLD_RELEASE_CAP);
 
         // Idle presents >= LM_IDLE_PRESENTS while idle_under_hold forces release.
         if presents >= LM_IDLE_PRESENTS {
             let idle = lm_idle_out_presents(presents);
             assert(idle);
-            let v_idle = lm_hold_step_verdict(false, true, idle, false, false, true, false, false);
+            let v_idle = lm_hold_step_verdict(false, true, idle, false, false, true, false, false, false, false);
             assert(v_idle.should_release == 1u8 && v_idle.reason == LM_HOLD_RELEASE_IDLE);
         }
 

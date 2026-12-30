@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using CX.Engine;
@@ -140,6 +141,13 @@ internal static unsafe partial class NwSyncReader
     internal static bool ShouldEnqueuePack(ushort restype, int blobLen, bool background)
         => RustHost.P17AaNwSyncShouldEnqueuePack(restype, blobLen, CachePack.MaxRecordBytes, background);
 
+    /// <summary>Does a read go past the pack, which is then neither asked for the blob nor given it? One that streams does, while an area
+    /// loads too. A slot takes <see cref="CachePack.DefaultSlotMaxBytes"/> and then nothing before the next start, which empties the other
+    /// slot to go on there: the textures of a few areas would push out the models, walkmeshes, shaders and sounds that the game stands
+    /// still for. Under the bake's hold a texture goes in. The pack writes nothing then, so what fits its queue is all it gets of them.</summary>
+    private static bool PassesThePack(ushort restype, bool background)
+        => background && (restype == ResTypeWav || !LightmapBake.Hold);
+
     /// <summary>Persistent content-addressed pack cache for foreground NWSync blobs so repeat creature, placeable,
     /// walkmesh, shader, portrait, and sound loads avoid random 4 KiB overflow-page chains across multi-GB SQLite shards.</summary>
     private sealed class PackState
@@ -181,7 +189,7 @@ internal static unsafe partial class NwSyncReader
             string path = Path.Combine(UserFolders.Cache, "nwsync-pack.bin");
             _pack.Pack = CachePack.Open(path,
                 shouldPause: static () => LightmapBake.Hold,
-                beforeIo: static () => WaitBackgroundIo(acquirePermit: true),
+                beforeIo: static () => WaitBackgroundIo(acquirePermit: true, "the NWSync pack"),
                 afterIo: ReleaseBackgroundIo);
         }
     }
@@ -413,7 +421,8 @@ internal static unsafe partial class NwSyncReader
         => TryRead(resref, restype, out data, out size, out _, background);
 
     /// <inheritdoc cref="TryRead(ReadOnlySpan{byte}, ushort, out byte*, out int, bool)"/>
-    internal static bool TryRead(ReadOnlySpan<byte> resref, ushort restype, out byte* data, out int size, out ReadStatus status, bool background = false)
+    /// <param name="seat">The texture job that reads. It lets go of its turn at the store before the bytes are unpacked.</param>
+    internal static bool TryRead(ReadOnlySpan<byte> resref, ushort restype, out byte* data, out int size, out ReadStatus status, bool background = false, int seat = -1)
     {
         data = null;
         size = 0;
@@ -441,14 +450,15 @@ internal static unsafe partial class NwSyncReader
         byte* sha = stackalloc byte[HexLen + 1];
         void* blob = null;
         int blobLen = 0;
-        bool packable = IsPackableResType(restype, background);
+        bool passing = PassesThePack(restype, background);
+        bool packable = IsPackableResType(restype, passing);
         CachePack? pack = packable ? _pack.Pack : null;
         CachePack.PackKey packKey = default;
         bool hasPackKey = false;
         bool packHit = false;
         int packOff = 0, packLen = 0;
         bool metaOk = false, metaBusy = false, gotBlob = false, fetchBusy = false;
-        if (background) WaitBackgroundIo(acquirePermit: true);
+        if (background) WaitBackgroundIo(acquirePermit: true, restype == ResTypeWav ? "a sound" : "a texture");
         else BeginForeground();
         try
         {
@@ -461,7 +471,7 @@ internal static unsafe partial class NwSyncReader
                     packHit = pack.TryRead(packKey, ref r.PackScratch, out packOff, out packLen);
                 }
                 if (!packHit)
-                    gotBlob = Fetch(r, sha, out blob, out blobLen, out fetchBusy);
+                    gotBlob = Fetch(r, sha, background, out blob, out blobLen, out fetchBusy);
             }
         }
         finally
@@ -469,6 +479,7 @@ internal static unsafe partial class NwSyncReader
             if (background) ReleaseBackgroundIo();
             else EndForeground();
         }
+        if (seat >= 0) Db.TexRegistry.HasRead(seat);
         bool ok;
         if (packHit)
         {
@@ -482,7 +493,7 @@ internal static unsafe partial class NwSyncReader
             {
                 // Verified pack payload failed NSYC framing: fall back cleanly to SQLite.
                 BeginForeground();
-                try { gotBlob = Fetch(r, sha, out blob, out blobLen, out fetchBusy); }
+                try { gotBlob = Fetch(r, sha, background: false, out blob, out blobLen, out fetchBusy); }
                 finally { EndForeground(); }
                 if (!gotBlob) { status = fetchBusy ? ReadStatus.Busy : ReadStatus.Miss; return false; }
                 ok = Unframe(r, (byte*)blob, blobLen, out data, out size);
@@ -494,7 +505,7 @@ internal static unsafe partial class NwSyncReader
         {
             if (!metaOk) { status = metaBusy ? ReadStatus.Busy : ReadStatus.Miss; return false; }
             if (!gotBlob) { status = fetchBusy ? ReadStatus.Busy : ReadStatus.Miss; return false; }
-            if (hasPackKey && pack != null && ShouldEnqueuePack(restype, blobLen, background))
+            if (hasPackKey && pack != null && ShouldEnqueuePack(restype, blobLen, passing))
             {
                 byte[] copy = GC.AllocateUninitializedArray<byte>(blobLen);
                 fixed (byte* dst = copy) Buffer.MemoryCopy(blob, dst, blobLen, blobLen);
@@ -529,28 +540,36 @@ internal static unsafe partial class NwSyncReader
         if (_tls != null) Unbind(_tls);
     }
 
-    /// <summary>I/O priority scheduler: bounds concurrent background disk reads (<see cref="HoldBgCap"/> during the
-    /// loading hold, <see cref="PlayBgCap"/> during live gameplay so at most one background SSD read is ever in flight
-    /// when a foreground model/network read arrives) and yields background readers while foreground I/O is active.</summary>
+    /// <summary>I/O priority scheduler: bounds concurrent background disk reads (<see cref="LoadBgCap"/> while an area and its
+    /// textures load, <see cref="PlayBgCap"/> during live gameplay so at most one background SSD read is ever in flight
+    /// when a foreground model/network read arrives) and yields background readers while foreground I/O is active, each
+    /// between two requests of its own.</summary>
     private sealed class IoPriorityState
     {
         public readonly object Gate = new();
         public int FgActive;
-        public int BgActive;
+        /// <summary>The background permits that are out.</summary>
+        public readonly List<Permit> Permits = new(8);
         public int BgCapOverride;
         public long BgYields;
         public Func<bool>? ExternalForeground;
 
-        public int EffectiveBgCap => RustHost.P17AaNwSyncEffectiveBgCap(BgCapOverride, LightmapBake.Hold);
+        public int EffectiveBgCap => RustHost.P17AaNwSyncEffectiveBgCap(BgCapOverride, Db.TexRegistry.Loading);
     }
 
-    private const int HoldBgCap = 2;
+    /// <summary>A background permit: which thread has it, what for, and since when.</summary>
+    private readonly record struct Permit(int Thread, string Who, long Since);
+
+    private const int LoadBgCap = 3;
     private const int PlayBgCap = 1;
-    private const int DefaultBgCap = HoldBgCap;
+    private const int DefaultBgCap = LoadBgCap;
     private static readonly IoPriorityState _io = new();
 
+    /// <summary>Is the engine in a read of its own? In play a whole network step counts as one: it may demand one model after
+    /// another, and each is to find the disk idle. Under a loading screen such a step takes seconds -- all of <c>LoadArea</c>
+    /// is one -- of which the demands are a small part, so there only the demands count.</summary>
     private static bool IsExternalForeground()
-        => _io.ExternalForeground is { } fn ? fn() : RustHost.EngineZonesForegroundIoActive;
+        => _io.ExternalForeground is { } fn ? fn() : RustHost.EngineZonesForegroundIoActive(step: !Db.TexRegistry.UnderLoadingScreen);
 
     /// <summary>Mark a foreground resource read active so background streaming readers yield disk queue depth.</summary>
     internal static void BeginForeground()
@@ -571,8 +590,9 @@ internal static unsafe partial class NwSyncReader
     }
 
     /// <summary>Yield a background streaming reader while foreground I/O is active, and optionally acquire one of
-    /// the <see cref="DefaultBgCap"/> background disk-fetch permits.</summary>
-    internal static void WaitBackgroundIo(bool acquirePermit)
+    /// the <see cref="DefaultBgCap"/> background disk-fetch permits, which <paramref name="who"/> holds until this same thread
+    /// calls <see cref="ReleaseBackgroundIo"/>.</summary>
+    internal static void WaitBackgroundIo(bool acquirePermit, [CallerMemberName] string who = "")
     {
         IoPriorityState io = _io;
         lock (io.Gate)
@@ -582,12 +602,12 @@ internal static unsafe partial class NwSyncReader
             {
                 bool ext = IsExternalForeground();
                 bool fg = io.FgActive > 0 || ext;
-                bool full = acquirePermit && io.BgActive >= io.EffectiveBgCap;
+                bool full = acquirePermit && io.Permits.Count >= io.EffectiveBgCap;
                 if (!fg && !full) break;
                 if (!yielded) { io.BgYields++; yielded = true; }
                 Monitor.Wait(io.Gate, ext && io.FgActive == 0 && !full ? 4 : 16);
             }
-            if (acquirePermit) io.BgActive++;
+            if (acquirePermit) io.Permits.Add(new Permit(Environment.CurrentManagedThreadId, who, Stopwatch.GetTimestamp()));
         }
     }
 
@@ -597,8 +617,28 @@ internal static unsafe partial class NwSyncReader
         IoPriorityState io = _io;
         lock (io.Gate)
         {
-            if (io.BgActive > 0) io.BgActive--;
+            int me = Environment.CurrentManagedThreadId;
+            for (int i = io.Permits.Count - 1; i >= 0; i--)
+                if (io.Permits[i].Thread == me) { io.Permits.RemoveAt(i); break; }
             Monitor.PulseAll(io.Gate);
+        }
+    }
+
+    private const string NothingInTheWay = "no other read is in the way";
+
+    /// <summary>What a background read would have to wait for right now, in words: for a line that says why none gets through.</summary>
+    internal static string InTheWay()
+    {
+        IoPriorityState io = _io;
+        lock (io.Gate)
+        {
+            var why = new List<string>();
+            if (IsExternalForeground()) why.Add("the engine reads");
+            if (io.FgActive > 0) why.Add($"{io.FgActive} read(s) the game waits for are under way");
+            long now = Stopwatch.GetTimestamp();
+            foreach (Permit p in io.Permits) why.Add($"{p.Who} has had a permit for {(now - p.Since) / (double)Stopwatch.Frequency:F1} s");
+            return why.Count == 0 ? NothingInTheWay
+                 : $"{string.Join(", ", why)} ({io.Permits.Count} of {io.EffectiveBgCap} permits out)";
         }
     }
 
@@ -867,7 +907,7 @@ internal static unsafe partial class NwSyncReader
     /// <summary>The stored blob for a SHA-1: every shard is queried in name order and the first row wins (the
     /// engine's own shard-to-hash set lives in its heap, so there is nothing to ask). The pointer is the
     /// statement's and is live only until that statement is reset -- the caller does that.</summary>
-    private static bool Fetch(Reader r, byte* sha, out void* blob, out int len, out bool busy)
+    private static bool Fetch(Reader r, byte* sha, bool background, out void* blob, out int len, out bool busy)
     {
         long t0 = Stopwatch.GetTimestamp();
         blob = null;
@@ -882,7 +922,7 @@ internal static unsafe partial class NwSyncReader
         {
             int i = start + step;
             if (i >= r.Shards) i -= r.Shards;
-            Prefetch(r, i, sha);
+            Prefetch(r, i, sha, background);
             IntPtr st = r.ShardStmt[i];
             EngineFn.Sqlite3Reset(st);
             EngineFn.Sqlite3BindText(st, 1, sha, HexLen, IntPtr.Zero);
@@ -1052,7 +1092,7 @@ internal static unsafe partial class NwSyncReader
             lock (_io.Gate) _io.ExternalForeground = static () => false;
             int active = 0, peak = 0;
             using var holdGate = new ManualResetEventSlim(false);
-            using var twoIn = new ManualResetEventSlim(false);
+            using var allIn = new ManualResetEventSlim(false);
             var workers = new Thread[4];
             for (int k = 0; k < workers.Length; k++)
             {
@@ -1065,7 +1105,7 @@ internal static unsafe partial class NwSyncReader
                         int cur;
                         while (now > (cur = Volatile.Read(ref peak))
                                && Interlocked.CompareExchange(ref peak, now, cur) != cur) { }
-                        if (now >= DefaultBgCap) twoIn.Set();
+                        if (now >= DefaultBgCap) allIn.Set();
                         holdGate.Wait(2000);
                         Interlocked.Decrement(ref active);
                     }
@@ -1073,8 +1113,8 @@ internal static unsafe partial class NwSyncReader
                 }) { IsBackground = true, Name = $"cx-nwsync-capcheck-{k}" };
                 workers[k].Start();
             }
-            check.Expect(twoIn.Wait(2000), "two background workers reached the concurrency cap");
-            BlockingWait.Sleep(30, "self-check: verify third and fourth workers stay queued past the background cap");
+            check.Expect(allIn.Wait(2000), $"{DefaultBgCap} background workers reached the concurrency cap");
+            BlockingWait.Sleep(30, "self-check: verify the fourth worker stays queued past the background cap");
             int peakWhileHeld = Volatile.Read(ref peak);
             holdGate.Set();
             foreach (Thread w in workers) w.Join(2000);
@@ -1084,21 +1124,37 @@ internal static unsafe partial class NwSyncReader
             lock (_io.Gate) afterYields = _io.BgYields;
             check.Expect(afterYields > savedYields, "priority-gate counted background yields");
 
-            // 4. Dynamic cap uses PlayBgCap (1) outside Hold and HoldBgCap (2) during Hold.
+            // 4. Dynamic cap uses PlayBgCap (1) in play, and LoadBgCap (3) during Hold and while an area loads. It was 2 in hold
+            // for as long as a read did not give way before it had its whole blob; NWSYNC_LOAD_BG_CAP has the measurements.
             bool prevHold = LightmapBake.Hold;
             try
             {
                 lock (_io.Gate) _io.BgCapOverride = 0;
+                int Cap() { lock (_io.Gate) return _io.EffectiveBgCap; }
                 LightmapBake.Hold = false;
-                int playCap;
-                lock (_io.Gate) playCap = _io.EffectiveBgCap;
+                int playCap = Cap();
                 LightmapBake.Hold = true;
-                int holdCap;
-                lock (_io.Gate) holdCap = _io.EffectiveBgCap;
-                check.Expect(playCap == PlayBgCap && holdCap == HoldBgCap,
-                             $"dynamic background cap should be {PlayBgCap} in play and {HoldBgCap} in hold (got {playCap}/{holdCap})");
+                int holdCap = Cap();
+                LightmapBake.Hold = false;
+                Db.TexRegistry.AreaLoads(true);
+                int areaCap = Cap();
+                Db.TexRegistry.AreaLoads(false);
+                int afterCap = Cap();
+                check.Expect(playCap == PlayBgCap && holdCap == LoadBgCap && areaCap == LoadBgCap && afterCap == PlayBgCap,
+                             $"dynamic background cap should be {PlayBgCap} in play, {LoadBgCap} in hold and in LoadArea, and {PlayBgCap} once no texture waits (got {playCap}/{holdCap}/{areaCap}/{afterCap})");
             }
             finally { LightmapBake.Hold = prevHold; }
+
+            // 5. A permit names its holder, and no other thread's release takes it away.
+            WaitBackgroundIo(acquirePermit: true, "self-check");
+            var stranger = new Thread(ReleaseBackgroundIo) { IsBackground = true, Name = "cx-nwsync-releasecheck" };
+            stranger.Start();
+            stranger.Join(2000);
+            string held = InTheWay();
+            ReleaseBackgroundIo();
+            string free = InTheWay();
+            check.Expect(held.Contains("self-check has had a permit", StringComparison.Ordinal) && free == NothingInTheWay,
+                         $"a permit should name its holder until that gives it back (said \"{held}\", then \"{free}\")");
         }
         finally
         {
@@ -1108,7 +1164,7 @@ internal static unsafe partial class NwSyncReader
                 _io.BgYields = savedYields;
                 _io.BgCapOverride = savedCap;
                 _io.FgActive = 0;
-                _io.BgActive = 0;
+                _io.Permits.Clear();
                 Monitor.PulseAll(_io.Gate);
             }
         }
@@ -1182,12 +1238,37 @@ internal static unsafe partial class NwSyncReader
         }
     }
 
+    // Given a texture and a sound that stream, and a model the game waits for
+    // When each is read in play, while the game loads an area, and under the bake's hold
+    // Then the model goes into the pack each time, the texture under the hold alone, and the sound never
+    private static void PassesThePackSelfCheck(Checker check)
+    {
+        bool hold = LightmapBake.Hold;
+        try
+        {
+            LightmapBake.Hold = false;
+            var play = Packed();
+            Db.TexRegistry.AreaLoads(true);
+            var area = Packed();
+            Db.TexRegistry.AreaLoads(false);
+            LightmapBake.Hold = true;
+            var held = Packed();
+            check.Expect(play == (false, false, true) && area == play && held == (true, false, true),
+                         $"of a streaming texture, a streaming sound and a model the pack takes {play} in play, {area} while an area loads and {held} under the hold");
+        }
+        finally { LightmapBake.Hold = hold; }
+
+        static (bool Texture, bool Sound, bool Model) Packed() => (Goes(ResTypeTga, true), Goes(ResTypeWav, true), Goes(ResTypeMdl, false));
+        static bool Goes(ushort restype, bool background) => ShouldEnqueuePack(restype, 1024, PassesThePack(restype, background));
+    }
+
     internal static bool SelfCheck(ExtenderLog log)
     {
         _log ??= log;
         var check = new Checker(log, "NwSyncReader.SelfCheck");
         PriorityGateSelfCheck(check);
         PackCacheSelfCheck(check);
+        PassesThePackSelfCheck(check);
         // Foreground pack classification: hot models/walkmeshes/shaders/2da/sounds/portraits pack; world background never packs.
         check.Expect(IsPackableResType(ResTypeMdl, background: false)
                      && IsPackableResType(ResTypeWok, background: false)

@@ -442,14 +442,14 @@ pub fn nwsync_validate_nsyc_header(blob: &[u8]) -> NsycFrameInfo {
     ensures
         cap >= 1,
         override_cap > 0 ==> cap == override_cap,
-        (override_cap <= 0 && hold) ==> cap == NWSYNC_HOLD_BG_CAP,
-        (override_cap <= 0 && !hold) ==> cap == NWSYNC_PLAY_BG_CAP,
+        (override_cap <= 0 && loading) ==> cap == NWSYNC_LOAD_BG_CAP,
+        (override_cap <= 0 && !loading) ==> cap == NWSYNC_PLAY_BG_CAP,
 ))]
-pub const fn nwsync_effective_bg_cap(override_cap: i32, hold: bool) -> i32 {
+pub const fn nwsync_effective_bg_cap(override_cap: i32, loading: bool) -> i32 {
     if override_cap > 0 {
         override_cap
-    } else if hold {
-        NWSYNC_HOLD_BG_CAP
+    } else if loading {
+        NWSYNC_LOAD_BG_CAP
     } else {
         NWSYNC_PLAY_BG_CAP
     }

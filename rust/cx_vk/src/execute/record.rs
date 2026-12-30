@@ -36,7 +36,7 @@ use crate::execute::stream::{self, Cmd, Reader};
 use crate::execute::{barriers, dof, frame_gen, update, upscale};
 use crate::pipeline::layout::{IMAGE_FIRST, IMAGE_SLOTS, SAMPLED_SLOTS, STORAGE_FIRST, STORAGE_SLOTS, UNIFORM_FIRST, UNIFORM_SLOTS};
 use crate::resources::retire::Dead;
-use crate::resources::ResourceState;
+use crate::resources::{images, ResourceState};
 use crate::types::{
     AttachmentBlend, BindSetCmd, BlendFactor, BlendOp, BlitImageCmd, BufferBinding, BufferId, BufferUse, ClearDepthCmd,
     ColorAttachment, CompareOp, CopyBufferCmd, CopyImageCmd, CopyToBufferCmd, CullMode, DepthState, DispatchCmd,
@@ -259,6 +259,13 @@ pub(crate) fn viewport_of(v: Rect, shift: (f32, f32), flip: i32, min: f32, max: 
     }
 }
 
+/// The two corners a blit takes a rectangle by: GL's numbers when its image is not flipped, else mirrored about the
+/// flip height, so a blit from an image held the other way comes out the same way up.
+fn blit_corners(r: Rect, flip: i32) -> [vk::Offset3D; 2] {
+    let y = |up: i32| if flip == 0 { up } else { flip - up };
+    [vk::Offset3D { x: r.x, y: y(r.y), z: 0 }, vk::Offset3D { x: r.x + r.w, y: y(r.y + r.h), z: 1 }]
+}
+
 /// The scissor a rectangle records as under `flip`, its origin clamped onto the target (Vulkan refuses a negative
 /// offset).
 pub(crate) fn scissor_of(r: Rect, flip: i32) -> vk::Rect2D {
@@ -442,7 +449,7 @@ fn buf(b: &Backend, id: BufferId) -> Option<(vk::Buffer, i64, BufferUse, u8)> {
 /// Is `dst` an aliased image whose next transfer write transitions from UNDEFINED, so it must be written whole?
 fn needs_full_alias_init(res: &ResourceState, id: ImageId) -> Option<&str> {
     let i = res.images.get(id.0)?;
-    let crate::resources::images::Backing::Alias { group, member } = i.backing else {
+    let images::Backing::Alias { group, member } = i.backing else {
         return None;
     };
     let g = res.alias.groups.get(group as usize)?;
@@ -592,7 +599,7 @@ fn begin_pass(sh: &Shared, b: &mut Backend, cx: Ctx, pass: &RenderPassCmd, color
     if pass_shape_bad(colors.len(), pass.has_depth != 0) {
         refuse!(b, "render pass with {} colour attachments", pass.colors);
     }
-    let flip = colors.iter().find(|c| !c.image.is_null()).map_or(0, |c| crate::resources::images::flip_height(b, c.image));
+    let flip = colors.iter().find(|c| !c.image.is_null()).map_or(0, |c| images::flip_height(b, c.image));
     let s = &mut b.exec.state;
     s.colors[..colors.len()].copy_from_slice(colors);
     s.color_n = colors.len();
@@ -1540,12 +1547,11 @@ fn blit_image(sh: &Shared, b: &mut Backend, cx: Ctx, c: &BlitImageCmd) -> Outcom
         base_array_layer: 0,
         layer_count: 1,
     };
-    let corners = |r: Rect| [vk::Offset3D { x: r.x, y: r.y, z: 0 }, vk::Offset3D { x: r.x + r.w, y: r.y + r.h, z: 1 }];
     let region = vk::ImageBlit {
         src_subresource: layers(&s.desc),
-        src_offsets: corners(f),
+        src_offsets: blit_corners(f, images::flip_height(b, c.src)),
         dst_subresource: layers(&t.desc),
-        dst_offsets: corners(to),
+        dst_offsets: blit_corners(to, images::flip_height(b, c.dst)),
     };
     let filter = if vk_blit_filter_is_linear(c.filter == Filter::Linear as u8, s.desc.fmt) { vk::Filter::LINEAR } else { vk::Filter::NEAREST };
     // SAFETY: `cx.cmd` is recording outside rendering on the graphics queue; both images are live, distinct, in
@@ -2488,6 +2494,16 @@ mod tests {
         assert_eq!((v.x, v.y, v.width, v.height), (5.25, 10.5, 30.0, 20.0));
         let f = viewport_of(r, (0.25, 0.5), 100, 0.0, 1.0);
         assert_eq!((f.x, f.y, f.width, f.height), (5.25, 89.5, 30.0, -20.0));
+    }
+
+    #[test]
+    fn a_blit_reads_an_image_held_the_other_way_from_its_far_row() {
+        let r = Rect { x: 5, y: 10, w: 30, h: 20 };
+        let at = |c: [vk::Offset3D; 2]| ((c[0].x, c[0].y, c[0].z), (c[1].x, c[1].y, c[1].z));
+        assert_eq!(at(blit_corners(r, 0)), ((5, 10, 0), (35, 30, 1)));
+        assert_eq!(at(blit_corners(r, 100)), ((5, 90, 0), (35, 70, 1)));
+        let whole = Rect { x: 0, y: 0, w: 8, h: 6 };
+        assert_eq!(at(blit_corners(whole, 6)), ((0, 6, 0), (8, 0, 1)));
     }
 
     #[test]

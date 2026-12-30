@@ -122,8 +122,9 @@ internal static unsafe partial class GuiPassVk
             if (!(hide && GuiCapture.Layers[at].LoadScreen) && !Record(vk, cl, at, at + 1, log)) return false;
         float veil = AreaSwap.Now.Veil;
         if (!AreaSwapShown || veil <= 0f) return Record(vk, cl, at, to, log);
-        // the frames shown between the game's own while it loads have no cursor of CX's, so neither do those
-        bool alone = veil >= 1f && AreaSwap.Now.Arrive <= 0f;
+        // the frames shown between the game's own while it loads have no cursor of CX's, so neither do those; under the load's
+        // words none is shown between
+        bool alone = veil >= 1f && AreaSwap.Now.Arrive <= 0f && !LightmapBake.WordsOverSwap;
         return AreaSwapDraw(vk, cl, veil, log) && (alone || Record(vk, cl, at, to, log));
     }
 
@@ -140,6 +141,7 @@ internal static unsafe partial class GuiPassVk
             NewDepth = seen ? a.SceneDepth : s.StandIn, W = a.W, H = a.H, OldInvVp = a.Old.InvVp, NewInvVp = a.New.InvVp,
             OldAt = new Vector4(a.Old.Player, 0f), NewAt = new Vector4(a.New.Player, 0f),
             When = new Vector4(n.Time, n.Leave, n.Arrive, n.Progress), Seed = n.Seed, Alpha = opacity, Fmt = (byte)a.Fmt, Style = n.Style,
+            Words = LightmapBake.WordsOverSwap ? (byte)1 : (byte)0,
         };
         RustAlloyGuiOut o;
         RustHost.cxrs_alloy_gui_swap(vk.Handle, &t, &o);

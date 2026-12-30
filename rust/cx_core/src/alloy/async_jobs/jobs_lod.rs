@@ -1392,7 +1392,7 @@ pub const fn chart_ledger_expected_bytes(
     Some(hdr + vert_bytes + idx_bytes)
 }
 
-/// Overflow-free byte budget computation for `MeshChart.ChartBudgetBytes` and `PruneBakes`.
+/// Overflow-free byte budget of one share of the chart and bake cache.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(budget =>
     requires
@@ -1415,12 +1415,94 @@ pub fn chart_ledger_budget_bytes(total_bytes: i64, percent: u64, min_bytes: u64)
     if share > min_bytes { share } else { min_bytes }
 }
 
+/// What a cache may hold on a disk with `free` bytes left: its `limit`, or less where filling up to that would leave
+/// everything else under [`CHART_DISK_RESERVE`]. `held` is what the cache holds now.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(res =>
+    ensures
+        res <= limit,
+        res < limit ==> res == 0 || res + CHART_DISK_RESERVE <= held + free,
+))]
+pub fn chart_ledger_disk_limit(limit: u64, held: u64, free: u64) -> u64 {
+    let all = if held > u64::MAX - free { u64::MAX } else { held + free };
+    let room = if all > CHART_DISK_RESERVE { all - CHART_DISK_RESERVE } else { 0 };
+    if room < limit { room } else { limit }
+}
+
+/// The budgets `(charts, bakes)` of a cache set to `limit` bytes that holds `held`, on a disk with `free` left.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(res =>
+    ensures
+        res.0 >= CHART_MIN_BUDGET_BYTES,
+        res.1 >= BAKE_MIN_BUDGET_BYTES,
+))]
+pub fn chart_ledger_shares(limit: i64, held: u64, free: u64) -> (u64, u64) {
+    let set = if limit > 0 { limit as u64 } else { 0 };
+    let limit = chart_ledger_disk_limit(set, held, free) as i64;
+    (
+        chart_ledger_budget_bytes(limit, CHART_BUDGET_PERCENT, CHART_MIN_BUDGET_BYTES),
+        chart_ledger_budget_bytes(limit, 100 - CHART_BUDGET_PERCENT, BAKE_MIN_BUDGET_BYTES),
+    )
+}
+
+/// What the chart and bake cache holds, as far as is known without listing its folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChartTally {
+    pub charts: u64,
+    pub bakes: u64,
+    /// Unix seconds of the last count of the folder.
+    pub counted: i64,
+}
+
+pub fn chart_tally_encode(t: &ChartTally) -> [u8; CHART_TALLY_BYTES] {
+    let mut b = [0u8; CHART_TALLY_BYTES];
+    b[0..4].copy_from_slice(&CHART_TALLY_VERSION.to_le_bytes());
+    b[4..12].copy_from_slice(&t.charts.to_le_bytes());
+    b[12..20].copy_from_slice(&t.bakes.to_le_bytes());
+    b[20..28].copy_from_slice(&t.counted.to_le_bytes());
+    b
+}
+
+pub fn chart_tally_decode(b: &[u8]) -> Option<ChartTally> {
+    if b.len() != CHART_TALLY_BYTES || rd_u32_le(b, 0) != CHART_TALLY_VERSION {
+        return None;
+    }
+    Some(ChartTally {
+        charts: rd_u64_le(b, 4),
+        bakes: rd_u64_le(b, 12),
+        counted: rd_u64_le(b, 20) as i64,
+    })
+}
+
+/// The `saved` tally with `charts` and `bakes` bytes written since (below zero: deleted). None when the folder has to be
+/// counted instead: no tally was saved or it cannot be read, its count is too old, or a share is past its budget.
+pub fn chart_tally_add(
+    saved: &[u8],
+    charts: i64,
+    bakes: i64,
+    limit: i64,
+    free: u64,
+    now: i64,
+) -> Option<ChartTally> {
+    let t = chart_tally_decode(saved)?;
+    if t.counted > now || now.saturating_sub(t.counted) > CHART_TALLY_GOOD_SECS {
+        return None;
+    }
+    let t = ChartTally {
+        charts: t.charts.saturating_add_signed(charts),
+        bakes: t.bakes.saturating_add_signed(bakes),
+        counted: t.counted,
+    };
+    let (may_charts, may_bakes) = chart_ledger_shares(limit, t.charts.saturating_add(t.bakes), free);
+    (t.charts <= may_charts && t.bakes <= may_bakes).then_some(t)
+}
+
 /// Oldest-first directory pruning plan over `sizes_oldest_first`: returns `(delete_count, remaining_bytes)`.
-/// Proves zero underflow and exact early termination once `remaining <= budget`.
+/// Past the budget it goes on to nine tenths of it: a folder kept exactly at its limit is pruned again for every file
+/// that joins it. Proves zero underflow and that a plan which spares a file has reached that target.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(res =>
     ensures
         res.0 <= sizes_oldest_first.len(),
-        (res.0 < sizes_oldest_first.len()) ==> res.1 <= budget,
+        res.0 == 0 ==> res.1 <= budget,
+        (0 < res.0 && res.0 < sizes_oldest_first.len()) ==> res.1 <= budget - budget / 10,
 ))]
 pub fn chart_ledger_prune_plan(sizes_oldest_first: &[u64], budget: u64) -> (usize, u64) {
     let mut sum: u64 = 0;
@@ -1430,6 +1512,7 @@ pub fn chart_ledger_prune_plan(sizes_oldest_first: &[u64], budget: u64) -> (usiz
         verus_builtin_macros::verus_proof_expr!({
             verus_builtin::invariant([
                 i <= sizes_oldest_first.len(),
+                i == 0 ==> sum == 0,
             ]);
             verus_builtin::decreases(sizes_oldest_first.len() - i);
         });
@@ -1440,12 +1523,16 @@ pub fn chart_ledger_prune_plan(sizes_oldest_first: &[u64], budget: u64) -> (usiz
     if sum <= budget {
         return (0, sum);
     }
+    let target = budget - budget / 10;
     let mut del: usize = 0;
-    while del < sizes_oldest_first.len() && sum > budget {
+    while del < sizes_oldest_first.len() && sum > target {
         #[cfg(verus_keep_ghost)]
         verus_builtin_macros::verus_proof_expr!({
             verus_builtin::invariant([
                 del <= sizes_oldest_first.len(),
+                sizes_oldest_first.len() > 0,
+                target == budget - budget / 10,
+                del == 0 ==> sum > target,
             ]);
             verus_builtin::decreases(sizes_oldest_first.len() - del);
         });

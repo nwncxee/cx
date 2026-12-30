@@ -129,8 +129,8 @@ internal struct RustAlloyGuiSwap
     public Matrix4x4 OldInvVp, NewInvVp;
     public Vector4 OldAt, NewAt, When;
     public float Seed, Alpha;
-    public byte Fmt, Style;
-    private byte _p0, _p1;
+    public byte Fmt, Style, Words;
+    private byte _p0;
 }
 
 /// <summary>What a GUI step answered, matching <c>cx_alloy::gui::GuiOut</c> (24 bytes).</summary>

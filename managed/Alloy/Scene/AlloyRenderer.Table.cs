@@ -161,7 +161,7 @@ public sealed unsafe partial class AlloyRenderer
     /// bind-path batch cuts on its textures) even when the record itself does not move.</summary>
     private static readonly int[] _recTid = StageTable.Pinned<int>(MaxOwned);
     /// <summary>The <see cref="TexRegistry.TableSerial"/> this slot's textures were last resolved under; 0 is
-    /// "never, or ask again", which an unsettled resolve (a white stand-in, a slot still loading) stamps. While
+    /// "never, or ask again", which an unsettled resolve (a slot still loading) stamps. While
     /// it matches, <c>StageDbPart</c> serves the slot's eight handles and its tids from the memos. The registry
     /// bumps the serial to bust every slot; this slot's own override column busts it via <see cref="DbTexDirty"/>.</summary>
     private static readonly int[] _recTexStamp = StageTable.Pinned<int>(MaxOwned);
@@ -521,7 +521,7 @@ public sealed unsafe partial class AlloyRenderer
     /// the pass binds that format's own buffer and layout.</summary>
     private static readonly int[] _skFmt = new int[MaxSkyDraws];
     /// <summary><see cref="_skFmt"/> of the sky engine's draw, which has no mesh: it covers the view.</summary>
-    private const int SkyCoverFmt = -1;
+    internal const int SkyCoverFmt = -1;
     private static readonly uint[] _skMode = new uint[MaxSkyDraws];
     private static readonly int[] _skSrc = new int[MaxSkyDraws], _skDst = new int[MaxSkyDraws];
     /// <summary>The constant colour <c>PartTriMesh::Mat</c> would have set for this sky part -- white,

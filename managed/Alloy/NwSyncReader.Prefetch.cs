@@ -87,7 +87,7 @@ internal static unsafe partial class NwSyncReader
     }
 
     /// <summary>Bring the blob stored for <paramref name="sha"/> in shard <paramref name="i"/> into the OS file cache.</summary>
-    private static void Prefetch(Reader r, int i, byte* sha)
+    private static void Prefetch(Reader r, int i, byte* sha, bool background)
     {
         if (r.ShardFiles[i] is not { PageSize: > 0 } f || r.ShardRoot[i] == 0) return;
         IntPtr st = r.RowidStmt[i];
@@ -101,7 +101,7 @@ internal static unsafe partial class NwSyncReader
         {
             Span<byte> buf = r.PrefetchBuf;
             if (Locate(f, buf, r.ShardRoot[i], rowid, out uint first, out uint pages) && pages >= PrefetchMinPages)
-                ReadChain(f, buf, first, pages);
+                ReadChain(f, buf, first, pages, background);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -126,12 +126,16 @@ internal static unsafe partial class NwSyncReader
         return false;
     }
 
-    private static void ReadChain(ShardFile f, Span<byte> buf, uint first, uint pages)
+    /// <summary>A <paramref name="background"/> read gives way before each further request, its permit kept: no statement is open
+    /// here, so nothing of the store is locked meanwhile, and a read the game waits for finds one request of this thread before
+    /// it and not the rest of the blob.</summary>
+    private static void ReadChain(ShardFile f, Span<byte> buf, uint first, uint pages, bool background)
     {
         long bytes = 0;
         uint at = first, left = pages, perRequest = PrefetchBytes / f.PageSize;
         for (int n = 0; n < PrefetchMaxRequests && left > 0 && at != 0; n++)
         {
+            if (n > 0 && background) WaitBackgroundIo(acquirePermit: false);
             int got = RandomAccess.Read(f.Handle, buf[..(int)(Math.Min(left, perRequest) * f.PageSize)], (at - 1L) * f.PageSize);
             uint run = RustHost.P17AaSqliteOverflowRun(buf[..got], f.PageSize, at, out uint next);
             if (run == 0) break;

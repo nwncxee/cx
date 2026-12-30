@@ -62,7 +62,7 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>A pass in which the white stand-in has a name and is nobody's, so that there is no handle for it.</summary>
         internal void NoWhiteHandle()
         {
-            DropHandle(StandIn);
+            DropHandle(NameOf(StandIn.White));
             bool armed = OwnedTextures.ArmForCheck(true);
             var owned = new uint[RustHost.P19TexOwnedSetLen()];
             RustHost.P19TexOwnedSetCopyAll(owned);
@@ -70,7 +70,7 @@ public sealed unsafe partial class AlloyRenderer
             Pass();
             foreach (uint name in owned) RustHost.P19TexOwnedSetAdd(name);
             OwnedTextures.ArmForCheck(armed);
-            DropHandle(StandIn);   // the main thread notes that there was none
+            DropHandle(NameOf(StandIn.White));   // the main thread notes that there was none
         }
 
         /// <summary>The seat's mesh swung this frame, as the solver says it before a pass; then the pass, again.</summary>

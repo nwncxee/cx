@@ -237,6 +237,7 @@ public sealed unsafe partial class AlloyRenderer
                 kept++;
             }
         }
+        VkDropNext(vk, s);
         foreach (VkProg? cp in s.Content.Values) VkProgFree(vk, cp);
         s.Content.Clear();
         s.ContentFailed.Clear();
@@ -247,37 +248,159 @@ public sealed unsafe partial class AlloyRenderer
         log.Always($"AlloyRenderer: hot-reloaded shaders ({rebuilt} rebuilt, {kept} preserved previous on compile error, {fallbacks} embedded fallback)");
     }
 
-    /// <summary>Vulkan counterpart of <see cref="Programs.DropSpliced"/>: drop hosted/content/water/decal/grass/sky
-    /// programs and rebuild overridable/spliced scene programs against the active resource chain.</summary>
+    /// <summary>Vulkan counterpart of <see cref="Programs.DropSpliced"/>: the hosted sky and the content pairs, whose native
+    /// stages have gone, are dropped; the rest of the world's programs draw on until what the active resource chain makes of
+    /// them can take their place (<see cref="VkFollowChain"/>).</summary>
     internal static void VkDropSpliced()
     {
         VkColourState s = _vkc;
-        if (s.Dev is not VkBackend vk || _log is not ExtenderLog log) return;
+        if (s.Dev is not VkBackend vk || _log == null) return;
         VkDropSkyHosted(vk);
-        VkDecalDropPrograms(vk, contentEdge: true);
-        VkWaterDropPrograms(vk, contentEdge: true);
-        VkGlassDropPrograms(vk, contentEdge: true);
-        VkFluidWaterDropPrograms(vk, contentEdge: true);
-        VkGrassDropPrograms(vk, contentEdge: true);
-        VkGlowDropOccluder(vk);
         foreach (VkProg? cp in s.Content.Values) VkProgFree(vk, cp);
         s.Content.Clear();
         s.ContentFailed.Clear();
-        if (s.ZeroUbo.IsNull) return;
-        ReadOnlySpan<ProgId> spliced =
-        [
-            ProgId.Fullbright, ProgId.Lit, ProgId.LitDeferred, ProgId.LitBlended,
-            ProgId.LitOitFoliage, ProgId.DepthFeat, ProgId.FullbrightGlow, ProgId.LitGlow,
-            ProgId.SkyDome,
-        ];
-        foreach (ProgId id in spliced)
+        VkDropNext(vk, s);
+        SlotPrograms.WarmWorld(vk);
+        (s.Follows, s.Loaded) = (true, -1);
+    }
+
+    /// <summary>Drops the programs still to take their old ones' place: newer ones are here or on their way.</summary>
+    private static void VkDropNext(VkBackend vk, VkColourState s)
+    {
+        foreach (VkProg? next in s.Next) VkProgFree(vk, next);
+        Array.Clear(s.Next);
+        s.Follows = s.PassesFollow = false;
+    }
+
+    /// <summary>The programs after the resource chain changed: compiled by the workers, then loaded, one a frame, and each put in
+    /// place of its old one, which draws until then, once the workers have its pipelines too. The world's own are owed until the
+    /// last is; the passes' are asked for after them, the workers building in the order they are asked.</summary>
+    private static void VkFollowChain()
+    {
+        VkColourState s = _vkc;
+        if (!s.Follows && !s.PassesFollow || s.Dev is not VkBackend vk) return;
+        bool world = s.Follows;
+        if (world)
         {
-            VkProg? prev = s.Progs[(int)id];
-            VkProg? next = VkGet(vk, id, reuse: prev);
-            if (next != null && !ReferenceEquals(next, prev))
+            string what = "the programs of the new resource chain";
+            foreach (VkProg? next in s.Next)
+                if (next != null) { what = next.Label; break; }
+            LoadProgress.BuildWaits(what);
+        }
+        if (RustHost.ProgWarming) return;
+        if (s.Loaded < 0)
+        {
+            VkDecalDropPrograms(vk, contentEdge: true);
+            VkWaterDropPrograms(vk, contentEdge: true);
+            VkGlassDropPrograms(vk, contentEdge: true);
+            VkGrassDropPrograms(vk, contentEdge: true);
+            VkGlowDropOccluder(vk, contentEdge: true);
+            s.Loaded = 0;
+            s.Follows = !s.ZeroUbo.IsNull;
+            return;
+        }
+        VkLoadNext(vk, s);
+        s.Follows = s.Loaded < VkSplicedPrograms.Length;
+        uint waits = 0;
+        for (int i = 0; i < s.Next.Length; i++)
+        {
+            if (s.Next[i] is not { } next) continue;
+            bool pass = i >= s.Progs.Length;
+            if (!(pass && world) && !VkNextWaits(vk, s, VkHolds(vk, (ProgId)i), next)) continue;
+            waits |= 1u << i;
+            s.Follows |= !pass;
+        }
+        // its stages agree on what a blade covers, so they change together
+        if ((waits & GrassProgs) != 0) waits |= GrassProgs;
+        for (int i = 0; i < s.Next.Length; i++)
+            if (s.Next[i] != null && (waits >> i & 1) == 0) VkTakeNext(vk, s, (ProgId)i);
+        s.PassesFollow = waits >> s.Progs.Length != 0;
+    }
+
+    /// <summary>Loads the next of <see cref="VkSplicedPrograms"/> that has an old one, as the resource chain has it. A pass without its
+    /// program gets the chain's when it asks for one.</summary>
+    private static void VkLoadNext(VkBackend vk, VkColourState s)
+    {
+        while (s.Loaded < VkSplicedPrograms.Length)
+        {
+            ProgId id = VkSplicedPrograms[s.Loaded++];
+            VkProg? held = VkHolds(vk, id);
+            // a grass stage that was refused is tried again with the rest
+            if ((int)id >= s.Progs.Length && (VkIsGrass(id) ? _vkGrass.Cards : held) == null) continue;
+            VkProg? made = VkIsGrass(id) ? VkGrassGet(vk, id, VkGrassColour(s, id), held) : VkGet(vk, id, reuse: held);
+            if (made == null && VkIsGrass(id)) _vkGrass.Gone |= 1u << (int)id;
+            else if (!ReferenceEquals(made, held)) s.Next[(int)id] = made;
+            return;
+        }
+    }
+
+    /// <summary>Is <paramref name="next"/> to wait while <paramref name="held"/> draws on? The workers are asked for every pipeline that
+    /// one has, of the prewarm's and of its draws', and the loading picture waits for them too when it is being drawn with.</summary>
+    private static bool VkNextWaits(VkBackend vk, VkColourState s, VkProg? held, VkProg next)
+    {
+        if (held == null) return false;
+        ulong old = VkRustProg(vk, held);
+        if ((held.Pipes.Count == 0 || !VkPipesWait(s, next, VkPrewarmSets(next)))
+            && RustHost.cxrs_alloy_colour_follow(vk.Handle, old, VkRustProg(vk, next)) == 0) return false;
+        vk.WakeLinkerIfQueued();
+        if (RustHost.cxrs_alloy_colour_drawn(vk.Handle, old) != 0) LoadProgress.BuildWaits(next.Label);
+        return true;
+    }
+
+    private static void VkTakeNext(VkBackend vk, VkColourState s, ProgId id)
+    {
+        VkReplace(vk, ref VkHolds(vk, id), s.Next[(int)id]);
+        s.Next[(int)id] = null;
+        if (id == ProgId.Water) _vkWater.PrewarmMask = 0;
+        if (id == ProgId.Glass) _vkGlass.PrewarmMask = 0;
+        // the class looks again at what the driver refused of them
+        if (VkIsGrass(id)) (_vkGrass.Tried, _vkGrass.Step) = (false, 0);
+    }
+
+    /// <summary><paramref name="next"/> in place of <paramref name="held"/>, which goes unless it is the same one.</summary>
+    private static void VkReplace(VkBackend vk, ref VkProg? held, VkProg? next)
+    {
+        if (!ReferenceEquals(held, next)) VkProgFree(vk, held);
+        held = next;
+    }
+
+    /// <summary>Where program <paramref name="id"/> is held on <paramref name="vk"/>: with the world's own, or by its pass.</summary>
+    private static ref VkProg? VkHolds(VkBackend vk, ProgId id)
+    {
+        if (VkIsGrass(id)) return ref VkGrassHolds(vk, id);
+        switch (id)
+        {
+            case ProgId.Decal: return ref VkDecalOwner(vk).Prog;
+            case ProgId.Water: return ref VkWaterOn(vk).Prog;
+            case ProgId.WaterFluid:
+                if (_vkFluid.Dev != vk) _vkFluid = new VkFluidWaterState { Dev = vk };
+                return ref _vkFluid.WaterProg;
+            case ProgId.GlowOcclude: return ref VkGlowOwner(vk).Occl;
+            case ProgId.Glass: return ref VkGlassOn(vk).Prog;
+            default: return ref _vkc.Progs[(int)id];
+        }
+    }
+
+    /// <summary>A pass takes its program while a worker still builds the pipeline, so it is a draw that finds one the driver refuses
+    /// for good. The pass of that draw lets its programs go here and asks for them again, which is answered at once: an override
+    /// gives way to its shipped stages, and a pass with none left stands down.</summary>
+    private static void VkHearRefused()
+    {
+        if (_vkc.Dev is not VkBackend vk) return;
+        for (ulong late = RustHost.cxrs_alloy_colour_unheard(vk.Handle); late != 0; late &= late - 1)
+        {
+            uint id = (uint)BitOperations.TrailingZeroCount(late);
+            switch ((ProgEffect)id)
             {
-                VkProgFree(vk, prev);
-                s.Progs[(int)id] = next;
+                case ProgEffect.Halos: VkHaloDropPrograms(vk); break;
+                case ProgEffect.HighlightGlow: VkGlowDropPrograms(vk); break;
+                case ProgEffect.Beams: VkBeamDropPrograms(vk); break;
+                case ProgEffect.Particles or ProgEffect.ParticleMotion or ProgEffect.ParticleEffect: VkPartDropPrograms(vk); break;
+                case ProgEffect.Rain or ProgEffect.Snow or ProgEffect.Splashes or ProgEffect.RainMotion: VkWxDropPrograms(vk); break;
+                case ProgEffect.StormSky or ProgEffect.StormBolts: VkStormDropPrograms(vk); break;
+                default:
+                    if (VkIsGrass((ProgId)id)) VkGrassDropPrograms(vk);
+                    break;
             }
         }
     }
@@ -287,12 +410,25 @@ public sealed unsafe partial class AlloyRenderer
     private static readonly ProgId[] VkFramePrograms =
         [ProgId.Fullbright, ProgId.Lit, ProgId.LitDeferred, ProgId.LitBlended, ProgId.LitOitFoliage, ProgId.Depth, ProgId.DepthKey, ProgId.DepthFeat, ProgId.FullbrightGlow, ProgId.LitGlow, ProgId.SkyDome];
 
+    /// <summary>Those of them that take text of the resource chain's, then the passes' that do, a grass colour stage ahead of the
+    /// stages drawn beside it.</summary>
+    private static readonly ProgId[] VkSplicedPrograms =
+        [ProgId.LitDeferred, ProgId.Lit, ProgId.Fullbright, ProgId.DepthFeat, ProgId.LitBlended, ProgId.LitOitFoliage, ProgId.LitGlow, ProgId.FullbrightGlow, ProgId.SkyDome,
+         ProgId.Decal, ProgId.Water, ProgId.WaterFluid, ProgId.GlowOcclude, ProgId.Glass,
+         ProgId.Grass, ProgId.GrassBlade, ProgId.GrassDepth, ProgId.GrassBladeDepth, ProgId.GrassMotion, ProgId.GrassBladeMotion];
+
     /// <summary>The colour bracket's resources on one device, replaced whole with the device.</summary>
     private sealed class VkColourState
     {
         public VkBackend? Dev;
         public bool Failed, Live;
         public readonly VkProg?[] Progs = new VkProg?[VkFramePrograms.Length];
+        /// <summary><see cref="Progs"/>, and the programs the passes hold, have yet to follow the resource chain's last change: how many
+        /// of <see cref="VkSplicedPrograms"/> are loaded as it has them, -1 while the workers compile, and, by id, those whose
+        /// pipelines are still being built.</summary>
+        public bool Follows, PassesFollow;
+        public int Loaded;
+        public readonly VkProg?[] Next = new VkProg?[(int)ProgId.Glass + 1];
         /// <summary>Content programs by <see cref="VkContentKey"/>; null for one that did not build (logged once).</summary>
         public readonly Dictionary<int, VkProg?> Content = new();
         /// <summary>The pair build generation a content program last failed at: it is tried again when GL rebuilds.</summary>
@@ -675,12 +811,20 @@ public sealed unsafe partial class AlloyRenderer
     /// <paramref name="ready"/> refuses is freed and its shipped stages tried in its place. Null when none was ready.</summary>
     private static VkProg? VkGet(VkBackend vk, ProgEffect id, Func<VkProg, bool>? ready = null, bool embeddedOnly = false)
     {
-        bool lit = VkReadsLit((uint)id);
-        VkProg? p = VkProgOf(vk, SlotPrograms.Get(vk, (uint)id, embeddedOnly ? RustHost.ProgGetEmbedded : 0), lit);
-        while (p != null && ready != null && !ready(p))
+        VkProg? p = VkProgOf(vk, SlotPrograms.Get(vk, (uint)id, embeddedOnly ? RustHost.ProgGetEmbedded : 0), VkReadsLit((uint)id));
+        return ready == null ? p : VkFirstReady(vk, p, ready);
+    }
+
+    /// <summary>The first of <paramref name="p"/> and its shipped stages that <paramref name="ready"/> takes; one it refuses is
+    /// freed. Null when it took none.</summary>
+    private static VkProg? VkFirstReady(VkBackend vk, VkProg? p, Func<VkProg, bool> ready)
+    {
+        while (p != null && !ready(p))
         {
-            VkProgUnlink(vk, p);
-            p = VkProgOf(vk, SlotPrograms.Next(vk, p.Handle), lit);
+            VkProg was = p;
+            VkProgUnlink(vk, was);
+            p = VkProgOf(vk, SlotPrograms.Next(vk, was.Handle), was.Lit);
+            if (p != null) p.Id = was.Id;
         }
         return p;
     }
@@ -734,9 +878,8 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Content.TryGetValue(key, out VkProg? p) && (p == null ? s.ContentFailed.GetValueOrDefault(key) == epoch : p.Epoch == epoch))
             return p;
         if (_log == null || s.Dev == null) return null;
-        // Always compile custom .mtr content shaders asynchronously on cx-shaders (even under the loading hold):
-        // synchronous compilation of a single custom shader (4-5 variants) can stall the hold for >2 s and trip
-        // the cap while its few parts draw cleanly on the plain lit path until the worker finishes.
+        // compiled on cx-shaders, under the loading hold too: one custom shader's 4-5 variants take over 2 s, and its
+        // parts draw the plain program until they are there
         ContentPoll at = ContentPrograms.Ask(s.Dev, feat, v, out ulong made, out string why);
         if (at == ContentPoll.Waiting)
         {
@@ -1157,19 +1300,12 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The pipeline for program <paramref name="p"/> drawing arena format <paramref name="fmt"/> into
     /// <paramref name="targets"/> under blend <paramref name="blend"/> (0 = off, else 1 + src * 8 + dst over the engine's
-    /// blend-mode indices), made on first ask. Null id when the device refused it.</summary>
-    private static PipelineId VkPipeline(VkProg p, int fmt, VkTargets targets, int blend)
-        => VkTryPipeline(p, fmt, targets, blend, out PipelineId id, asyncOnly: false) ? id : default;
-
-    /// <summary>Resolve or build the pipeline for <paramref name="p"/>. When <paramref name="asyncOnly"/> is true
-    /// (content programs outside the loading hold), queues a background whole-pipeline compile on <c>LinkWorker</c>
-    /// and returns false while compilation is in flight so the caller falls back to the prewarmed plain program
-    /// without stalling the frame thread.</summary>
-    private static bool VkTryPipeline(VkProg p, int fmt, VkTargets targets, int blend, out PipelineId id, bool asyncOnly)
+    /// blend-mode indices): asked of the workers, which build it while the game goes on. Rust's record finds the same one.</summary>
+    private static WorldPipe VkPipeline(VkProg p, int fmt, VkTargets targets, int blend)
     {
         int samples = targets == VkTargets.Cover ? _vkCover.Samples : 1;
         long key = fmt | (long)targets << 4 | (long)blend << 10 | (long)samples << 24;
-        if (p.Pipes.TryGetValue(key, out id)) return !id.IsNull;
+        if (p.Pipes.TryGetValue(key, out PipelineId id)) return id.IsNull ? WorldPipe.Refused : WorldPipe.Made;
         VkColourState s = _vkc;
         var d = new PipelineDesc
         {
@@ -1240,10 +1376,10 @@ public sealed unsafe partial class AlloyRenderer
             BlendFactor src = VkFactor((blend - 1) >> 3), dst = VkFactor((blend - 1) & 7);
             d.Blend[0] = new AttachmentBlend(true, src, dst, src, dst);
         }
-        bool stands = !(asyncOnly ? s.Dev!.CreatePipelineAsync(in d, out id) : s.Dev!.TryCreatePipeline(in d, out id));
-        // one still being built, or refused and tried again, is asked for at the next need
-        if (stands || !id.IsNull) p.Pipes[key] = id;
-        return !id.IsNull;
+        VkStatus at = s.Dev!.CreatePipelineAsync(in d, out id);
+        if (at.AskAgain()) return at == VkStatus.Later ? WorldPipe.Later : WorldPipe.Building;
+        p.Pipes[key] = id;
+        return id.IsNull ? WorldPipe.Refused : WorldPipe.Made;
     }
 
     /// <summary>An <c>Aurora::AuroraBlendModes</c> index as the seam's factor -- <see cref="Issue.BlendGl"/>'s table.</summary>

@@ -20,6 +20,8 @@ pub struct Fake {
     pub live: Vec<(&'static str, u32, String)>,
     /// Labels whose create refuses, with what.
     pub refuse: Vec<(String, Refusal)>,
+    /// Labels of the compute pipelines asked for ahead, in turn.
+    pub ahead: Vec<String>,
     /// The last pipeline desc made.
     pub last_pipe: Option<PipelineDescFfi>,
     /// The last image descs made, by label.
@@ -30,10 +32,16 @@ pub struct Fake {
     pub frame: i64,
     /// The interlude's thread runs.
     pub shows_on: bool,
+    /// Graphics pipelines it was asked to build, the refused ones too.
+    pub builds: u32,
     /// Looks given to it: the pipeline, the images, and the block's four moving terms.
     pub looks: Vec<(u32, Vec<u32>, [f32; 4])>,
     /// Uploads made: (image, bytes).
     pub uploads: Vec<(u32, Vec<u8>)>,
+    /// A worker has yet to finish every pipeline asked for ahead.
+    pub busy: bool,
+    /// It links its pipelines.
+    pub links: bool,
 }
 
 pub struct FakeDevice {
@@ -99,14 +107,28 @@ impl PassDevice for FakeDevice {
         self.make("shader", label).map(ShaderId)
     }
     fn pipeline(&self, d: &PipelineDescFfi, label: &str) -> Outcome<PipelineId> {
-        self.s.borrow_mut().last_pipe = Some(*d);
+        let mut s = self.s.borrow_mut();
+        s.last_pipe = Some(*d);
+        s.builds += 1;
+        drop(s);
         self.make("pipeline", label).map(PipelineId)
     }
     fn pipeline_ahead(&self, d: &PipelineDescFfi, label: &str) -> Outcome<PipelineId> {
+        if self.s.borrow().busy {
+            self.s.borrow_mut().builds += 1;
+            return Err(Refusal::NotYet);
+        }
         self.pipeline(d, label)
+    }
+    fn links(&self) -> bool {
+        self.s.borrow().links
     }
     fn compute(&self, _spirv: &[u8], label: &str) -> Outcome<PipelineId> {
         self.make("pipeline", label).map(PipelineId)
+    }
+    fn compute_ahead(&self, spirv: &[u8], label: &str) -> Outcome<PipelineId> {
+        self.s.borrow_mut().ahead.push(String::from(label));
+        self.compute(spirv, label)
     }
     fn drop_buffer(&self, id: BufferId) {
         if !id.is_null() {

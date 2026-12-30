@@ -108,9 +108,8 @@ public sealed unsafe partial class AlloyRenderer
             var colour = new Vector4(rgb, occluder != null && _batch[g].Cls == (byte)AlloyClass.Blended ? 1f : 0f);
             int f = _batch[g].Vao & ~DbArenaVaoBit;
             if ((uint)f >= MeshArena.Formats || MeshArena.VkVbo((MeshArena.Fmt)f).IsNull) continue;
-            VkProg? p = ShaderFeatures.OutOfPrepass(_batch[g].Feat) ? VkContent(_batch[g].Feat, ContentVariant.Depth) : plain;
+            VkProg? p = ShaderFeatures.OutOfPrepass(_batch[g].Feat) ? VkContentReady(_batch[g].Feat, ContentVariant.Depth, g, VkTargets.Mask, blend) : plain;
             if (p == null) continue;
-            if (p.Feat != 0 && !c.Dev!.UnderHold && !VkTryPipeline(p, f, VkTargets.Mask, blend, out _, asyncOnly: true)) continue;
             ulong rust = VkRustProg(c.Dev!, p);
             if (rust == 0) continue;
             if (p != prog || colour != bound)

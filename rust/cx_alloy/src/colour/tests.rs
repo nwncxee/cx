@@ -4,7 +4,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use cx_host::services::alloy::owned_textures;
+use cx_host::services::alloy::{load_builds, owned_textures};
 use cx_vk::error::Refusal;
 use cx_vk::execute::encode::Encoder;
 use cx_vk::execute::stream::{Cmd, Reader};
@@ -140,18 +140,24 @@ fn a_refused_pipeline_stays_refused() {
 
 #[test]
 fn a_pipeline_the_device_tries_again_is_asked_for_until_it_is_made() {
+    let _serial = crate::TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);
     let mut c = ColourState::fresh(0);
     let h = c.add(&dev, ShaderId(1), ShaderId(2), &[], "dome");
     let (st, late) = (PipeState::default(), PipeState { alpha_to_coverage: 1, ..PipeState::default() });
-    dev.refuse("vk dome sky", Refusal::NotYet);
-    for _ in 0..3 {
-        assert_eq!(c.try_pipeline(&dev, h, &st, "sky"), Err(Ahead::Building));
-        assert_eq!(c.pipeline(&dev, h, &st, "sky"), None);
-        assert_eq!(c.pipeline_ahead(&dev, h, &late, "sky"), Ahead::Building);
+    // between two tries, and then as a worker is at the next
+    for (why, at, count) in [(Refusal::Later, Ahead::Later, 0), (Refusal::NotYet, Ahead::Building, 6)] {
+        dev.refuse("vk dome sky", why);
+        let before = load_builds::so_far();
+        for _ in 0..3 {
+            assert_eq!(c.try_pipeline(&dev, h, &st, "sky"), Err(at));
+            assert_eq!(c.pipeline(&dev, h, &st, "sky"), None);
+            assert_eq!(c.pipeline_ahead(&dev, h, &late, "sky"), at);
+        }
+        assert_eq!(load_builds::so_far() - before, count, "{why:?}: a draw waits for what is being built, not for a try to come");
+        dev.s.borrow_mut().refuse.clear();
     }
     // the device gives one up
-    dev.s.borrow_mut().refuse.clear();
     dev.refuse("vk dome sky", Refusal::Driver);
     assert_eq!(c.pipeline_ahead(&dev, h, &late, "sky"), Ahead::Refused);
     dev.s.borrow_mut().refuse.clear();
@@ -164,6 +170,116 @@ fn a_pipeline_the_device_tries_again_is_asked_for_until_it_is_made() {
     assert!(c.remove(&dev, h));
     let h = c.add(&dev, ShaderId(3), ShaderId(4), &[], "dome");
     assert!(c.pipeline(&dev, h, &late, "sky").is_some());
+}
+
+#[test]
+fn a_seen_frame_waits_for_a_bare_draw_alone_and_never_for_a_programs_first() {
+    let _serial = crate::TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    // what each way to ask finds while the worker is busy, of a program with no pipeline or, `begun`, with another one made
+    let asks = |waits, begun: bool| {
+        let (mut c, st) = (ColourState::fresh(0), PipeState::default());
+        let other = PipeState { alpha_to_coverage: 1, ..st };
+        let mut h = || {
+            let h = c.add(&dev, ShaderId(1), ShaderId(2), &[], "dome");
+            dev.s.borrow_mut().busy = !begun;
+            assert_eq!(c.pipeline_ahead(&dev, h, &other, "sky") == Ahead::Made, begun);
+            h
+        };
+        let (bare, sits, warm, ahead) = (h(), h(), h(), h());
+        dev.s.borrow_mut().busy = true;
+        c.set_waits(waits);
+        (
+            c.pipeline(&dev, bare, &st, "sky").is_some(),
+            c.try_pipeline(&dev, sits, &st, "sky").is_ok(),
+            c.prewarm(&dev, warm, &st, "sky"),
+            c.pipeline_ahead(&dev, ahead, &st, "sky"),
+        )
+    };
+    let before = load_builds::so_far();
+    for begun in [false, true] {
+        assert_eq!(asks(Waits::All, begun), (true, true, Ahead::Made, Ahead::Building));
+        assert_eq!(asks(Waits::Bare, begun), (begun, false, Ahead::Building, Ahead::Building));
+        assert_eq!(asks(Waits::None, begun), (false, false, Ahead::Building, Ahead::Building));
+    }
+    assert_eq!(load_builds::so_far() - before, 7, "each draw left out counts, and no other ask");
+    // where pipelines are linked, one that is not there at once has a stage to compile, whatever its program had before
+    dev.s.borrow_mut().links = true;
+    assert_eq!(asks(Waits::Bare, true), (false, false, Ahead::Building, Ahead::Building));
+    assert_eq!(asks(Waits::All, true), (true, true, Ahead::Made, Ahead::Building));
+}
+
+#[test]
+fn a_draw_left_out_finds_its_pipeline_once_the_worker_is_done() {
+    let _serial = crate::TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let mut c = ColourState::fresh(0);
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &[], "dome");
+    let st = PipeState::default();
+    c.set_waits(Waits::None);
+    dev.s.borrow_mut().busy = true;
+    assert_eq!((c.pipeline(&dev, h, &st, "sky"), dev.live("pipeline")), (None, 0));
+    dev.s.borrow_mut().busy = false;
+    assert!(c.pipeline(&dev, h, &st, "sky").is_some());
+    // the switch is the frame's, not the device's
+    let b = FakeDevice::new(2);
+    b.s.borrow_mut().busy = true;
+    let h = c.add(&b, ShaderId(1), ShaderId(2), &[], "dome");
+    assert_eq!(c.pipeline(&b, h, &st, "sky"), None);
+}
+
+/// A server's content changes a program in play: were the old one gone before the new one could draw, its surfaces would be
+/// missing for as long as the driver takes, seconds.
+#[test]
+fn a_program_takes_over_once_it_has_its_old_ones_pipelines() {
+    let dev = FakeDevice::new(1);
+    let mut c = ColourState::fresh(0);
+    let add = |c: &mut ColourState| c.add(&dev, ShaderId(1), ShaderId(2), &[], "water");
+    let (old, new) = (add(&mut c), add(&mut c));
+    let st = |k| PipeState { layout: VertexLayoutId(k), ..PipeState::default() };
+    // is it still to wait, and how many pipelines were asked for
+    let follow = |c: &mut ColourState, new| {
+        let before = dev.s.borrow().builds;
+        (c.follow(&dev, old, new), dev.s.borrow().builds - before)
+    };
+    let busy = |on| dev.s.borrow_mut().busy = on;
+    dev.refuse("vk water reef", Refusal::Driver);
+    assert_eq!(c.pipeline(&dev, old, &st(9), "reef"), None);
+    assert_eq!(follow(&mut c, new), (false, 0), "the old one draws nothing");
+    for k in 1..=3 {
+        assert!(c.pipeline(&dev, old, &st(k), "sea").is_some());
+    }
+
+    busy(true);
+    assert_eq!(follow(&mut c, new), (true, 3), "but the one refused to the old");
+    busy(false);
+    assert_eq!(c.pipeline_ahead(&dev, new, &st(2), "sea"), Ahead::Made);
+    busy(true);
+    assert_eq!(follow(&mut c, new), (true, 2));
+    busy(false);
+    assert_eq!((follow(&mut c, new), follow(&mut c, new)), ((false, 2), (false, 0)));
+    busy(true);
+    for k in 1..=3 {
+        assert!(c.try_pipeline(&dev, new, &st(k), "sea").is_ok(), "drawn with at once");
+    }
+
+    busy(false);
+    dev.refuse("vk water after a content change", Refusal::Driver);
+    let refused = add(&mut c);
+    assert!(!follow(&mut c, refused).0, "what is refused never comes");
+    assert_eq!(follow(&mut c, 0), (false, 0));
+}
+
+#[test]
+fn a_program_tells_once_that_a_draw_asked_for_it() {
+    let dev = FakeDevice::new(1);
+    let mut c = ColourState::fresh(0);
+    let (h, st) = (c.add(&dev, ShaderId(1), ShaderId(2), &[], "water"), PipeState::default());
+    c.prewarm(&dev, h, &st, "sea");
+    assert!(!c.take_drawn(&dev, h), "nobody sees a prewarm");
+    c.try_pipeline(&dev, h, &st, "sea").unwrap();
+    assert!(!c.take_drawn(&FakeDevice::new(2), h));
+    assert_eq!((c.take_drawn(&dev, h), c.take_drawn(&dev, h), c.take_drawn(&dev, 0)), (true, false, false));
 }
 
 #[test]

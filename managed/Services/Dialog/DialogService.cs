@@ -221,7 +221,11 @@ public sealed unsafe partial class DialogService : IExtenderService
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static void OnRustConvOpened(uint dialogId)
     {
-        try { InteractInput.ConversationOpened(dialogId); }
+        try
+        {
+            InteractInput.ConversationOpened(dialogId);
+            CX.Alloy.LightmapBake.StepAside("a conversation opened");
+        }
         catch (System.Exception e) { _log?.Info($"[dialog] conv-opened fault: {e.Message}"); }
     }
 

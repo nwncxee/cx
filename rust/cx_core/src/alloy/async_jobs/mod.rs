@@ -14,7 +14,8 @@
 //!   mesh vertex/index & non-degeneracy checks, and NaN/Inf-rejecting scale verification.
 //! - `MeshLod` & `MeshChart.Ledger` (`managed/Alloy/MeshLod.cs`, `MeshChart.Ledger.cs`):
 //!   monotone LOD tier proofs, NaN-safe screen & shadow LOD pickers, overflow-free chart ledger
-//!   header/size validation, budget/pruning planner, and single-pass binary codec.
+//!   header/size validation, budget/pruning planner, the saved tally that spares the cache folder's
+//!   listing, and single-pass binary codec.
 //! - `CubeStrip`, `MovieFrame`, & `FrameDiff` (`managed/Alloy/CubeStrip.cs`, `MovieFrame.cs`,
 //!   `FrameDiff.cs`): invertible quarter-turn cube-strip math + fused zero-alloc sheet cut,
 //!   GL unpack row layout + I420 Y/U/V plane stride/disjointness proofs + RGBA8 widening, and

@@ -17,6 +17,6 @@ public sealed class EngineZonesService : IExtenderService
     /// <summary>Ticks in texture demands at any depth, decode included, never reset.</summary>
     public static long DemandTexTicks => RustHost.EngineZonesDemandTexTicks;
 
-    /// <summary>True while the game thread is inside <c>CExoResMan::Demand</c> or <c>NetProcessReceivedFrames</c>.</summary>
-    public static bool ForegroundIoActive => RustHost.EngineZonesForegroundIoActive;
+    /// <summary>True while the game thread is inside <c>CExoResMan::Demand</c> or, with <paramref name="step"/>, <c>NetProcessReceivedFrames</c>.</summary>
+    public static bool ForegroundIoActive(bool step) => RustHost.EngineZonesForegroundIoActive(step);
 }

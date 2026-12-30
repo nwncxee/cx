@@ -6,12 +6,12 @@
 
 use alloc::boxed::Box;
 
-use cx_core::graphics::tex_work::{Flow, Landed, Lane, Moving, Ready, Seen, TexWork, Ticket};
+use cx_core::graphics::tex_work::{Area, Flow, Landed, Lane, Moving, Ready, Seen, Stall, TexWork, Ticket};
 use cx_host::services::alloy::tex_workers::{self as workers, Gate, Hands, gate};
 
 use cx_host::platform::thread::OsMutexGuard;
 
-use super::textures::{exports, give, room};
+use super::textures::{exports, give, of, room};
 
 /// The queues behind the gate.
 struct Work(OsMutexGuard<'static, Gate>);
@@ -78,6 +78,18 @@ pub unsafe extern "C" fn cxrs_work_offer(ticket: *const Ticket, hold: i32) {
     workers::offer(unsafe { *ticket }, hold != 0);
 }
 
+/// A worker's job has its bytes out of the NWSync store.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_work_has_read(job: i32) {
+    workers::has_read(job);
+}
+
+/// The game starts to load an area, or has loaded it.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_work_area_loads(starts: i32) {
+    workers::area_loads(starts != 0);
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_work_begin_drain(hold: i32, transfers: i32, start: i64, budget: i64) {
     workers::begin_drain(hold != 0, transfers != 0, start, budget);
@@ -96,8 +108,18 @@ exports! {
     fn cxrs_work_next_reminted(w) -> u32 { w.next_reminted().unwrap_or(0) }
     fn cxrs_work_in_flight(w) -> i32 { w.in_flight() }
     fn cxrs_work_fast_in_flight(w) -> i32 { w.fast_in_flight() }
+    /// Results filed since the start.
+    fn cxrs_work_filed(w) -> i64 { w.filed() }
+    fn cxrs_work_handed_back(w) -> i64 { w.handed_back() }
+    /// The whole images of these slots are the next to load.
+    fn cxrs_work_prefer(w, ids: *const u32, n: i32) { w.prefer(of(ids, n)); }
+    /// How far the area's load is.
+    fn cxrs_work_area(w) -> Area { w.area() }
+    /// Asked once a tick: whether there is something to say of a stall.
+    fn cxrs_work_stalled(w, now_ms: i64, out: *mut Stall) -> i32 { give(out, w.stalled(now_ms)) }
 
-    fn cxrs_work_start(w, hold: i32, out: *mut Ticket) -> i32 { give(out, w.start(hold != 0)) }
+    /// For a script, which is as many workers as it likes.
+    fn cxrs_work_start(w, hold: i32, out: *mut Ticket) -> i32 { give(out, w.start(hold != 0, usize::MAX)) }
     /// 0 when the job is the caller's to let go of.
     fn cxrs_work_hand_back(w, ticket: *const Ticket) -> i32 { i32::from(w.hand_back(*ticket)) }
 
@@ -146,7 +168,7 @@ mod tests {
         // SAFETY: the one test of the process that touches the queues, on one thread.
         unsafe {
             let had = cxrs_work_set_aside();
-            let mut t = Ticket { bytes: 5, queue_bytes: 6, id: 7, revision: 1, job: 3, device: 0, lane: Lane::Fast };
+            let mut t = Ticket { bytes: 5, queue_bytes: 6, id: 7, revision: 1, job: 3, device: 0, lane: Lane::Fast, store: 1 };
             cxrs_work_offer(&t, 0);
             assert_eq!((cxrs_work_in_flight(), cxrs_work_fast_in_flight(), cxrs_work_room()), (1, 1, 1));
             assert_eq!(cxrs_work_start(0, &mut t), 1);

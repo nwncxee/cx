@@ -286,6 +286,8 @@ pub unsafe extern "C" fn cxrs_p18_pass_light_lm_hold_step_verdict(
     enabled: u8,
     silent_hold: u8,
     silent_cap_reached: u8,
+    waits: u8,
+    hard_cap_reached: u8,
     out: *mut LmHoldEvalOut,
 ) -> u8 {
     if !mut_ptr_ok(out) {
@@ -301,6 +303,8 @@ pub unsafe extern "C" fn cxrs_p18_pass_light_lm_hold_step_verdict(
             enabled != 0,
             silent_hold != 0,
             silent_cap_reached != 0,
+            waits != 0,
+            hard_cap_reached != 0,
         )
     };
     1
@@ -1097,6 +1101,8 @@ mod tests {
                     0,
                     1,
                     1,
+                    0,
+                    0,
                     0,
                     0,
                     core::ptr::null_mut()

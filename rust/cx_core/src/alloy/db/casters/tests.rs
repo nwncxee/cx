@@ -8,12 +8,13 @@ use super::staging::{Staged, content_cut, pack, stage_of, stages};
 use super::*;
 use crate::alloy::db::arena::layout::Fmt;
 use crate::alloy::db::arena::shared::{Seen, Shared as Meshes};
+use crate::alloy::db::recipe_class::HINT_BLENDED;
 use crate::alloy::db::recipes::Recipes;
 use crate::alloy::db::record_table::RecordTable;
 use crate::alloy::db::seats::{Seats, Sizes};
-use crate::graphics::tex_coverage::{COV_CUTOUT, COV_UNKNOWN};
+use crate::graphics::tex_coverage::{COV_CUTOUT, COV_OPAQUE, COV_UNKNOWN};
 use crate::graphics::tex_slots::shared::Lent;
-use crate::graphics::tex_table::STATE_RESIDENT;
+use crate::graphics::tex_table::{STATE_FAILED, STATE_LOADING, STATE_RESIDENT};
 
 mod sorted;
 
@@ -96,6 +97,7 @@ impl World {
             unsafe {
                 (*r.range.add(i + 1)).set(i as i32 + 1);
                 (*r.textures.add(i + 1))[0].set(0);
+                (*r.flags.add(i + 1)).set(0);
             }
             mesh(&meshes, i as i32 + 1, [30 + i as i32, 0, 0], Fmt::Static);
         }
@@ -906,6 +908,33 @@ fn a_texture_on_its_way_is_watched() {
     w.stage();
     assert_eq!([5, 6, 7].map(|t| w.textures.stream_watch[t].get()), [1, 2, 0]);
     assert_eq!(w.batches(), [(solid(Fmt::Static), 0, vec![0]), (masked(cuts::CUTOUT), 0, vec![2]), (masked(cuts::GRADED), 0, vec![1])]);
+}
+
+/// A card that says it is seen through draws nothing before its picture is there. Beside it one that does not say so, one whose
+/// picture failed, which stock draws white, and one that reflects by its alpha.
+#[test]
+fn a_card_that_is_not_drawn_yet_casts_nothing() {
+    let mut w = World::new();
+    w.order = (0..4).collect();
+    for (i, state) in [STATE_LOADING, STATE_LOADING, STATE_FAILED, STATE_LOADING].into_iter().enumerate() {
+        w.cls[i] = CUTOUT;
+        w.texture(i, 5 + i, COV_UNKNOWN, 0, 0);
+        w.textures.name[5 + i].set(0);
+        w.textures.state[5 + i].set(state);
+        // SAFETY: a recipe of the table.
+        unsafe { (*w.recipes.lent().view().flags.add(i + 1)).set(if i == 1 { 0 } else { HINT_BLENDED }) };
+    }
+    w.env_map[4].store(1, Relaxed);
+    w.frame();
+    w.stage();
+    assert_eq!(w.batches(), [(solid(Fmt::Static), 0, vec![1, 2, 3])]);
+    assert_eq!(w.textures.stream_watch[5].get(), 2, "whatever comes has it cast");
+    // an opaque picture after all
+    let id = w.texture(0, 5, COV_OPAQUE, 0, 0);
+    w.list.arrived(id);
+    w.next(&[]);
+    w.stage();
+    assert_eq!(w.batches(), [(solid(Fmt::Static), 0, vec![1, 2, 3, 0])]);
 }
 
 #[test]

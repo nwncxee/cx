@@ -1,11 +1,12 @@
-//! The sky dome's C ABI (`cx_alloy::sky`), for the shim's `AlloyRenderer.VkRecordSky`: one record per sky pass.
+//! The sky dome's C ABI (`cx_alloy::sky`), for the shim's `AlloyRenderer.VkRecordSky`: one record per sky pass, and the
+//! pipelines of a sky that is to take over from another, made before its first.
 //!
 //! **Thread:** every export is the game thread's.
 
-use cx_alloy::colour::{COLOUR, FrameBinds};
+use cx_alloy::colour::{Ahead, COLOUR, FrameBinds};
 use cx_alloy::device::PassDevice as _;
 use cx_alloy::frame::arena::ARENAS;
-use cx_alloy::sky::{SKY, SkyDome, SkyFrame, SkyInputs, SkyOut};
+use cx_alloy::sky::{self, SKY, SkyDome, SkyFrame, SkyInputs, SkyOut};
 use cx_vk::Device;
 use cx_vk::types::ImageBinding;
 
@@ -91,6 +92,17 @@ pub unsafe extern "C" fn cxrs_alloy_sky_record(
     o.status
 }
 
+/// Has a worker make the pipelines `dome` will draw with under depth test `compare` ([`SkyFrame::compare`]):
+/// a `cx_alloy::colour::Ahead`, refused for a bad argument. The shim wakes the pipeline workers after.
+///
+/// # Safety
+/// `dev` as [`dev_in`]; `dome` readable and aligned.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_alloy_sky_ahead(dev: *const Device, dome: *const SkyDome, compare: u8) -> u8 {
+    let (Some(d), true) = (unsafe { dev_in(dev) }, out_ok(dome.cast_mut())) else { return Ahead::Refused.code() };
+    sky::ahead(&mut COLOUR.lock(), d, &unsafe { dome.read() }, compare).code()
+}
+
 /// The byte size of a shared struct, for the shim's mirror check: 0 `SkyFrame`, 1 `SkyDome`, 2 `SkyOut`,
 /// 3 `SkyLists`; 0 for another.
 #[unsafe(no_mangle)]
@@ -124,6 +136,7 @@ mod tests {
         let b = FrameBinds::default();
         let mut o = SkyOut::default();
         assert_eq!(unsafe { cxrs_alloy_sky_record(core::ptr::null(), &f, &l, &b, 0, &mut o) }, cx_alloy::status::FAILED);
+        assert_eq!(unsafe { cxrs_alloy_sky_ahead(core::ptr::null(), &SkyDome::default(), 0) }, Ahead::Refused.code());
     }
 
     #[test]

@@ -18,7 +18,7 @@ use cx_vk::types::{
     DepthAttachment, DepthState, Format, ImageId, LoadOp, RasterState, Rect, StoreOp, Topology, VertexLayoutId,
 };
 
-use crate::colour::{Ahead, Arena, ColourState, Draw, FrameBinds, Own, PipeState, ProgHandle, Recorder, SetScratch, plan};
+use crate::colour::{Arena, ColourState, Draw, FrameBinds, Own, PipeState, ProgHandle, Recorder, SetScratch, plan};
 use crate::device::PassDevice;
 use crate::{encoded, status};
 
@@ -53,11 +53,11 @@ pub struct FluidFxFrame {
     pub compare: u8,
     /// Whether the stage writes the reactive mask (`fragReact`).
     pub writes_react: u8,
-    /// Make the step's pipeline and record nothing: 1 now, under the loading hold, [`WARM_AHEAD`] on a worker.
+    /// Make the step's pipeline and record nothing: 1 on a worker but for a check, [`WARM_AHEAD`] on a worker there too.
     pub warm: u8,
 }
 
-/// [`FluidFxFrame::warm`]: a worker builds it while the game goes on.
+/// [`FluidFxFrame::warm`]: a worker builds it whoever asks.
 pub const WARM_AHEAD: u8 = 2;
 
 /// What a record answers (C# mirror `RustAlloyFluidFxOut`, 12 bytes).
@@ -65,7 +65,7 @@ pub const WARM_AHEAD: u8 = 2;
 #[repr(C)]
 pub struct FluidFxOut {
     /// [`status::RECORDED`]; [`status::IDLE`] when the step sits out (an empty frame, no program or block, a
-    /// pipeline the device refused, a frame block its plan reads missing) or after a prewarm; [`status::FAILED`] for
+    /// pipeline being built or refused, a frame block its plan reads missing) or after a prewarm; [`status::FAILED`] for
     /// an unknown step or a refused recording.
     pub status: u8,
     pub _pad: [u8; 3],
@@ -139,7 +139,7 @@ impl FluidFxState {
                 if f.warm == WARM_AHEAD {
                     let _ = colours.pipeline_ahead(dev, f.prog, &state(f), what);
                 } else {
-                    let _ = colours.pipeline(dev, f.prog, &state(f), what);
+                    let _ = colours.prewarm(dev, f.prog, &state(f), what);
                 }
             }
             return;
@@ -148,10 +148,7 @@ impl FluidFxState {
             return;
         }
         // the game does not stand still for a splash: it shows once a worker has built what draws it
-        if (f.step == STEP_LATE || moves(f.step)) && colours.pipeline_ahead(dev, f.prog, &state(f), what) != Ahead::Made {
-            return;
-        }
-        let Some(pipe) = colours.pipeline(dev, f.prog, &state(f), what) else { return };
+        let Ok(pipe) = colours.try_pipeline(dev, f.prog, &state(f), what) else { return };
         let colours = &*colours;
         let Some(p) = colours.prog(dev, f.prog) else { return };
         if plan::check(p.plan(), binds).is_err() {

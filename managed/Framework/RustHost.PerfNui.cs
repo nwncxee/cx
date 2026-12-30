@@ -216,7 +216,7 @@ public static unsafe partial class RustHost
     private static extern long cxrs_engine_zones_demand_tex_ticks();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_engine_zones_foreground_io_active();
+    private static extern byte cxrs_engine_zones_foreground_io_active(byte step);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_res_sources_bucket(int kind);
@@ -238,7 +238,7 @@ public static unsafe partial class RustHost
     internal static long EngineZonesDemandOtherTicks => cxrs_engine_zones_demand_other_ticks();
     internal static long EngineZonesDemandCalls => cxrs_engine_zones_demand_calls();
     internal static long EngineZonesDemandTexTicks => cxrs_engine_zones_demand_tex_ticks();
-    internal static bool EngineZonesForegroundIoActive => cxrs_engine_zones_foreground_io_active() != 0;
+    internal static bool EngineZonesForegroundIoActive(bool step) => cxrs_engine_zones_foreground_io_active(step ? (byte)1 : (byte)0) != 0;
 
     internal static int ResSourcesBucket(int kind) => cxrs_res_sources_bucket(kind);
     internal static void ResSourcesNote(int kind, bool texture) => cxrs_res_sources_note(kind, texture ? (byte)1 : (byte)0);

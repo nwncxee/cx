@@ -156,6 +156,12 @@ pub mod kind {
         )
     }
 
+    /// Is pass `k`'s picture kept until what it shows changes? The others are drawn each frame, or, a probe's faces, anew as
+    /// the player moves on.
+    pub const fn kept(k: u8) -> bool {
+        matches!(k, GRASS_CAST | WATER_COVER | FLUID_OBSTACLES)
+    }
+
     /// `k`'s name in a LIVE line.
     pub const fn name(k: u8) -> &'static str {
         match k {
@@ -379,6 +385,8 @@ pub struct WorldState {
     sat_out: u64,
     /// Each batch's pipeline for the record under way (null: sits out), kept for its capacity.
     pipes: Vec<PipelineId>,
+    /// The refused pipelines that a picture of a [`kind::kept`] pass was drawn without and that the device tries again.
+    missed: Vec<(u8, ProgHandle, PipeState)>,
     /// A direct batch's first indices, kept for its capacity.
     firsts: Vec<i32>,
     counts: Vec<i32>,
@@ -387,7 +395,7 @@ pub struct WorldState {
 
 impl WorldState {
     pub const fn fresh(key: usize) -> Self {
-        Self { key, live: 0, sat_out: 0, pipes: Vec::new(), firsts: Vec::new(), counts: Vec::new(), bases: Vec::new() }
+        Self { key, live: 0, sat_out: 0, pipes: Vec::new(), missed: Vec::new(), firsts: Vec::new(), counts: Vec::new(), bases: Vec::new() }
     }
 
     fn adopt(&mut self, key: usize) {
@@ -410,6 +418,22 @@ impl WorldState {
         self.live = 0;
     }
 
+    /// Is a pipeline made that a picture of pass `kind` was drawn without, as the device had refused it for now? That picture is
+    /// then to be drawn anew. Asked once a frame, since the device tries such a pipeline again only where one asks for it.
+    pub fn made_since(&mut self, colours: &mut ColourState, dev: &impl PassDevice, kind: u8) -> bool {
+        self.adopt(dev.key());
+        let mut made = false;
+        self.missed.retain(|(k, prog, st)| {
+            if *k != kind {
+                return true;
+            }
+            let at = colours.pipeline_ahead(dev, *prog, st, "world");
+            made |= at == Ahead::Made;
+            at.ask_again()
+        });
+        made
+    }
+
     /// Records the pass into the shared encoder: the arena's range uploaded, then the render pass with every batch
     /// that can draw. The render pass is recorded with no batch too: it clears. `FAILED` when the device refused
     /// the recording; each batch's `drawn` says whether it drew.
@@ -426,6 +450,8 @@ impl WorldState {
         *out = WorldOut::default();
         self.pipes.clear();
         let mut memo: Option<(ProgHandle, PipeState, PipelineId)> = None;
+        // the opaque world has nothing to stand in for it; every other pass can go a frame without a batch
+        let bare = matches!(f.kind, kind::GBUF | kind::PREPASS | kind::COVER);
         for b in input.batches.iter_mut() {
             b.drawn = 0;
             let pipe = input
@@ -443,7 +469,17 @@ impl WorldState {
                 .and_then(|(prog, st)| match memo {
                     Some((p, s, id)) if p == prog && s == st => Some(id),
                     _ => {
-                        let id = colours.pipeline(dev, prog, &st, "world").unwrap_or(PipelineId::NULL);
+                        let id = if bare {
+                            colours.pipeline(dev, prog, &st, "world")
+                        } else {
+                            let got = colours.try_pipeline(dev, prog, &st, "world");
+                            let miss = (f.kind, prog, st);
+                            if got == Err(Ahead::Later) && kind::kept(f.kind) && !self.missed.contains(&miss) {
+                                self.missed.push(miss);
+                            }
+                            got.ok()
+                        };
+                        let id = id.unwrap_or(PipelineId::NULL);
                         memo = Some((prog, st, id));
                         Some(id)
                     }
@@ -656,7 +692,7 @@ const fn masked(masked: ColorMask) -> AttachmentBlend {
     }
 }
 
-/// The pipeline a batch draws with (C# `VkTryPipeline`'s description): its format, its targets' shape and
+/// The pipeline a batch draws with (C# `VkPipeline`'s description): its format, its targets' shape and
 /// blend, with the depth and raster state each batch sets after it. `None` for targets no world pass draws.
 pub fn pipe_state(f: &WorldFrame, b: &WorldBatch, prog_flags: u8) -> Option<PipeState> {
     let mut t = AttachmentFormats { depth: Format::D32F as u8, samples: 1, ..AttachmentFormats::default() };
@@ -809,8 +845,8 @@ pub fn pipe_state(f: &WorldFrame, b: &WorldBatch, prog_flags: u8) -> Option<Pipe
 }
 
 /// Builds the pipeline batch `b` of program `prog` (its bind's [`flags`] `prog_flags`) draws with under frame `f`,
-/// ahead of its first record (a prewarm step), here when `wait` and by a worker otherwise. [`Ahead::Building`] also for
-/// one refused that is tried again: a record finds it once it is made, and sits its batches out till then. Cold.
+/// ahead of its first record (a prewarm step), by a worker unless `wait` in a check. A record finds it once it is
+/// made, and sits its batches out till then. Cold.
 pub fn prewarm(
     colours: &mut ColourState,
     dev: &impl PassDevice,
@@ -822,7 +858,7 @@ pub fn prewarm(
 ) -> Ahead {
     match pipe_state(f, b, prog_flags) {
         Some(st) if !wait => colours.pipeline_ahead(dev, prog, &st, "world"),
-        Some(st) => colours.try_pipeline(dev, prog, &st, "world").map_or_else(|a| a, |_| Ahead::Made),
+        Some(st) => colours.prewarm(dev, prog, &st, "world"),
         None => Ahead::Refused,
     }
 }

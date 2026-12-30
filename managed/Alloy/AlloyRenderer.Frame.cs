@@ -228,6 +228,8 @@ public sealed unsafe partial class AlloyRenderer
         {
             Programs.DropSpliced(keepWanted: Programs.State.SpliceKeepWanted);
         }
+        VkFollowChain();
+        VkHearRefused();
         ContentPrograms.EnsureWanted();
         // #117/#119: the lighting rig, the draw state and the batch BUILD are bracket preamble -- both
         // colour-bracket passes draw the same staged batches, and building twice would revalidate (and

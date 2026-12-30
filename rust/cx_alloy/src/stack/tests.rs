@@ -267,7 +267,7 @@ fn a_stage_says_whether_it_can_draw_before_it_does() {
     assert_eq!(s.ready(&dev, 0, fmt), 0, "never loaded: its draw asks for it");
     assert_eq!(load(&mut s, &dev, 0), 0);
     assert_eq!((s.ready(&dev, 0, 0), dev.live("pipeline")), (0, 0), "no target yet: nothing is asked of the device");
-    dev.refuse("post test", Refusal::NotYet);
+    dev.refuse("post test", Refusal::Later);
     assert_eq!(s.ready(&dev, 0, fmt), SKIP_WAITS);
     let out = rec(&mut s, &dev, &frame(0));
     assert_eq!((out.status, out.skipped), (status::RECORDED, SKIP_WAITS));

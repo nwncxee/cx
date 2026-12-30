@@ -1,6 +1,6 @@
 //! The C ABI of a server's hosted stages (`cx_alloy::programs::content`): a content pair is read into a handle
 //! ([`cxrs_prog_content_read`]), whose programs are compiled off the game's thread and taken with
-//! [`cxrs_prog_content_poll`]; a sky pair is built at once ([`cxrs_prog_sky`]).
+//! [`cxrs_prog_content_poll`]; a sky pair is built at once ([`cxrs_prog_sky`]), or as a set ([`super::stage_set`]).
 //!
 //! **Thread:** the game's, every call.
 
@@ -45,7 +45,7 @@ pub const PAIR_COVER: u32 = 8;
 ///
 /// # Safety
 /// `p` readable, and each text valid for its length while the answer is used.
-unsafe fn names<'a>(p: *const PairNames) -> Option<(Names<'a>, u32, u32)> {
+pub(super) unsafe fn names<'a>(p: *const PairNames) -> Option<(Names<'a>, u32, u32)> {
     if !out_ok(p.cast_mut()) {
         return None;
     }
@@ -154,6 +154,8 @@ pub const POLL_READY: u32 = 2;
 pub const POLL_REFUSED: u32 = 3;
 /// There is none, since the images of its native halves cannot be bound.
 pub const POLL_REFUSED_UNITS: u32 = 4;
+/// A set's alone ([`super::stage_set`]): as waiting, but the device refused what is missing, and tries it again later.
+pub const POLL_LATER: u32 = 5;
 
 /// What a poll found; the buffer is the caller's to free.
 #[repr(C)]

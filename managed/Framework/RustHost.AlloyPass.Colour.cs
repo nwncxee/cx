@@ -72,11 +72,23 @@ internal struct RustAlloyFrameBinds
     private uint _pad;
 }
 
+/// <summary>Which draws have a missing pipeline built on the spot (<c>cx_alloy::colour::program::Waits</c>): all of them, those nothing
+/// stands in for, none.</summary>
+internal enum DrawWaits : byte { All, Bare, None }
+
 /// <summary>The colour machinery's exports (<c>rust/cx_ffi/src/alloy/pass_colour.rs</c>). Game thread only.</summary>
 public static unsafe partial class RustHost
 {
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern ulong cxrs_alloy_colour_prog_add(nint dev, ulong handle);
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void cxrs_alloy_colour_waits(DrawWaits which);
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern ulong cxrs_alloy_colour_unheard(nint dev);
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern byte cxrs_alloy_colour_follow(nint dev, ulong old, ulong next);
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern byte cxrs_alloy_colour_drawn(nint dev, ulong h);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern nuint cxrs_alloy_colour_own(RustAlloyPlanEntry* plan, nuint nPlan, int* units, nuint nUnits, ImageBinding* own, nuint nOwn,
                                                        ImageBinding* output, nuint cap);

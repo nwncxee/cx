@@ -208,12 +208,15 @@ public static unsafe class Native
     /// window, so a CX panel steps aside while one is open. Read from the engine per ask, never latched. An
     /// unresolved <c>CGuiMan</c> row reads as no modal rather than as the vtable word: a caller gates the class
     /// with <c>EngineLayout.Require</c>, which is where the stand-down is announced.</summary>
-    public static bool ModalPanelUp()
+    public static bool ModalPanelUp() => ModalPanels() > 0;
+
+    /// <summary>How many are up. The game's area load screen is one of them for as long as it exists.</summary>
+    internal static int ModalPanels()
     {
         IntPtr gm = GuiManSym;
-        if (gm == IntPtr.Zero || EngineLayout.GuiManModalCount == 0) return false;
-#pragma warning disable RS0030 // Native.ModalPanelUp is the one reader of the modal stack's depth
-        return *(IntPtr*)gm != IntPtr.Zero && new CGuiMan(*(IntPtr*)gm).ModalCount > 0;
+        if (gm == IntPtr.Zero || EngineLayout.GuiManModalCount == 0) return 0;
+#pragma warning disable RS0030 // Native.ModalPanels is the one reader of the modal stack's depth
+        return *(IntPtr*)gm != IntPtr.Zero ? new CGuiMan(*(IntPtr*)gm).ModalCount : 0;
 #pragma warning restore RS0030
     }
 

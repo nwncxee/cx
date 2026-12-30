@@ -95,6 +95,7 @@ pub(crate) fn destroy(sh: &Shared, b: &mut Backend, id: ShaderId) -> Outcome<()>
         return Ok(());
     };
     b.pipe.refused.drop_shader(id.0);
+    b.pipe.parts_ahead.drop_shader(id.0);
     library::drop_libraries(sh, b, id.0);
     library::retire_module(sh, b, id.0, s.module);
     Ok(())

@@ -645,6 +645,8 @@ pub fn free(dev: &impl PassDevice, h: Handle) -> bool {
 /// What a holder reads of a program.
 pub struct View<'a> {
     pub label: &'a str,
+    /// The program of the table it is and the print of its Vulkan text; `None` for one of a text the shim gave.
+    pub of: Option<(Id, [u8; 32])>,
     /// The modules by [`KINDS`]: vertex, fragment, task, mesh, geometry; null for a stage it has none of.
     pub shaders: Shaders,
     pub declares: &'a GlslProgramOut,
@@ -661,30 +663,13 @@ pub fn with<T>(dev: &impl PassDevice, h: Handle, f: impl FnOnce(&View) -> T) -> 
     let m = &p.made;
     Some(f(&View {
         label: &m.label,
+        of: p.key.map(|k| (k.id, m.prints.vk)),
         shaders: p.shaders,
         declares: &m.declares,
         layout: &m.layout,
         writes: m.writes,
         embedded: m.embedded,
     }))
-}
-
-/// [`current`]: the text as GL would compile it is the program's.
-pub const CURRENT_GL: u32 = 1;
-/// [`current`]: the text as Vulkan GLSL is.
-pub const CURRENT_VK: u32 = 2;
-
-/// Is program `h`'s text still what the chain gives? `CURRENT_*` bits, and the name an override that broke the program's
-/// contract is counted under.
-pub fn current(dev: &impl PassDevice, h: Handle, device: DeviceOpts) -> (u32, Option<&'static str>) {
-    let was = GRAPHICS.lock().find(dev.key(), h).and_then(|p| Some((p.key?, p.made.prints)));
-    let Some((key, was)) = was.filter(|_| chain::on_game_thread()) else { return (0, None) };
-    let Ok(t) = Live(key).text(false, &mut HostLog) else { return (0, None) };
-    let lost = t.fell_back.then(|| broken(key.id));
-    let now = Text::of(key, Ok(t), device);
-    let gl = if now.prints.gl == was.gl { CURRENT_GL } else { 0 };
-    let vk = if now.vk.error.is_none() && now.prints.vk == was.vk { CURRENT_VK } else { 0 };
-    (gl | vk, lost)
 }
 
 // whole shipped stages go through the translator there: minutes under Miri

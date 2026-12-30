@@ -7,14 +7,15 @@
 use core::mem::size_of;
 
 use cx_core::alloy::async_jobs::{
-    ChartLedgerHeaderOut, FrameDiffGateOut, FrameDiffKeyholeProbeOut, FrameDiffKeyholeTermsOut,
-    FrameDiffMetricsOut, FrameDiffRayHitOut, MeshLodCullThreshOut, MeshLodShadowThreshOut,
-    MovieI420LayoutOut, MovieRowsOut, SlotQueueCounters, WaveJobMetaOut, WaveProbeOut,
-    WaveResRefKey, WaveRiffParamsOut, WaveTelemetrySnapshot, area_key_compute_final,
+    ChartLedgerHeaderOut, ChartTally, FrameDiffGateOut, FrameDiffKeyholeProbeOut,
+    FrameDiffKeyholeTermsOut, FrameDiffMetricsOut, FrameDiffRayHitOut, MeshLodCullThreshOut,
+    MeshLodShadowThreshOut, MovieI420LayoutOut, MovieRowsOut, SlotQueueCounters, WaveJobMetaOut,
+    WaveProbeOut, WaveResRefKey, WaveRiffParamsOut, WaveTelemetrySnapshot, area_key_compute_final,
     area_key_fold_i64, area_key_fold_placeables, area_key_fold_tileset, area_key_validate_end,
-    chart_ledger_budget_bytes, chart_ledger_expected_bytes, chart_ledger_prune_plan,
-    chart_ledger_serialize, chart_ledger_unpack_body, chart_ledger_validate_header, cube_strip_cut,
-    cube_strip_place, cube_strip_rotate, framediff_centre_ray_aabb, framediff_compare_metrics,
+    chart_ledger_expected_bytes, chart_ledger_prune_plan, chart_ledger_serialize,
+    chart_ledger_shares, chart_ledger_unpack_body, chart_ledger_validate_header, chart_tally_add,
+    chart_tally_encode, cube_strip_cut, cube_strip_place, cube_strip_rotate,
+    framediff_centre_ray_aabb, framediff_compare_metrics,
     framediff_keyhole_probe_eval, framediff_keyhole_terms, framediff_select_top_k,
     framediff_step_gate, mesh_lod_box_flags, mesh_lod_character_level, mesh_lod_cull_thresholds,
     mesh_lod_drawn_add, mesh_lod_level, mesh_lod_shadow_level, mesh_lod_shadow_thresholds,
@@ -859,15 +860,67 @@ pub unsafe extern "C" fn cxrs_p19_async_chart_expected_bytes(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_async_chart_budget_bytes(
-    total_bytes: i64,
-    percent: u64,
-    min_bytes: u64,
-) -> u64 {
-    if percent > 100 {
-        return min_bytes;
+pub unsafe extern "C" fn cxrs_p19_async_chart_shares(
+    limit: i64,
+    held: u64,
+    free: u64,
+    out_charts: *mut u64,
+    out_bakes: *mut u64,
+) -> u8 {
+    if !mut_ptr_ok(out_charts) || !mut_ptr_ok(out_bakes) || !ranges_disjoint(out_charts, 1, out_bakes, 1) {
+        return 0;
     }
-    chart_ledger_budget_bytes(total_bytes, percent, min_bytes)
+    let (charts, bakes) = chart_ledger_shares(limit, held, free);
+    unsafe {
+        out_charts.write(charts);
+        out_bakes.write(bakes);
+    }
+    1
+}
+
+/// Puts `tally` at `out`, which is exactly as long.
+unsafe fn put_tally(tally: &ChartTally, out: *mut u8, out_len: usize) -> u8 {
+    let bytes = chart_tally_encode(tally);
+    match unsafe { checked_bytes_mut(out, out_len) } {
+        Some(dst) if dst.len() == bytes.len() => {
+            dst.copy_from_slice(&bytes);
+            1
+        }
+        _ => 0,
+    }
+}
+
+/// The saved tally with what was written since, at `out`; 0 when the folder has to be counted.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_p19_async_chart_tally_add(
+    saved: *const u8,
+    saved_len: usize,
+    charts: i64,
+    bakes: i64,
+    limit: i64,
+    free: u64,
+    now: i64,
+    out: *mut u8,
+    out_len: usize,
+) -> u8 {
+    let Some(tally) = (unsafe { checked_bytes(saved, saved_len) })
+        .and_then(|saved| chart_tally_add(saved, charts, bakes, limit, free, now))
+    else {
+        return 0;
+    };
+    unsafe { put_tally(&tally, out, out_len) }
+}
+
+/// The tally of a folder counted at `now`, at `out`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_p19_async_chart_tally_counted(
+    charts: u64,
+    bakes: u64,
+    now: i64,
+    out: *mut u8,
+    out_len: usize,
+) -> u8 {
+    unsafe { put_tally(&ChartTally { charts, bakes, counted: now }, out, out_len) }
 }
 
 #[unsafe(no_mangle)]
@@ -1457,6 +1510,37 @@ mod tests {
             assert_eq!(ct.char_lod_px1, 30.0);
             assert_eq!(ct.char_lod_px2, 12.5);
             assert_eq!(ct.player_full, 1);
+        }
+    }
+
+    #[test]
+    fn miri_a_chart_tally_is_counted_saved_and_added_to() {
+        let (limit, free, now) = (8192i64 << 20, u64::MAX, 1_800_000_000i64);
+        let mut saved = [0u8; 28];
+        let mut next = [0u8; 28];
+        // version 1, 0x0201 bytes of charts, 0x0403 of bakes, and 1800000000 = 0x6B49D200
+        let counted = *b"\x01\0\0\0\x01\x02\0\0\0\0\0\0\x03\x04\0\0\0\0\0\0\x00\xd2\x49\x6b\0\0\0\0";
+        unsafe {
+            assert_eq!(cxrs_p19_async_chart_tally_counted(0x0201, 0x0403, now, saved.as_mut_ptr(), 28), 1);
+            assert_eq!(saved, counted);
+            assert_eq!(
+                cxrs_p19_async_chart_tally_add(saved.as_ptr(), 28, 0x10, -3, limit, free, now, next.as_mut_ptr(), 28),
+                1
+            );
+            assert_eq!((next[4], next[5], next[12], next[13]), (0x11, 0x02, 0x00, 0x04));
+
+            // none saved, and room for less than a tally
+            assert_eq!(
+                cxrs_p19_async_chart_tally_add(ptr::null(), 0, 0, 0, limit, free, now, next.as_mut_ptr(), 28),
+                0
+            );
+            assert_eq!(cxrs_p19_async_chart_tally_counted(1, 2, now, next.as_mut_ptr(), 27), 0);
+            assert_eq!(cxrs_p19_async_chart_tally_counted(1, 2, now, ptr::null_mut(), 28), 0);
+
+            let (mut charts, mut bakes) = (0u64, 0u64);
+            assert_eq!(cxrs_p19_async_chart_shares(limit, 0, free, &mut charts, &mut bakes), 1);
+            assert_eq!((charts, bakes), (2048 << 20, 6144 << 20));
+            assert_eq!(cxrs_p19_async_chart_shares(limit, 0, free, &mut charts, ptr::null_mut()), 0);
         }
     }
 }

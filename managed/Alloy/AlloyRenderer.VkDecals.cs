@@ -43,17 +43,11 @@ public sealed unsafe partial class AlloyRenderer
     private static VkDecalState _vkDecals = new();
 
     /// <summary>Drop the compiled decal writer program on <paramref name="vk"/> while preserving layer targets.
-    /// On a content edge, keep the standing program and its warm pipelines when the spliced GLSL text is unchanged.</summary>
+    /// On a content edge a standing program is <see cref="VkFollowChain"/>'s to replace.</summary>
     private static void VkDecalDropPrograms(VkBackend vk, bool contentEdge = false)
     {
         VkDecalState d = _vkDecals;
-        if (d.Dev != vk) return;
-        if (contentEdge && d.Prog != null && _log is ExtenderLog log)
-        {
-            VkProg? next = VkGet(vk, ProgId.Decal, reuse: d.Prog);
-            if (ReferenceEquals(next, d.Prog)) return;
-            if (next != null) { VkProgFree(vk, d.Prog); d.Prog = next; d.Failed = false; return; }
-        }
+        if (d.Dev != vk || contentEdge && d.Prog != null) return;
         VkProgFree(vk, d.Prog);
         d.Prog = null;
         d.Failed = false;
@@ -125,15 +119,11 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Batch <paramref name="g"/>'s content pair as a decal writer, null when it has none, or its program or
     /// pipeline is still compiling.</summary>
-    private static VkProg? VkDecalOwn(int g, bool underHold)
+    private static VkProg? VkDecalOwn(int g)
     {
         int feat = _batch[g].Feat;
-        if (!ShaderFeatures.IsContent(feat) || !ContentPrograms.AskReady(feat) || !ContentPrograms.WritesDecal(feat)
-            || VkContent(feat, ContentVariant.Decal) is not { } own) return null;
-        if (underHold) return own;
-        int fmt = _batch[g].Vao & ~DbArenaVaoBit;
-        return (uint)fmt < MeshArena.Formats && !MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull
-               && !VkTryPipeline(own, fmt, VkTargets.Decal, 0, out _, asyncOnly: true) ? null : own;
+        return ShaderFeatures.IsContent(feat) && ContentPrograms.AskReady(feat) && ContentPrograms.WritesDecal(feat)
+               ? VkContentReady(feat, ContentVariant.Decal, g, VkTargets.Decal, 0) : null;
     }
 
     /// <summary>Batches [<paramref name="from"/>, <paramref name="to"/>) -- the frame's ground decals, off the
@@ -173,7 +163,7 @@ public sealed unsafe partial class AlloyRenderer
             d.Left[g] = true;
             // every ground decal is lit by construction (AlloyRenderer.DbDecal); an unlit one has no writer here
             if (!_batch[g].Lit) { s.Skipped += _batch[g].Len; continue; }
-            VkProg? own = VkDecalOwn(g, vk.UnderHold);
+            VkProg? own = VkDecalOwn(g);
             DecalWriter writer = DecalWriterOf(own != null, ContentPrograms.MayAlterAlpha(_batch[g].Feat));
             if (writer == DecalWriter.None) continue;
             VkProg p = writer == DecalWriter.Own ? own! : d.Prog!;

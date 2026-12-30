@@ -23,6 +23,65 @@ public sealed unsafe partial class CasterPass
         return was;
     }
 
+    // Given shadow maps baked without a content pair's layered twin, which is on its way
+    // When a worker is still at it, and when the pair is dropped before it comes
+    // Then the maps wait for it, and in the second case bake once more and wait no longer, or every later load would wait with them
+    [SelfCheckSuite(SuitePhase.BeforeServices)]
+    internal static void PendingContentSelfCheck(ExtenderLog log)
+    {
+        const string Vs = "cx_sc_stock_vs", Fs = "cx_fixcutpre";
+        var check = new Checker(log, "CasterPass.PendingContentSelfCheck");
+        (object pairs, bool invalidate) = (ContentPrograms.TakeForCheck(), _invalidate);
+        VkBackend vk = VkBackend.Headless(log, 64);
+        var s = new CasterVkState { Dev = vk };
+        try
+        {
+            HostedFixture.Over(static n => n == Vs ? ContentStage.Stock.Vs : ContentStage.FixtureText(n), () =>
+            {
+                int feat = ContentPrograms.Register(Db.MtrDef.Parse(System.Text.Encoding.ASCII.GetBytes($"customshadervs {Vs}\ncustomshaderfs {Fs}\n"), "selfcheck"));
+                bool? waits = null;
+                for (int i = 0; waits == null && i < 8; i++)
+                {
+                    RustHost.ContentClear();
+                    Asked(feat);
+                    s.PendingContent.Add(feat);
+                    VkPollPendingContent(vk, s);
+                    bool kept = s.PendingContent.Remove(feat);
+                    // a worker that was done before the maps looked says nothing about them
+                    if (Asked(feat) == ContentPoll.Waiting) waits = kept;
+                }
+                check.Expect(waits == true, waits == null ? "precondition: the twin was never seen on its way" : "the maps do not wait for a twin that a worker is at");
+                foreach ((string when, Action drop) in ((string, Action)[])
+                    [("the module is left", static () => ContentPrograms.DropSpliced()), ("the content changes", static () => ContentPrograms.DropSpliced(keepWanted: true)),
+                     ("all that was compiled is forgotten", RustHost.ContentClear)])
+                {
+                    check.Expect(Asked(feat) != ContentPoll.Unasked, $"precondition: the pair has a layered twin before {when}");
+                    s.PendingContent.Add(feat);
+                    drop();
+                    _invalidate = false;
+                    VkPollPendingContent(vk, s);
+                    check.Expect(s.PendingContent.Count == 0 && _invalidate, $"{when}, and the maps still wait for a twin that nobody compiles");
+                    s.PendingContent.Clear();
+                }
+                return true;
+            });
+        }
+        finally
+        {
+            ContentPrograms.DropSpliced();
+            ContentPrograms.PutBackForCheck(pairs);
+            _invalidate = invalidate;
+        }
+        log.Info(check.Ok ? "CasterPass.PendingContentSelfCheck: passed" : "CasterPass.PendingContentSelfCheck: FAILED");
+
+        static ContentPoll Asked(int feat)
+        {
+            ContentPrograms.Want(feat);
+            ContentPrograms.EnsureWanted();
+            return ContentPrograms.Ask(null, feat, ContentVariant.CasterLayer, out _, out _);
+        }
+    }
+
     /// <summary>An epoch's far plane holds while the camera's moves inside its band, and a frame whose cubes ran spends the
     /// epoch with no sun pass beside them: an interior's pages kept every face forced for good otherwise.</summary>
     private static bool ReceiverEpochHolds()

@@ -740,6 +740,20 @@ fn a_caster_hears_of_a_failure_once_and_of_the_image_that_comes_after_all() {
     assert_eq!((landed(&t), t.take_stream(&mut out), out[0]), (1, 1, id));
 }
 
+/// One that cast nothing for as long as its texture loaded (watch 2) is drawn without it from now on, and casts; one that cast
+/// solid (watch 1) goes on so.
+#[test]
+fn a_failure_is_told_of_to_who_waited_for_anything() {
+    let mut t = TexSlots::new();
+    let ids = ["card", "wall"].map(|n| take(&mut t, n));
+    for (id, watch) in ids.into_iter().zip([2, 1]) {
+        t.lent().stream_watch[slot_of(id)].set(watch);
+        t.fail(slot_of(id), Failure::ForGood, 0, &mut nobody);
+    }
+    let mut out = [0; 4];
+    assert_eq!((t.take_stream(&mut out), out[0]), (1, ids[0]));
+}
+
 #[test]
 fn a_table_of_waiting_textures_costs_a_frame_nothing_until_one_is_due() {
     let mut t = TexSlots::new();

@@ -32,11 +32,9 @@ internal static unsafe class BakeCacheNative
 
 /// <summary>The bake cache: one blob per page bake under <c>charts/</c> in CX's cache folder -- the bake's union readback
 /// deflated behind a table of the rects it holds (A and B as their compressed blocks, C raw) -- with an
-/// in-memory index over every blob's table, so adoption uploads straight out of the union, no allocation.</summary>
+/// in-memory index over the newest blobs' tables, so adoption uploads straight out of the union, no allocation.</summary>
 internal sealed unsafe class BakeCache
 {
-    /// <summary>Blobs written between prunes (a blob is a page: 32 is a budget's worth).</summary>
-    private const int PruneEvery = 32;
     internal const string Ext = ".lmp";
     /// <summary>The area plan beside the page blobs, named by the area key.</summary>
     internal const string AreaExt = ".lma";
@@ -114,7 +112,6 @@ internal sealed unsafe class BakeCache
     private readonly List<NativeBuffer<byte>> _unionPool = new(UnionPoolMax);
     private Thread? _thread;
     private ExtenderLog? _log;
-    private int _writes;
     /// <summary>The folder the blobs live in, null = CX's own cache folder; the index answers for it once built.</summary>
     private string? _dir;
     private bool _indexed;
@@ -254,13 +251,17 @@ internal sealed unsafe class BakeCache
         }
     }
 
-    private readonly record struct IndexFile(string FullPath, long Length, long LastWriteTicks, bool IsOld);
+    /// <summary>Blobs whose tables the index reads, the newest: the session's first probe waits for every one of them, and the folder
+    /// may hold four times as many. An older blob still answers for its whole area, through the plan that names it.</summary>
+    private int _indexMax = 3072;
 
-    /// <summary>Once, when the thread starts: every blob's table into the index (oldest first, so a later bake
-    /// of a key wins), then the dead weight out -- blobs of another format version and the per-rect files of
-    /// the old scheme (<c>.lmr</c>), which the prune counted against the budget and never deleted on its own.
-    /// Scans the cache folder in a single <see cref="FileSystemEnumerable{TResult}"/> pass so tens of thousands
-    /// of <c>.bin</c> mesh charts are skipped without <c>stat()</c>.</summary>
+    private readonly record struct IndexFile(string FullPath, bool IsOld);
+
+    /// <summary>Once, before the first probe: the tables of the newest blobs into the index (oldest first, so a later bake of a key
+    /// wins; a blob is named by the clock), then the dead weight out -- blobs of another format version and the per-rect files of the
+    /// old scheme (<c>.lmr</c>), which the prune does not know. The hundreds of thousands of <c>.bin</c> mesh charts beside them are
+    /// passed over by name, without a <c>stat()</c>. It takes no read permit: a table is a few KiB, and thousands of them in a row
+    /// would keep the textures of the area from theirs.</summary>
     private void BuildIndex()
     {
         _indexed = true;
@@ -268,66 +269,53 @@ internal sealed unsafe class BakeCache
         {
             string dir = Dir;
             if (!Directory.Exists(dir)) return;
-            var blobs = new List<IndexFile>();
-            var oldFiles = new List<IndexFile>();
-            bool scanGated = !LightmapBake.Hold;
-            if (scanGated) NwSyncReader.WaitBackgroundIo(acquirePermit: true);
-            try
+            var blobs = new List<string>();
+            var oldFiles = new List<string>();
+            int names = 0;
+            var enumerator = new FileSystemEnumerable<IndexFile>(
+                dir,
+                static (ref FileSystemEntry entry) => new IndexFile(entry.ToFullPath(), entry.FileName.EndsWith(".lmr", StringComparison.OrdinalIgnoreCase)),
+                new EnumerationOptions { IgnoreInaccessible = true, ReturnSpecialDirectories = false })
             {
-                var enumerator = new FileSystemEnumerable<IndexFile>(
-                    dir,
-                    static (ref FileSystemEntry entry) => new IndexFile(
-                        entry.ToFullPath(),
-                        entry.Length,
-                        entry.LastWriteTimeUtc.UtcTicks,
-                        entry.FileName.EndsWith(".lmr", StringComparison.OrdinalIgnoreCase)),
-                    new EnumerationOptions { IgnoreInaccessible = true, ReturnSpecialDirectories = false })
+                ShouldIncludePredicate = (ref FileSystemEntry e) =>
                 {
-                    ShouldIncludePredicate = static (ref FileSystemEntry e) =>
-                        !e.IsDirectory && (e.FileName.EndsWith(Ext, StringComparison.OrdinalIgnoreCase)
-                                        || e.FileName.EndsWith(".lmr", StringComparison.OrdinalIgnoreCase)),
-                };
-                foreach (IndexFile f in enumerator)
-                {
-                    if (f.IsOld) oldFiles.Add(f);
-                    else blobs.Add(f);
-                }
-            }
-            finally { if (scanGated) NwSyncReader.ReleaseBackgroundIo(); }
+                    if (++names % 4096 == 0 && !LightmapBake.Hold) NwSyncReader.WaitBackgroundIo(acquirePermit: false);
+                    return !e.IsDirectory && (e.FileName.EndsWith(Ext, StringComparison.OrdinalIgnoreCase)
+                                           || e.FileName.EndsWith(".lmr", StringComparison.OrdinalIgnoreCase));
+                },
+            };
+            foreach (IndexFile f in enumerator) (f.IsOld ? oldFiles : blobs).Add(f.FullPath);
 
-            blobs.Sort(static (a, b) => a.LastWriteTicks.CompareTo(b.LastWriteTicks));
+            blobs.Sort(StringComparer.Ordinal);
             byte[]? tableScratch = null;
-            int stale = 0; long staleBytes = 0;
-            for (int i = 0; i < blobs.Count; i++)
+            int stale = 0, past = Math.Max(0, blobs.Count - _indexMax); long staleBytes = 0;
+            for (int i = past; i < blobs.Count; i++)
             {
-                IndexFile f = blobs[i];
-                Entry[]? table;
-                bool gated = !LightmapBake.Hold;
-                if (gated) NwSyncReader.WaitBackgroundIo(acquirePermit: true);
-                try { table = ReadTable(f.FullPath, ref tableScratch); }
-                finally { if (gated) NwSyncReader.ReleaseBackgroundIo(); }
-                if (table == null)
-                {
-                    staleBytes += f.Length;
-                    try { File.Delete(f.FullPath); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-                    stale++;
-                    continue;
-                }
-                Index(f.FullPath, table);
+                if (!LightmapBake.Hold) NwSyncReader.WaitBackgroundIo(acquirePermit: false);
+                if (ReadTable(blobs[i], ref tableScratch) is { } table) Index(blobs[i], table);
+                else { staleBytes += Sweep(blobs[i]); stale++; }
             }
-            int old = 0; long oldBytes = 0;
-            for (int i = 0; i < oldFiles.Count; i++)
-            {
-                IndexFile f = oldFiles[i];
-                oldBytes += f.Length;
-                try { File.Delete(f.FullPath); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-                old++;
-            }
+            if (staleBytes > 0 && _dir == null) MeshChart.LedgerWrote(dir, 0, -staleBytes);
+            long oldBytes = 0;
+            for (int i = 0; i < oldFiles.Count; i++) oldBytes += Sweep(oldFiles[i]);
             _log?.Info($"LightmapBake: bake cache indexed -- {_index.Count} rects in {_files.Count} page blobs"
+                       + (past > 0 ? $", {past} older ones left to their area plans" : "")
                        + (stale > 0 ? $", {stale} blobs of older formats swept ({staleBytes >> 20} MiB)" : "")
-                       + (old > 0 ? $", {old} per-rect files of the old scheme swept ({oldBytes >> 20} MiB)" : ""));
+                       + (oldFiles.Count > 0 ? $", {oldFiles.Count} per-rect files of the old scheme swept ({oldBytes >> 20} MiB)" : ""));
         }
         catch (Exception e) { _log?.Info($"LightmapBake: the bake cache index faulted -- {e.Message}"); }
+    }
+
+    /// <summary>Delete a file of no more use; returns the bytes that are gone with it.</summary>
+    private static long Sweep(string file)
+    {
+        try
+        {
+            long bytes = new FileInfo(file).Length;
+            File.Delete(file);
+            return bytes;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return 0; }
     }
 
     private void Index(string file, Entry[] table)
@@ -816,30 +804,26 @@ internal sealed unsafe class BakeCache
         return CacheFile.Write(file, ms.GetBuffer().AsSpan(0, (int)ms.Length));
     }
 
-    /// <summary>Cache-thread write reusing <see cref="_writeScratch"/> so page-blob writes avoid LOH stream growth.</summary>
+    /// <summary>Cache-thread write reusing <see cref="_writeScratch"/> so page-blob writes avoid LOH stream growth. The read permit,
+    /// which a texture may be waiting for, covers the write alone: deflating a page takes longer than that.</summary>
     private bool WriteSerializedCached(string file, Action<Stream> fill)
     {
         _writeScratch ??= new MemoryStream(1 << 20);
         _writeScratch.SetLength(0);
         fill(_writeScratch);
-        return CacheFile.Write(file, _writeScratch.GetBuffer().AsSpan(0, (int)_writeScratch.Length));
+        ReadOnlySpan<byte> bytes = _writeScratch.GetBuffer().AsSpan(0, (int)_writeScratch.Length);
+        bool gated = !LightmapBake.Hold;
+        if (gated) NwSyncReader.WaitBackgroundIo(acquirePermit: true);
+        try { return _dir == null ? MeshChart.LedgerPut(file, bytes, bake: true) : CacheFile.Write(file, bytes); }
+        finally { if (gated) NwSyncReader.ReleaseBackgroundIo(); }
     }
 
-    /// <summary>One blob per page bake, named by the wall clock (the index orders by mtime anyway); its rects
+    /// <summary>One blob per page bake, named by the wall clock, the order the index reads them in; its rects
     /// join the index at once so a repack inside the session hits them.</summary>
     private void WriteBlob(Job j)
     {
-        string dir = Dir;
-        string file = Path.Combine(dir, j.File!);
-        bool gated = !LightmapBake.Hold;
-        if (gated) NwSyncReader.WaitBackgroundIo(acquirePermit: true);
-        try
-        {
-            if (!WriteSerializedCached(file, s => SerializeTo(s, j.Page, j.X0, j.Y0, j.Uw, j.Uh, j.Table!, j.Data!))) return;
-            if (_indexed) Index(file, j.Table!);
-            if (++_writes % PruneEvery == 0) MeshChart.PruneBakes(dir, (long)Lightmap.Disk.V << 20);
-        }
-        finally { if (gated) NwSyncReader.ReleaseBackgroundIo(); }
+        string file = Path.Combine(Dir, j.File!);
+        if (WriteSerializedCached(file, s => SerializeTo(s, j.Page, j.X0, j.Y0, j.Uw, j.Uh, j.Table!, j.Data!)) && _indexed) Index(file, j.Table!);
     }
 
     /// <summary>Cache thread: the area plan and every union its page plan names, inflated and held for
@@ -871,7 +855,12 @@ internal sealed unsafe class BakeCache
             _log?.Info($"LightmapBake: the area bake cache for {key:x16} is refused ({why}) -- the area packs and probes its rects as on a first visit");
         }
         else if (plan == null) _log?.Info($"LightmapBake: no area bake cache for {key:x16} -- first visit");
+        Union[]? used = plan?.Unions;
         lock (_gate) _outArea.Enqueue((key, plan));
+        if (used == null) return;
+        // a visit too short to write the plan again is a use of it all the same
+        MeshChart.LedgerTouch(file);
+        for (int i = 0; i < used.Length; i++) MeshChart.LedgerTouch(Path.Combine(dir, used[i].File));
     }
 
     /// <summary>Every union of a plan, read and inflated in parallel; null (with <paramref name="why"/> set) the
@@ -925,8 +914,6 @@ internal sealed unsafe class BakeCache
     /// the prune ages them together rather than leaving a plan pointing at files it outlived.</summary>
     private void WriteArea(LightmapAreaPlan plan)
     {
-        bool gated = !LightmapBake.Hold;
-        if (gated) NwSyncReader.WaitBackgroundIo(acquirePermit: true);
         try
         {
             string dir = Dir;
@@ -941,10 +928,8 @@ internal sealed unsafe class BakeCache
                 string f = Path.Combine(dir, plan.Unions[i].File);
                 try { if (File.Exists(f)) File.SetLastWriteTimeUtc(f, now); } catch (Exception) { }
             }
-            MeshChart.PruneBakes(dir, (long)Lightmap.Disk.V << 20);
         }
         catch (Exception e) { _log?.Info($"LightmapBake: the area bake cache for {plan.Key:x16} could not be written -- {e.Message}"); }
-        finally { if (gated) NwSyncReader.ReleaseBackgroundIo(); }
     }
 
     /// <summary>Headless: the round trip of a two-rect union and the refusals.</summary>
@@ -1026,6 +1011,23 @@ internal sealed unsafe class BakeCache
                 }
                 check.Expect(firstAddr != 0 && firstAddr == fifthAddr,
                     "evicting the oldest LRU union recycles its native buffer into the next inflate");
+
+                // Given more page blobs than the index reads
+                // When a rect of the oldest and one of the newest are asked for
+                // Then the newest has it, and the oldest was not read
+                bool Has(ulong key)
+                {
+                    cache.ProbeBatch([new ProbeReq(40, key, 16, 8)]);
+                    cache.DrainBatchForCheck();
+                    bool has = cache.TryTake(out _, out _, out UnionBuf? u, out _, out _, out _, out _) && u != null;
+                    u?.Release();
+                    return has;
+                }
+                int indexMax = cache._indexMax;
+                cache._indexMax = 2;
+                cache.Retarget(lruDir);
+                check.Expect(Has(0x10000UL + BlobCacheMaxEntries + 1) && !Has(0x1234), "the index reads the newest page blobs, and no more than it may");
+                cache._indexMax = indexMax;
 
                 // Large (>85 KiB LOH threshold) union inflates off the managed heap with minimal managed allocation
                 const int lw = 256, lh = 128;   // 256*128*3 = 98304 B (past LOH threshold)

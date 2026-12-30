@@ -25,6 +25,7 @@ pub mod interact;
 pub mod inventory;
 pub mod light_trace;
 pub mod load_bar;
+pub mod load_wait;
 pub mod map;
 #[cfg(not(verus_keep_ghost))]
 pub mod mod_manifest;

@@ -220,9 +220,12 @@ internal static unsafe class SkyEngine
     }
 
     /// <summary>What the last drawn sky does to the world: light for the area's ambient, and how far one sees in its bank of
-    /// fog (0: none). Game thread, once per fold; allocates nothing.</summary>
+    /// fog (0: none). Nothing before the engine has taken the sky over. Game thread, once per fold; allocates nothing.</summary>
     internal static void World(out System.Numerics.Vector3 light, out float see)
     {
+        light = default;
+        see = 0f;
+        if (!SkyStage.EngineDraws) return;
         RustSkyWorld w;
         RustHost.cxrs_sky_world(&w);
         light = w.Light;

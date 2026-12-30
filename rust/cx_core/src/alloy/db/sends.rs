@@ -25,8 +25,9 @@ pub struct Keys {
     pub table: i64,
     /// Moves when a texture gets another place.
     pub moved: i64,
-    /// The place of what a record without a picture samples, and without another map.
+    /// The place of what a record without a picture samples, one whose picture waits for room, and one without another map.
     pub white: u32,
+    pub clear: u32,
     pub none: u32,
 }
 
@@ -131,7 +132,11 @@ impl Sends {
             let mut at = if name != 0 { place(name) } else { 0 };
             waits |= name != 0 && at == 0;
             if at == 0 {
-                at = if k == 0 { self.keys.white } else { self.keys.none };
+                at = match k {
+                    0 if name != 0 => self.keys.clear,
+                    0 => self.keys.white,
+                    _ => self.keys.none,
+                };
             }
             other |= *to != at;
             *to = at;

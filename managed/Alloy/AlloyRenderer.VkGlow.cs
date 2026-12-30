@@ -53,12 +53,12 @@ public sealed unsafe partial class AlloyRenderer
         s.GlowWarmTried = false;
     }
 
-    /// <summary>Drop the occluder program on <paramref name="vk"/>: at a shader reload, and when the module's own shader
-    /// text, which its vertex stage is spliced from, changes.</summary>
-    private static void VkGlowDropOccluder(VkBackend vk)
+    /// <summary>Drop the occluder program on <paramref name="vk"/>, whose vertex stage is spliced from the module's own shader
+    /// text. On a content edge a standing one is <see cref="VkFollowChain"/>'s to replace.</summary>
+    private static void VkGlowDropOccluder(VkBackend vk, bool contentEdge = false)
     {
         VkGlowState s = _vkGlow;
-        if (s.Dev != vk) return;
+        if (s.Dev != vk || contentEdge && s.Occl != null) return;
         VkProgFree(vk, s.Occl); s.Occl = null;
         s.OcclTried = false;
     }

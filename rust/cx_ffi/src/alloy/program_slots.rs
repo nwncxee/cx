@@ -99,7 +99,7 @@ fn layout_buf(l: &dispatch::Layout) -> P16GlslBuf {
 }
 
 /// What the shim fills and binds of a dispatch, and the pipeline it owns.
-fn made_out(declares: GlslProgramOut, l: &dispatch::Layout, pipe: PipelineId) -> ProgOut {
+pub(super) fn made_out(declares: GlslProgramOut, l: &dispatch::Layout, pipe: PipelineId) -> ProgOut {
     let declares = GlslProgramOut { loose: declares.loose, opaques: declares.opaques, ..Default::default() };
     ProgOut {
         declared: vec_to_buf(pack_program(&declares)),

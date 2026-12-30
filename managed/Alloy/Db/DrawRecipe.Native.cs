@@ -178,6 +178,8 @@ internal static unsafe partial class DrawRecipe
     private static extern void cxrs_recipes_forget_refusal(IntPtr t, int r);
     [DllImport("cxrs"), SuppressGCTransition]
     private static extern int cxrs_recipes_look(IntPtr t, int r, Late* late, int routes, int noted);
+    [DllImport("cxrs"), SuppressGCTransition]
+    private static extern StandIn cxrs_recipes_stand_in(int comes, byte cls, RecipeFlag flags, int env);
     [DllImport("cxrs")]
     private static extern int cxrs_recipes_landed(IntPtr t, int* slots, int len, int routes);
     [DllImport("cxrs"), SuppressGCTransition]

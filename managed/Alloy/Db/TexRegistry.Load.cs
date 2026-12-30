@@ -697,9 +697,11 @@ internal static unsafe partial class TexRegistry
             if (stand(j) is { } text) ApplyWorkerTxiText(j, text);
             return;
         }
-        bool bg = !j.Urgent && !LightmapBake.Hold;
+        // Under a loading screen too: what the game reads there is what brings the screen down.
+        bool bg = !j.Urgent;
         if (!j.TxiLoc.IsNull && !ApplyWorkerTxi(j, bg)) return;
         if (j.Loc.Kind == KindNwSync) { NwSyncWork(j, bg); return; }
+        if (ReadsStore(j)) HasRead(j.Seat);   // its .txi, and the image is a file of its own
         if (bg) NwSyncReader.WaitBackgroundIo(acquirePermit: false);
         Handles handles = _handles ??= new Handles();
         if (j.Fast && !j.Urgent && j.Kind != TexKind.Plt && j.Loc.ResType == DdsResType && j.GridX * j.GridY <= 1
@@ -774,7 +776,7 @@ internal static unsafe partial class TexRegistry
         if (!NwSyncReader.Armed) { j.Why = "NWSync is not armed, and the location has no container path"; return; }
         Span<byte> name = stackalloc byte[j.Loc.Path.Length];
         System.Text.Encoding.ASCII.GetBytes(j.Loc.Path, name);
-        if (!NwSyncReader.TryRead(name, j.Loc.ResType, out byte* data, out int size, out NwSyncReader.ReadStatus st, background: background))
+        if (!NwSyncReader.TryRead(name, j.Loc.ResType, out byte* data, out int size, out NwSyncReader.ReadStatus st, background: background, seat: j.Seat))
         {
             if (st is NwSyncReader.ReadStatus.Busy or NwSyncReader.ReadStatus.Closed)
             {
@@ -961,7 +963,7 @@ internal static unsafe partial class TexRegistry
             // The handle went non-resident above, but the frames in flight were submitted holding it.
             dev.Forget(dead);
         }
-        bool hold = LightmapBake.Hold;
+        bool hold = UnderLoadingScreen;
         PollAsyncUploads(dev);
         bool useAsync = !hold && dev.HasTransfer;
         long budget = (long)(UploadBudgetMs * System.Diagnostics.Stopwatch.Frequency / 1000.0);
@@ -1191,6 +1193,7 @@ internal static unsafe partial class TexRegistry
             cxrs_slots_tell(r.Index);
         }
         FileLanded();
+        SayStall();
         DrainBusyRetries();
         LoadFailedAgain();
         // After draining arrivals so a mask landing on this tick moves CasterPass on this tick rather than a frame late.

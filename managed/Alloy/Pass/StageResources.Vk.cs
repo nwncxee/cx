@@ -32,6 +32,8 @@ internal static unsafe partial class StageResources
         public ImageId[] Tex = [], Prev = [];
         public int[] W = [], H = [], D = [];
         public VkPassProg?[]? Passes;
+        /// <summary>The passes on their way, a set of Rust's (<see cref="SlotPrograms.AskPasses"/>); 0 for none.</summary>
+        public ulong Set;
         public bool Made;
     }
 
@@ -116,10 +118,10 @@ internal static unsafe partial class StageResources
     }
 
     /// <summary>The images of stages <paramref name="a"/> and <paramref name="b"/>, as <see cref="RustHost.ProgStageUnits"/>
-    /// takes them.</summary>
+    /// takes them. A stage still being made (<see cref="Prepare"/>) has its own too: its program is made with it.</summary>
     internal static string VkImageList(int a, int b)
     {
-        if (!Live(a) && !Live(b)) return "";
+        if (!Live(a) && !Live(b) && At(a) is not { Failed: false, Ahead: true }) return "";
         var list = new System.Text.StringBuilder();
         foreach (int id in new[] { a, b })
             if (At(id) is { Failed: false } s)
@@ -240,6 +242,13 @@ internal static unsafe partial class StageResources
             if (p != null) AlloyRenderer.VkDefStageFree(vk, ref p.Stage);
         }
         r.Passes = null;
+        VkDropSet(vk, r);
+    }
+
+    private static void VkDropSet(VkBackend vk, VkStageRes r)
+    {
+        if (r.Set != 0) RustHost.ProgSetDrop(vk.Handle, r.Set);
+        r.Set = 0;
     }
 
     private static void VkDropImages(VkBackend vk, VkStageRes r)
@@ -274,7 +283,8 @@ internal static unsafe partial class StageResources
         for (int i = 0; i < g.Count; i++)
         {
             if (g.Stages[i] is not { } s) continue;
-            if (s.Failed || s.Retired) { VkRelease(vk, v.Stages[i]); continue; }
+            if (s.Failed || s.Retired && !s.Ahead) { VkRelease(vk, v.Stages[i]); continue; }
+            if (s.Retired) continue;
             if (Res(i) is not { } r) continue;
             if (r.Passes == null && !VkBuildPasses(vk, i, s, r, log)) continue;
             if (!VkEnsure(vk, cl, i, s, r, viewport, log)) continue;
@@ -445,19 +455,86 @@ internal static unsafe partial class StageResources
         return true;
     }
 
+    /// <summary>A loading picture hides this frame, or will by the time it is presented, as one that fades out or lets the new area
+    /// in does not. What a native stage needs is then made off it, all at once, and the stage sits out until it is there. On a
+    /// frame that is seen only a sky's is, since something else draws until then (<see cref="MakePasses"/>); any other is built
+    /// where it is asked for.</summary>
+    internal static bool Covered => LightmapBake.Covering || LightmapBake.BeforeFirst || CX.Ui.LoadScreen.Waiting
+                                 || CX.Ui.AreaSwap.Covering && CX.Ui.AreaSwap.Now.Arrive == 0f;
+
+    /// <summary>Has the workers make stage <paramref name="nativeRef"/>, one of CX's own, for it to take over from what draws now:
+    /// it is declared, put away, until <see cref="ContentPoll.Ready"/> says that a <see cref="Declare"/> brings it on with nothing
+    /// left to build. Game thread, once a frame until then.</summary>
+    internal static ContentPoll Prepare(string nativeRef, ExtenderLog? log, out int id)
+    {
+        id = Declare(nativeRef, log, embedded: true, ahead: true);
+        return MakePasses(id, log);
+    }
+
+    /// <summary>Has the workers make stage <paramref name="id"/>'s passes, on a frame that is seen too, for a host that draws with it
+    /// once they are there, and says how far they are. Game thread, once a frame until then.</summary>
+    internal static ContentPoll MakePasses(int id, ExtenderLog? log)
+    {
+        if (At(id) is not { Failed: false } s) return ContentPoll.Refused;
+        s.Waited = true;
+        // the device is the frame's head's to say (VkRun)
+        if (_vk.Dev is not { } vk || _vk.Owner != _gl || Res(id) is not { } r) return ContentPoll.Waiting;
+        return r.Passes != null ? ContentPoll.Ready : VkAskPasses(vk, id, s, r, log);
+    }
+
+    /// <summary>How far the workers are with stage <paramref name="id"/>'s passes, which the first call asks them for. A refusal is
+    /// the stage's.</summary>
+    private static ContentPoll VkAskPasses(VkBackend vk, int id, Stage s, VkStageRes r, ExtenderLog? log)
+    {
+        if (r.Set == 0)
+        {
+            if (!VkPassesThere(id, s, log)) return ContentPoll.Refused;
+            var list = new System.Text.StringBuilder();
+            foreach (Pass p in s.Passes) list.Append(p.Ref).Append(' ').Append(VkPassName(s, p)).Append('\n');
+            r.Set = SlotPrograms.AskPasses(list.ToString(), VkImageList(id, -1));
+        }
+        ContentPoll at = SlotPrograms.Poll(vk, r.Set, all: Covered);
+        if (at == ContentPoll.Refused) Fail(id, "a pass of it did not build as a Vulkan compute pipeline (logged above)", log);
+        if (at != ContentPoll.Unasked) return at;
+        // it went with its device: asked for again
+        r.Set = 0;
+        return ContentPoll.Waiting;
+    }
+
+    private static string VkPassName(Stage s, Pass p) => $"Vulkan pass ({s.Ref}: {p.Ref})";
+
+    private static bool VkPassesThere(int id, Stage s, ExtenderLog? log)
+    {
+        foreach (Pass p in s.Passes)
+            if (!VanillaShader.InChain(p.Ref))
+            { Fail(id, $"pass {p.Ref}.shd is not in the resource chain (or alloy.vanillabridge=0)", log); return false; }
+        return true;
+    }
+
     /// <summary>Every declared pass as a Vulkan compute pipeline -- the <see cref="ShdPassCs"/> wrapper with the pass spliced
     /// in, the override first -- then the swap and overlay rules checked against what the
-    /// passes write. A pass that will not build refuses the whole stage, as on GL.</summary>
+    /// passes write. A pass that will not build refuses the whole stage, as on GL. The workers' where they were asked, as they are
+    /// on a frame nobody sees and for a host that waits for them; else built here. False, too, while they are at it.</summary>
     private static bool VkBuildPasses(VkBackend vk, int id, Stage s, VkStageRes r, ExtenderLog? log)
     {
+        bool waited = s.Waited && s.LastUse < AlloyRenderer.FrameSeq - 1;
+        ContentPoll at = r.Set != 0 || Covered || waited ? VkAskPasses(vk, id, s, r, log) : ContentPoll.Unasked;
+        if (at == ContentPoll.Refused) return false;
+        if (at == ContentPoll.Waiting && Covered) { LoadProgress.BuildWaits(s.Ref); return false; }
+        if ((Covered || waited) && at is ContentPoll.Waiting or ContentPoll.Later) return false;
+        bool made = at == ContentPoll.Ready;
+        if (!made)
+        {
+            VkDropSet(vk, r);
+            if (!VkPassesThere(id, s, log)) return false;
+        }
         r.Passes = new VkPassProg?[s.Passes.Length];
         for (int i = 0; i < s.Passes.Length; i++)
         {
             Pass p = s.Passes[i];
-            if (!VanillaShader.InChain(p.Ref))
-            { Fail(id, $"pass {p.Ref}.shd is not in the resource chain (or alloy.vanillabridge=0)", log); return false; }
-            string what = $"Vulkan pass ({s.Ref}: {p.Ref})";
-            if (VkPass(vk, p.Ref, id, what) is not { } q)
+            string what = VkPassName(s, p);
+            if ((made ? VkPassOf(RustHost.ProgSetTakePass(vk.Handle, r.Set, i, out (int X, int Y, int Z) group), group, id)
+                      : VkPass(vk, p.Ref, id, what)) is not { } q)
             { Fail(id, $"pass {p.Ref}.shd did not build as a Vulkan compute pipeline (logged above)", log); return false; }
             r.Passes[i] = q;
             var stores = new List<ImageBind>();
@@ -469,15 +546,18 @@ internal static unsafe partial class StageResources
             p.Gx = q.Gx; p.Gy = q.Gy; p.Gz = q.Gz;
             log?.Info($"{what}: built, {q.Gx}x{q.Gy}x{q.Gz} work group, {p.Binds.Length} image(s), {p.Samplers.Length} sampler(s)");
         }
+        VkDropSet(vk, r);
         if (!MarkSwaps(s, out string refused) || !OverlayWritten(s, out refused)) { Fail(id, refused, log); return false; }
         return true;
     }
 
     /// <summary>One pass as a pipeline of this stage's. Null, logged, when refused.</summary>
     private static VkPassProg? VkPass(VkBackend? vk, string resref, int id, string what)
+        => VkPassOf(SlotPrograms.StagePass(vk, resref, what, VkImageList(id, -1), out (int X, int Y, int Z) group), group, id);
+
+    private static VkPassProg? VkPassOf(ProgLoaded? made, (int X, int Y, int Z) group, int id)
     {
-        if (SlotPrograms.StagePass(vk, resref, what, VkImageList(id, -1), out (int X, int Y, int Z) group) is not { } p) return null;
-        if (AlloyRenderer.VkDefReflection(p) is not { } st) return null;
+        if (made is not { } p || AlloyRenderer.VkDefReflection(p) is not { } st) return null;
         var q = new VkPassProg { Stage = st, Gx = group.X, Gy = group.Y, Gz = group.Z };
         q.Binds = VkBinds(st.Opaques, id, -1, draw: false);
         return q;

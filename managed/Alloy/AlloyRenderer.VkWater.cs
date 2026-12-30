@@ -101,19 +101,14 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>Drop the compiled Vulkan water stage on <paramref name="vk"/> while preserving snapshot targets and samplers.
-    /// On a content edge, keep the standing water program and its warm pipelines when the spliced GLSL text is unchanged.</summary>
+    /// On a content edge a standing program is <see cref="VkFollowChain"/>'s to replace.</summary>
     private static void VkWaterDropPrograms(VkBackend vk, bool contentEdge = false)
     {
         VkWaterState s = _vkWater;
-        if (s.Dev != vk) return;
-        if (contentEdge && s.Prog != null && _log is ExtenderLog log)
-        {
-            VkProg? next = VkGet(vk, ProgId.Water, reuse: s.Prog);
-            if (ReferenceEquals(next, s.Prog)) return;
-            if (next != null) { VkProgFree(vk, s.Prog); s.Prog = next; s.Failed = false; return; }
-        }
+        if (s.Dev != vk || contentEdge && s.Prog != null) return;
         VkProgFree(vk, s.Prog);
         s.Prog = null;
+        s.PrewarmMask = 0;
         s.Failed = false;
     }
 
@@ -176,9 +171,8 @@ public sealed unsafe partial class AlloyRenderer
         if (fluidReady)
         {
             VkFluidWaterStep(vk, cl, _vkc, log);
-            ref VkFluidArea fa = ref _vkFluid.Area.Current;
-            if (!s.Failed && (!fa.SubdivReady || fa.SubdivRunCount <= 0 || VkWaterAnyStockGroup()))
-                VkWaterProgramEnsure(vk, s, log);
+            VkFluidWaterAsk(vk, _vkFluid);
+            if (!s.Failed && (!VkWaterFluidDraws(s) || VkWaterAnyStockGroup())) VkWaterProgramEnsure(vk, s, log);
         }
         s.EnvLive = env;
         s.Ready = true;
@@ -257,7 +251,7 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>Under the loading hold: build the water program and prewarm its forward pipelines across live arena
+    /// <summary>Under the loading hold: build the water program and have its forward pipelines built across live arena
     /// formats within <paramref name="deadlineTicks"/> without creating viewport targets. True when done.</summary>
     internal static bool VkWaterPrewarmStep(VkBackend vk, long deadlineTicks, ExtenderLog log)
     {
@@ -321,9 +315,9 @@ public sealed unsafe partial class AlloyRenderer
          : noiseReady ? VkWaterRoute.StockWater : VkWaterRoute.Skip;
 
     /// <summary>Does the subdivided fluid surface draw this frame? Then <see cref="FluidWater.IsFluidOwnedSlot"/>
-    /// splits the water class between it and stock water.</summary>
+    /// splits the water class between it and stock water, which draws all of it until the surface's pipelines are there.</summary>
     private static bool VkWaterFluidDraws(VkWaterState s)
-        => FluidWater.Active && s.NoiseReady && _vkFluid.WaterProg != null
+        => FluidWater.Active && s.NoiseReady && _vkFluid.WaterProg != null && _vkFluid.SurfaceMade
         && _vkFluid.Area.Current.SubdivReady && _vkFluid.Area.Current.SubdivRunCount > 0;
 
     /// <summary>Is water group <paramref name="g"/> one the fluid path owns? Batches cut water groups on ownership
@@ -365,7 +359,7 @@ public sealed unsafe partial class AlloyRenderer
             push.AlphaCut = AlloyClasses.Discard(cls);
             VkProg? cp = null;
             if (isContent && ContentPrograms.AskReady(feat))
-                cp = VkContent(feat, ContentVariant.Forward);
+                cp = VkContentReady(feat, ContentVariant.Forward, g, VkTargets.Forward, blendKey);
             VkWaterRoute route = VkWaterRouteFor(isContent, cp != null, s.Ready, s.NoiseReady && s.Prog != null,
                                                  drawFluidSubdiv, fluidOwned);
             if (route == VkWaterRoute.Fluid) continue;

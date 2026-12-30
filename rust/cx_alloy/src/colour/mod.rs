@@ -63,7 +63,7 @@ pub use crate::frame::arena::Arena;
 pub use declared::Reads;
 pub use draw::{Draw, Recorder};
 pub use plan::{FrameBinds, Missing, Names, Own, PlanEntry, SetScratch};
-pub use program::{Ahead, COLOUR, ColourState, PipeState, ProgHandle, Stages};
+pub use program::{Ahead, COLOUR, ColourState, PipeState, ProgHandle, Stages, Waits};
 
 use cx_vk::types::BlendFactor;
 

@@ -57,12 +57,14 @@ internal readonly record struct PairNames(string Vs, string Fs, bool NativeVs = 
 internal sealed record ContentPair(ulong Handle, ContentStage.Result? Vertex, ContentStage.Result? Fragment, bool Deferred);
 
 /// <summary>How far one of a pair's programs has come (<c>POLL_*</c>, <c>cx_ffi/src/alloy/content_pairs.rs</c>);
-/// <see cref="RefusedUnits"/>: the images of its native halves cannot be bound.</summary>
-internal enum ContentPoll : uint { Unasked, Waiting, Ready, Refused, RefusedUnits }
+/// <see cref="RefusedUnits"/>: the images of its native halves cannot be bound. <see cref="Later"/>, of a set
+/// (<see cref="RustHost.ProgSetPoll"/>) and of a sky's pipelines: as <see cref="Waiting"/>, but the device refused what is missing and
+/// tries it again later, so no loading picture waits for it.</summary>
+internal enum ContentPoll : uint { Unasked, Waiting, Ready, Refused, RefusedUnits, Later }
 
 /// <summary>A server's hosted stages in Rust (<c>cx_alloy::programs::content</c>): a content pair is read into a handle, its
-/// programs compiled off the game's thread and polled for; a sky pair is built where it is asked for. The game's thread, every
-/// call.</summary>
+/// programs compiled off the game's thread and polled for; a sky pair is built where it is asked for, or as a set
+/// (<see cref="ProgSetSky"/>). The game's thread, every call.</summary>
 public static unsafe partial class RustHost
 {
     private const uint PairNativeVs = 1, PairNativeFs = 2, PairNoHost = 4, PairCover = 8;   // not-an-offset: flags

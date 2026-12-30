@@ -27,6 +27,8 @@ internal static unsafe class GuiCapture
         /// effect draws in place of the one and under the other.</summary>
         public bool LoadScreen, Cursor;
         public uint Target;
+        /// <summary>The run of its draws that is the load screen's bar; none where the count is 0.</summary>
+        public int BarFirst, BarCount;
     }
 
     /// <summary>One draw in a layer. <see cref="Format"/> is the stream format the flush builds a VAO for
@@ -200,7 +202,7 @@ internal static unsafe class GuiCapture
         if (!EnsureLayer()) return false;
         ref Layer l = ref Layers[LayerN++];
         l.X = x; l.Y = y; l.W = w; l.H = h; l.SX = sx; l.SY = sy; l.SW = sw; l.SH = sh;
-        l.First = DrawN; l.Count = 0; l.Near = 0f; l.Far = 1f; l.Clear = false; l.Overlay = l.LoadScreen = l.Cursor = false; l.Target = 0;
+        l.First = DrawN; l.Count = 0; l.Near = 0f; l.Far = 1f; l.Clear = false; l.Overlay = l.LoadScreen = l.Cursor = false; l.Target = 0; l.BarCount = 0;
         return true;
     }
 
@@ -217,8 +219,15 @@ internal static unsafe class GuiCapture
         if (!EnsureLayer()) return false;
         ref Layer l = ref Layers[LayerN++];
         l.X = l.SX = x; l.Y = l.SY = y; l.W = l.SW = w; l.H = l.SH = h;
-        l.First = DrawN; l.Count = 0; l.Near = near; l.Far = far; l.Clear = clear; l.Overlay = overlay; l.LoadScreen = l.Cursor = false; l.Target = 0;
+        l.First = DrawN; l.Count = 0; l.Near = near; l.Far = far; l.Clear = clear; l.Overlay = overlay; l.LoadScreen = l.Cursor = false; l.Target = 0; l.BarCount = 0;
         return true;
+    }
+
+    /// <summary>What the open layer drew from draw <paramref name="first"/> on is the load screen's bar.</summary>
+    internal static void BarDrawn(int first)
+    {
+        ref Layer l = ref Layers[LayerN - 1];
+        (l.BarFirst, l.BarCount) = (first, DrawN - first);
     }
 
     /// <summary>One database part's geometry, as <see cref="DbPart"/> takes it. A struct rather than fifteen

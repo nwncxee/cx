@@ -363,9 +363,11 @@ fn pipelines_are_kept_per_format_and_blend() {
     dev.refuse("post test", Refusal::BadArg);
     assert_eq!(r.pipe(&dev, Format::R8 as u8, Blend::None), Err(Skip::NoPipeline));
     assert_eq!(r.pipe(&dev, Format::R8 as u8, Blend::None), Err(Skip::NoPipeline), "not asked again");
-    dev.s.borrow_mut().refuse.clear();
-    dev.refuse("post test", Refusal::NotYet);
-    assert_eq!(r.pipe(&dev, Format::Rg16F as u8, Blend::None), Err(Skip::NotYet));
+    for why in [Refusal::NotYet, Refusal::Later] {
+        dev.s.borrow_mut().refuse.clear();
+        dev.refuse("post test", why);
+        assert_eq!(r.pipe(&dev, Format::Rg16F as u8, Blend::None), Err(Skip::NotYet), "{why:?}");
+    }
     dev.s.borrow_mut().refuse.clear();
     assert!(r.pipe(&dev, Format::Rg16F as u8, Blend::None).is_ok(), "one the device tries again is");
     assert_eq!(r.pipe(&dev, Format::R8 as u8, Blend::None), Err(Skip::NoPipeline), "what stands does");

@@ -123,9 +123,9 @@ pub unsafe extern "C" fn cxrs_alloy_world_record(
     o.status
 }
 
-/// Builds the pipeline `*batch` of program `prog` (its bind's flags `flags`) draws with under `*frame`, ahead of its
-/// first record (a prewarm step): 1 when made (or already), 0 when refused or for a bad argument; with no `wait` a worker
-/// builds it, and 2 says it still does, or that a refused one is tried again.
+/// Has a worker build the pipeline `*batch` of program `prog` (its bind's flags `flags`) draws with under `*frame`, ahead of
+/// its first record (a prewarm step): a `cx_alloy::colour::Ahead`, refused for a bad argument. With `wait` a check has it built
+/// here.
 ///
 /// # Safety
 /// `dev` as [`dev_in`]; `frame` and `batch` readable and aligned.
@@ -145,6 +145,18 @@ pub unsafe extern "C" fn cxrs_alloy_world_pipeline(
     let (f, b) = unsafe { (*frame, *batch) };
     let mut colours = COLOUR.lock();
     prewarm(&mut colours, d, prog, &f, &b, flags, wait != 0).code()
+}
+
+/// Is a pipeline made that a kept picture of pass `kind` was drawn without (`cx_alloy::world::WorldState::made_since`)? 1 has the
+/// shim draw it anew. Asked once a frame.
+///
+/// # Safety
+/// `dev` as [`dev_in`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_alloy_world_made_since(dev: *const Device, kind: u8) -> u8 {
+    let Some(d) = (unsafe { dev_in(dev) }) else { return 0 };
+    let mut colours = COLOUR.lock();
+    WORLD.lock().made_since(&mut colours, d, kind).into()
 }
 
 /// Set 0 of bind `at` of the lists, as the record resolves it (`cx_alloy::world::bind_set`), into `*set`'s arrays; its program
@@ -236,6 +248,7 @@ mod tests {
     fn a_bad_prewarm_is_refused() {
         let (f, b) = (WorldFrame::default(), WorldBatch::default());
         assert_eq!(unsafe { cxrs_alloy_world_pipeline(core::ptr::null(), 1, &f, &b, 0, 1) }, 0);
+        assert_eq!(unsafe { cxrs_alloy_world_made_since(core::ptr::null(), cx_alloy::world::kind::GRASS_CAST) }, 0);
     }
 
     #[test]

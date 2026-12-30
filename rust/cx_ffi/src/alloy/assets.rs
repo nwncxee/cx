@@ -174,8 +174,8 @@ pub unsafe extern "C" fn cxrs_p17_aa_nwsync_validate_nsyc_header(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_aa_nwsync_effective_bg_cap(override_cap: i32, hold: u8) -> i32 {
-    nwsync_effective_bg_cap(override_cap, hold != 0)
+pub extern "C" fn cxrs_p17_aa_nwsync_effective_bg_cap(override_cap: i32, loading: u8) -> i32 {
+    nwsync_effective_bg_cap(override_cap, loading != 0)
 }
 
 /// A database header's page size and usable bytes per page; 0 when the bytes are not a SQLite 3 header.

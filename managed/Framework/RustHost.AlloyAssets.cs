@@ -170,7 +170,7 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_p17_aa_nwsync_validate_nsyc_header(byte* ptr, nuint len, RustP17AaNsycFrameInfo* outInfo);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_p17_aa_nwsync_effective_bg_cap(int overrideCap, byte hold);
+    private static extern int cxrs_p17_aa_nwsync_effective_bg_cap(int overrideCap, byte loading);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_aa_nwsync_is_sqlite_busy(int rc);
@@ -242,8 +242,8 @@ public static unsafe partial class RustHost
         return info;
     }
 
-    internal static int P17AaNwSyncEffectiveBgCap(int overrideCap, bool hold)
-        => cxrs_p17_aa_nwsync_effective_bg_cap(overrideCap, hold ? (byte)1 : (byte)0);
+    internal static int P17AaNwSyncEffectiveBgCap(int overrideCap, bool loading)
+        => cxrs_p17_aa_nwsync_effective_bg_cap(overrideCap, loading ? (byte)1 : (byte)0);
 
     internal static bool P17AaNwSyncIsSqliteBusy(int rc)
         => cxrs_p17_aa_nwsync_is_sqlite_busy(rc) != 0;

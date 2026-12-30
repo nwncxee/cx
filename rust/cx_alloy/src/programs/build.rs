@@ -5,7 +5,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use cx_core::graphics::vk::glsl::GlslProgramOut;
+use cx_host::platform::clock::monotonic_secs_f64;
 use cx_host::platform::sync::SpinMutex;
+use cx_host::services::alloy::load_builds;
 use cx_vk::api::tc_compile;
 use cx_vk::types::ShaderKind;
 
@@ -22,11 +24,13 @@ pub struct Shaderc;
 
 impl Compiler for Shaderc {
     fn compile(&self, text: &str, name: &str, kind: ShaderKind) -> Result<Vec<u8>, String> {
+        let from = monotonic_secs_f64();
         let mut r = tc_compile(text, name, kind, true);
         if r.notice_owed {
             tell();
             r = tc_compile(text, name, kind, false);
         }
+        load_builds::built_here((monotonic_secs_f64() - from) * 1000.0, format_args!("shader {name}"));
         if r.spirv.is_empty() { Err(r.error) } else { Ok(r.spirv) }
     }
 }

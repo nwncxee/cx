@@ -24,8 +24,9 @@ pub struct Ask {
     pub frame: i64,
     pub marks: i32,
     pub count: i32,
-    /// The texture that stands for a picture there is none of, and for another map.
+    /// The texture that stands for a picture there is none of, for one that waits for room, and for another map.
     pub white: u32,
+    pub clear: u32,
     pub none: u32,
     pub all: u8,
     pub device: u8,
@@ -45,8 +46,8 @@ pub struct Sent {
     pub whole: u8,
 }
 
-const LAYOUT: [usize; 25] = layout! {
-    Ask { marked names table moved frame marks count white none all device }
+const LAYOUT: [usize; 26] = layout! {
+    Ask { marked names table moved frame marks count white clear none all device }
     Sent { records textures places record_runs texture_runs white none whole }
     Run { first count }
     [u32; MAPS] { }
@@ -76,8 +77,8 @@ pub unsafe extern "C" fn cxrs_sends_plan(t: *mut Sends, ask: *const Ask, sent: *
         let marked = list(a.marked, a.marks);
         let names = list(a.names, a.count);
         let (whole, white, none) = vk_places((a.device != 0).then_some(a.frame), |moved, place| {
-            let (white, none) = (place(a.white), place(a.none));
-            let keys = Keys { table: a.table, moved: moved.wrapping_add(a.moved), white, none };
+            let (white, clear, none) = (place(a.white), place(a.clear), place(a.none));
+            let keys = Keys { table: a.table, moved: moved.wrapping_add(a.moved), white, clear, none };
             (t.plan(keys, marked, a.all != 0, names, place), white, none)
         });
         let (records, textures) = t.runs();
@@ -120,12 +121,12 @@ mod tests {
         let ours = LAYOUT.map(|n| n as i32);
         let mut other = ours;
         other[4] += 8;
-        (0..3).for_each(|k| vk_index_synthetic(GL + k, [40, 41, 0][k as usize]));
+        (0..4).for_each(|k| vk_index_synthetic(GL + k, [40, 41, 0, 43][k as usize]));
         let mut names = [[0; MAPS]; 5];
-        (names[1][0], names[4][2]) = (GL, GL + 2);
+        (names[1][0], names[2][0], names[4][2]) = (GL, GL + 2, GL + 2);
         let marked = [4, 1, -7, 900, 1];
         let mut ask = Ask {
-            marked: marked.as_ptr(), names: names.as_ptr(), table: 1, moved: 0, frame: 6, marks: 5, count: 5, white: GL + 1, none: 0, all: 1, device: 1,
+            marked: marked.as_ptr(), names: names.as_ptr(), table: 1, moved: 0, frame: 6, marks: 5, count: 5, white: GL + 1, clear: GL + 3, none: 0, all: 1, device: 1,
         };
         // SAFETY: every pointer is to a local with room; what is made is freed once.
         unsafe {
@@ -135,7 +136,7 @@ mod tests {
             let mut sent = core::mem::zeroed();
             cxrs_sends_plan(t, &ask, &mut sent);
             assert_eq!((sent.whole, sent.record_runs, sent.white, sent.none), (1, 0, 41, 0));
-            assert_eq!([(*sent.places)[0], (*sent.places.add(1))[0], (*sent.places.add(4))[2]], [41, 40, 0]);
+            assert_eq!([(*sent.places)[0], (*sent.places.add(1))[0], (*sent.places.add(2))[0], (*sent.places.add(4))[2]], [41, 40, 43, 0]);
             assert_eq!([0, 2].map(|k| vk_get_meta(GL + k).map(|e| (e.drawn, e.wanted))), [Some((6, 0)), Some((6, 1))]);
             (ask.all, ask.count, ask.marks) = (0, 5, 1);
             cxrs_sends_plan(t, &ask, &mut sent);
@@ -148,6 +149,6 @@ mod tests {
             cxrs_sends_free(t);
             cxrs_sends_free(core::ptr::null_mut());
         }
-        (0..3).for_each(|k| vk_unpark_synthetic(GL + k));
+        (0..4).for_each(|k| vk_unpark_synthetic(GL + k));
     }
 }
