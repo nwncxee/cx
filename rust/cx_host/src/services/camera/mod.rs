@@ -4,6 +4,7 @@ pub mod free_cam;
 pub mod ghost_guard;
 pub mod head_track;
 pub mod mouse_look;
+pub mod photo_markers;
 pub mod scene_ray;
 pub mod service;
 pub mod stature;

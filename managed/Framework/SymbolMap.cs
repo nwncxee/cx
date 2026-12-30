@@ -2947,6 +2947,21 @@ internal static unsafe class SymbolMap
     /// before the call is the spell id DWORD, so a hook reads it at the message cursor minus 4.</summary>
     [Fn("void(IntPtr panel, ushort actionType, ushort groupId, uint target, VectorArg pos, IntPtr icon)")]
     public const string ActionQueueAddAction = "_ZN17CPanelActionQueue9AddActionEttj6VectorP8CGuiIcon";
+    /// <summary><c>CPanelActionQueueButton::ShowFeedbackVisualEffect()</c> @0x675020: puts a queued action's marker in the
+    /// world, the shared walk ring for a move and a <c>gui_hostile*</c> / <c>gui_nonhostile*</c> ring round a target.
+    /// Windows: the only function naming "gui_hostilem" (StringRefs); <c>AddAction</c> calls it on both builds.</summary>
+    [Fn("void(CPanelActionQueueButton this)")]
+    public const string ActionQueueShowMarker = "_ZN23CPanelActionQueueButton24ShowFeedbackVisualEffectEv";
+    /// <summary><c>CPanelActionQueue::RefreshFeedbackVisuals()</c> @0x675f20: takes every queued action's marker out of the
+    /// world and shows it again. The game calls it when the player pauses or changes the action feedback option.
+    /// Windows: the other caller of <see cref="ActionQueueShowMarker"/>, walking the same current and queued buttons.</summary>
+    [Fn("void(CPanelActionQueue this)")]
+    public const string ActionQueueRefreshMarkers = "_ZN17CPanelActionQueue22RefreshFeedbackVisualsEv";
+    /// <summary><c>CClientExoAppInternal::ShowWalkToRingVFX(float, float, float, int show)</c> @0x663750: moves the walk ring
+    /// to a clicked point and puts it in the area's scene; <c>show</c> 0 only notes that no ring is wanted. Windows: called
+    /// by <see cref="WalkPlayerToPoint"/> first thing, and names "gui_walkto".</summary>
+    [Fn("void(CClientExoAppInternal this, float x, float y, float z, int show)")]
+    public const string ShowWalkRing = "_ZN21CClientExoAppInternal17ShowWalkToRingVFXEfffi";
     /// <summary><c>CNWCDoor::ToggleDoorState()</c> @0x754a90 (rva 0x86e810) -- sends <c>ChangeDoorState</c>
     /// (open or close) directly without walking through an open area-transition door.</summary>
     [Fn("void(CNWCDoor this)")]
@@ -4212,6 +4227,9 @@ internal static unsafe class SymbolMap
         [SendInputMergeItem]     = At(),   // 6 / 22
         [SendInputCancelAction]  = At(),   // 6 / 20
         [ActionQueueAddAction]   = At(),   // PlayerInfo 'A' block (rva 0x7b4f70) calls it; writes +0xec/+0xee/+0xd8
+        [ActionQueueShowMarker]     = At(), // "gui_hostilem" string, unique; called by AddAction (rva 0x873df0)
+        [ActionQueueRefreshMarkers] = At(), // the only other caller of ActionQueueShowMarker: current (+0x150), then the list (+0xf0)
+        [ShowWalkRing]              = At(), // "gui_walkto" string; WalkPlayerToPoint (rva 0x6f3650) calls it
         [DoorToggleState]        = At(),   // CNWCDoor::ToggleDoorState (PerformDefaultActionOnDoor & CGuiDoorMenu)
         [SendInputAttack]        = At(),   // 6 / 2
         [PartyMemberPortraitClick] = At(), // PB_PNL_MEMBER ctor +0x120 callback; member oid at +0x328

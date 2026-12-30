@@ -428,11 +428,13 @@ offset	CCachedMouseCursorManager	currentCursor	0x1cb0	0x1cb0	# CursorCurrentId
 offset	CActionTarget	allowed	0x148	0x108	# ActionTargetAllowed
 offset	CActionTarget	allowedCount	0x150	0x110	# ActionTargetAllowedCount
 offset	CClientExoAppInternal	actionTarget	0x108	0x108	# InternalActionTarget
+offset	CClientExoAppInternal	walkRing	0x5d8	0x5d8	# InternalWalkRing
 offset	CNWCCreature	attitude	0x3a8	0x388	# CreatureAttitude
 offset	CNWCObject	hiliteColour	0x10c	0x10c	# ObjHiliteColour
 offset	CNWCObject	vtbl.Hilite	0x160	0x158	# ObjHiliteSlot
 offset	CNWCObject	vtbl.UnHilite	0x168	0x160	# ObjUnHiliteSlot
 offset	CNWCObject	vtbl.MouseOver	0x110	0x108	# ObjMouseOverSlot
+offset	CNWCObject	vtbl.AttachToScene	0x140	0x138	# ObjAttachToSceneSlot
 offset	CNWCObject	vtbl.MouseOff	0x118	0x110	# ObjMouseOffSlot
 offset	CGameObject	vtbl.AsNWCObject	0x20	0x18	# GameObjAsNWCObjectSlot
 offset	CGameObject	vtbl.AsNWCPlaceable	0xa8	0xa0	# GameObjAsNWCPlaceableSlot
@@ -1070,6 +1072,9 @@ rva	_ZN11CNWCMessage33SendPlayerToServerInput_SplitItemEji	0x7c0050	# SendInputS
 rva	_ZN11CNWCMessage33SendPlayerToServerInput_MergeItemEjj	0x7bfd90	# SendInputMergeItem (6/22)
 rva	_ZN11CNWCMessage36SendPlayerToServerInput_CancelActionEtt	0x7bf390	# SendInputCancelAction (6/20)
 rva	_ZN17CPanelActionQueue9AddActionEttj6VectorP8CGuiIcon	0x873df0	# ActionQueueAddAction
+rva	_ZN23CPanelActionQueueButton24ShowFeedbackVisualEffectEv	0x875070	# ActionQueueShowMarker
+rva	_ZN17CPanelActionQueue22RefreshFeedbackVisualsEv	0x874cd0	# ActionQueueRefreshMarkers
+rva	_ZN21CClientExoAppInternal17ShowWalkToRingVFXEfffi	0x6f1c20	# ShowWalkRing
 rva	_ZN8CNWCDoor15ToggleDoorStateEv	0x86e810	# DoorToggleState
 rva	_ZN11CNWCMessage30SendPlayerToServerInput_AttackEj	0x7bf180	# SendInputAttack (6/2)
 rva	_ZN17CPanelPartyMember19HandlePortraitClickEv	0x852390	# PartyMemberPortraitClick

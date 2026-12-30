@@ -1104,6 +1104,8 @@ pub enum LayoutId {
     ObjUnHiliteSlot,
     ObjMouseOverSlot,
     ObjMouseOffSlot,
+    ObjAttachToSceneSlot,
+    InternalWalkRing,
     GameObjAsNWCObjectSlot,
     GameObjAsNWCPlaceableSlot,
     GuiInGameActionQueue,
@@ -1235,7 +1237,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1207] = [
+pub const LAYOUT_META: [LayoutMeta; 1209] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2314,6 +2316,8 @@ pub const LAYOUT_META: [LayoutMeta; 1207] = [
     LayoutMeta { row: "ObjUnHiliteSlot", class_name: "CNWCObject", field_name: "vtbl.UnHilite", probe: ProbeKind::VtblSlot, embedded: false, count: 0 },
     LayoutMeta { row: "ObjMouseOverSlot", class_name: "CNWCObject", field_name: "vtbl.MouseOver", probe: ProbeKind::VtblSlot, embedded: false, count: 0 },
     LayoutMeta { row: "ObjMouseOffSlot", class_name: "CNWCObject", field_name: "vtbl.MouseOff", probe: ProbeKind::VtblSlot, embedded: false, count: 0 },
+    LayoutMeta { row: "ObjAttachToSceneSlot", class_name: "CNWCObject", field_name: "vtbl.AttachToScene", probe: ProbeKind::VtblSlot, embedded: false, count: 0 },
+    LayoutMeta { row: "InternalWalkRing", class_name: "CClientExoAppInternal", field_name: "walkRing", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "GameObjAsNWCObjectSlot", class_name: "CGameObject", field_name: "vtbl.AsNWCObject", probe: ProbeKind::VtblSlot, embedded: false, count: 0 },
     LayoutMeta { row: "GameObjAsNWCPlaceableSlot", class_name: "CGameObject", field_name: "vtbl.AsNWCPlaceable", probe: ProbeKind::VtblSlot, embedded: false, count: 0 },
     LayoutMeta { row: "GuiInGameActionQueue", class_name: "CGuiInGame", field_name: "actionQueuePanel", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2446,7 +2450,7 @@ pub const LAYOUT_META: [LayoutMeta; 1207] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1207;
+    pub const COUNT: usize = 1209;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -3531,6 +3535,8 @@ impl LayoutId {
             "ObjUnHiliteSlot" => Some(Self::ObjUnHiliteSlot),
             "ObjMouseOverSlot" => Some(Self::ObjMouseOverSlot),
             "ObjMouseOffSlot" => Some(Self::ObjMouseOffSlot),
+            "ObjAttachToSceneSlot" => Some(Self::ObjAttachToSceneSlot),
+            "InternalWalkRing" => Some(Self::InternalWalkRing),
             "GameObjAsNWCObjectSlot" => Some(Self::GameObjAsNWCObjectSlot),
             "GameObjAsNWCPlaceableSlot" => Some(Self::GameObjAsNWCPlaceableSlot),
             "GuiInGameActionQueue" => Some(Self::GuiInGameActionQueue),
@@ -4381,6 +4387,9 @@ pub enum SymId {
     SendInputMergeItem,
     SendInputCancelAction,
     ActionQueueAddAction,
+    ActionQueueShowMarker,
+    ActionQueueRefreshMarkers,
+    ShowWalkRing,
     DoorToggleState,
     SendInputAttack,
     PartyMemberPortraitClick,
@@ -4512,7 +4521,7 @@ pub enum SymId {
     FeedbackHitCheck,
 }
 
-pub const SYM_META: [SymMeta; 825] = [
+pub const SYM_META: [SymMeta; 828] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -5209,6 +5218,9 @@ pub const SYM_META: [SymMeta; 825] = [
     SymMeta { const_name: "SendInputMergeItem", linux_name: "_ZN11CNWCMessage33SendPlayerToServerInput_MergeItemEjj", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SendInputCancelAction", linux_name: "_ZN11CNWCMessage36SendPlayerToServerInput_CancelActionEtt", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "ActionQueueAddAction", linux_name: "_ZN17CPanelActionQueue9AddActionEttj6VectorP8CGuiIcon", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ActionQueueShowMarker", linux_name: "_ZN23CPanelActionQueueButton24ShowFeedbackVisualEffectEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ActionQueueRefreshMarkers", linux_name: "_ZN17CPanelActionQueue22RefreshFeedbackVisualsEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ShowWalkRing", linux_name: "_ZN21CClientExoAppInternal17ShowWalkToRingVFXEfffi", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "DoorToggleState", linux_name: "_ZN8CNWCDoor15ToggleDoorStateEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SendInputAttack", linux_name: "_ZN11CNWCMessage30SendPlayerToServerInput_AttackEj", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "PartyMemberPortraitClick", linux_name: "_ZN17CPanelPartyMember19HandlePortraitClickEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
@@ -5341,7 +5353,7 @@ pub const SYM_META: [SymMeta; 825] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 825;
+    pub const COUNT: usize = 828;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -6043,6 +6055,9 @@ impl SymId {
             "_ZN11CNWCMessage33SendPlayerToServerInput_MergeItemEjj" => Some(Self::SendInputMergeItem),
             "_ZN11CNWCMessage36SendPlayerToServerInput_CancelActionEtt" => Some(Self::SendInputCancelAction),
             "_ZN17CPanelActionQueue9AddActionEttj6VectorP8CGuiIcon" => Some(Self::ActionQueueAddAction),
+            "_ZN23CPanelActionQueueButton24ShowFeedbackVisualEffectEv" => Some(Self::ActionQueueShowMarker),
+            "_ZN17CPanelActionQueue22RefreshFeedbackVisualsEv" => Some(Self::ActionQueueRefreshMarkers),
+            "_ZN21CClientExoAppInternal17ShowWalkToRingVFXEfffi" => Some(Self::ShowWalkRing),
             "_ZN8CNWCDoor15ToggleDoorStateEv" => Some(Self::DoorToggleState),
             "_ZN11CNWCMessage30SendPlayerToServerInput_AttackEj" => Some(Self::SendInputAttack),
             "_ZN17CPanelPartyMember19HandlePortraitClickEv" => Some(Self::PartyMemberPortraitClick),
@@ -6872,6 +6887,9 @@ impl SymId {
             "SendInputMergeItem" => Some(Self::SendInputMergeItem),
             "SendInputCancelAction" => Some(Self::SendInputCancelAction),
             "ActionQueueAddAction" => Some(Self::ActionQueueAddAction),
+            "ActionQueueShowMarker" => Some(Self::ActionQueueShowMarker),
+            "ActionQueueRefreshMarkers" => Some(Self::ActionQueueRefreshMarkers),
+            "ShowWalkRing" => Some(Self::ShowWalkRing),
             "DoorToggleState" => Some(Self::DoorToggleState),
             "SendInputAttack" => Some(Self::SendInputAttack),
             "PartyMemberPortraitClick" => Some(Self::PartyMemberPortraitClick),
@@ -9347,6 +9365,15 @@ pub mod views {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::InternalActionTarget)) as *mut isize, val_ptr) };
         }
         #[inline]
+        pub unsafe fn walk_ring(&self) -> CNWCObject {
+            let p = unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::InternalWalkRing)) as *const isize) };
+            CNWCObject::new(p)
+        }
+        #[inline]
+        pub unsafe fn set_walk_ring(&self, val_ptr: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::InternalWalkRing)) as *mut isize, val_ptr) };
+        }
+        #[inline]
         pub unsafe fn update_quick_bar_appearance(&self) {
             if let Some(f) = super::fns::update_quick_bar_appearance() { unsafe { f(self.ptr) } }
         }
@@ -9377,6 +9404,10 @@ pub mod views {
         #[inline]
         pub unsafe fn update_drive_mode(&self) {
             if let Some(f) = super::fns::update_drive_mode() { unsafe { f(self.ptr) } }
+        }
+        #[inline]
+        pub unsafe fn show_walk_ring(&self, x: f32, y: f32, z: f32, show: i32) {
+            if let Some(f) = super::fns::show_walk_ring() { unsafe { f(self.ptr, x, y, z, show) } }
         }
     }
 
@@ -15230,6 +15261,12 @@ pub mod views {
             unsafe { *((vtbl + off) as *const isize) }
         }
         #[inline]
+        pub unsafe fn attach_to_scene_fn(&self) -> isize {
+            let off = crate::engine::builds::offset(super::LayoutId::ObjAttachToSceneSlot);
+            let vtbl = unsafe { *(self.ptr as *const isize) };
+            unsafe { *((vtbl + off) as *const isize) }
+        }
+        #[inline]
         pub unsafe fn animation(&self) -> i16 {
             unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::ObjAnimation)) as *const i16) }
         }
@@ -15301,6 +15338,13 @@ pub mod views {
             let fp = unsafe { *((vtbl + off) as *const isize) };
             let f: unsafe extern "C" fn(isize) -> () = unsafe { core::mem::transmute(core::ptr::with_exposed_provenance::<()>(fp as usize)) };
             unsafe { f(self.ptr) }
+        }
+        pub unsafe fn attach_to_scene(&self, scene: isize) -> () {
+            let off = crate::engine::builds::offset(super::LayoutId::ObjAttachToSceneSlot);
+            let vtbl = unsafe { *(self.ptr as *const isize) };
+            let fp = unsafe { *((vtbl + off) as *const isize) };
+            let f: unsafe extern "C" fn(isize, isize) -> () = unsafe { core::mem::transmute(core::ptr::with_exposed_provenance::<()>(fp as usize)) };
+            unsafe { f(self.ptr, scene) }
         }
         #[inline]
         pub unsafe fn set_pop_up_bubble_text(&self, text: isize, force_show: i32, per_char: f32, fixed_sec: f32) {
@@ -17142,6 +17186,10 @@ pub mod views {
         pub unsafe fn set_queued_count(&self, val: i32) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::ActionQueueCount)) as *mut i32, val) };
         }
+        #[inline]
+        pub unsafe fn action_queue_refresh_markers(&self) {
+            if let Some(f) = super::fns::action_queue_refresh_markers() { unsafe { f(self.ptr) } }
+        }
     }
 
     #[repr(transparent)]
@@ -17213,6 +17261,10 @@ pub mod views {
         #[inline]
         pub unsafe fn set_special(&self, val: i32) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::ActionQueueBtnSpecial)) as *mut i32, val) };
+        }
+        #[inline]
+        pub unsafe fn action_queue_show_marker(&self) {
+            if let Some(f) = super::fns::action_queue_show_marker() { unsafe { f(self.ptr) } }
         }
     }
 
@@ -26910,6 +26962,24 @@ pub mod fns {
         let p = crate::engine::symbols::resolve_sym(super::SymId::ActionQueueAddAction);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ActionQueueAddActionFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type ActionQueueShowMarkerFn = unsafe extern "C" fn(isize) -> ();
+    #[inline]
+    pub fn action_queue_show_marker() -> Option<ActionQueueShowMarkerFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::ActionQueueShowMarker);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ActionQueueShowMarkerFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type ActionQueueRefreshMarkersFn = unsafe extern "C" fn(isize) -> ();
+    #[inline]
+    pub fn action_queue_refresh_markers() -> Option<ActionQueueRefreshMarkersFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::ActionQueueRefreshMarkers);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ActionQueueRefreshMarkersFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type ShowWalkRingFn = unsafe extern "C" fn(isize, f32, f32, f32, i32) -> ();
+    #[inline]
+    pub fn show_walk_ring() -> Option<ShowWalkRingFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::ShowWalkRing);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ShowWalkRingFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type DoorToggleStateFn = unsafe extern "C" fn(isize) -> ();
     #[inline]
     pub fn door_toggle_state() -> Option<DoorToggleStateFn> {
@@ -31429,6 +31499,27 @@ impl crate::runtime::hooks::HookManager {
     }
     pub unsafe fn chain_action_queue_add_action(&mut self, handler: fns::ActionQueueAddActionFn, priority: i32) -> *mut fns::ActionQueueAddActionFn {
         self.chain_sym(SymId::ActionQueueAddAction, handler as *const () as usize as isize, priority) as *mut fns::ActionQueueAddActionFn
+    }
+    pub unsafe fn install_action_queue_show_marker(&mut self, handler: fns::ActionQueueShowMarkerFn) -> Option<fns::ActionQueueShowMarkerFn> {
+        let t = self.install_sym(SymId::ActionQueueShowMarker, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ActionQueueShowMarkerFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_action_queue_show_marker(&mut self, handler: fns::ActionQueueShowMarkerFn, priority: i32) -> *mut fns::ActionQueueShowMarkerFn {
+        self.chain_sym(SymId::ActionQueueShowMarker, handler as *const () as usize as isize, priority) as *mut fns::ActionQueueShowMarkerFn
+    }
+    pub unsafe fn install_action_queue_refresh_markers(&mut self, handler: fns::ActionQueueRefreshMarkersFn) -> Option<fns::ActionQueueRefreshMarkersFn> {
+        let t = self.install_sym(SymId::ActionQueueRefreshMarkers, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ActionQueueRefreshMarkersFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_action_queue_refresh_markers(&mut self, handler: fns::ActionQueueRefreshMarkersFn, priority: i32) -> *mut fns::ActionQueueRefreshMarkersFn {
+        self.chain_sym(SymId::ActionQueueRefreshMarkers, handler as *const () as usize as isize, priority) as *mut fns::ActionQueueRefreshMarkersFn
+    }
+    pub unsafe fn install_show_walk_ring(&mut self, handler: fns::ShowWalkRingFn) -> Option<fns::ShowWalkRingFn> {
+        let t = self.install_sym(SymId::ShowWalkRing, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ShowWalkRingFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_show_walk_ring(&mut self, handler: fns::ShowWalkRingFn, priority: i32) -> *mut fns::ShowWalkRingFn {
+        self.chain_sym(SymId::ShowWalkRing, handler as *const () as usize as isize, priority) as *mut fns::ShowWalkRingFn
     }
     pub unsafe fn install_door_toggle_state(&mut self, handler: fns::DoorToggleStateFn) -> Option<fns::DoorToggleStateFn> {
         let t = self.install_sym(SymId::DoorToggleState, handler as *const () as usize as isize);

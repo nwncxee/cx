@@ -12,7 +12,8 @@ While the camera is detached:
 - the mouse wheel changes the fly speed, and holding the right mouse button looks around;
 - the camera stays within **Max distance from character** of your character (25 metres at most, or less if the server's camera limits are stricter);
 - entering combat takes you out of photo mode, unless you switch off **Exit on combat**;
-- nothing in the world lights up or shows its name under the mouse pointer, wherever the pointer is.
+- nothing in the world lights up or shows its name under the mouse pointer, wherever the pointer is;
+- the ring where your character walks to and the rings around what you act on are hidden, and come back when you leave.
 
 All of these keys can be rebound in the same settings group.
 
@@ -141,6 +142,7 @@ The path has the camera while it plays. Pause or stop, and it is yours again as 
 ### While recording
 
 - **Hide the pointer with the toolset** and **No highlight under the pointer** are on from the start and keep the mouse out of your shot. Switch the second off if you want to point at things.
+- **No walk and target rings** (`photo.hidemarkers`) is on from the start too. It hides the rings the game draws where your character walks to and around the creatures and objects you act on.
 - **Walk while the camera's path plays** gives the move keys to your character during playback, so you can act in your own shot.
 
 Under **Guides**, **Framing lines** draws the thirds and the middle over the picture, and **Show the camera's path** the path. Both are gone when the toolset is hidden.

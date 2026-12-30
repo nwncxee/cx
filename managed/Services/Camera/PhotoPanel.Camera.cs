@@ -111,6 +111,7 @@ internal static unsafe partial class PhotoPanel
         {
             cy = KnobSwitch(b, small, PhotoMode.HidePointer, x0, cy, cx1);
             cy = KnobSwitch(b, small, PhotoMode.HideHover, x0, cy, cx1);
+            cy = KnobSwitch(b, small, PhotoMode.HideMarkers, x0, cy, cx1);
             cy = KnobSwitch(b, small, PhotoMode.Walk, x0, cy, cx1);
         }
         EndColumn(b, f.Scroll, top, cy);
