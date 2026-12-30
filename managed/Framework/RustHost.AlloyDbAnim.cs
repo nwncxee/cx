@@ -163,24 +163,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_p18_db_anim_run_weight_ramp(float w, float blend, float fade, float dt, byte done, int flags, RustP18AnimWeightRampOut* outRamp);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_pose_controller_holds(nuint n, nuint cols, byte bezier, nuint valuesLen, nuint minCols);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_pose_build_inverse(int* nodeMapPtr, nuint nodeMapLen, int* invOutPtr, nuint invOutLen);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern float cxrs_p18_db_anim_pose_bezier_f32(float p0, float outT, float p3, float inT, float t);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern float cxrs_p18_db_anim_pose_blend_scalar(float was, float target, float w);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_pose_blend_vec3(Vector3* was, Vector3* target, float w, Vector3* outVec);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_pose_blend_quat(Quaternion* was, Quaternion* target, float w, Quaternion* outQuat);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_db_anim_lookat_sanitize_limits(float yawDeg, float pitchDeg, float maxDist, RustP18LookAtLimits* outLim);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
@@ -257,37 +239,6 @@ public static unsafe partial class RustHost
     {
         RustP18AnimWeightRampOut r = default;
         cxrs_p18_db_anim_run_weight_ramp(w, blend, fade, dt, done, flags, &r);
-        return r;
-    }
-
-    internal static bool P18DbAnimControllerHolds(int n, int cols, bool bezier, int valuesLen, int minCols)
-        => n >= 0 && cols >= 0 && valuesLen >= 0 && minCols >= 0
-        && cxrs_p18_db_anim_pose_controller_holds((nuint)n, (nuint)cols, bezier ? (byte)1 : (byte)0, (nuint)valuesLen, (nuint)minCols) != 0;
-
-    internal static void P18DbAnimBuildInverse(ReadOnlySpan<int> nodeMap, Span<int> invOut)
-    {
-        fixed (int* mp = nodeMap)
-        fixed (int* ip = invOut)
-            cxrs_p18_db_anim_pose_build_inverse(mp, (nuint)nodeMap.Length, ip, (nuint)invOut.Length);
-    }
-
-    internal static float P18DbAnimBezier(float p0, float outT, float p3, float inT, float t)
-        => cxrs_p18_db_anim_pose_bezier_f32(p0, outT, p3, inT, t);
-
-    internal static float P18DbAnimBlendScalar(float was, float target, float w)
-        => cxrs_p18_db_anim_pose_blend_scalar(was, target, w);
-
-    internal static Vector3 P18DbAnimBlendVec3(Vector3 was, Vector3 target, float w)
-    {
-        Vector3 r = default;
-        cxrs_p18_db_anim_pose_blend_vec3(&was, &target, w, &r);
-        return r;
-    }
-
-    internal static Quaternion P18DbAnimBlendQuat(Quaternion was, Quaternion target, float w)
-    {
-        Quaternion r = default;
-        cxrs_p18_db_anim_pose_blend_quat(&was, &target, w, &r);
         return r;
     }
 

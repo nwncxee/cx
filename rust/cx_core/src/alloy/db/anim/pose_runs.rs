@@ -7,7 +7,7 @@
 use vstd::prelude::*;
 
 use crate::alloy::sims::{
-    QuatWxyz, QuatXyzw, Vec3F, anim_key_sample, anim_slerp, behavior_nav_basis, behavior_quat_mul,
+    QuatWxyz, QuatXyzw, Vec3F, anim_slerp, behavior_nav_basis, behavior_quat_mul,
     behavior_quat_pitch, behavior_quat_roll, behavior_quat_yaw, behavior_yaw_of,
     behavior_yaw_pitch_roll,
 };
@@ -186,7 +186,7 @@ pub fn anim_is_settled(flags: &[i32], has_anim: &[u8], blend_full: &[u8], count:
     true
 }
 
-/// Overflow-safe multi-key controller buffer check (`DbAnim.Pose.Holds`).
+/// Overflow-safe multi-key controller buffer check.
 /// Fixes C# negative `n` / `3 * cols` overflow hazards and proves linear and Bezier accesses stay in bounds.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ok =>
@@ -229,7 +229,7 @@ pub fn anim_controller_holds(
     true
 }
 
-/// Build first-writer-wins inverse binding `model_node -> anim_node` (`DbAnim.Pose.Inverse`).
+/// Build first-writer-wins inverse binding `model_node -> anim_node`.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
     requires
         node_map.len() <= i32::MAX as usize,
@@ -289,7 +289,7 @@ pub fn anim_build_inverse_binding(node_map: &[i32], inv_out: &mut [i32]) {
     }
 }
 
-/// Kind-scoped controller routing (`DbAnim.Pose.Control`, CX-120).
+/// Kind-scoped controller routing.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(v =>
     ensures
@@ -748,7 +748,7 @@ pub fn anim_weight_ramp(w: f32, blend: f32, fade: f32, dt: f32, done: u8, flags:
     }
 }
 
-/// Cubic Bezier segment (`DbAnim.Pose.Bezier`), NaN-safe.
+/// Cubic Bezier segment, NaN-safe.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn anim_bezier_f32(p0: f32, out_t: f32, p3: f32, in_t: f32, t: f32) -> f32 {
@@ -759,82 +759,6 @@ pub fn anim_bezier_f32(p0: f32, out_t: f32, p3: f32, in_t: f32, t: f32) -> f32 {
     let p1 = p0 + out_t;
     let p2 = p3 + in_t;
     p0 * u * u * u + 3.0 * p1 * u * u * t + 3.0 * p2 * u * t * t + p3 * t * t * t
-}
-
-/// Sample a scalar controller track (`DbAnim.Pose.SampleFloat`).
-#[cfg_attr(verus_keep_ghost, verifier::external)]
-pub fn anim_sample_float(times: &[f32], values: &[f32], cols: usize, bezier: bool, t: f32) -> f32 {
-    let n = times.len();
-    if n == 0 || values.is_empty() {
-        return 0.0;
-    }
-    if n == 1 {
-        return if values[0].is_finite() { values[0] } else { 0.0 };
-    }
-    if !anim_controller_holds(n, cols, bezier, values.len(), 1) {
-        return 0.0;
-    }
-    let st = (if bezier { 3 } else { 1 }) * cols;
-    let key = anim_key_sample(times, if t.is_finite() { t } else { 0.0 });
-    if key.idx <= 0 {
-        return values[0];
-    }
-    if (key.idx as usize) >= n {
-        return values[(n - 1) * st];
-    }
-    let k = ((key.idx as usize) - 1) * st;
-    if bezier {
-        anim_bezier_f32(values[k], values[k + 2 * cols], values[k + st], values[k + st + cols], key.alpha)
-    } else if values[k] == values[k + st] {
-        // Two equal keys are that key: the blend can miss it by a rounding step.
-        values[k]
-    } else {
-        (1.0 - key.alpha) * values[k] + key.alpha * values[k + st]
-    }
-}
-
-/// Sample a vector controller track (`DbAnim.Pose.SampleVector`).
-#[cfg_attr(verus_keep_ghost, verifier::external)]
-pub fn anim_sample_vec3(times: &[f32], values: &[f32], cols: usize, bezier: bool, t: f32) -> Vec3F {
-    let n = times.len();
-    if n == 0 || values.len() < 3 {
-        return Vec3F::default();
-    }
-    if n == 1 {
-        return Vec3F { x: values[0], y: values[1], z: values[2] };
-    }
-    if !anim_controller_holds(n, cols, bezier, values.len(), 3) {
-        return Vec3F::default();
-    }
-    let st = (if bezier { 3 } else { 1 }) * cols;
-    let key = anim_key_sample(times, if t.is_finite() { t } else { 0.0 });
-    if key.idx <= 0 {
-        return Vec3F { x: values[0], y: values[1], z: values[2] };
-    }
-    if (key.idx as usize) >= n {
-        let base = (n - 1) * st;
-        return Vec3F { x: values[base], y: values[base + 1], z: values[base + 2] };
-    }
-    let k = ((key.idx as usize) - 1) * st;
-    if bezier {
-        let o = 2 * cols;
-        let j = k + st;
-        Vec3F {
-            x: anim_bezier_f32(values[k], values[k + o], values[j], values[j + cols], key.alpha),
-            y: anim_bezier_f32(values[k + 1], values[k + o + 1], values[j + 1], values[j + cols + 1], key.alpha),
-            z: anim_bezier_f32(values[k + 2], values[k + o + 2], values[j + 2], values[j + cols + 2], key.alpha),
-        }
-    } else if values[k..k + 3] == values[k + st..k + st + 3] {
-        Vec3F { x: values[k], y: values[k + 1], z: values[k + 2] }
-    } else {
-        let u = 1.0 - key.alpha;
-        let a = key.alpha;
-        Vec3F {
-            x: values[k] * u + values[k + st] * a,
-            y: values[k + 1] * u + values[k + st + 1] * a,
-            z: values[k + 2] * u + values[k + st + 2] * a,
-        }
-    }
 }
 
 #[inline]
@@ -861,38 +785,7 @@ fn engine_slerp_xyzw(a: QuatXyzw, b: QuatXyzw, w: f32) -> QuatXyzw {
     safe_quat_xyzw(r.x, r.y, r.z, r.w)
 }
 
-/// Sample a quaternion controller track (`DbAnim.Pose.SampleQuat`), guarding zero/NaN quaternions.
-#[cfg_attr(verus_keep_ghost, verifier::external)]
-pub fn anim_sample_quat(times: &[f32], values: &[f32], cols: usize, bezier: bool, t: f32) -> QuatXyzw {
-    let id = QuatXyzw { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
-    let n = times.len();
-    if n == 0 || values.len() < 4 {
-        return id;
-    }
-    if n == 1 {
-        return safe_quat_xyzw(values[0], values[1], values[2], values[3]);
-    }
-    if !anim_controller_holds(n, cols, bezier, values.len(), 4) {
-        return id;
-    }
-    let st = (if bezier { 3 } else { 1 }) * cols;
-    let key = anim_key_sample(times, if t.is_finite() { t } else { 0.0 });
-    if key.idx <= 0 {
-        return safe_quat_xyzw(values[0], values[1], values[2], values[3]);
-    }
-    if (key.idx as usize) >= n {
-        let base = (n - 1) * st;
-        return safe_quat_xyzw(values[base], values[base + 1], values[base + 2], values[base + 3]);
-    }
-    let k = ((key.idx as usize) - 1) * st;
-    engine_slerp_xyzw(
-        QuatXyzw { x: values[k], y: values[k + 1], z: values[k + 2], w: values[k + 3] },
-        QuatXyzw { x: values[k + st], y: values[k + st + 1], z: values[k + st + 2], w: values[k + st + 3] },
-        key.alpha,
-    )
-}
-
-/// NaN-safe scalar blend (`DbAnim.Pose.Control`), clamping `w` to `[0, 1]`.
+/// NaN-safe scalar blend, clamping `w` to `[0, 1]`.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn anim_blend_scalar(was: f32, target: f32, w: f32) -> f32 {
@@ -905,7 +798,7 @@ pub fn anim_blend_scalar(was: f32, target: f32, w: f32) -> f32 {
     w * target + (1.0 - w) * was
 }
 
-/// NaN-safe Vec3 blend (`DbAnim.Pose.Control`), clamping `w` to `[0, 1]`.
+/// NaN-safe Vec3 blend, clamping `w` to `[0, 1]`.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn anim_blend_vec3(was: Vec3F, target: Vec3F, w: f32) -> Vec3F {
@@ -923,7 +816,7 @@ pub fn anim_blend_vec3(was: Vec3F, target: Vec3F, w: f32) -> Vec3F {
     }
 }
 
-/// NaN-safe quaternion blend (`DbAnim.Pose.Control`), clamping `w` to `[0, 1]`.
+/// NaN-safe quaternion blend, clamping `w` to `[0, 1]`.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn anim_blend_quat(was: QuatXyzw, target: QuatXyzw, w: f32) -> QuatXyzw {
