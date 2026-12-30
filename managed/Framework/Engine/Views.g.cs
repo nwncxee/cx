@@ -423,6 +423,7 @@ global using unsafe PerformCastSlaFn = delegate* unmanaged<nint, uint, byte, uin
 global using unsafe PerformFeatFn = delegate* unmanaged<nint, int, uint, nint, void>;
 global using unsafe RulesMetaMagicCostFn = delegate* unmanaged<nint, byte, byte>;
 global using unsafe RulesGetFeatFn = delegate* unmanaged<nint, ushort, nint>;
+global using unsafe ClassLoadFeatsTableFn = delegate* unmanaged<nint, nint, nint, void>;
 global using unsafe SpellGetLevelFn = delegate* unmanaged<nint, byte, byte>;
 global using unsafe StatsSpellMinAbilityMetFn = delegate* unmanaged<nint, byte, byte, byte>;
 global using unsafe StatsSpellGainWithBonusFn = delegate* unmanaged<nint, byte, byte, byte>;
@@ -3299,6 +3300,8 @@ public readonly unsafe partial struct CNWClass(IntPtr ptr)
     public bool IsNull => Ptr == IntPtr.Zero;
     /// <inheritdoc cref="EngineLayout.ClassCanCastSpontaneously"/>
     public ref int CanCastSpontaneously => ref *(int*)(Ptr + EngineLayout.ClassCanCastSpontaneously);
+    /// <inheritdoc cref="SymbolMap.ClassLoadFeatsTable"/>
+    public void ClassLoadFeatsTable(IntPtr table, CNWRules rules) => EngineFn.ClassLoadFeatsTable(Ptr, table, rules.Ptr);
     /// <inheritdoc cref="EngineLayout.ClassIsArcane"/>
     public ref int IsArcane => ref *(int*)(Ptr + EngineLayout.ClassIsArcane);
     /// <inheritdoc cref="EngineLayout.ClassIsSpellCaster"/>
@@ -3309,6 +3312,8 @@ public readonly unsafe partial struct CNWClass(IntPtr ptr)
     public ref int MinCastingLevel => ref *(int*)(Ptr + EngineLayout.ClassMinCastingLevel);
     /// <inheritdoc cref="EngineLayout.ClassName"/>
     public ref uint Name => ref *(uint*)(Ptr + EngineLayout.ClassName);
+    /// <inheritdoc cref="EngineLayout.ClassNumFeats"/>
+    public ref ushort NumFeats => ref *(ushort*)(Ptr + EngineLayout.ClassNumFeats);
     /// <inheritdoc cref="EngineLayout.ClassPickDomains"/>
     public ref int PickDomains => ref *(int*)(Ptr + EngineLayout.ClassPickDomains);
     /// <inheritdoc cref="EngineLayout.ClassPickSchool"/>
@@ -7280,6 +7285,10 @@ public static unsafe class EngineFn
     private static bool _RulesGetFeatDone;
     /// <inheritdoc cref="SymbolMap.RulesGetFeat"/>
     public static RulesGetFeatFn RulesGetFeat => (RulesGetFeatFn)(_RulesGetFeatDone ? _RulesGetFeat : Resolve(ref _RulesGetFeat, ref _RulesGetFeatDone, SymbolMap.RulesGetFeat));
+    private static IntPtr _ClassLoadFeatsTable;
+    private static bool _ClassLoadFeatsTableDone;
+    /// <inheritdoc cref="SymbolMap.ClassLoadFeatsTable"/>
+    public static ClassLoadFeatsTableFn ClassLoadFeatsTable => (ClassLoadFeatsTableFn)(_ClassLoadFeatsTableDone ? _ClassLoadFeatsTable : Resolve(ref _ClassLoadFeatsTable, ref _ClassLoadFeatsTableDone, SymbolMap.ClassLoadFeatsTable));
     private static IntPtr _SpellGetLevel;
     private static bool _SpellGetLevelDone;
     /// <inheritdoc cref="SymbolMap.SpellGetLevel"/>
@@ -10787,6 +10796,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.RulesGetFeat"/>; returns the slot holding the next layer, or null.</summary>
     public static RulesGetFeatFn* ChainRulesGetFeat(this HookService h, RulesGetFeatFn handler, int priority) =>
         (RulesGetFeatFn*)h.Chain(SymbolMap.RulesGetFeat, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ClassLoadFeatsTable"/>; returns the original, or null.</summary>
+    public static ClassLoadFeatsTableFn InstallClassLoadFeatsTable(this HookService h, ClassLoadFeatsTableFn handler) =>
+        (ClassLoadFeatsTableFn)h.Install(SymbolMap.ClassLoadFeatsTable, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ClassLoadFeatsTable"/>; returns the slot holding the next layer, or null.</summary>
+    public static ClassLoadFeatsTableFn* ChainClassLoadFeatsTable(this HookService h, ClassLoadFeatsTableFn handler, int priority) =>
+        (ClassLoadFeatsTableFn*)h.Chain(SymbolMap.ClassLoadFeatsTable, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.SpellGetLevel"/>; returns the original, or null.</summary>
     public static SpellGetLevelFn InstallSpellGetLevel(this HookService h, SpellGetLevelFn handler) =>
         (SpellGetLevelFn)h.Install(SymbolMap.SpellGetLevel, (IntPtr)handler);
