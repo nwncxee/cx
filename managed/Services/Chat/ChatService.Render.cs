@@ -45,7 +45,9 @@ public sealed unsafe partial class ChatService
     }
 
     /// <summary>Registers the two framework Windows the chatbox draws and takes input through: the one above NUI for
-    /// the chat windows set to draw there, first, and the one under NUI for the rest.</summary>
+    /// the chat windows set to draw there, first, and the one under NUI for the rest. <paramref name="behindWindows"/>
+    /// counts in a module only: the main menu's credit line draws through the lower one, and the menu's background
+    /// would cover it.</summary>
     internal static (Window Below, Window Above) NewSurfaces(Func<bool>? behindWindows = null)
     {
         Window above = Surface(true, behindWindows);
@@ -57,7 +59,7 @@ public sealed unsafe partial class ChatService
     private static Window Surface(bool above, Func<bool>? behindWindows) => new(0, 0, 0, 0)
     {
         Focusable = false,
-        DropUnderGui = behindWindows,
+        DropUnderGui = behindWindows == null ? null : () => GameGate.InModule && behindWindows(),
         Layer = above ? UiLayer.AboveNui : UiLayer.BelowNui,
         DrawContent = above ? OnFrameAbove : OnFrame,
         OnMouseButton = OnMouseButton,

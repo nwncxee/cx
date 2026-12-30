@@ -52,7 +52,10 @@ internal static class AboveNuiApprovedExamples
     {
         var check = new Checker(log, "AboveNuiApprovedExamples.SelfCheck");
         ChatExamples(check);
-        UiHost.Alone(() => BehindGameWindows(check));
+        bool inModule = GameGate.InModule;
+        GameGate.InModule = true;
+        try { UiHost.Alone(() => BehindGameWindows(check)); }
+        finally { GameGate.InModule = inModule; }
         InventoryExamples(check);
         DialogAndQuickbar(check);
         if (check.Ok) log.Info("AboveNuiApprovedExamples.SelfCheck: passed");
@@ -188,6 +191,9 @@ internal static class AboveNuiApprovedExamples
         var finish = UiInputService.RouteRelease(1, 150, 100, panel);
         check.Expect(start == UiInputService.PointerOutcome.Taken && finish == UiInputService.PointerOutcome.Taken
             && offered == 2, "A drag started on exposed chat still releases there");
+        GameGate.InModule = false;
+        check.Expect(below.Band == UiLayer.BelowNui, $"The main menu's credit line stays over the menu with chat behind game windows ({below.Band})");
+        GameGate.InModule = true;
         behind = false;
         check.Expect(below.Layer == UiLayer.BelowNui && above.Layer == UiLayer.AboveNui, "Restoring chat order preserves each window's choice");
     }
