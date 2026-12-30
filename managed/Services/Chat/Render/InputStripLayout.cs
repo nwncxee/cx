@@ -33,8 +33,9 @@ public static class InputStripLayout
             editW = p.TextX1 - p.TextX0 - CounterReserve(win, atlas, textLength, counter);
             return;
         }
-        startX = win.X + win.WinDropdownW + win.WinPad;
-        editW = win.X + win.W - win.WinPad - startX - CounterReserve(win, atlas, textLength, counter);
+        CxRect r = win.Strip;
+        startX = r.X + win.WinDropdownW + win.WinPad;
+        editW = win.StripTextRight - startX - CounterReserve(win, atlas, textLength, counter);
     }
 
     /// <summary>Width (px) the counter holds back from the line: the widest string its current mode can show --

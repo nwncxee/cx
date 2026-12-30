@@ -127,7 +127,7 @@ public sealed class WindowConfig
         win.ClickThrough = ClickThrough;
         win.AboveNui = AboveNui;
         win.GameLook = GameLook; win.InputMode = InputMode;
-        win.Pane = GameLook ? Pane : null; win.PaneH = PaneH;
+        win.Pane = Pane; win.PaneH = PaneH;
         if (Anchor is int am && am >= 0 && am <= (int)UiAnchorMode.BottomRight)
             win.AnchorMode = (UiAnchorMode)am;
         if (AnchorPoint is byte ap && ap <= RustHost.UiAnchorBottomRight)

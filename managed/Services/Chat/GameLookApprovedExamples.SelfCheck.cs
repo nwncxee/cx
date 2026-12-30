@@ -9,7 +9,7 @@ using static CX.Services.Chat.ChatExamplesKit;
 
 namespace CX.Services.Chat;
 
-/// <summary>The chat in the game's own layout: approved examples G1-G25. Oracle: the stock chat as measured on screen at GUI
+/// <summary>The chat in the game's own layout, in CX's look (what a new player gets) and in the game's: approved examples G1-G26. Oracle: the stock chat as measured on screen at GUI
 /// scale 1 -- 720 x 78 with its bottom 56 px up, a 12 px bar on top, a 23 px input line 33 px up with its button 72 px
 /// wide -- multiplied by hand for other scales.</summary>
 internal static class GameLookApprovedExamples
@@ -41,9 +41,17 @@ internal static class GameLookApprovedExamples
 
     private static ChatWindow OnScreen(ChatWindow w, float vw = 1920f, float vh = 1080f)
     {
-        w.Follow(vw, vh, 0f);
-        w.BarRect = RustHost.ChatStockStrip(vw, vh, w.GameScale);
+        w.Follow(vw, vh, 0f, w.StripRise(vw, vh));
+        w.BarRect = w.BarHome(vw, vh, 0f);
         return w;
+    }
+
+    /// <summary>Every window of <paramref name="l"/> in its place, over Main's input line.</summary>
+    private static ChatLayout OnScreen(ChatLayout l, float vw = 1920f, float vh = 1080f)
+    {
+        float up = OnScreen(l.Main, vw, vh).StripRise(vw, vh);
+        for (int i = 1; i < l.Count; i++) l.Windows[i].Follow(vw, vh, 0f, up);
+        return l;
     }
 
     /// <summary>The game's layout, sending on DM: the kit's face has no capitals, so only message and typed letters draw.</summary>
@@ -71,26 +79,39 @@ internal static class GameLookApprovedExamples
 
         // Given a player with no saved chat windows
         // When the chat first shows, on any screen and at any GUI scale
-        // Then it is one window and an input line, where the game has its own
-        ChatLayout fresh = ChatService.LayoutOf([], split: false);
-        ChatWindow m = OnScreen(fresh.Main);
-        check.Expect(fresh.FollowsGame && fresh.Count == 1 && At(m, 0, 946, 720, 78) && m.Strip is { X: 0, Y: 1024, W: 1920, H: 23 },
-            $"G1 one window at 0,946 720x78 and the input line at 1024 ({Show(m)}, line {m.Strip.Y})");
-        OnScreen(m, 1280, 720);
-        check.Expect(At(m, 0, 586, 720, 78), $"G2 a smaller screen moves it along with the bottom edge ({Show(m)})");
+        // Then it is two windows in CX's look, talk and log, side by side where the game's multiplayer chat has them, and an
+        // input line under both, as wide as they are; nothing goes to neither window
+        ChatLayout fresh = OnScreen(ChatService.LayoutOf([]));
+        ChatWindow m = fresh.Main, log = fresh.Windows[1];
+        check.Expect(fresh.Untouched && fresh.Count == 2 && !m.GameLook && !log.GameLook && At(m, 0, 899, 360, 120) && At(log, 360, 899, 360, 120)
+                     && m.InputMode == InputMode.Bar && m.Strip is { X: 0, Y: 1019, W: 720, H: 28 },
+            $"G1 two windows at 0,899 and 360,899, 360x120, and the input line at 1019 ({Show(m)}, {Show(log)}, line {m.Strip.Y} {m.Strip.W}x{m.Strip.H})");
+        check.Expect(m.Tabs[0].ChannelMask == 0x74f && (m.Tabs[0].ChannelMask ^ log.Tabs[0].ChannelMask) == uint.MaxValue, "G3 talk is on the left, everything else on the right");
+        OnScreen(fresh, 1280, 720);
+        check.Expect(At(m, 0, 539, 360, 120) && At(log, 360, 539, 360, 120), $"G2 a smaller screen moves them along with the bottom edge ({Show(m)})");
+        Metrics.Scale = Metrics.GameUiScale = 2f;
+        OnScreen(fresh);
+        check.Expect(At(m, 0, 718, 720, 240) && At(log, 720, 718, 720, 240) && m.Strip is { Y: 958, W: 1440, H: 56 }, $"G2 twice the scale is twice the size ({Show(m)}, line {m.Strip.Y})");
+        Metrics.Scale = Metrics.GameUiScale = 1f;
+
+        // Given that layout
+        // When the player attaches the input line to the window instead, or has it only while typing
+        // Then the windows stand where the line was
+        m.InputMode = InputMode.Attached;
+        OnScreen(fresh);
+        check.Expect(m.Y + m.H == 1047f && log.Y + log.H == 1047f, $"G26 without a line of its own the windows go down to its foot ({Show(m)})");
+
+        // Given the game's look picked in the gear panel
+        // Then the windows are the game's size, one of 720 px or two of 360 px
+        m = OnScreen(ChatService.GameLayout(false).Main);
+        check.Expect(At(m, 0, 946, 720, 78) && m.Strip is { X: 0, Y: 1024, W: 1920, H: 23 }, $"G1 in the game's look, one window at 0,946 720x78 and its line at 1024 ({Show(m)}, line {m.Strip.Y})");
         Metrics.GameUiScale = 2f;
         OnScreen(m);
         check.Expect(At(m, 0, 812, 1440, 156) && m.Strip is { Y: 968, H: 46 }, $"G2 twice the GUI scale is twice the size ({Show(m)})");
         Metrics.GameUiScale = 1f;
-
-        // Given the game's chat is split, as it is after the main menu's Multiplayer button
-        // When the untouched CX chat follows it
-        // Then talk is on the left and the log on the right, 360 px each
-        ChatLayout split = ChatService.LayoutOf([], split: true);
-        OnScreen(split.Main); OnScreen(split.Windows[1]);
-        check.Expect(split.Count == 2 && At(split.Main, 0, 946, 360, 78) && At(split.Windows[1], 360, 946, 360, 78)
-                     && split.Main.Tabs[0].ChannelMask == 0x74f && split.Windows[1].Tabs[0].ChannelMask == 0x100000b0,
-            $"G3 split: {Show(split.Main)} and {Show(split.Windows[1])}");
+        ChatLayout split = OnScreen(ChatService.GameLayout(true));
+        check.Expect(split.Count == 2 && At(split.Main, 0, 946, 360, 78) && At(split.Windows[1], 360, 946, 360, 78),
+            $"G3 in the game's look, two windows: {Show(split.Main)} and {Show(split.Windows[1])}");
     }
 
     private static KeyValuePair<string, string>[] Old(params (string Key, string Value)[] changed)
@@ -109,12 +130,12 @@ internal static class GameLookApprovedExamples
     {
         // Given saved windows that are CX's former default, never changed
         // When the chat loads them
-        // Then the player gets the game's layout
-        check.Expect(ChatService.LayoutOf(Old(), split: false) is { FollowsGame: true, Main.GameLook: true },
+        // Then the player gets the new default
+        check.Expect(ChatService.LayoutOf(Old()) is { Untouched: true, Count: 2, Main.Pane: ChatPane.Left },
             "G4 the former default nobody changed becomes the game's layout");
         var written = new ChatLayout(new ChatWindow(ChatWindow.DefaultX, ChatWindow.DefaultY, ChatWindow.DefaultW, ChatWindow.DefaultH, [new Tab("All", uint.MaxValue)]));
         written.Main.CaptureAnchor(1920f, 1080f);
-        check.Expect(ChatService.LayoutOf(ChatService.BuildConfig(written).Pairs(), split: false).FollowsGame,
+        check.Expect(ChatService.LayoutOf(ChatService.BuildConfig(written).Pairs()).Untouched,
             "G4 and so does what this version writes for that window");
 
         // Given saved windows with anything changed: the place, a tab, the opacity
@@ -122,9 +143,9 @@ internal static class GameLookApprovedExamples
         // Then they are exactly as they were saved, in CX's look, with the input line only while typing
         foreach ((string Key, string Value) change in new[] { ("w0.x", "61"), ("w0.t0.label", "Talk"), ("w0.bgopacity", "0.5"), ("w1.w", "300") })
         {
-            ChatLayout kept = ChatService.LayoutOf(Old(change), split: false);
+            ChatLayout kept = ChatService.LayoutOf(Old(change));
             ChatWindow k = kept.Main;
-            check.Expect(!kept.FollowsGame && !k.GameLook && k.Pane == null && k.InputMode == InputMode.Typing
+            check.Expect(!kept.Untouched && !k.GameLook && k.Pane == null && k.InputMode == InputMode.Typing
                          && At(k, change.Key == "w0.x" ? 61 : 60, 40, 520, 300) && k.Typeface.Length == 0,
                 $"G5 a setup with {change.Key} changed stays as it was ({Show(k)})");
         }
@@ -132,28 +153,50 @@ internal static class GameLookApprovedExamples
 
     private static void Saving(Checker check)
     {
-        // Given the untouched game layout
+        // Given the default layout, untouched
         // When the player clicks in it and picks another channel
-        // Then nothing is saved, so it keeps following the game
-        ChatLayout l = ChatService.LayoutOf([], split: true);
-        OnScreen(l.Main).SendChannel = Channel.Shout;
-        check.Expect(ChatService.SavedPairs(l).Count == 0 && l.FollowsGame, "G6 an untouched layout saves nothing");
-
-        // Given the untouched game layout
-        // When the player drags the window by its header
-        // Then it is saved where it was dropped, looks the same, and stays there
+        // Then nothing is saved, so a later version's default reaches them too
+        ChatLayout l = OnScreen(ChatService.LayoutOf([]));
         ChatWindow m = l.Main;
+        m.SendChannel = Channel.Shout;
+        check.Expect(ChatService.SavedPairs(l).Count == 0 && l.Untouched, "G6 an untouched layout saves nothing");
+
+        // Given that layout
+        // When the player pulls a window up by the bar on its top
+        // Then it is that much higher on the next start, still in its place
+        bool pulled = m.MouseDown(200, m.Y + 2);
+        m.MouseMove(200, m.Y - 58);
+        m.MouseUp(200, m.Y + 2);
+        ChatWindow high = OnScreen(ChatService.LayoutOf(ChatService.SavedPairs(l))).Main;
+        check.Expect(pulled && !l.Untouched && m.Pane == ChatPane.Left && m.H == 180f && At(high, 0, 839, 360, 180) && !high.GameLook,
+            $"G7 a window pulled up stays in its place and keeps its height ({Show(m)}, then {Show(high)})");
+
+        // Given that layout
+        // When the player drags the window
+        // Then it is saved where it was dropped, looks the same, and stays there
+        float grab = m.Y + 60f, x = m.X + 200f;
+        bool grabbed = m.MouseDown(x, grab);
+        m.MouseMove(x + 100f, grab - 300f);
+        m.MouseUp(x + 100f, grab - 300f);
+        m.CaptureAnchor(1920f, 1080f);   // as the shell does after a drag
+        ChatWindow back = ChatService.LayoutOf(ChatService.SavedPairs(l)).Main;
+        check.Expect(grabbed && m.Pane == null && m.X > 0f && m.Y < 839f, $"G7 a dragged window leaves the game's place ({Show(m)})");
+        check.Expect(!back.GameLook && back.InputMode == InputMode.Bar && back.Pane == null && back.X == m.X && back.Y == m.Y && back.H == m.H,
+            $"G7 and loads where it was left ({Show(back)})");
+
+        // Given the game's look, dragged by its header
+        // Then the same is true of it
+        l = ChatService.GameLayout(true);
+        m = OnScreen(l.Main);
         m.SetHoverTab(100, 950, DateTime.UtcNow);
-        bool grabbed = m.MouseDown(200, m.HeadTop + 5);
+        grabbed = m.MouseDown(200, m.HeadTop + 5);
         float to = m.HeadTop - 295;
         m.MouseMove(300, to);
         grabbed &= m.Placing;
         m.MouseUp(300, to);
-        List<KeyValuePair<string, string>> saved = ChatService.SavedPairs(l);
-        ChatWindow back = ChatService.LayoutOf(saved, split: false).Main;
-        check.Expect(grabbed && !l.FollowsGame && m.Pane == null && m.X > 0f && m.Y < 946f, $"G7 a dragged window leaves the game's place ({Show(m)})");
-        check.Expect(back.GameLook && back.InputMode == InputMode.Bar && back.Pane == null && back.X == m.X && back.Y == m.Y && back.H == 78f,
-            $"G7 and loads where it was left ({Show(back)})");
+        back = ChatService.LayoutOf(ChatService.SavedPairs(l)).Main;
+        check.Expect(grabbed && m.Pane == null && back.GameLook && back.Pane == null && back.X == m.X && back.Y == m.Y && back.H == 78f,
+            $"G7 a window in the game's look too ({Show(m)}, then {Show(back)})");
     }
 
     private static void Folding(Checker check)

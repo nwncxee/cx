@@ -2141,8 +2141,6 @@ public readonly unsafe partial struct CGuiInGameChatWindow(IntPtr ptr)
     public bool IsNull => Ptr == IntPtr.Zero;
     /// <inheritdoc cref="SymbolMap.ChatWindowDoSplitScreen"/>
     public void ChatWindowDoSplitScreen(int arg) => EngineFn.ChatWindowDoSplitScreen(Ptr, arg);
-    /// <inheritdoc cref="EngineLayout.ChatWindowCombined"/>
-    public ref int Combined => ref *(int*)(Ptr + EngineLayout.ChatWindowCombined);
     /// <inheritdoc cref="EngineLayout.ChatWindowParent"/>
     public ref CGuiInGameChatWindow Parent => ref *(CGuiInGameChatWindow*)(Ptr + EngineLayout.ChatWindowParent);
     /// <inheritdoc cref="EngineLayout.ChatWindowShown"/>

@@ -835,7 +835,6 @@ pub enum LayoutId {
     ChatWindowParent,
     ChatWindowSplit,
     ChatWindowShown,
-    ChatWindowCombined,
     GuiEditString,
     GuiEditReadOnly,
     AurStringSetTextSlot,
@@ -1238,7 +1237,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1210] = [
+pub const LAYOUT_META: [LayoutMeta; 1209] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2048,7 +2047,6 @@ pub const LAYOUT_META: [LayoutMeta; 1210] = [
     LayoutMeta { row: "ChatWindowParent", class_name: "CGuiInGameChatWindow", field_name: "parent", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ChatWindowSplit", class_name: "CGuiInGameChatWindow", field_name: "split", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ChatWindowShown", class_name: "CGuiInGameChatWindow", field_name: "shown", probe: ProbeKind::None, embedded: false, count: 0 },
-    LayoutMeta { row: "ChatWindowCombined", class_name: "CGuiInGameChatWindow", field_name: "combined", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "GuiEditString", class_name: "CGuiEdit", field_name: "string", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "GuiEditReadOnly", class_name: "CGuiEdit", field_name: "readOnly", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "AurStringSetTextSlot", class_name: "CAurString", field_name: "vtbl.SetText", probe: ProbeKind::VtblSlot, embedded: false, count: 0 },
@@ -2452,7 +2450,7 @@ pub const LAYOUT_META: [LayoutMeta; 1210] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1210;
+    pub const COUNT: usize = 1209;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -3268,7 +3266,6 @@ impl LayoutId {
             "ChatWindowParent" => Some(Self::ChatWindowParent),
             "ChatWindowSplit" => Some(Self::ChatWindowSplit),
             "ChatWindowShown" => Some(Self::ChatWindowShown),
-            "ChatWindowCombined" => Some(Self::ChatWindowCombined),
             "GuiEditString" => Some(Self::GuiEditString),
             "GuiEditReadOnly" => Some(Self::GuiEditReadOnly),
             "AurStringSetTextSlot" => Some(Self::AurStringSetTextSlot),
@@ -11590,18 +11587,6 @@ pub mod views {
         #[inline]
         pub unsafe fn set_shown(&self, val: i32) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::ChatWindowShown)) as *mut i32, val) };
-        }
-        #[inline]
-        pub unsafe fn combined(&self) -> i32 {
-            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::ChatWindowCombined)) as *const i32) }
-        }
-        #[inline]
-        pub fn combined_ptr(&self) -> *mut i32 {
-            (self.ptr + crate::engine::builds::offset(super::LayoutId::ChatWindowCombined)) as *mut i32
-        }
-        #[inline]
-        pub unsafe fn set_combined(&self, val: i32) {
-            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::ChatWindowCombined)) as *mut i32, val) };
         }
         #[inline]
         pub unsafe fn chat_window_do_split_screen(&self, arg: i32) {

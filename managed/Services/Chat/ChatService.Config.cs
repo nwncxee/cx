@@ -72,7 +72,7 @@ public sealed unsafe partial class ChatService
 
     /// <summary>The player's layout from the <c>chat</c> group's Hidden bag, which is bound from <c>cx.cfg</c> pre-main, so
     /// this runs at Initialize.</summary>
-    private static ChatLayout LoadLayout() => LayoutOf(ChatKnobs.Windows.Pairs, split: false, persists: true);
+    private static ChatLayout LoadLayout() => LayoutOf(ChatKnobs.Windows.Pairs, persists: true);
 
     /// <summary>A pasted setup replaced <paramref name="parts"/>. With the chat windows among them, rebuild those from
     /// the bag.</summary>
@@ -80,14 +80,14 @@ public sealed unsafe partial class ChatService
     {
         if (_layout is not { Persists: true }) return;
         if ((parts & SetupParts.Chat) == 0) { DirtyAll(); Rebuild(); return; }
-        Adopt(LayoutOf(ChatKnobs.Windows.Pairs, GameChatSplit(), persists: true));
+        Adopt(LayoutOf(ChatKnobs.Windows.Pairs, persists: true));
     }
 
     /// <summary>A new layout holding the windows of <paramref name="saved"/>, with the open tells of <paramref name="old"/>
     /// moved into its Main window and still tied to the server they came from.</summary>
     internal static ChatLayout Rebuilt(ChatLayout old, IReadOnlyList<KeyValuePair<string, string>> saved)
     {
-        ChatLayout fresh = LayoutOf(saved, split: false, persists: true);
+        ChatLayout fresh = LayoutOf(saved, persists: true);
         TakeOver(old, fresh);
         return fresh;
     }

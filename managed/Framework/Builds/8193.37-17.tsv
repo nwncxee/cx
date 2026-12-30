@@ -143,7 +143,6 @@ offset	CGuiInGameChatPrompt	edit	0x100	0xf8	# ChatPromptEdit
 offset	CGuiInGameChatWindow	parent	0xc48	0xad0	# ChatWindowParent
 offset	CGuiInGameChatWindow	split	0xc50	0xad8	# ChatWindowSplit
 offset	CGuiInGameChatWindow	shown	0xc68	0xaf0	# ChatWindowShown
-offset	CGuiInGameChatWindow	combined	0xc70	0xaf8	# ChatWindowCombined
 offset	CGuiEdit	string	0x90	0x90	# GuiEditString
 offset	CGuiEdit	readOnly	0x110	0xe8	# GuiEditReadOnly
 offset	CAurString	vtbl.SetText	0xd8	0xd0	# AurStringSetTextSlot

@@ -30,8 +30,8 @@ internal static class ChatReloadChecks
             "the tell still goes when the player moves to another server");
 
         ChatLayout plain = ChatService.Rebuilt(new ChatLayout(new ChatWindow(10, 10, 400, 300, [new Tab("Old", 1u)])), []);
-        check.Expect(plain.Count == 1 && plain.Main.Tabs.Count == 1 && plain.Main.Tabs[0].Label == "All" && plain.WorldPending,
-            "a setup that says nothing of chat gives the default window with its All tab");
+        check.Expect(plain.Untouched && plain.Count == 2 && plain.Main.Tabs.Count == 1 && plain.Main.Tabs[0].Label == "Chat" && plain.WorldPending,
+            "a setup that says nothing of chat gives the default windows, talk and log");
         log.Info(check.Ok ? "ChatReload.SelfCheck: passed" : "ChatReload.SelfCheck: FAILED");
     }
 }

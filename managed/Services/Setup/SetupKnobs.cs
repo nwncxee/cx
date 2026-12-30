@@ -62,7 +62,7 @@ internal static partial class SetupKnobs
             changed: Map.MapService.Relayout);
         Layout.WholeSetup = true;
         G.Button("putback", "Put all windows back", SetupLayout.PutWindowsBack, confirm: true,
-            help: "Puts every CX window, the chat and the game's own panels back where the window layout has them. The chat gets the game's look and one window again.");
+            help: "Puts every CX window, the chat and the game's own panels back where the window layout has them. The chat is two windows at the bottom left again, and laid out like the game the quickbar shows one row.");
         G.Place("Camera", "All modes", 299, "Camera style");
         Camera = G.Dropdown("camera", "Camera style", new[] { Original, Cx }, Cx, new[] { "The game's own", "CX" },
             help: "Turns the CX camera on or off in Chase, Top-down and Driving at once. Each mode's own page has its switch too.");

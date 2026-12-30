@@ -93,13 +93,16 @@ internal static partial class SetupPages
             foreach (Knob<bool> k in Placed()) k.Set(true);
             InventoryKnobs.Placement.SavePosition(500f, 400f);
             QuickbarKnobs.Orient.Set(QuickbarKnobs.OrientVertical);
+            QuickbarKnobs.Rows.Set(3);
             ChatKnobs.Windows.Replace([new("w0.x", "300"), new("w0.y", "200")]);
             Apply(Cards[c], rows, null, 1);
             check.Expect(SetupKnobs.LikeGame == (c != 4), $"{Cards[c].Title}: the windows are {(c != 4 ? "where the game has its own" : "in CX's own layout")}");
             foreach (Knob<bool> k in Placed()) check.Expect(k.V != puts, $"{Cards[c].Title}: {k.Key} is {(puts ? "back in its place" : "left where it was")}");
             check.Expect(ChatKnobs.Windows.Pairs.Length == 0 == puts && QuickbarKnobs.Orient.IsDefault == puts,
-                         $"{Cards[c].Title}: the chat's windows and the quickbar's direction are {(puts ? "the game's again" : "kept")}");
+                         $"{Cards[c].Title}: the chat's windows and the quickbar's direction are {(puts ? "the default again" : "kept")}");
+            check.Expect(QuickbarKnobs.Rows.V == (puts && c != 4 ? 1 : 3), $"{Cards[c].Title}: {QuickbarKnobs.Rows.V} quickbar rows, one only where the layout is the game's");
         }
+        QuickbarKnobs.Rows.Reset();
         SetupLayout.PutWindowsBack();
 
         // Animations used to be on by default: who had them keeps them, once; a new player starts without.

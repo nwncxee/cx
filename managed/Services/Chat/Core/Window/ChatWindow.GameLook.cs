@@ -68,7 +68,9 @@ public sealed partial class ChatWindow
     }
 
     /// <summary>The input line draws and measures as the game's.</summary>
-    internal bool StripIsGame => GameLook || InputMode == InputMode.Bar;
+    internal bool StripIsGame => GameLook;
+    /// <summary>What the input line's handles are measured in.</summary>
+    internal float StripScale => StripIsGame ? GameScale : ChromeScale;
     internal float StripH => StripIsGame ? Sizes.Strip : WinFooterH;
     /// <summary>The input line can be dragged and made narrower.</summary>
     internal bool StripMovable => InputMode == InputMode.Bar && !Locked;
@@ -81,7 +83,10 @@ public sealed partial class ChatWindow
     /// <summary>The input line's rect. Only live while <see cref="FooterVisible"/>.</summary>
     internal CxRect Strip => InputMode == InputMode.Bar ? BarRect : new CxRect(X, StripTop, W, StripH);
 
-    internal CxStripParts StripParts => RustHost.ChatStripParts(Strip, GameScale, FontRegistry.StockChatPx, StripMovable);
+    internal CxStripParts StripParts => RustHost.ChatStripParts(Strip, StripScale, FontRegistry.StockChatPx, StripMovable);
+
+    /// <summary>Where the text of CX's input line ends: short of the handles, when it has them.</summary>
+    internal float StripTextRight => (StripMovable ? StripParts.Handle.X : Strip.Right) - WinPad;
 
     /// <summary>The piece of the visible input line at a point.</summary>
     internal ChatStripZone StripZoneAt(float mx, float my)
@@ -89,7 +94,9 @@ public sealed partial class ChatWindow
         if (!FooterVisible || ClickThrough) return ChatStripZone.None;
         CxRect r = Strip;
         if (StripIsGame) return RustHost.ChatStripZoneAt(r, GameScale, StripMovable, mx, my);
-        return !r.Has(mx, my) ? ChatStripZone.None : mx < r.X + WinDropdownW ? ChatStripZone.Button : ChatStripZone.Field;
+        if (!r.Has(mx, my)) return ChatStripZone.None;
+        if (StripMovable && StripParts is var p && mx >= p.Handle.X) return mx >= p.Edge.X ? ChatStripZone.Width : ChatStripZone.Move;
+        return mx < r.X + WinDropdownW ? ChatStripZone.Button : ChatStripZone.Field;
     }
 
     /// <summary>The piece of the input line, and the listed channel, under the pointer, as the motion path last saw them.</summary>
@@ -122,8 +129,26 @@ public sealed partial class ChatWindow
     internal CxRect GameList => RustHost.ChatList(Strip, GameScale, SelectableRows);
 
     /// <summary>The channel picked in the list stays after a line is sent, as in the game: on an input line that always
-    /// shows as the game's. A slash command is for one line there too.</summary>
-    internal bool PickStays => StripIsGame && InputMode != InputMode.Typing;
+    /// shows. A slash command is for one line there too.</summary>
+    internal bool PickStays => InputMode != InputMode.Typing;
+
+    /// <summary>The channel list of CX's look hangs down from the input line instead of standing on it: under a line on top,
+    /// or where the screen ends over a line of its own.</summary>
+    private bool ListDown => InputMode == InputMode.Bar ? Strip.Y < WinFooterH * SelectableRows : InputOnTop;
+
+    /// <summary>How much higher than the game's a chat in its place stands for this window's input line: CX's is taller, and
+    /// inside the window when it is no bar.</summary>
+    internal float StripRise(float vpW, float vpH)
+        => GameLook ? 0f : (InputMode == InputMode.Bar ? StripH : 0f) - RustHost.ChatStockStrip(vpW, vpH, GameScale).H;
+
+    /// <summary>Where this window's <see cref="Core.InputMode.Bar"/> is until the player moves it, <paramref name="lift"/> pixels
+    /// up: where the game has its own, in CX's look only as wide as the game's chat.</summary>
+    internal CxRect BarHome(float vpW, float vpH, float lift)
+    {
+        CxRect r = RustHost.ChatStockStrip(vpW, vpH - lift, GameScale);
+        if (GameLook) return r;
+        return new CxRect(r.X, r.Bottom - StripH, System.MathF.Min(RustHost.ChatStockWindow(vpW, vpH, GameScale).W, r.W), StripH);
+    }
     internal bool Stays(Channel ch) => ChatKnobs.IsSticky(ch) || (PickStays && ch == Active.StickyChannel);
 
     /// <summary>The input line is where the game has its own, over the quickbar.</summary>
@@ -174,6 +199,12 @@ public sealed partial class ChatWindow
         _screenH = vpH;
         if (Pane is not ChatPane pane || Dragging) return false;
         CxRect r = RustHost.ChatStockWindow(vpW, vpH - lift, GameScale, pane, PaneH > 0f ? PaneH : gameH);
+        if (!GameLook && r.H < WinMinH)   // CX's frame needs more than the game's four lines
+        {
+            float bottom = r.Bottom;
+            r.H = System.MathF.Min(WinMinH, bottom);
+            r.Y = bottom - r.H;
+        }
         SavedW = r.W; SavedH = r.H;
         Fold(ref r.Y, ref r.H);
         if (r.X == X && r.Y == Y && r.W == W && r.H == H) return false;
@@ -210,7 +241,7 @@ public sealed partial class ChatWindow
         {
             float bottom = Y + H;
             if (OpenH > 0f) H = OpenH;
-            OpenH = 0f; Pane = null;
+            OpenH = 0f;
             GameLook = false;
             H = System.Math.Max(H, WinMinH);
             Y = System.Math.Max(0f, bottom - H);

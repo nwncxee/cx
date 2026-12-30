@@ -1,17 +1,18 @@
 # Chatbox
 
-CX replaces the game's chat with its own. It starts out looking and working like the chat you know: the same place, size, frame, font and input line. Everything it adds, such as tabs, filters and more windows, stays out of sight until you point at the top of the window.
+CX replaces the game's chat with its own. It starts out where the game has its chat in multiplayer: two windows at the bottom left, talk in the left one, combat and server messages in the right one, and the line you type in below them. The frame and the controls are CX's; the letters are the game's own font.
 
-If you already changed your CX chat windows, they stay as you left them. The game's look only replaces the old default, for people who never touched it.
+If you already changed your CX chat windows, they stay as you left them. The new layout only replaces the old default, for people who never touched it.
 
-## What works as in the game
+## The two windows
 
-- Drag the bar on top of the window to make it taller or shorter. Click the bar to fold the window down to it, and click again to open it.
-- The mouse wheel and the arrows of the scrollbar move one line at a time. New messages scroll the window only while you are at the newest one.
-- The window follows your GUI scale and resolution. It splits in two after the main menu's **Multiplayer** button and is one window after **New** or **Load**, as the game does it.
-- Its height and the size of its letters come from the game's own settings, **Large Font** included.
+- Drag the bar on top of a window to make it taller or shorter. A window you resize this way stays in its place.
+- Drag anywhere else on a window to move it. From then on it keeps the place you gave it.
+- The windows follow your GUI scale and resolution, and move up when your quickbar needs the room.
+- If you made the game's own chat taller, the matching CX window starts out that tall too.
+- The mouse wheel moves a few lines at a time. New messages scroll a window only while you are at the newest one.
 
-Point at the top of the window and a header appears above the bar, with the tabs, a gear for the window's settings and a cross on the windows you can close. Drag the header to move the window, and the grip in its top corner to change the width.
+Point at a window and a gear appears at its top right. It opens that window's settings.
 
 ## The input line
 
@@ -19,7 +20,7 @@ Point at the top of the window and a header appears above the bar, with the tabs
 
 | Choice | What you get |
 | --- | --- |
-| **Always, as the game's bar** | A line of its own across the screen, above the quickbar. This is the default. |
+| **Always, as a bar of its own** | A line under both chat windows. This is the default. |
 | **Always, under this window** | A line attached to the main chat window, which moves with it. |
 | **Only while typing** | No line until you press **Enter**. Chat windows from an older CX keep this. |
 
@@ -27,18 +28,22 @@ Click the line, or press **Enter**, to start typing. The button at its left end 
 
 **Escape** also stops typing. Your text is kept, unless you turn off **Keep unsent drafts** (`chat.drafts`); then **Escape** clears it, as the game does.
 
-The game's bar can be moved. Point at it and drag the handle at its right end, or drag the edge to make the bar narrower. **Put the input line back** on the gear page returns it to its place at full width.
+The bar can be moved. Point at it and drag the handle at its right end, or drag the edge to change its width. **Put the input line back** on the gear page returns it to its place at full width.
 
-## Going back to the game's layout
+## Layout and look
 
-Two buttons on the gear page set up your chat the way the game does:
+Two buttons on the gear page put your chat where the game has it:
 
-- **Use the game's layout** makes one window where the game has it.
-- **Use the game's layout, split** makes two: talk on the left, combat and server messages on the right.
+- **Use the game's layout, two windows** is the default described above.
+- **Use the game's layout, one window** makes a single window with every message, as the game shows it in single player.
 
 Both replace the chat windows you have now, so they ask for a second click.
 
-**Look like the game's chat** changes only how one window looks. Turn it off to give that window CX's own frame and header, or turn it on for a window you placed yourself.
+**Look like the game's chat** gives a window the game's own frame, scrollbar and line spacing, and the main window's input line the game's look too. In that look:
+
+- Click the bar on top to fold the window down to it, and click again to open it.
+- Point at the bar and a header appears above it, with the tabs and the gear. Drag the header to move the window, and the grip in its top corner to change the width.
+- The wheel and the scrollbar's arrows move one line at a time.
 
 ## Tabs and filters
 

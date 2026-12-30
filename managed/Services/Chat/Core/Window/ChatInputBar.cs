@@ -12,7 +12,7 @@ internal sealed class ChatInputBar
     private const float MinPx = 240f;
 
     private readonly WindowFrame _frame;
-    private float _vw, _vh, _scale = 1f;
+    private float _vw, _vh, _scale = 1f, _homeW;
 
     /// <summary>Where the bar is on this screen.</summary>
     public CxRect Rect;
@@ -37,13 +37,17 @@ internal sealed class ChatInputBar
 
     private static WindowPlacement Place => ChatKnobs.InputPlacement;
 
-    /// <summary>The bar's place on this screen, at the GUI scale, <paramref name="lift"/> pixels over the game's; true when
-    /// it moved. Allocates nothing.</summary>
+    /// <summary>The bar's place on this screen, the game's at the GUI scale, <paramref name="lift"/> pixels higher; true when it
+    /// moved. Allocates nothing.</summary>
     public bool Sync(float vw, float vh, float scale, float lift = 0f)
+        => Sync(vw, vh, scale, RustHost.ChatStockStrip(vw, vh - lift, scale));
+
+    /// <summary>The bar's place on this screen: <paramref name="r"/> until the player moves it. True when it moved. Allocates
+    /// nothing.</summary>
+    public bool Sync(float vw, float vh, float scale, CxRect r)
     {
-        _vw = vw; _vh = vh; _scale = scale;
+        _vw = vw; _vh = vh; _scale = scale; _homeW = r.W;
         if (_frame.Active || vw <= 0f || vh <= 0f) return false;
-        CxRect r = RustHost.ChatStockStrip(vw, vh - lift, scale);
         if (Place.IsPlaced)
         {
             float w = Place.W!.V;
@@ -77,7 +81,7 @@ internal sealed class ChatInputBar
 
     private void Save(bool resized)
     {
-        if (resized) Place.SaveWidth(Rect.W >= _vw ? 0f : Rect.W);
+        if (resized) Place.SaveWidth(System.MathF.Abs(Rect.W - _homeW) < 0.5f ? 0f : Rect.W);
         Place.SavePosition(Rect.X, Rect.Y, Rect.W, Rect.H, (int)_vw, (int)_vh);
     }
 }

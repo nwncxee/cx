@@ -454,14 +454,14 @@ public sealed partial class ChatWindow
     /// <summary>Top y of channel-list item <paramref name="i"/>. The list stacks over the body, away from the window
     /// edge the strip sits on: up from the strip along the bottom, down from it under the tab bar.</summary>
     public float ChannelItemTop(int i) => StripIsGame ? RustHost.ChatListRowTop(GameList, GameScale, FontRegistry.StockChatPx, i)
-        : InputOnTop ? StripTop + WinFooterH * (i + 1) : StripTop - WinFooterH * (i + 1);
+        : ListDown ? StripTop + WinFooterH * (i + 1) : StripTop - WinFooterH * (i + 1);
     internal float ListRowH => StripIsGame ? Sizes.ListRow : WinFooterH;
     /// <summary>Channel-list item under the pointer while open: returns the <see cref="SendChannels"/>
     /// index of the hit channel, or -1. Only selectable rows are hit-testable (Tell hidden when other
     /// channels exist); the row counter runs over visible entries so the geometry matches the renderer.</summary>
     public int ChannelItemAt(float mx, float my)
     {
-        CxRect box = StripIsGame ? GameList : new CxRect(X, 0f, WinDropdownW, 0f);
+        CxRect box = StripIsGame ? GameList : new CxRect(Strip.X, 0f, WinDropdownW, 0f);
         if (mx < box.X || mx >= box.Right) return -1;
         int row = 0;
         foreach (Channel ch in ListOrder)
@@ -495,8 +495,9 @@ public sealed partial class ChatWindow
     /// drag activates.</summary>
     private const float TabDragThreshold = 6f;
 
-    /// <summary>Whether this window has a grab bar that stretches it.</summary>
-    internal bool StretchesFromTop => GameLook || ChatKnobs.StretchTop.V;
+    /// <summary>Whether this window has a grab bar that stretches it: one where the game has its chat stands on the input line,
+    /// so up is the only way.</summary>
+    internal bool StretchesFromTop => GameLook || Pane != null || ChatKnobs.StretchTop.V;
 
     /// <summary>The pointer is on the grab bar, as <see cref="SetHoverTab"/> last saw it.</summary>
     private bool _grabHover;

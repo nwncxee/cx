@@ -118,7 +118,7 @@ public sealed partial class SettingsWindow
     public bool BarResetRequested;
 
     /// <summary>The input line's choices, and the mode each stands for.</summary>
-    private static readonly string[] InputModeNames = { "Always, as the game's bar", "Always, under this window", "Only while typing" };
+    private static readonly string[] InputModeNames = { "Always, as a bar of its own", "Always, under this window", "Only while typing" };
     private static readonly InputMode[] InputModes = { InputMode.Bar, InputMode.Attached, InputMode.Typing };
 
     /// <summary>Index of the source window for a pending "Copy from" action, or -1. The shell reads + clears
@@ -173,18 +173,18 @@ public sealed partial class SettingsWindow
         if (WindowIndex == 0)
         {
             AddDropdown(rows, SetAct.InputLine, "Input line", InputModeNames, System.Array.IndexOf(InputModes, win.InputMode),
-                        "Where you type. As the game's bar: a line of its own above the quickbar, which you can drag by its right end. Under this window: attached to it. Click the line, or press Enter, to type.");
+                        "Where you type. As a bar of its own: under the chat windows, as in the game, until you drag it by its right end. Under this window: attached to it. Click the line, or press Enter, to type.");
             if (win.InputMode == InputMode.Bar && ChatKnobs.InputPlacement.IsPlaced)
                 rows.Add(new Row { Ctl = KnobKind.Button, Act = SetAct.ResetInputBar, Text = "Put the input line back",
-                                   HelpText = "Moves the input line back to where the game has it, at its full width." });
+                                   HelpText = "Moves the input line back under the chat, where the game has it, at its full width." });
         }
         AddToggle(rows, SetAct.GameLook, "Look like the game's chat", win.GameLook, 0,
                   "The game's own frame, scrollbar and line spacing. Drag the bar on top to change the height, click it to fold the window. Tabs and the gear show above the bar while the pointer is on it.");
         const string again = "Click again to replace your chat windows";
-        rows.Add(new Row { Ctl = KnobKind.Button, Act = SetAct.UseGameLayout, Text = LayoutArmed == GamePick.Game ? again : "Use the game's layout",
-                           HelpText = "One chat window where the game has it, with the game's look, font and input line. Replaces your present chat windows; press twice to confirm." });
-        rows.Add(new Row { Ctl = KnobKind.Button, Act = SetAct.UseGameSplit, Text = LayoutArmed == GamePick.Split ? again : "Use the game's layout, split",
-                           HelpText = "As the game shows it in multiplayer: talk on the left, combat and server messages on the right. Replaces your present chat windows; press twice to confirm." });
+        rows.Add(new Row { Ctl = KnobKind.Button, Act = SetAct.UseGameLayout, Text = LayoutArmed == GamePick.Game ? again : "Use the game's layout, one window",
+                           HelpText = "As the game shows it in single player: one window with everything. Replaces your present chat windows; press twice to confirm." });
+        rows.Add(new Row { Ctl = KnobKind.Button, Act = SetAct.UseGameSplit, Text = LayoutArmed == GamePick.Split ? again : "Use the game's layout, two windows",
+                           HelpText = "As the game shows it in multiplayer, and CX's default: talk on the left, combat and server messages on the right. Replaces your present chat windows; press twice to confirm." });
     }
 
     private void LayoutWindow(List<Row> rows, ChatWindow win)
