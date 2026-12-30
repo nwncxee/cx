@@ -437,6 +437,26 @@ fn what_a_piece_carries_grows_with_whoever_carries_the_piece() {
     assert_eq!(scale_of(&s.w.obj_world(index(helmet))), 1.0);
 }
 
+/// A piece whose carrier is gone still names the row of a part, that may be another's by then.
+#[test]
+fn a_piece_that_is_left_is_not_of_the_size_of_a_stranger() {
+    let mut s = Stage::new(8, 16);
+    let (man, head) = (s.make([0.0; 3], 2, false), s.make([0.0; 3], 1, false));
+    s.set(s.w.obj_seam_flags, index(head), PIECE);
+    s.rides(head, man, 1, 0);
+    s.settle();
+    s.taken();
+    s.drop(man);
+    let ogre = s.make([5.0, 0.0, 0.0], 2, false);
+    let part = s.part(ogre, 1);
+    assert_eq!(s.w.obj_attach_part(index(head)), part as i32, "the row is the ogre's");
+    s.set(s.w.part_scale, part, 3.0);
+    s.settle();
+    s.goes(head, [1.0, 0.0, 0.0]);
+    s.settle();
+    assert_eq!((scale_of(&s.w.obj_world(index(head))), s.at(head)), (1.0, [1.0, 0.0, 0.0]));
+}
+
 #[test]
 fn what_the_audit_counts() {
     let mut s = Stage::new(16, 64);

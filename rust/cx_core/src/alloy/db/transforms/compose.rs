@@ -441,9 +441,9 @@ impl Xforms {
         Ok(s)
     }
 
-    /// The scale of the part a piece is on.
+    /// The scale of the part a piece is on; once its carrier is gone the row of that part may be another's.
     pub(super) fn of_part(&self, w: &World, i: usize) -> f32 {
-        w.live_part(w.obj_attach_part(i)).map_or(1.0, |a| scale_of(&w.part_world(a)))
+        w.live_part(w.obj_attach_part(i)).filter(|_| w.lives(w.obj_attach_to(i))).map_or(1.0, |a| scale_of(&w.part_world(a)))
     }
 
     /// Whether somebody on piece `i` is to be of another size than he was composed with, though the piece itself is as it was: that has the scale
