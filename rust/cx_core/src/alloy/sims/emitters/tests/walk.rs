@@ -20,6 +20,8 @@ use crate::alloy::sims::emitters::vec3::{V3, len, rotate};
 use crate::alloy::sims::emitters::walk::{Seen, sleep};
 use crate::alloy::sims::emitters::world::index;
 use crate::alloy::sims::emitters::{Look, Particle, Sim, Tell, World, flag, halt, mode, request_bursts};
+use crate::graphics::tex_slots::{Failure, Image, TexSlots, slot_of};
+use crate::graphics::tex_table::{STATE_IDLE, STATE_LOADING};
 
 const PARTS: usize = if cfg!(miri) { 100 } else { 1500 };
 const OBJECTS: usize = PARTS;
@@ -88,6 +90,10 @@ struct Scene {
     thrown: BTreeSet<u32>,
     texes: BTreeSet<u32>,
     names: u32,
+    /// The textures, in a test that has some, and else every texture is a number that nobody knows.
+    shelf: Option<TexSlots>,
+    /// How many are refused before one is given, for want of room.
+    refuses: u32,
     lines: Vec<Line>,
     deeds: Vec<Deed>,
     halts: Vec<i32>,
@@ -134,7 +140,7 @@ impl Scene {
         sim.say().tell_whole(false);
         Self {
             parts, objects, scenes, emitters, models, _columns: c, w, sim, air: WorldImpulsesCore::default(), here, now: 0, has: BTreeMap::new(), at: BTreeMap::new(), known: Vec::new(), shard: None,
-            thrown: BTreeSet::new(), texes: BTreeSet::new(), names: 0, lines: Vec::new(), deeds: Vec::new(), halts: Vec::new(),
+            thrown: BTreeSet::new(), texes: BTreeSet::new(), names: 0, shelf: None, refuses: 0, lines: Vec::new(), deeds: Vec::new(), halts: Vec::new(),
         }
     }
 
@@ -267,6 +273,9 @@ impl Scene {
         loop {
             for t in core::mem::take(&mut self.sim.released) {
                 assert!(self.texes.remove(&t), "frame {}: texture {t} goes back twice", self.now);
+                if let Some(all) = &mut self.shelf {
+                    all.release(t);
+                }
             }
             let freed = core::mem::take(&mut self.sim.freed);
             if freed.is_empty() {
@@ -314,9 +323,16 @@ impl Scene {
             self.lines.append(&mut self.sim.walk.lines);
             if why == halt::PICTURES {
                 for k in 0..self.sim.walk.pictures.len() {
+                    if self.refuses > 0 {
+                        self.refuses -= 1;
+                        self.sim.walk.pictures[k].tex = 0;
+                        continue;
+                    }
                     self.names += 1;
-                    self.texes.insert(self.names);
-                    self.sim.walk.pictures[k].tex = self.names;
+                    // each has one of its own, so that one that goes back twice, or never, is seen
+                    let id = self.shelf.as_mut().map_or(self.names, |t| t.acquire(&[b'a'.into(), self.names as u16], 0, 0, false, 0).id);
+                    self.texes.insert(id);
+                    self.sim.walk.pictures[k].tex = id;
                 }
             }
             self.does();
@@ -625,6 +641,25 @@ fn what_nobody_else_draws_is_drawn_here() {
             assert_eq!(s.living(o).is_empty(), taken[k], "case {k}, air {air}, mist {mist}, dust {dust}");
         }
     }
+}
+
+/// The mist is told how far the emitter it takes reaches now, and not how far the file lets it.
+#[test]
+fn the_mist_lies_as_far_as_its_emitter_reaches() {
+    let mut s = Scene::new();
+    let o = s.object([1.0, 2.0, 0.0], Facts::default(), &[Node { mist: 1, ..node(mode::FOUNTAIN, 50.0, 0) }]);
+    let misty = Look { air: true, mist: true, ..ahead() };
+    let lies = |s: &mut Scene| {
+        s.sim.walk.sources.clear();
+        s.walk(&misty);
+        let [at] = s.sim.walk.sources[..] else { panic!("{} sources", s.sim.walk.sources.len()) };
+        (at.at, at.reach)
+    };
+    let small = lies(&mut s);
+    assert_eq!(small, ([1.0, 2.0, 0.0], s.sim.ask_of::<Std>(&s.w, s.part(o), true, 0.0).expect("an emitter").1));
+    s.goes(o, [3.0, 2.0, 0.0], 4.0);
+    let large = lies(&mut s);
+    assert_eq!((large.0, large.1 / small.1), ([3.0, 2.0, 0.0], 4.0), "it grows with its object");
 }
 
 #[test]
@@ -962,4 +997,169 @@ fn the_census_ends() {
     s.walk(&ahead());
     s.walk(&ahead());
     assert_eq!(s.kind(id), sleep::RATE0, "whoever comes after the last line sleeps all the same");
+}
+
+// ---- textures that are there, or late, or never come ----
+
+/// A scene whose textures come when the test says so.
+fn pictured() -> Scene {
+    let mut s = Scene::new();
+    let shelf = TexSlots::new();
+    s.w.textures = shelf.lent();
+    s.shelf = Some(shelf);
+    s
+}
+
+impl Scene {
+    fn shelf(&mut self) -> &mut TexSlots {
+        self.shelf.as_mut().expect("a scene with textures")
+    }
+
+    /// The texture of an emitter, 0 while it has none.
+    fn tex(&self, obj: u32) -> u32 {
+        self.sim.slot_at(&self.w, self.part(obj)).map_or(0, |s| self.sim.slots[s].tex)
+    }
+
+    fn comes(&mut self, tex: u32) {
+        self.shelf().land(tex, &Image { name: 7, handle: 8, bytes: 64, ..Image::default() }, &mut |_| false);
+    }
+
+    /// The emitter is told to go off, as an event of its animation does.
+    fn told(&mut self, obj: u32) {
+        let part = self.part(obj);
+        self.w.ask_again(part, true);
+        self.parts.mark(part, 8, |_| false);
+    }
+
+    /// What the walk says of an emitter whose particles nobody sees.
+    fn plain(&self) -> Vec<(i32, u32)> {
+        self.lines.iter().filter(|l| l.what == line::PLAIN).map(|l| (l.part, l.tex)).collect()
+    }
+}
+
+/// A burst has its particles for a second or so: one that went off before its texture is there would be over unseen.
+#[test]
+fn a_burst_waits_for_its_texture() {
+    let mut s = pictured();
+    let o = s.object([0.0; 3], Facts::default(), &[node(mode::EXPLOSION, 5.0, 0)]);
+    s.told(o);
+    let part = s.part(o);
+    for _ in 0..4 {
+        s.walk(&ahead());
+        assert_eq!((s.living(o).len(), s.w.asked(part), s.kind(o)), (0, true, 0), "it still wants to, and is awake for it");
+    }
+    let tex = s.tex(o);
+    assert!(tex != 0 && s.w.tex_loading(tex) && s.names == 1, "it was asked for once");
+    s.comes(tex);
+    s.walk(&ahead());
+    assert_eq!((s.living(o).len(), s.w.asked(part), s.tex(o), s.names), (5, false, tex, 1));
+    assert_eq!(s.plain(), []);
+}
+
+/// What shows while the whole picture loads is enough to go off with.
+#[test]
+fn a_burst_does_not_wait_for_more_than_a_preview() {
+    let mut s = pictured();
+    let o = s.object([0.0; 3], Facts::default(), &[node(mode::EXPLOSION, 5.0, 0)]);
+    s.told(o);
+    s.walk(&ahead());
+    let tex = s.tex(o);
+    s.shelf().land_preview(tex, &Image { name: 7, handle: 8, bytes: 64, ..Image::default() }, &mut |_| false);
+    assert_eq!(s.shelf().lent().state[slot_of(tex)].load(core::sync::atomic::Ordering::Relaxed), STATE_LOADING);
+    s.walk(&ahead());
+    assert_eq!(s.living(o).len(), 5);
+}
+
+/// A texture that cannot be read is not waited for, and it is said whose particles go unseen.
+#[test]
+fn a_burst_whose_texture_fails_goes_off_and_says_so() {
+    let mut s = pictured();
+    let o = s.object([0.0; 3], Facts::default(), &[node(mode::EXPLOSION, 5.0, 0)]);
+    s.told(o);
+    s.walk(&ahead());
+    let tex = s.tex(o);
+    assert_eq!((s.living(o).len(), s.plain()), (0, vec![]), "it is only late");
+    s.shelf().fail(slot_of(tex), Failure::ForGood, 0, &mut |_| false);
+    s.walk(&ahead());
+    assert_eq!((s.living(o).len(), s.plain()), (5, vec![(s.part(o) as i32, tex)]));
+}
+
+/// A texture that never comes does not keep a burst for ever.
+#[test]
+fn a_burst_waits_half_a_second_at_most() {
+    let mut s = pictured();
+    let o = s.object([0.0; 3], Facts::default(), &[node(mode::EXPLOSION, 5.0, 0)]);
+    s.told(o);
+    let mut f = ahead();
+    f.frame.dt = 0.125;
+    let waits = (0..40).take_while(|_| {
+        s.walk(&f);
+        s.living(o).is_empty()
+    });
+    assert_eq!(waits.count(), 3, "it goes with the step that makes it half a second");
+}
+
+/// An emitter that goes on has its texture from its first step, whether it is there or not, and is drawn when it comes; it gives it back when
+/// its part goes, and the next part of the row takes its own.
+#[test]
+fn a_texture_is_taken_once_and_given_back_once() {
+    let mut s = pictured();
+    let burns = node(mode::FOUNTAIN, 50.0, 0);
+    let o = s.object([0.0; 3], Facts::default(), &[burns]);
+    for _ in 0..3 {
+        s.walk(&ahead());
+        assert_eq!(s.plain(), [], "late is not lost");
+    }
+    let (tex, part) = (s.tex(o), s.part(o));
+    let refs = |s: &Scene, t: u32| s.shelf.as_ref().expect("textures").lent().refs[slot_of(t)].load(core::sync::atomic::Ordering::Relaxed);
+    assert_eq!((s.names, refs(&s, tex), s.living(o).is_empty(), s.w.drawable(tex)), (1, 1, false, 0));
+    s.comes(tex);
+    s.walk(&ahead());
+    assert_eq!((s.w.drawable(tex), s.tex(o), s.names), (7, tex, 1));
+    s.ends(o, false);
+    s.hear();
+    assert_eq!((refs(&s, tex), s.texes.len()), (0, 0));
+    assert_eq!(s.shelf().lent().state[slot_of(tex)].load(core::sync::atomic::Ordering::Relaxed), STATE_IDLE);
+    let next = s.object([0.0; 3], Facts::default(), &[burns]);
+    assert_eq!(s.part(next), part, "the row is handed on");
+    s.walk(&ahead());
+    s.walk(&ahead());
+    assert!(s.tex(next) != tex && s.names == 2 && refs(&s, tex) == 0);
+}
+
+/// An emitter that was refused its texture for want of room asks again after its step, and in every frame until it has one.
+#[test]
+fn a_texture_that_was_refused_is_asked_for_again() {
+    for refuses in 1..=4 {
+        let mut s = pictured();
+        s.refuses = refuses;
+        let o = s.object([0.0; 3], Facts::default(), &[node(mode::FOUNTAIN, 100.0, 0)]);
+        let mut frames = 0;
+        while s.tex(o) == 0 {
+            s.walk(&ahead());
+            assert!(!s.living(o).is_empty() && s.plain().is_empty() == (s.tex(o) != 0), "it burns, and is said to go unseen");
+            frames += 1;
+            assert!(frames < 6, "refused {refuses} times");
+        }
+        assert_eq!((frames, s.names, s.texes.len()), (refuses, 1, 1), "twice in its first frame, once in each after it");
+        s.walk(&ahead());
+        assert_eq!((s.names, s.texes.contains(&s.tex(o))), (1, true), "and once it has one it asks no more");
+    }
+}
+
+/// The slot of a texture that is gone may have another: the old id names neither.
+#[test]
+fn a_texture_that_is_gone_is_not_the_next_one_of_its_slot() {
+    let mut s = pictured();
+    let first = s.shelf().acquire(&[1], 0, 0, false, 0).id;
+    s.comes(first);
+    assert_eq!((s.w.drawable(first), s.w.tex_loading(first), s.w.tex_failed(first)), (7, false, false));
+    s.shelf().retire(slot_of(first));
+    let next = s.shelf().acquire(&[2], 0, 0, false, 0).id;
+    assert_eq!(slot_of(next), slot_of(first));
+    assert_eq!([s.w.tex_loading(first), s.w.tex_loading(next)], [false, true]);
+    s.comes(next);
+    assert_eq!([s.w.drawable(first), s.w.drawable(next)], [0, 7]);
+    s.shelf().fail(slot_of(next), Failure::ForGood, 0, &mut |_| false);
+    assert_eq!([s.w.tex_failed(first), s.w.tex_failed(next)], [false, true]);
 }
