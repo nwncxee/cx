@@ -636,6 +636,13 @@ public static unsafe partial class RustHost
 
     internal static void SpellbookCallOrigToggle(nint gui) => cxrs_spellbook_call_orig_toggle(gui);
 
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_class_feats_init(nint hooks, nint frames);
+
+    /// <summary>Hooks <c>cx_host::services::world::class_feats</c>.</summary>
+    internal static bool ClassFeatsInit(HookService hooks)
+        => cxrs_class_feats_init(hooks.RustHandle, FrameRegistry.Global.RustHandle) != 0;
+
     // ---- 6. TilesetGuard hooks & formatter ----
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

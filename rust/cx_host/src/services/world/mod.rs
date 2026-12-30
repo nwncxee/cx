@@ -1,4 +1,5 @@
 pub mod area_settings;
+pub mod class_feats;
 pub mod day_night;
 pub mod halos;
 pub mod interact;

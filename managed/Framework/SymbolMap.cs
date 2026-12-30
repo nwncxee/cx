@@ -2418,6 +2418,11 @@ internal static unsafe class SymbolMap
     /// <summary><c>CNWRules::GetFeat(ushort featId)</c>: returns live <c>CNWFeat*</c> from <c>feat.2da</c> or null (Linux nm @0x11af4d0, Windows export rva 0x2a3bd0).</summary>
     [Fn("IntPtr(CNWRules this, ushort featId)")]
     public const string RulesGetFeat = "_ZN8CNWRules7GetFeatEt";
+    /// <summary><c>CNWClass::LoadFeatsTable(CExoString table, CNWRules*)</c> (Linux nm @0x11a5e40, Windows export rva 0x29a9a0): fills
+    /// a class's feat list from its <c>cls_feat_*.2da</c>. The name crosses as a pointer on both ABIs, and on Windows the
+    /// callee destroys it.</summary>
+    [Fn("void(CNWClass this, IntPtr table, CNWRules rules)")]
+    public const string ClassLoadFeatsTable = "_ZN8CNWClass14LoadFeatsTableE10CExoStringP8CNWRules";
     /// <summary><c>CNWSpell::GetSpellLevel(uchar classId)</c>: handles custom classes.2da spell table columns.</summary>
     [Fn("byte(CNWSpell this, byte classId)")]
     public const string SpellGetLevel = "_ZN8CNWSpell13GetSpellLevelEh";
@@ -4050,6 +4055,7 @@ internal static unsafe class SymbolMap
         [PerformFeat]              = At(),
         [RulesMetaMagicCost]       = Nm("?GetMetaMagicLevelCost@CNWRules@@QEAAEE@Z"),
         [RulesGetFeat]             = Nm("?GetFeat@CNWRules@@QEAAPEAVCNWFeat@@G@Z"),
+        [ClassLoadFeatsTable]      = Nm("?LoadFeatsTable@CNWClass@@QEAAXVCExoString@@PEAVCNWRules@@@Z"),
         [SpellGetLevel]            = Nm("?GetSpellLevel@CNWSpell@@QEAAEE@Z"),
         [StatsSpellMinAbilityMet]  = At(),
         [StatsSpellGainWithBonus]  = At(),

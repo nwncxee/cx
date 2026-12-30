@@ -25,6 +25,7 @@ use cx_host::services::nui::tails as nui_tails;
 use cx_host::services::nui::tails::{ItemIconPrepareCb, ModelLoadedCb};
 use cx_host::services::hud::spellbook_hooks::{self, VoidCb};
 use cx_host::services::workshop::tileset_guard::{self, PresentMismatchCb};
+use cx_host::services::world::class_feats;
 
 use crate::host::services::with_ffi_host_ctx;
 use crate::{bytes_from_raw, bytes_from_raw_mut};
@@ -776,6 +777,13 @@ pub extern "C" fn cxrs_spellbook_call_orig_toggle(gui: isize) {
     spellbook_hooks::call_orig_toggle(gui);
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_class_feats_init(hooks: *mut HookManager, frames: *mut FrameHost) -> u8 {
+    unsafe { with_ffi_host_ctx(hooks, frames, class_feats::init) }
+        .map(u8::from)
+        .unwrap_or(0)
+}
+
 // ---------------------------------------------------------------------------
 // 6. TilesetGuard hooks & formatter
 // ---------------------------------------------------------------------------
@@ -1090,6 +1098,7 @@ mod tests {
             assert_eq!(cxrs_nui_vfx_sound_init(core::ptr::null_mut(), core::ptr::null_mut()), 0);
             assert_eq!(cxrs_spellbook_hooks_attach(core::ptr::null_mut(), core::ptr::null_mut(), 0, 0, 0), 0);
             assert_eq!(cxrs_tileset_guard_init(core::ptr::null_mut(), core::ptr::null_mut(), 0), 0);
+            assert_eq!(cxrs_class_feats_init(core::ptr::null_mut(), core::ptr::null_mut()), 0);
             assert_eq!(cxrs_nui_item_icons_parse_look(core::ptr::null(), 0, core::ptr::null_mut()), 0);
             assert_eq!(cxrs_held_model_stale(core::ptr::null(), 0, 1), 0);
             assert_eq!(cxrs_held_model_release(core::ptr::null_mut()), 0);

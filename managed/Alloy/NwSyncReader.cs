@@ -72,8 +72,9 @@ internal static unsafe partial class NwSyncReader
     /// <summary>The knob is on and the engine's sqlite3/zstd resolved: <see cref="TryRead"/> may answer.</summary>
     internal static bool Armed => _armed;
 
-    /// <summary>Moves with each new session and each manifest made a search source: a cache of what a resref's file holds starts over then.</summary>
-    internal static long ContentEdge => ((long)ServerPolicy.Session << 32) | (uint)_opens;
+    /// <summary>Moves with each new session, and whenever a manifest starts or stops being the search source: a cache of what a
+    /// resref's file holds starts over then. Leaving from character select is only the second: no module was entered.</summary>
+    internal static long ContentEdge => ((long)ServerPolicy.Session << 32) | (uint)_engineHooks.Edges;
 
     /// <summary>One manifest made a search source, as the main thread published it. Immutable identity, plus an
     /// optional background-built <see cref="ShardIndex"/> mapping 64-bit SHA-1 prefix -> shard index for O(1) fetch.</summary>
@@ -167,6 +168,8 @@ internal static unsafe partial class NwSyncReader
         public ResManServiceFromManifestFn* OrigServiceFromManifest;
         public Sqlite3OpenV2Fn OrigSqliteOpen;
         public long ManifestServed;
+        /// <summary>Times <see cref="_source"/> changed, a manifest's removal included. Never reset: <see cref="ContentEdge"/> only moves on.</summary>
+        public int Edges;
         public long EngineDbTuned;
     }
 
@@ -365,6 +368,7 @@ internal static unsafe partial class NwSyncReader
             if (_manifests.Count > 1 && _source != null) Fail("ambiguous", ref _ambiguous,
                 $"{_manifests.Count} NWSync manifests are search sources at once -- which one owns a resref is the " +
                 "resource manager's priority walk, which this reader does not replay, so it stands down");
+            if (_source != null) _engineHooks.Edges++;
             _source = null;
             return;
         }
@@ -390,6 +394,7 @@ internal static unsafe partial class NwSyncReader
             _source = _lastSource = new Source(dir, _manifests[0]);
             _opens++;
         }
+        _engineHooks.Edges++;
         if (dirOverride == null) EnsurePack();
     }
 
@@ -1344,8 +1349,18 @@ internal static unsafe partial class NwSyncReader
             lock (_said) _said.Clear();
             ok &= !TryRead("cx_check"u8, FixtureResType, out _, out _, out ReadStatus stClosed) && stClosed == ReadStatus.Closed;        // closed: refused, not read
 
+            long edge = ContentEdge;
             Open(manifest, dir);
-            ok &= _source != null;
+            ok &= _source != null && ContentEdge != edge;
+            // Leaving a server takes its manifest away: what was read from it (its fonts) must be read again.
+            edge = ContentEdge;
+            Close(manifest);
+            ok &= _source == null && ContentEdge != edge;
+            edge = ContentEdge;
+            Close(manifest);
+            ok &= ContentEdge == edge;                                          // nothing left to take away
+            Open(manifest, dir);
+            ok &= _source != null && ContentEdge != edge;
             ok &= TryRead("cx_check"u8, FixtureResType, out byte* got, out int n, out ReadStatus stHit) && stHit == ReadStatus.Hit && n == plain.Length;
             if (ok)
             {

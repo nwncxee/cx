@@ -302,6 +302,8 @@ pub enum LayoutId {
     RulesDomains,
     ClassStride,
     ClassName,
+    ClassFeats,
+    ClassNumFeats,
     ClassIsSpellCaster,
     ClassMemorizesSpells,
     ClassSpellbookRestricted,
@@ -1233,7 +1235,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1205] = [
+pub const LAYOUT_META: [LayoutMeta; 1207] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1510,6 +1512,8 @@ pub const LAYOUT_META: [LayoutMeta; 1205] = [
     LayoutMeta { row: "RulesDomains", class_name: "CNWRules", field_name: "domains", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ClassStride", class_name: "CNWClass", field_name: "stride", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ClassName", class_name: "CNWClass", field_name: "name", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "ClassFeats", class_name: "CNWClass", field_name: "feats", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "ClassNumFeats", class_name: "CNWClass", field_name: "numFeats", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ClassIsSpellCaster", class_name: "CNWClass", field_name: "isSpellCaster", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ClassMemorizesSpells", class_name: "CNWClass", field_name: "memorizesSpells", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ClassSpellbookRestricted", class_name: "CNWClass", field_name: "spellbookRestricted", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2442,7 +2446,7 @@ pub const LAYOUT_META: [LayoutMeta; 1205] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1205;
+    pub const COUNT: usize = 1207;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2725,6 +2729,8 @@ impl LayoutId {
             "RulesDomains" => Some(Self::RulesDomains),
             "ClassStride" => Some(Self::ClassStride),
             "ClassName" => Some(Self::ClassName),
+            "ClassFeats" => Some(Self::ClassFeats),
+            "ClassNumFeats" => Some(Self::ClassNumFeats),
             "ClassIsSpellCaster" => Some(Self::ClassIsSpellCaster),
             "ClassMemorizesSpells" => Some(Self::ClassMemorizesSpells),
             "ClassSpellbookRestricted" => Some(Self::ClassSpellbookRestricted),
@@ -4240,6 +4246,7 @@ pub enum SymId {
     PerformFeat,
     RulesMetaMagicCost,
     RulesGetFeat,
+    ClassLoadFeatsTable,
     SpellGetLevel,
     StatsSpellMinAbilityMet,
     StatsSpellGainWithBonus,
@@ -4505,7 +4512,7 @@ pub enum SymId {
     FeedbackHitCheck,
 }
 
-pub const SYM_META: [SymMeta; 824] = [
+pub const SYM_META: [SymMeta; 825] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -5067,6 +5074,7 @@ pub const SYM_META: [SymMeta; 824] = [
     SymMeta { const_name: "PerformFeat", linux_name: "_ZN12CNWCCreature11PerformFeatEijP6Vector", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "RulesMetaMagicCost", linux_name: "_ZN8CNWRules21GetMetaMagicLevelCostEh", win: WinSpec::Nm("?GetMetaMagicLevelCost@CNWRules@@QEAAEE@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "RulesGetFeat", linux_name: "_ZN8CNWRules7GetFeatEt", win: WinSpec::Nm("?GetFeat@CNWRules@@QEAAPEAVCNWFeat@@G@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ClassLoadFeatsTable", linux_name: "_ZN8CNWClass14LoadFeatsTableE10CExoStringP8CNWRules", win: WinSpec::Nm("?LoadFeatsTable@CNWClass@@QEAAXVCExoString@@PEAVCNWRules@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SpellGetLevel", linux_name: "_ZN8CNWSpell13GetSpellLevelEh", win: WinSpec::Nm("?GetSpellLevel@CNWSpell@@QEAAEE@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "StatsSpellMinAbilityMet", linux_name: "_ZN17CNWCCreatureStats21GetSpellMinAbilityMetEhh", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "StatsSpellGainWithBonus", linux_name: "_ZN17CNWCCreatureStats21GetSpellGainWithBonusEhh", win: WinSpec::At, linux_anchored: false, unique_key: true },
@@ -5333,7 +5341,7 @@ pub const SYM_META: [SymMeta; 824] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 824;
+    pub const COUNT: usize = 825;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -5900,6 +5908,7 @@ impl SymId {
             "_ZN12CNWCCreature11PerformFeatEijP6Vector" => Some(Self::PerformFeat),
             "_ZN8CNWRules21GetMetaMagicLevelCostEh" => Some(Self::RulesMetaMagicCost),
             "_ZN8CNWRules7GetFeatEt" => Some(Self::RulesGetFeat),
+            "_ZN8CNWClass14LoadFeatsTableE10CExoStringP8CNWRules" => Some(Self::ClassLoadFeatsTable),
             "_ZN8CNWSpell13GetSpellLevelEh" => Some(Self::SpellGetLevel),
             "_ZN17CNWCCreatureStats21GetSpellMinAbilityMetEhh" => Some(Self::StatsSpellMinAbilityMet),
             "_ZN17CNWCCreatureStats21GetSpellGainWithBonusEhh" => Some(Self::StatsSpellGainWithBonus),
@@ -6728,6 +6737,7 @@ impl SymId {
             "PerformFeat" => Some(Self::PerformFeat),
             "RulesMetaMagicCost" => Some(Self::RulesMetaMagicCost),
             "RulesGetFeat" => Some(Self::RulesGetFeat),
+            "ClassLoadFeatsTable" => Some(Self::ClassLoadFeatsTable),
             "SpellGetLevel" => Some(Self::SpellGetLevel),
             "StatsSpellMinAbilityMet" => Some(Self::StatsSpellMinAbilityMet),
             "StatsSpellGainWithBonus" => Some(Self::StatsSpellGainWithBonus),
@@ -15953,6 +15963,30 @@ pub mod views {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::ClassName)) as *mut u32, val) };
         }
         #[inline]
+        pub unsafe fn feats(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::ClassFeats)) as *const isize) }
+        }
+        #[inline]
+        pub fn feats_ptr(&self) -> *mut isize {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::ClassFeats)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_feats(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::ClassFeats)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn num_feats(&self) -> u16 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::ClassNumFeats)) as *const u16) }
+        }
+        #[inline]
+        pub fn num_feats_ptr(&self) -> *mut u16 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::ClassNumFeats)) as *mut u16
+        }
+        #[inline]
+        pub unsafe fn set_num_feats(&self, val: u16) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::ClassNumFeats)) as *mut u16, val) };
+        }
+        #[inline]
         pub unsafe fn is_spell_caster(&self) -> i32 {
             unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::ClassIsSpellCaster)) as *const i32) }
         }
@@ -16047,6 +16081,10 @@ pub mod views {
         #[inline]
         pub unsafe fn set_can_cast_spontaneously(&self, val: i32) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::ClassCanCastSpontaneously)) as *mut i32, val) };
+        }
+        #[inline]
+        pub unsafe fn class_load_feats_table(&self, table: isize, rules: isize) {
+            if let Some(f) = super::fns::class_load_feats_table() { unsafe { f(self.ptr, table, rules) } }
         }
     }
 
@@ -26114,6 +26152,12 @@ pub mod fns {
         let p = crate::engine::symbols::resolve_sym(super::SymId::RulesGetFeat);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), RulesGetFeatFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type ClassLoadFeatsTableFn = unsafe extern "C" fn(isize, isize, isize) -> ();
+    #[inline]
+    pub fn class_load_feats_table() -> Option<ClassLoadFeatsTableFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::ClassLoadFeatsTable);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ClassLoadFeatsTableFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type SpellGetLevelFn = unsafe extern "C" fn(isize, u8) -> u8;
     #[inline]
     pub fn spell_get_level() -> Option<SpellGetLevelFn> {
@@ -30510,6 +30554,13 @@ impl crate::runtime::hooks::HookManager {
     }
     pub unsafe fn chain_rules_get_feat(&mut self, handler: fns::RulesGetFeatFn, priority: i32) -> *mut fns::RulesGetFeatFn {
         self.chain_sym(SymId::RulesGetFeat, handler as *const () as usize as isize, priority) as *mut fns::RulesGetFeatFn
+    }
+    pub unsafe fn install_class_load_feats_table(&mut self, handler: fns::ClassLoadFeatsTableFn) -> Option<fns::ClassLoadFeatsTableFn> {
+        let t = self.install_sym(SymId::ClassLoadFeatsTable, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ClassLoadFeatsTableFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_class_load_feats_table(&mut self, handler: fns::ClassLoadFeatsTableFn, priority: i32) -> *mut fns::ClassLoadFeatsTableFn {
+        self.chain_sym(SymId::ClassLoadFeatsTable, handler as *const () as usize as isize, priority) as *mut fns::ClassLoadFeatsTableFn
     }
     pub unsafe fn install_spell_get_level(&mut self, handler: fns::SpellGetLevelFn) -> Option<fns::SpellGetLevelFn> {
         let t = self.install_sym(SymId::SpellGetLevel, handler as *const () as usize as isize);
