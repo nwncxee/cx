@@ -43,7 +43,8 @@ internal sealed unsafe partial class PoseScript : TransformScript
         _poses = new DbAnim.PoseSaid();
     }
 
-    private static Knob<bool> Knob(string name) => (Knob<bool>)AnimKnobs.G.Knobs.First(k => k.Key == $"anim.{name}");
+    /// <summary>A knob of the poses, whose group declares itself when the first of them is asked for: until then a weight counts as it is.</summary>
+    internal static Knob<bool> Knob(string name) => (Knob<bool>)AnimKnobs.G.Knobs.First(k => k.Key == $"anim.{name}");
 
     private protected override void Row(string name)
     {

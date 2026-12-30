@@ -101,6 +101,7 @@ internal static partial class RecipeOracle
             internal static readonly string[] Kinds = ["lights", "casters", "terms", "counts", "set", "cubes", "focus", "view", "filed", "said"];
             private readonly Script _s;
             private readonly DbLights.ForCheck _had = new();
+            private readonly UniformPins _pins = new();
             private readonly LightmapBake.LightsForCheck _bake;
             internal readonly List<string> Heard = [];
             private readonly int _cubesWere = CasterPass.CubeCount;
@@ -127,12 +128,15 @@ internal static partial class RecipeOracle
                 SceneDb.SceneFocus[Scene.Index] = default;   // a scene's row has its last tenant's
                 CasterPass.CubeCount = 0;
                 CasterPass.CubeLightId.AsSpan().Clear();
+                Knob<bool> eased = PoseScript.Knob("crossfade");
+                _pins.Hold(eased.V, eased.SetTransient, false);   // (as it was recorded, when nobody had declared it yet)
             }
 
             public void Dispose()
             {
                 _cubeIdsWere.CopyTo(CasterPass.CubeLightId.AsSpan());
                 CasterPass.CubeCount = _cubesWere;
+                _pins.Dispose();
                 _bake.Dispose();
                 _had.Dispose();
             }
