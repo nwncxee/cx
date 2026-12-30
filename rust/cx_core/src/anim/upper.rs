@@ -339,8 +339,22 @@ pub fn bone_index(name: &[u8], rig: &[&[u8]; BONE_COUNT]) -> i32 {
     -1
 }
 
-/// True when animation name `name` begins with any denied pose-layer prefix (`PoseService.Denied`).
+/// A clip that swims, whatever it starts with: the feet hang in the water and stand on no floor.
+const DENIED_SUFFIX: &[u8] = b"_swim";
+
+/// True when animation name `name` (up to its NUL, if it has one) begins with any denied pose-layer prefix or ends in
+/// the swim suffix (`PoseService.Denied`).
 pub fn is_denied_name(name: &[u8]) -> bool {
+    let mut end = 0usize;
+    while end < name.len() && name[end] != 0 {
+        end += 1;
+    }
+    if name[..end]
+        .last_chunk::<{ DENIED_SUFFIX.len() }>()
+        .is_some_and(|tail| tail.eq_ignore_ascii_case(DENIED_SUFFIX))
+    {
+        return true;
+    }
     for &prefix in &DENIED_PREFIXES {
         if name.len() >= prefix.len() {
             let mut i = 0usize;
@@ -402,6 +416,11 @@ mod tests {
         assert_eq!(rig_key_bytes(b"A_BA\0garbage"), rig_key_bytes(b"a_ba"));
         assert!(is_denied_name(b"SITLOOP\0"));
         assert!(!is_denied_name(b"cwalk\0"));
+        assert!(is_denied_name(b"pause1_swim\0"));
+        assert!(is_denied_name(b"1hslashL_Swim"));
+        assert!(!is_denied_name(b"swim_pause1\0"));
+        assert!(!is_denied_name(b"swim\0"));
+        assert!(!is_denied_name(b"walk\0_swim"));
         assert!(upper_is_attack(0xc8));
         assert!(!upper_is_attack(2));
     }
