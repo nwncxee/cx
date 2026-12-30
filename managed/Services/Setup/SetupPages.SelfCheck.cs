@@ -31,6 +31,7 @@ internal static partial class SetupPages
         ("sound.enabled", [false, true, false, true, true]),
         ("anim.enabled", [false, false, false, false, false]),
         ("ui.nativemove", [false, false, false, false, true]),
+        ("quickbar.compass", [true, true, true, true, false]),
     ];
 
     [SelfCheckSuite(SuitePhase.AfterServices)]
@@ -94,15 +95,22 @@ internal static partial class SetupPages
             InventoryKnobs.Placement.SavePosition(500f, 400f);
             QuickbarKnobs.Orient.Set(QuickbarKnobs.OrientVertical);
             QuickbarKnobs.Rows.Set(3);
+            QuickbarKnobs.Size.Set(1.25f);
+            QuickbarKnobs.CellWidth.Set(1.5f);
             ChatKnobs.Windows.Replace([new("w0.x", "300"), new("w0.y", "200")]);
             Apply(Cards[c], rows, null, 1);
             check.Expect(SetupKnobs.LikeGame == (c != 4), $"{Cards[c].Title}: the windows are {(c != 4 ? "where the game has its own" : "in CX's own layout")}");
             foreach (Knob<bool> k in Placed()) check.Expect(k.V != puts, $"{Cards[c].Title}: {k.Key} is {(puts ? "back in its place" : "left where it was")}");
             check.Expect(ChatKnobs.Windows.Pairs.Length == 0 == puts && QuickbarKnobs.Orient.IsDefault == puts,
                          $"{Cards[c].Title}: the chat's windows and the quickbar's direction are {(puts ? "the default again" : "kept")}");
-            check.Expect(QuickbarKnobs.Rows.V == (puts && c != 4 ? 1 : 3), $"{Cards[c].Title}: {QuickbarKnobs.Rows.V} quickbar rows, one only where the layout is the game's");
+            bool like = puts && c != 4;
+            check.Expect((QuickbarKnobs.Rows.V, QuickbarKnobs.Size.V) == (like ? (1, 1f) : (3, 1.25f)),
+                         $"{Cards[c].Title}: {QuickbarKnobs.Rows.V} quickbar rows at {QuickbarKnobs.Size.V}x; one at 1x only where the windows go to the game's places");
+            check.Expect(QuickbarKnobs.CellWidth.V == (c != 4 ? 2f : 1f), $"{Cards[c].Title}: slots {QuickbarKnobs.CellWidth.V}x wide, 2x in the game's layout and 1x in CX's");
         }
         QuickbarKnobs.Rows.Reset();
+        QuickbarKnobs.Size.Reset();
+        QuickbarKnobs.CellWidth.Reset();
         SetupLayout.PutWindowsBack();
 
         // Animations used to be on by default: who had them keeps them, once; a new player starts without.
@@ -124,8 +132,9 @@ internal static partial class SetupPages
         draft[At("Combat text")] = draft[At("Combat text")] with { Value = 0, Flags = RustHost.SetupRowOff };
         draft[At("Quality")].Value = 0;
         Apply(Cards[3], rows, draft, 1);
-        check.Expect(Flag("map.enabled").V && Flag("quickbar.replace").V && !Flag("nameplate.enabled").V && !Flag("inventory.enabled").V && !SetupKnobs.LikeGame,
-                     "Recommended adjusted: the nameplates off, the inventory the game's, the rest CX's in its own layout");
+        check.Expect(Flag("map.enabled").V && Flag("quickbar.replace").V && !Flag("nameplate.enabled").V && !Flag("inventory.enabled").V
+                     && !SetupKnobs.LikeGame && !Flag("quickbar.compass").V,
+                     "Recommended adjusted: the nameplates off, the inventory the game's, the rest CX's in its own layout, without the compass");
         check.Expect(Flag("combattext.enabled").V, "a row that is off keeps what the card set");
         check.Expect(Alloy.Quality.Preset.V == "low", "the picked quality wins over the suggested one");
 

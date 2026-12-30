@@ -3,7 +3,7 @@
 !!! info "Good to know first"
     Have CX installed. If you haven't yet, start with [Install and Set Up](install.md).
 
-The first time you reach the main menu with CX, a window asks how much CX should change. You can take a ready-made setup, adjust one, or skip the question. Nothing you pick is final: every part has its own switch in the settings.
+The first time you reach the main menu with CX, a window welcomes you and offers a few ready-made setups. Take one, adjust it, or skip the whole thing. Nothing you pick is final, because every part has its own switch in the settings.
 
 ## The setups
 
@@ -17,7 +17,7 @@ The first time you reach the main menu with CX, a window asks how much CX should
 
 **Placed like the game's** means that things stay where you know them. The chat sits in its usual corner as two windows, as in multiplayer: talk on the left, combat and server messages on the right, with the line you type in always visible below them. The inventory, the spellbook and the map open at the top left, the quickbar is one row at the bottom, and what affects you shows beside your portrait. All of them are CX's windows, and so are nameplates, conversations, examine windows and the right-click menu. A minimap sits above the compass.
 
-**CX's own places** has the same windows somewhere else: they open in the middle of the screen, and your actions and effects show around your character. It also lets you drag the game's own panels.
+**CX's own places** has the same windows somewhere else: they open in the middle of the screen, and your actions and effects show around your character. The game's compass is hidden, since the minimap sits in its corner and shows north too. You can turn it back on with **Show compass** (`quickbar.compass`) under **Interface** > **Map**. This layout also lets you drag the game's own panels.
 
 A setup with CX's windows puts all of them in place, also ones you had moved, and replaces your chat windows with those two. CX saves the setup you had first.
 
@@ -52,6 +52,6 @@ Turning CX's graphics on or off needs a restart of the game. The window tells yo
 
 To see the window again, open the settings with the **gear icon** in the lower-left corner of the main menu and press **Set up CX again** under **General**. CX saves the setup you had before you pick a new one, and **Bring back my earlier setup**, below it, restores that. Press it again to swap back.
 
-To change only where the windows are, open **Interface** > **Windows & HUD** in the settings and set **Window layout**. **Put all windows back**, below it, returns the ones you have moved, and with **Like the game** sets the quickbar back to one row.
+To change only where the windows are, open **Interface** > **Windows & HUD** in the settings and set **Window layout**. **Put all windows back**, below it, returns the ones you have moved, and with **Like the game** sets the quickbar back to one row of slots twice as wide as they are high, at 1x scale.
 
 Next up: [Settings and First Tour](settings.md).

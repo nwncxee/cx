@@ -30,8 +30,10 @@ internal static class ChatKnobs
     internal static readonly CX.Ui.WindowPlacement VoicePlacement;
     internal static readonly Knob<float> VoiceX, VoiceY, VoiceBottom, VoiceW;
     internal static readonly Knob<bool> VoicePlaced;
-    /// <summary>Where the input line that is a bar of its own was dragged, and its width (0 = the screen's).</summary>
+    /// <summary>Where the input line that is a bar of its own was dragged, and its width (0 = the chat's).</summary>
     internal static readonly CX.Ui.WindowPlacement InputPlacement;
+    /// <summary>That bar stays where it is: it has no handles.</summary>
+    internal static readonly Knob<bool> InputLocked;
     internal static readonly KnobBag Windows;
 
     static ChatKnobs()
@@ -122,6 +124,7 @@ internal static class ChatKnobs
         VoiceBottom = G.Slider("voicebottom", "voicebottom", 0f, CX.Ui.WindowPlacement.RectMax, 1f, 0f, tier: Tier.Hidden).Share(Sharing.Always);
 
         InputPlacement = new CX.Ui.WindowPlacement(G, prefix: "input", hasW: true, defaultW: 0f, minW: 0f);
+        InputLocked = G.Toggle("inputlocked", "inputlocked", false, Tier.Hidden);
 
         Windows = G.Bag("w");
         Windows.Shared = true;

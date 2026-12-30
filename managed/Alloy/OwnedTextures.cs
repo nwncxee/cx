@@ -356,12 +356,7 @@ internal static unsafe partial class OwnedTextures
         RustHost.P19TexSetStat(dst, scanned, scan.Holes, scan.Graded);
         if (AlloyCensus._dumpTex != null && AlloyCensus.TexName(tex).Contains(AlloyCensus._dumpTex, StringComparison.OrdinalIgnoreCase))
             _log?.Info($"[dumpframe] SCAN tex={AlloyCensus.TexName(tex)} cell={cell} scanned={scanned} compressed={b.CompressedSize != 0} refusedFmt={TexScan.LastRefusedFormat} holes={scan.Holes:F2} graded={scan.Graded:F2} {scan.W}x{scan.H} owned={dst}");
-        if (wantBcn && scan.Rgba is { } pixels)
-        {
-            // Interface art and portraits draw texel for pixel, where a block's colour error shows, and are too small to save by it.
-            if ((long)scan.W * scan.H > (scan.Mips ? WholeMipTexels : WholeTexels)) EnqueueTranscode(key, etid, dst, bytes, pixels, scan.W, scan.H, scan.Mips);
-            else TexScan.PixelPool.Return(pixels);
-        }
+        if (wantBcn && scan.Rgba != null) EnqueueTranscode(key, etid, dst, bytes, scan.Rgba, scan.W, scan.H, scan.Mips);
         return true;
     }
 

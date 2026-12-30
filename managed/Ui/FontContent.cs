@@ -43,7 +43,7 @@ internal static class FontContent
         _scan.NextOption = now + OptionEveryMs;
         bool large = true;
         if (!StockConfig.TryGetBool("ui.large-font"u8, ref large) || !FontRegistry.UseLargeChat(large)) return;
-        KnobGroup.Log?.Info($"FontContent: the game's Large Font option is {(large ? "on" : "off")}; its chat draws at {FontRegistry.StockChatPx} px");
+        KnobGroup.Log?.Info($"FontContent: the game's Large Font option is {(large ? "on" : "off")}");
         UiHostService.ApplyTypeface();
         TextRig.Refont(renamed: true);
     }

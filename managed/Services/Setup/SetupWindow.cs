@@ -138,7 +138,7 @@ internal sealed class SetupWindow
         return MathF.Round(widest + 18f * FitScale);
     }
 
-    private string CannotRun() => $"CX's graphics cannot run on this computer: {NoGraphics}";
+    private string CannotRun() => $"Sorry, CX's graphics won't run on this computer: {NoGraphics}";
 
     /// <summary>The page's title, what stands under it, and what stands over the buttons.</summary>
     private (string Title, string Intro, string Note) Words()
@@ -146,21 +146,21 @@ internal sealed class SetupWindow
         switch (Model.Page)
         {
             case RustHost.SetupAdjust:
-                string from = Model.Card < SetupPages.Cards.Length ? $"This is {SetupPages.Cards[Model.Card].Title}." : "This is your setup as it is now.";
-                return ("Adjust the setup", from + " Change what you like. Nothing is set until you press Use this.", Failed ?? "");
+                string from = Model.Card < SetupPages.Cards.Length ? $"You're starting from {SetupPages.Cards[Model.Card].Title}." : "This is what you have now.";
+                return ("Make it yours", from + " Change whatever you like. Nothing happens until you press Use this.", Failed ?? "");
             case RustHost.SetupRestart:
-                return ("Restart the game to finish", "Your setup is saved. This changes the next time you start the game:", "");
+                return ("One restart and you're done", "Your setup is saved. These will change the next time you start the game:", "");
         }
-        string intro = Reason switch
+        (string title, string intro) = Reason switch
         {
-            SetupReason.FirstRun => "Pick a setup to start from. You can switch every part of it on or off later.",
-            SetupReason.Existing => "CX has new setups to choose from. Your settings stay as they are unless you pick one.",
-            _ => "Pick a setup, or keep the one you have.",
+            SetupReason.FirstRun => ("Welcome to CX!", "CX can fix a few bugs and stay out of your way, or give you a whole new look. Pick what sounds like you. You can change any of it later."),
+            SetupReason.Existing => ("CX has some new setups", "Want to try one? If you're happy with what you have, press Keep my setup and your settings stay the way they are."),
+            _ => ("How do you want to play?", "Pick a new setup, or keep the one you have."),
         };
         string note = Failed ?? (Reason == SetupReason.FirstRun
-            ? "Skipping gives you just the fixes. You can change this any time in Settings."
-            : "If you pick one, your present setup is saved first, and Settings can bring it back.");
-        return ("How much should CX change?", intro, NoGraphics != null && Failed == null ? CannotRun() + ". " + note : note);
+            ? "If you skip this, you get just the fixes. You can come back to it any time from Settings."
+            : "You won't lose your current setup. CX saves it first, and you can bring it back from Settings.");
+        return (title, intro, NoGraphics != null && Failed == null ? CannotRun() + ". " + note : note);
     }
 
     /// <summary>One line with the window's place and each button's, for a scripted run to press.</summary>

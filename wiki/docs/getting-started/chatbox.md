@@ -11,6 +11,7 @@ If you already changed your CX chat windows, they stay as you left them. The new
 - The windows follow your GUI scale and resolution, and move up when your quickbar needs the room.
 - If you made the game's own chat taller, the matching CX window starts out that tall too.
 - The mouse wheel moves a few lines at a time. New messages scroll a window only while you are at the newest one.
+- Messages fade out after a minute. Scroll the window to bring them back, or turn **Animations** off on its gear page to keep them in sight.
 
 Point at a window and a gear appears at its top right. It opens that window's settings.
 
@@ -30,20 +31,16 @@ Click the line, or press **Enter**, to start typing. The button at its left end 
 
 The bar can be moved. Point at it and drag the handle at its right end, or drag the edge to change its width. **Put the input line back** on the gear page returns it to its place at full width.
 
-## Layout and look
+**Lock the input line**, below that choice, keeps the bar where it is and takes its handles away. It is separate from the windows' own locks.
+
+## Back to the game's layout
 
 Two buttons on the gear page put your chat where the game has it:
 
 - **Use the game's layout, two windows** is the default described above.
 - **Use the game's layout, one window** makes a single window with every message, as the game shows it in single player.
 
-Both replace the chat windows you have now, so they ask for a second click.
-
-**Look like the game's chat** gives a window the game's own frame, scrollbar and line spacing, and the main window's input line the game's look too. In that look:
-
-- Click the bar on top to fold the window down to it, and click again to open it.
-- Point at the bar and a header appears above it, with the tabs and the gear. Drag the header to move the window, and the grip in its top corner to change the width.
-- The wheel and the scrollbar's arrows move one line at a time.
+Both replace the chat windows you have now, so they ask for a second click. They only change where the windows are and what each one shows. The look stays CX's.
 
 ## Tabs and filters
 

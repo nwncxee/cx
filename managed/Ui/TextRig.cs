@@ -979,16 +979,14 @@ public static unsafe partial class TextRig
         => RustHost.UiTextPreferMediumPortrait(name, len);
 
     /// <summary>Portrait texture, preferring the MEDIUM size variant of the resref and falling back to the resref as
-    /// given: the engine hands the chat log a tiny (<c>_t</c>) portrait and both portrait paths magnify it. With
-    /// <paramref name="drawnW"/> it is the smallest variant that is not magnified at that width, as the game's chat draws it
-    /// pixel for pixel. Nothing is cached or allocated -- the rewrite happens in the stack buffer the resref is marshalled into.</summary>
-    internal static int ResolvePortraitTid(string resref, float drawnW = 0f)
+    /// given: the engine hands the chat log a tiny (<c>_t</c>) portrait and both portrait paths magnify it. Nothing is
+    /// cached or allocated -- the rewrite happens in the stack buffer the resref is marshalled into.</summary>
+    internal static int ResolvePortraitTid(string resref)
     {
         if (resref.Length == 0) return 0;
         Span<byte> name = stackalloc byte[17];
         int len = FillCName(resref, name);
         int at = PreferMedium(name, len);
-        if (at >= 0 && drawnW > 0f) name[at] = RustHost.ChatPortraitLetter((byte)resref[at], drawnW);
         if (at >= 0)
         {
             int tid;
@@ -1050,8 +1048,6 @@ public static unsafe partial class TextRig
     /// 100/128, because linear filtering samples across the content/pad boundary; a fraction, so it holds at every
     /// resolution. ponytail: a portrait ever cropped or showing a black band, this one const is the knob (1.0 = raw).</summary>
     private const float PortraitContentV = 98f / 128f;   // 0.765625, nominal 0.78125 less two texel rows
-    /// <summary>The same for a portrait drawn texel for pixel, where nothing samples across the boundary.</summary>
-    private const float PortraitExactV = 100f / 128f;
 
     /// <summary>Two triangles for a portrait quad. The engine uploads portraits GL-bottom-origin, so the
     /// image arrives upside down: map the quad top to V=1 (image top) and the bottom to the content floor,
@@ -1060,7 +1056,7 @@ public static unsafe partial class TextRig
     internal static void FillQuad(ref QuadVerts v, PortraitQuad q, float residual, float alpha)
     {
         float x0 = q.X, y0 = q.Y + residual, x1 = q.X + q.W, y1 = q.Y + q.H + residual;
-        float vTop = 1f, vBot = 1f - (q.Exact ? PortraitExactV : PortraitContentV);
+        float vTop = 1f, vBot = 1f - PortraitContentV;
         v[0] = Vtx(x0, y0, 0, vTop, alpha); v[1] = Vtx(x1, y0, 1, vTop, alpha); v[2] = Vtx(x1, y1, 1, vBot, alpha);
         v[3] = Vtx(x0, y0, 0, vTop, alpha); v[4] = Vtx(x1, y1, 1, vBot, alpha); v[5] = Vtx(x0, y1, 0, vBot, alpha);
     }

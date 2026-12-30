@@ -37,11 +37,6 @@ internal sealed class ChatInputBar
 
     private static WindowPlacement Place => ChatKnobs.InputPlacement;
 
-    /// <summary>The bar's place on this screen, the game's at the GUI scale, <paramref name="lift"/> pixels higher; true when it
-    /// moved. Allocates nothing.</summary>
-    public bool Sync(float vw, float vh, float scale, float lift = 0f)
-        => Sync(vw, vh, scale, RustHost.ChatStockStrip(vw, vh - lift, scale));
-
     /// <summary>The bar's place on this screen: <paramref name="r"/> until the player moves it. True when it moved. Allocates
     /// nothing.</summary>
     public bool Sync(float vw, float vh, float scale, CxRect r)

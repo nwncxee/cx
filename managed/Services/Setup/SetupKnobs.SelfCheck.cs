@@ -45,9 +45,9 @@ internal static partial class SetupKnobs
         check.Expect(Interface.Default == "basic" && Layout.Default == "cx" && Camera.Default == "cx",
             "a player who never chose keeps what CX always shipped: the basic windows in CX's own layout, and the CX camera");
 
-        check.Expect(Layout.Members?.Count == 2 && Quickbar.QuickbarKnobs.CellWidth is { Driver: { } w } wide && ReferenceEquals(w, Layout) && wide.RungValue(0) == 1f && wide.RungValue(1) == 1.4f
+        check.Expect(Layout.Members?.Count == 2 && Quickbar.QuickbarKnobs.CellWidth is { Driver: { } w } wide && ReferenceEquals(w, Layout) && wide.RungValue(0) == 1f && wide.RungValue(1) == 2f
             && Effects.EffectsKnobs.Direction is { Driver: { } d } way && ReferenceEquals(d, Layout) && way.RungValue(0) == RustHost.HudDirRight && way.RungValue(1) == RustHost.HudDirLeft,
-            "like the game: the quickbar is as wide as the game's and effects grow away from the portrait");
+            "like the game: the quickbar's slots are twice as wide as high and effects grow away from the portrait");
 
         // A new feature has to say what it does for a player who asked for the game's own interface.
         foreach (KnobGroup g in KnobGroup.All)

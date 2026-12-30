@@ -35,7 +35,7 @@ internal static partial class SetupKnobs
     {
         G = KnobGroup.Declare("setup", "General", "General", order: 99, title: "CX setup");
         KnobButton again = G.Button("again", "Set up CX again", SetupService.OpenAgain,
-            help: "Opens the window that asks how much CX should change. Your present setup is saved before a new one is set.");
+            help: "Opens the welcome window again, so you can pick another setup. CX saves the one you have first.");
         again.PanelOnly = true;   // it opens over the main menu, where there is no chat
         again.Enabled = static () => GameGate.AtMainMenu;
         again.Note = static () => GameGate.AtMainMenu ? null : "Leave to the main menu to use this.";
@@ -43,7 +43,7 @@ internal static partial class SetupKnobs
         {
             _said.Undo = SetupService.BringBack();
             KnobGroup.Log?.Info($"setup: undo: {_said.Undo}");
-        }, help: "Brings back the setup you had before you last used that window. Press it again to swap back.", confirm: true);
+        }, help: "Goes back to the setup you had before you last picked a new one. Press it again to swap back.", confirm: true);
         undo.PanelOnly = true;
         undo.ShowIf = static () => SettingsShare.Saved(SetupService.BackupName);
         undo.Note = static () => _said.Undo;
@@ -62,7 +62,7 @@ internal static partial class SetupKnobs
             changed: Map.MapService.Relayout);
         Layout.WholeSetup = true;
         G.Button("putback", "Put all windows back", SetupLayout.PutWindowsBack, confirm: true,
-            help: "Puts every CX window, the chat and the game's own panels back where the window layout has them. The chat is two windows at the bottom left again, and laid out like the game the quickbar shows one row.");
+            help: "Puts all of CX's windows and the game's own panels back in place, and the chat back to two windows. With Like the game, the quickbar also goes back to one row of wide slots at 1x scale.");
         G.Place("Camera", "All modes", 299, "Camera style");
         Camera = G.Dropdown("camera", "Camera style", new[] { Original, Cx }, Cx, new[] { "The game's own", "CX" },
             help: "Turns the CX camera on or off in Chase, Top-down and Driving at once. Each mode's own page has its switch too.");

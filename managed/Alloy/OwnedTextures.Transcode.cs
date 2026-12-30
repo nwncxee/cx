@@ -27,8 +27,6 @@ internal static unsafe partial class OwnedTextures
 
     internal const float CoverageAlpha = 0.2f;
     private const int BcnFailCap = 3;
-    /// <summary>A texture of at most this many texels is never block compressed: without mips, and with them.</summary>
-    private const int WholeTexels = 512 * 512, WholeMipTexels = 64 * 128;
     private const int CensusSettle = 300;
 
     private static readonly ConcurrentQueue<TransJob> _encodeQ = new(), _encodedQ = new();

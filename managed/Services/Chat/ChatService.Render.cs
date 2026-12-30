@@ -231,8 +231,7 @@ public sealed unsafe partial class ChatService
             Tab active = wins[i].Active;
             if (!active.Matches(line)) continue;
             wins[i].Dirty = true;
-            float grow = WindowRenderer.MeasureGrowth(wins[i], line, WindowAtlas(wins[i], atlas));
-            if (wins[i].GameLook) grow = RustHost.ChatPushes(wins[i].ContentH, wins[i].ViewH, grow);
+            float grow = WindowRenderer.MeasureBlock(wins[i], line, WindowAtlas(wins[i], atlas)) + WindowRenderer.MsgGap;
             if (active.ScrollPx == 0f && i == fi && wins[i].AnimEnabled && UiMotion.Enabled) ChatAnim.AddResidual(grow);
             else if (active.ScrollPx != 0f) active.ScrollPx += grow;
         }
@@ -365,10 +364,7 @@ public sealed unsafe partial class ChatService
         return TextRig.BakedFace(FaceName(win), WindowFacePx(win)) ?? atlas;
     }
 
-    /// <summary>The height the window's face is baked at: its own text size, the UI's, or in the game's look and font the
-    /// game's.</summary>
-    private static float WindowFacePx(ChatWindow win)
-        => win.GameLook && win.FontPx <= 0 && win.Typeface == FontRegistry.ChatName ? StockFacePx(win) : TextRig.FacePx(win.FontPx);
+    private static float WindowFacePx(ChatWindow win) => TextRig.FacePx(win.FontPx);
 
     private static bool HasCustomChromeScale(ChatWindow win)
         => float.IsFinite(win.Scale) && MathF.Abs(Math.Clamp(win.Scale, ChatWindow.MinScale, ChatWindow.MaxScale) - 1f) > 0.001f;
@@ -409,7 +405,6 @@ public sealed unsafe partial class ChatService
             {
                 if (!FollowsUi(wins[i])) _winFaces.Next.Add((FaceName(wins[i]), WindowFacePx(wins[i])));
                 if (HasCustomChromeScale(wins[i])) _winFaces.Next.Add(("", WindowChromePx(wins[i])));
-                if (wins[i].StripIsGame) _winFaces.Next.Add((StripFace, StockFacePx(wins[i])));
             }
         _winFaces.Stale.Clear();
         foreach (var k in _winFaces.Held)
@@ -442,7 +437,7 @@ public sealed unsafe partial class ChatService
         bool grip = (winIndex == _hoverIndex) || win.Dragging || _anyTabDrag;
         var frame = WindowRenderer.Build(win, focused ? _settings : _closedSettings, _store, WindowAtlas(win, atlas),
             footer, typing ? Edit.Text : footer ? win.Active.Draft : "", typing ? Edit.Cursor : -1, grip,
-            typing ? Edit.Selection : null, chrome: WindowChromeAtlas(win, atlas), strip: footer ? StripAtlas(win, atlas) : null);
+            typing ? Edit.Selection : null, chrome: WindowChromeAtlas(win, atlas));
         frame.ApplyResidual = focused && win.AnimEnabled;
         frame.AboveNui = win.AboveNui;
         return frame;

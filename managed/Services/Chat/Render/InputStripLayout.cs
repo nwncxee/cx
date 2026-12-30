@@ -26,15 +26,7 @@ public static class InputStripLayout
     internal static void EditArea(ChatWindow win, GlyphAtlas atlas, int textLength, bool counter,
                                   out float startX, out float editW)
     {
-        if (win.StripIsGame)
-        {
-            CxStripParts p = win.StripParts;
-            startX = p.TextX0;
-            editW = p.TextX1 - p.TextX0 - CounterReserve(win, atlas, textLength, counter);
-            return;
-        }
-        CxRect r = win.Strip;
-        startX = r.X + win.WinDropdownW + win.WinPad;
+        startX = win.Strip.X + win.WinDropdownW + win.WinPad;
         editW = win.StripTextRight - startX - CounterReserve(win, atlas, textLength, counter);
     }
 

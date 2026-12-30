@@ -85,7 +85,7 @@ internal static class QuickbarKnobs
                         help: "Scales the CX quickbar buttons relative to your UI size.", changed: QuickbarService.Relayout).AllowServer();
         CellWidth = G.Slider("cellwidth", "Slot width", 1f, 2f, 0.05f, 1f, "x",
                              help: "Width of each CX quickbar button relative to its height. 1x is square; 2x matches vanilla's 2:1 wide buttons.",
-                             changed: QuickbarService.Relayout).Ladder(SetupKnobs.Layout, 1f, 1.4f).AllowServer();   // 1.4: as wide a bar as the game's
+                             changed: QuickbarService.Relayout).Ladder(SetupKnobs.Layout, 1f, 2f).AllowServer();
         Opacity = G.Slider("opacity", "Background opacity", 0.20f, 1f, 0.05f, 0.92f, "",
                            help: "Background opacity of the CX quickbar.").AllowServer();
         Labels = G.Toggle("labels", "Show key labels", true,

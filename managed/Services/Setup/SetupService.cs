@@ -142,14 +142,14 @@ public sealed class SetupService : IExtenderService
                 break;
             case RustHost.SetupSkip:
                 SetupKnobs.Stage.Set(SetupKnobs.Done);
-                Leave("Your setup stays as it was");
+                Leave("Your setup is just as you left it");
                 break;
             case RustHost.SetupLater:
                 Leave("Your setup is saved");
                 break;
             case RustHost.SetupQuit:
                 KnobFile.Flush();
-                if (!RustHost.ClientQuit()) HudToast.Push("CX could not close the game", "Close it with Exit in the main menu.", ToastKind.Warn);
+                if (!RustHost.ClientQuit()) HudToast.Push("CX couldn't close the game", "Please close it with Exit in the main menu.", ToastKind.Warn);
                 Hide();
                 return true;
         }
@@ -176,20 +176,20 @@ public sealed class SetupService : IExtenderService
     {
         SetupWindow v = _s.View;
         v.Failed = v.Reason != SetupReason.FirstRun && SettingsShare.Save(BackupName) is string error
-            ? $"Nothing changed: your present setup could not be saved first ({error})." : null;
+            ? $"Nothing has changed. CX couldn't save your current setup, so it left everything alone ({error})." : null;
         if (v.Failed != null) { v.Changed(); return; }
         SetupPageRow[] rows = draft != null ? v.Rows : SetupPages.Rows(_s.Quality);
         SetupPages.Apply(card, rows, draft, _s.Quality);
         v.Waits = SetupPages.WaitsForRestart(rows, v.NoGraphics != null);
         _s.Log?.Info($"SetupService: set {card?.Title ?? "the present setup"}{(draft != null ? ", adjusted" : "")}; after a restart: {(v.Waits.Count > 0 ? string.Join(", ", v.Waits) : "nothing")}");
         if (v.Waits.Count > 0) v.Go(RustHost.SetupRestart);
-        else Leave("Your setup is ready");
+        else Leave("All set. Have fun!");
     }
 
     private static void Leave(string said)
     {
         Hide();
-        HudToast.Push(said, "The gear at the lower left opens the settings.", ToastKind.Success, 8.0);
+        HudToast.Push(said, "Want to change something? Click the gear at the lower left.", ToastKind.Success, 8.0);
     }
 
     /// <summary>The faces for this screen, fetched again when the size or the sheet they are on changes.</summary>

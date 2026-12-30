@@ -23,7 +23,6 @@ public sealed unsafe partial class ChatService
         public readonly ChatInputBar Bar = new();
         /// <summary>The heights the player dragged the game's own chat to, in GUI px (0 = never).</summary>
         public float MainH, RightH;
-        public int FontPx;
     }
     private static readonly GameLayoutState _gameChat = new();
 
@@ -31,29 +30,27 @@ public sealed unsafe partial class ChatService
     /// halves.</summary>
     private static ChatLayout DefaultLayout(bool persists = false)
     {
-        ChatLayout layout = GameLayout(split: true, look: false, persists);
+        ChatLayout layout = GameLayout(split: true, persists);
         layout.Untouched = true;
         return layout;
     }
 
-    /// <summary>CX's windows where the game has its chat: one with everything, or talk and log side by side, in the game's look
-    /// or in CX's.</summary>
-    internal static ChatLayout GameLayout(bool split, bool look = true, bool persists = false)
+    /// <summary>CX's windows where the game has its chat: one with everything, or talk and log side by side.</summary>
+    internal static ChatLayout GameLayout(bool split, bool persists = false)
     {
-        var layout = new ChatLayout(split ? GameWindow(ChatPane.Left, look, new Tab("Chat", GameTalkMask))
-                                          : GameWindow(ChatPane.Whole, look, new Tab("All", uint.MaxValue))) { Persists = persists };
+        var layout = new ChatLayout(split ? GameWindow(ChatPane.Left, new Tab("Chat", GameTalkMask))
+                                          : GameWindow(ChatPane.Whole, new Tab("All", uint.MaxValue))) { Persists = persists };
         layout.Main.InputMode = InputMode.Bar;
-        if (split) layout.AddWindow(GameWindow(ChatPane.Right, look, new Tab("Log", GameLogMask)));
+        if (split) layout.AddWindow(GameWindow(ChatPane.Right, new Tab("Log", GameLogMask)));
         return layout;
     }
 
-    private static ChatWindow GameWindow(ChatPane pane, bool look, Tab tab)
+    private static ChatWindow GameWindow(ChatPane pane, Tab tab)
     {
         CxRect r = RustHost.ChatStockWindow(1920f, 1080f, 1f, pane, 0f);   // any screen: the first frame puts it on the real one
         return new ChatWindow(r.X, r.Y, r.W, r.H, [tab])
         {
-            GameLook = look, Pane = pane, Typeface = FontRegistry.ChatName, AnimEnabled = false,
-            Toggles = ChatToggle.MessageBody | ChatToggle.Portrait, BgOpacity = look ? ChatWindow.GameBgOpacity : ChatWindow.DefaultBgOpacity,
+            Pane = pane, Typeface = FontRegistry.ChatName, Toggles = ChatToggle.MessageBody | ChatToggle.Portrait,
         };
     }
 
@@ -108,13 +105,6 @@ public sealed unsafe partial class ChatService
     {
         float vpW = TextRig.ViewportW, vpH = TextRig.ViewportH;
         if (_layout == null || vpW <= 0f || vpH <= 0f) return;
-        if (_gameChat.FontPx != FontRegistry.StockChatPx)
-        {
-            _gameChat.FontPx = FontRegistry.StockChatPx;
-            SyncWindowFaces();
-            DirtyAll();
-            _ingest.Pending = true;
-        }
         ChatWindow[] wins = _layout.Windows;
         ChatWindow main = wins[0];
         float lift = Quickbar.QuickbarService.ChatLift(vpW, vpH, main.GameScale);
@@ -124,8 +114,7 @@ public sealed unsafe partial class ChatService
                                               : wins[i].ApplyViewport(vpW, vpH))
                 _ingest.Pending = true;
         if (main.InputMode != InputMode.Bar) return;
-        main.Lifted = lift > 0f;
-        _gameChat.Bar.Sync(vpW, vpH, main.StripScale, main.BarHome(vpW, vpH, lift));
+        _gameChat.Bar.Sync(vpW, vpH, main.ChromeScale, main.BarHome(vpW, vpH, lift));
         PlaceBar(main);
     }
 
@@ -168,12 +157,11 @@ public sealed unsafe partial class ChatService
         fresh.WorldPending = old.WorldPending;
     }
 
-    /// <summary>The gear panel's two ways to the game's layout, two windows or one, in the look Main has now and with the input
-    /// line back in its place.</summary>
+    /// <summary>The gear panel's two ways to the game's layout, two windows or one, with the input line back in its
+    /// place.</summary>
     private static void UseGameLayout(bool split)
     {
-        bool look = _layout is { Main.GameLook: true };
-        ChatLayout game = split && !look ? DefaultLayout(persists: true) : GameLayout(split, look, persists: true);
+        ChatLayout game = split ? DefaultLayout(persists: true) : GameLayout(split: false, persists: true);
         ChatKnobs.InputPlacement.Reset();
         Adopt(game);
         SaveConfig();
@@ -185,19 +173,20 @@ public sealed unsafe partial class ChatService
     internal static void PutBack()
     {
         ChatKnobs.InputPlacement.Reset();
+        ChatKnobs.InputLocked.Reset();
         ChatKnobs.VoicePlacement.Reset();
         ChatKnobs.Windows.Replace([]);
         ReloadConfig(SetupParts.Chat);
     }
 
-    /// <summary>A new window with <paramref name="tab"/>, a step from Main, or above a Main that is where the game has its chat
-    /// or as low as it, and in Main's look.</summary>
+    /// <summary>A new window with <paramref name="tab"/>, a step from Main, or above a Main that is where the game has its
+    /// chat, and set up like it.</summary>
     private static ChatWindow WindowNearMain(Tab tab)
     {
         ChatWindow main = _layout!.Main;
         float offset = _layout.Count * 30f;
-        if (!main.GameLook && main.Pane == null) return new ChatWindow(main.X + offset, main.Y + offset, main.W, main.H, [tab]);
-        float h = main.GameLook ? main.Sizes.Window : main.WinMinH;
+        if (main.Pane == null) return new ChatWindow(main.X + offset, main.Y + offset, main.W, main.H, [tab]);
+        float h = main.WinMinH;
         var win = new ChatWindow(main.X, Math.Max(0f, main.Y - _layout.Count * (h + main.WinTabBarH)), main.W, h, [tab]);
         win.CopySettingsFrom(main);
         return win;
@@ -263,13 +252,4 @@ public sealed unsafe partial class ChatService
         if (_layout != null && AlwaysShows(_layout.Main) && _typingTab is { Draft.Length: 0 } tab) tab.Draft = Edit.Text;
         CloseChat(false);
     }
-
-    /// <summary>The face the window's input line draws and hit-tests with: the game's chat font on a game-style line, else the
-    /// window's chrome face.</summary>
-    private static GlyphAtlas StripAtlas(ChatWindow win, GlyphAtlas atlas)
-        => win.StripIsGame ? TextRig.BakedFace(StripFace, StockFacePx(win)) ?? atlas : WindowChromeAtlas(win, atlas);
-
-    private static string StripFace => FontRegistry.UiFace(FontRegistry.ChatName, 0, 0);
-
-    private static float StockFacePx(ChatWindow win) => Math.Clamp(MathF.Round(FontRegistry.StockChatPx * win.GameScale), TextRig.MinFontPx, 72f);
 }

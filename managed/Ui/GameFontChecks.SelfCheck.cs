@@ -49,11 +49,11 @@ internal static class GameFontChecks
             return FontRegistry.Bind(FontRegistry.DefaultName) && Default() == "DejaVu Sans";
         }));
 
-        Example(check, "the game's chat font follows its Large Font option, and so does its size", () => WithGameFonts(Plain, Large, () =>
+        Example(check, "the game's chat font follows its Large Font option", () => WithGameFonts(Plain, Large, () =>
         {
-            bool on = ChatFont() == LargeName && FontRegistry.StockChatPx == 16;
+            bool on = ChatFont() == LargeName;
             bool moved = FontRegistry.UseLargeChat(false) && !FontRegistry.UseLargeChat(false);
-            return on && moved && ChatFont() == PlainName && FontRegistry.StockChatPx == 14
+            return on && moved && ChatFont() == PlainName
                 && FontRegistry.UseLargeChat(true) && ChatFont() == LargeName;
         }));
 

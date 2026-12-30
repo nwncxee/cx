@@ -17,13 +17,18 @@ namespace CX.Services.Setup;
 internal static class SetupLayout
 {
     /// <summary>Forgets where the player put CX's windows, the chat's and the game's panels, and how the quickbar's rows lie;
-    /// laid out like the game, the quickbar goes back to its one row too. Which windows are on and how big anything is stay
-    /// as they are. The settings panel, the FPS counter and the tools (chat log, Workshop) are not part of the game's screen
-    /// and stay too.</summary>
+    /// laid out like the game, the quickbar goes back to its one row, its size and its wide slots too. Which windows are on
+    /// and how big any other is stay as they are. The settings panel, the FPS counter and the tools (chat log, Workshop) are
+    /// not part of the game's screen and stay too.</summary>
     internal static void PutWindowsBack()
     {
         ChatService.PutBack();
-        if (SetupKnobs.LikeGame) QuickbarKnobs.Rows.Reset();
+        if (SetupKnobs.LikeGame)
+        {
+            QuickbarKnobs.Rows.Reset();
+            QuickbarKnobs.Size.Reset();
+            QuickbarKnobs.CellWidth.Reset();
+        }
         QuickbarKnobs.Arrange.Reset();
         QuickbarKnobs.Orient.Reset();
         foreach (Knob<string> orient in QuickbarKnobs.LooseOrients) orient.Reset();

@@ -16,7 +16,7 @@ public static class FontRegistry
     public const string DefaultName = "default";
     /// <summary>The reserved name of the font the game's own chat draws in: <see cref="GameLargeFont"/> while the game's
     /// Large Font option is on, <see cref="GameFont"/> while it is off, and <see cref="DefaultName"/> until the game's content
-    /// has been read or when it has neither. Use it at <see cref="StockChatPx"/> to draw as the game's chat does.</summary>
+    /// has been read or when it has neither.</summary>
     public const string ChatName = "game chat";
     /// <summary>What the Typeface lists call <see cref="ChatName"/>.</summary>
     public const string ChatLabel = "Game chat font";
@@ -269,7 +269,7 @@ public static class FontRegistry
         lock (_entries) return ChatEntry(name)?.Look;
     }
 
-    /// <summary>Follows the game's Large Font option. True when <see cref="ChatName"/> now draws another font or size.</summary>
+    /// <summary>Follows the game's Large Font option. True when <see cref="ChatName"/> now draws another font.</summary>
     internal static bool UseLargeChat(bool on)
     {
         lock (_entries)
@@ -280,9 +280,6 @@ public static class FontRegistry
             return _game.Chat != null;
         }
     }
-
-    /// <summary>The size in px at GUI scale 1 the game's own chat draws at, in <see cref="ChatName"/>.</summary>
-    public static int StockChatPx => _game.LargeOn ? LargePx : PlainPx;
 
     /// <summary>The heights the game's chat asks its two fonts at.</summary>
     internal const int LargePx = 16, PlainPx = 14;

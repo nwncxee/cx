@@ -73,7 +73,7 @@ public sealed unsafe partial class ChatService : IExtenderService
             WindowPickerApprovedExamples.SelfCheck(log);
             FocusLossApprovedExamples.SelfCheck(log);
             ChatScrollApprovedExamples.SelfCheck(log);
-            GameLookApprovedExamples.SelfCheck(log);
+            ChatPlaceApprovedExamples.SelfCheck(log);
             VoiceMenuRegressions.SelfCheck(log);
             ChatSaveRegressions.SelfCheck(log);
             ChatStore.SelfCheck(log);

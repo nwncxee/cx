@@ -9,5 +9,5 @@ public enum SetAct
     CycleFmt, CycleSrc, CycleAlign, CycleTellOpen, CycleBgMode, SliderBgOpacity, SliderBgAngle, SliderBgStart, SliderBgEnd,
     TabRemove, TabLabel, TabChannel, TabFilter, TabFilterKind, TabFilterName, CloseWindow,
     CopyFrom, ClickThrough, AboveNui, Anchor,
-    InputLine, ResetInputBar, GameLook, UseGameLayout, UseGameSplit,
+    InputLine, ResetInputBar, LockInput, UseGameLayout, UseGameSplit,
 }

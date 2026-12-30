@@ -107,6 +107,13 @@ public sealed unsafe partial class ChatService
                     return true;
                 }
                 if (_settings.BarResetRequested) { _settings.BarResetRequested = false; ChatKnobs.InputPlacement.Reset(); _settings.Layout(fwin); }
+                if (_settings.BarLockToggled)
+                {
+                    _settings.BarLockToggled = false;
+                    ChatKnobs.InputLocked.Set(!ChatKnobs.InputLocked.V);
+                    _settings.Layout(fwin);
+                    DirtyAll();
+                }
                 // The shared knob and a window font pick apply here, on the input thread (the face bakes cold).
                 if (_settings.TellOpenPicked >= 0) { ChatKnobs.TellOpen.Set(_settings.TellOpenPicked); _settings.TellOpenPicked = -1; }
                 if (_settings.AnchorChanged)
@@ -257,7 +264,7 @@ public sealed unsafe partial class ChatService
         _clicks = again ? _clicks % 3 + 1 : 1;
         _clickAt = now; _clickX = x; _clickY = y;
         string text = Edit.Text;
-        GlyphAtlas chrome = StripAtlas(win, atlas);
+        GlyphAtlas chrome = WindowChromeAtlas(win, atlas);
         if (_clicks == 1)
         {
             bool shift = EngineFn.SdlGetModState != null && (EngineFn.SdlGetModState() & SdlKeymod.Shift) != 0;
@@ -357,7 +364,7 @@ public sealed unsafe partial class ChatService
         if (_layout == null || !GameGate.InGame) return false;
         if (_editDrag && IsTyping && TextRig.Atlas is GlyphAtlas ea)
         {
-            Edit.SetCaret(InputStripLayout.HitTest(_layout.Focused, StripAtlas(_layout.Focused, ea), Edit.Text, x), true);
+            Edit.SetCaret(InputStripLayout.HitTest(_layout.Focused, WindowChromeAtlas(_layout.Focused, ea), Edit.Text, x), true);
             Rebuild();
             return true;
         }
@@ -432,7 +439,7 @@ public sealed unsafe partial class ChatService
         return consumed;
     }
 
-    /// <summary>Lines a wheel notch scrolls in CX's look; one in the game's.</summary>
+    /// <summary>Lines a wheel notch scrolls.</summary>
     private const float WheelLines = 3f;
 
     /// <summary>Wheel notch. Consumed (and scrolls) only when the pointer is over a chat window. Routes
@@ -460,7 +467,7 @@ public sealed unsafe partial class ChatService
         if (i < 0) return -1;
         ChatWindow hit = layout.Windows[i];
         float before = hit.Active.ScrollPx;
-        hit.ScrollByPx(dy * (hit.GameLook ? hit.LineStep : WheelLines * lineH(hit)));
+        hit.ScrollByPx(dy * WheelLines * lineH(hit));
         hit.Dirty = true;
         hit.LastScroll = DateTime.UtcNow;
         applied = hit.Active.ScrollPx - before;

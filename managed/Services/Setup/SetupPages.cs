@@ -31,11 +31,11 @@ internal static partial class SetupPages
     /// <summary>The cards, in the order <c>cx_core::ui::setup</c> numbers them.</summary>
     internal static readonly SetupCard[] Cards =
     [
-        new("Just the fixes", "CX's bug fixes and nothing else. The game looks, sounds and plays as it always did.", 0, 1, 0, false, false),
-        new("Better graphics, original interface", "New lighting, shadows and water, 3D sound and CX's camera. Every window stays the game's own.", 0, 1, 1, true, true),
-        new("CX windows, original graphics", "All of CX's windows, placed where the game has its own. The world looks as it always did.", 2, 1, 0, false, false),
-        new("Recommended", "Better graphics, sound and camera, and all of CX's windows, placed where the game has its own.", 2, 1, 1, true, true),
-        new("Everything, CX's own layout", "All of Recommended, with windows that open mid-screen, your actions and effects beside your character, and game panels you can drag.", 2, 0, 1, true, true),
+        new("Just the fixes", "The game you know, with some of its bugs fixed. It looks, sounds and plays the way it always has.", 0, 1, 0, false, false),
+        new("Better graphics, original interface", "New lighting, shadows and water, 3D sound and more camera modes. Your windows stay just as they are.", 0, 1, 1, true, true),
+        new("CX windows, original graphics", "A new chat, inventory, spellbook, map and more, right where you'd look for them. The world looks the way it always has.", 2, 1, 0, false, false),
+        new("Recommended", "Better graphics and sound, plus CX's windows in the places you already know. Not sure what to pick? Take this one.", 2, 1, 1, true, true),
+        new("Everything, CX's own layout", "Recommended, but laid out our way. Windows open mid-screen, your actions and effects stay near your character, and the minimap takes the compass's place.", 2, 0, 1, true, true),
     ];
 
     internal const int Fixes = 0, Everything = 4;
@@ -53,17 +53,17 @@ internal static partial class SetupPages
     /// of their own yet, or -1.</summary>
     internal static SetupPageRow[] Rows(int quality)
     {
-        SetupPageRow plates = Window("Nameplates and chat bubbles", "Names, health bars and spoken lines over characters.", "nameplate.enabled");
+        SetupPageRow plates = Window("Nameplates and chat bubbles", "Names, health bars and speech above people's heads.", "nameplate.enabled");
         Knob<bool> bar = Flag("quickbar.enabled"), graphics = Alloy.Renderer.Enabled, sound = Flag("sound.enabled");
         Knob<string> preset = Alloy.Quality.Preset;
         SetupPageRow map = Window("Area map", "", "map.enabled");
-        SetupPageRow renderer = Switch("Graphics", "CX's graphics", "Lighting, shadows, water, reflections and weather. A change needs a restart of the game.",
+        SetupPageRow renderer = Switch("Graphics", "CX's graphics", "New lighting, shadows, water, reflections and weather. You'll need to restart the game after changing this.",
                                        graphics, c => c.Graphics);
         return
         [
             Window("Chat", "", "chat.enabled") with { Section = "Windows" },
             plates,
-            Window("Combat text", "Damage and healing numbers over characters.", "combattext.enabled") with { Needs = plates },
+            Window("Combat text", "Damage and healing numbers that pop up in a fight.", "combattext.enabled") with { Needs = plates },
             Window("Conversations", "", "dialog.enabled"),
             Window("Examine windows", "", "examine.enabled"),
             Window("Right-click menu", "", "radial.enabled"),
@@ -80,30 +80,38 @@ internal static partial class SetupPages
             Window("Inventory", "", "inventory.enabled"),
             Window("Spellbook", "", "spellbook.enabled"),
             map,
-            Switch("", "Minimap", "The map of what is around you, on screen all the time.", MapKnobs.Minimap, _ => MapKnobs.Minimap.V) with { Needs = map },
-            Window("Effects list", "What is active on you, with the time left.", "activeeffects.enabled"),
-            Window("Action queue", "What your character does next.", "actionqueue.enabled"),
-            new("", "Window layout", "Where CX's windows are until you move them. A change puts all of them back.", ["CX's own", "Like the game"], SetupKnobs.Layout,
+            Switch("", "Minimap", "A small map of your surroundings that stays on screen.", MapKnobs.Minimap, _ => MapKnobs.Minimap.V) with { Needs = map },
+            Window("Effects list", "The spells and effects on you, and how long they'll last.", "activeeffects.enabled"),
+            Window("Action queue", "What your character is about to do.", "actionqueue.enabled"),
+            new("", "Window layout", "Where windows open until you move them. Switching puts them all back in place. CX's own does without the game's compass.", ["CX's own", "Like the game"], SetupKnobs.Layout,
                 () => Math.Max(0, SetupKnobs.Layout.ChoiceIndex), c => c.Layout,
                 i =>
                 {
-                    SetupKnobs.Layout.Set(SetupKnobs.Layout.Values[i]);
+                    SetLayout(i);
                     SetupLayout.PutWindowsBack();
                 }),
-            Switch("", "Move the game's own windows", "Drag the game's windows and panels where you want them.", UiKnobs.NativeMove,
+            Switch("", "Move the game's own windows", "Drag the game's windows and panels wherever you like.", UiKnobs.NativeMove,
                    c => ReferenceEquals(c, Cards[Everything]) || Extra(UiKnobs.NativeMove)(c)),
             renderer,
-            new("", "Quality", quality >= 0 ? $"{QualityNames[quality]} suits your graphics card." : "", QualityNames, preset,
+            new("", "Quality", quality >= 0 ? $"Your graphics card should be happy with {QualityNames[quality]}." : "", QualityNames, preset,
                 () => Math.Max(0, preset.ChoiceIndex),
                 c => quality >= 0 && c.Graphics ? quality : Math.Max(0, preset.ChoiceIndex),
                 i => preset.Set(preset.Values[i])) { Needs = renderer },
             Pick("Look", "Window style", "", UiKnobs.Look, ["Game art", "Flat colour"], [Theme.LookNative, Theme.LookFlat]),
             Pick("", "Text size", "", UiKnobs.Font, ["Small", "Normal", "Large", "Larger"], TextSizes),
-            Switch("Sound and camera", "CX's sound", "3D sound with echoes and walls that muffle.", sound, c => c.Sound),
+            Switch("Sound and camera", "CX's sound", "3D sound, with echoes, and walls that muffle what's behind them.", sound, c => c.Sound),
             new("", "Camera", "", ["The game's own", "CX"], SetupKnobs.Camera,
                 () => Math.Max(0, SetupKnobs.Camera.ChoiceIndex), c => c.Camera, i => SetupKnobs.Camera.Set(SetupKnobs.Camera.Values[i])),
-            Switch("", "Character animations", "Characters lean, plant their feet on stairs and react to hits.", AnimKnobs.Enabled, Extra(AnimKnobs.Enabled)),
+            Switch("", "Character animations", "Characters lean, plant their feet on stairs and react when they're hit. Some people love it, some don't.", AnimKnobs.Enabled, Extra(AnimKnobs.Enabled)),
         ];
+    }
+
+    /// <summary>Sets where the windows are. The game's compass goes with the game's places: in CX's own the minimap has its
+    /// corner. Not a rung of the layout, whose default is CX's own: a player who never chose would lose their compass.</summary>
+    private static void SetLayout(int i)
+    {
+        SetupKnobs.Layout.Set(SetupKnobs.Layout.Values[i]);
+        Quickbar.QuickbarKnobs.Compass.Set(SetupKnobs.LikeGame);
     }
 
     private static Knob<bool> Flag(string key)
@@ -141,7 +149,7 @@ internal static partial class SetupPages
         if (card != null)
         {
             SetupKnobs.Interface.Set(SetupKnobs.Interface.Values[card.Interface]);
-            SetupKnobs.Layout.Set(SetupKnobs.Layout.Values[card.Layout]);
+            SetLayout(card.Layout);
             SetupKnobs.Camera.Set(SetupKnobs.Camera.Values[card.Camera]);
             Alloy.Renderer.Enabled.Set(card.Graphics);
             Flag("sound.enabled").Set(card.Sound);

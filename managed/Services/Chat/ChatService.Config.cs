@@ -120,14 +120,13 @@ public sealed unsafe partial class ChatService
             else
             {
                 // Only create additional windows for config entries with a real rect (skip gap-filled defaults).
-                float minH = wc.GameLook ? 1f : ChatWindow.MinH;   // a game-look window may be down to its bar
-                if (wc.W < ChatWindow.MinW || wc.H < minH) continue;
+                if (wc.W < ChatWindow.MinW || wc.H < ChatWindow.MinH) continue;
                 win = new ChatWindow(wc.X, wc.Y,
                     wc.W, wc.H,
                     new[] { new Tab("All", 0xffffffff) });
                 if (layout.AddWindow(win) == null) break;
             }
-            if (wc.W >= ChatWindow.MinW && wc.H >= (wc.GameLook ? 1f : ChatWindow.MinH))
+            if (wc.W >= ChatWindow.MinW && wc.H >= ChatWindow.MinH)
             { win.X = wc.X; win.Y = wc.Y; win.W = wc.W; win.H = wc.H; win.SavedW = wc.W; win.SavedH = wc.H; }
             wc.ApplyTo(win);
             win.ClampToMin();

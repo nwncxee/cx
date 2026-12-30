@@ -206,7 +206,7 @@ public sealed unsafe partial class ChatService
     /// typed unseen.</summary>
     internal static bool Hidden(ChatWindow w)
     {
-        CxRect r = w.InputMode == InputMode.Typing || w.StripInside ? new CxRect(w.X, w.Y, w.W, w.H) : w.Strip;
+        CxRect r = w.InputMode != InputMode.Bar ? new CxRect(w.X, w.Y, w.W, w.H) : w.Strip;
         return HiddenAt(w, UiInputService.NuiCovers(r.X + r.W * 0.5f, r.Y + r.H * 0.5f));
     }
 
