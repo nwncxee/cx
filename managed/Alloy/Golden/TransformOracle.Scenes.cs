@@ -49,6 +49,7 @@ internal sealed unsafe partial class TransformScript
         Chapter("two changes at once", Pairs);
         Chapter("a long session", LongSession);
         Chapter("parts of pieces", OfPieces);
+        Chapter("pieces that are not shown", PiecesNotShown);
     }
 
     private void Standing()
@@ -708,6 +709,18 @@ internal sealed unsafe partial class TransformScript
         _check.Expect(Vector3.Distance(SceneDb.PartWorld[PartOf(head, 1)].Translation, SceneDb.ObjWorld[head.Index].Translation + Vector3.UnitZ) < 1e-5f, "a part of his head is where he was told to put it");
         Puts("hair", new Vector3(0, 0, 2), true); Puts("hair", new Vector3(0, 4, 5), false);
         Frames("and stays there", 2);
+    }
+
+    private void PiecesNotShown()
+    {
+        List<DbId> of = Outfit("tfo_man", new Vector3(0, 4, 0), plays: false);
+        (DbId man, DbId head) = (of[0], of[1]);
+        Frames("before", 2);
+        bool Boxed() => SceneDb.HitObjBMin[head.Index].X <= SceneDb.HitObjBMax[head.Index].X;
+        _call.Gate(Shell(man), "head_g", false); Frame("his face is not shown"); _check.Expect(!Boxed(), "a head whose face is not shown has nothing to point at");
+        _call.Gate(Shell(man), "head_g", true); Frame("and shown"); _check.Expect(Boxed(), "and has it again");
+        _call.Gate(Shell(man), "head_g", false); Frame("his face is not shown again");
+        Grows(man, "tfo_hand", "hair"); Frame("something grows on his hair, for which his face is shown"); _check.Expect(Boxed(), "whatever something grows on is there to be pointed at");
     }
 
     private void Crowd()

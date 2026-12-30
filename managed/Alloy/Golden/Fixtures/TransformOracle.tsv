@@ -12372,3 +12372,57 @@ answers	parts of pieces: and stays there, frame 1	-
 dirty	parts of pieces: and stays there, frame 2	objects -; parts -, 1 takes, 0+0 marked again
 dirty	parts of pieces: everybody leaves, frame 1	objects 11 1af70ddc: o2=273; parts 39 ce97a1e4: p21=256, 1 takes, 32+0 marked again
 dirty	parts of pieces: everybody leaves, frame 2	objects -; parts -, 2 takes, 0+0 marked again
+world	pieces that are not shown: before, frame 1	10 bbebf9c1: o1.0 0/4/0 r2.1213202 3c113fd7
+parts	pieces that are not shown: before, frame 1	10 ca0ba935: o1 13@1 0.5/4.5/1.5 4a7190b2
+placed	pieces that are not shown: before, frame 1	10 be181b45: o1.0 0/4/0 0/0/0/1 x1 told
+hang	pieces that are not shown: before, frame 1	10 5c2f3c09: o1 carries 10 9 8 6 3 5 2
+dirty	pieces that are not shown: before, frame 1	objects 10 e62df061: o1=151; parts 37 0ffb0129: p1=128, 0 takes, 117+0 marked again
+composed	pieces that are not shown: before, frame 1	in all 10 parts 37 by other 2 by dirtylist 7 by parent 1; 10 324ef5a8: o1x1; roots o1x10
+snapped	pieces that are not shown: before, frame 1	snaps 9 unchanged 5
+stepped	pieces that are not shown: before, frame 1	stepped 1 of the world 1 world passes 1 skin only 1; -
+gate	pieces that are not shown: before, frame 1	planes dbeeb42e sun 0.6/0/-0.8 for 60, lamps -; out of it -; crowd 0 x1, ranks Infinity/Infinity/Infinity, player o0, eye 0/-20/6
+levels	pieces that are not shown: before, frame 1	0 swaps, held 0, settled 0, no camera 0, 0 wanted; -; 
+lists	pieces that are not shown: before, frame 1	active , skins owed 0, flags 10 bbe32189: o1=11+carries
+hits	pieces that are not shown: before, frame 1	10 boxes in 1 folds, 1 skipped; 10 648140f4: o1 r0.35355338 a19ecdf4
+answers	pieces that are not shown: before, frame 1	tfo_head grown 1, tfo_hand grown 1, o4 on hair yes, o4 on head_g yes, o5 on rhand yes, o6 on lhand yes, o7 on tip yes, o8 on wings yes, o9 on tail yes, o10 on impact yes
+said	pieces that are not shown: before, frame 1	-
+world	pieces that are not shown: before, frame 2	-
+parts	pieces that are not shown: before, frame 2	-
+placed	pieces that are not shown: before, frame 2	-
+hang	pieces that are not shown: before, frame 2	-
+dirty	pieces that are not shown: before, frame 2	objects -; parts -, 2 takes, 0+37 marked again
+composed	pieces that are not shown: before, frame 2	-; -; roots -
+snapped	pieces that are not shown: before, frame 2	-
+stepped	pieces that are not shown: before, frame 2	world passes 1; -
+lists	pieces that are not shown: before, frame 2	active , skins owed 0, flags -
+hits	pieces that are not shown: before, frame 2	0 boxes in 1 folds, 1 skipped; -
+answers	pieces that are not shown: before, frame 2	-
+dirty	pieces that are not shown: his face is not shown	objects o2=20; parts -, 1 takes, 0+0 marked again
+snapped	pieces that are not shown: his face is not shown	unchanged 1
+hits	pieces that are not shown: his face is not shown	1 boxes in 1 folds, 1 skipped; o2 r0 9331e920
+dirty	pieces that are not shown: and shown	objects o2=20; parts -, 2 takes, 0+0 marked again
+hits	pieces that are not shown: and shown	1 boxes in 1 folds, 1 skipped; o2 r0.17677669 d9df6b8e
+hits	pieces that are not shown: his face is not shown again	1 boxes in 1 folds, 1 skipped; o2 r0 9331e920
+world	pieces that are not shown: something grows on his hair, for which his face is shown	o11.0 0/4/2.25 r2.1213202 1f0568c6
+parts	pieces that are not shown: something grows on his hair, for which his face is shown	o11 3@47 0.0625/4/2.25 fc7fd203
+placed	pieces that are not shown: something grows on his hair, for which his face is shown	o11.0 0/4/2.25 0/0/0/1 x1 told
+hang	pieces that are not shown: something grows on his hair, for which his face is shown	o2 on o1.0 part 4 of o1 mode 0 carried by o1 carries 11 4 of o1 | o11 on o1.0 part 2 of o2 mode 0 carried by o2 of o1
+dirty	pieces that are not shown: something grows on his hair, for which his face is shown	objects o11=147 o2=20 o1=17; parts p47=128 p48=128 p49=128, 2 takes, 13+0 marked again
+composed	pieces that are not shown: something grows on his hair, for which his face is shown	in all 2 parts 16 by stepped 1 by dirtylist 1; o1x1 o11x1; roots o1x2
+snapped	pieces that are not shown: something grows on his hair, for which his face is shown	snaps 8 carried 7 unchanged 2 on a graft 1
+stepped	pieces that are not shown: something grows on his hair, for which his face is shown	stepped 1 of the world 1 world passes 1; -
+lists	pieces that are not shown: something grows on his hair, for which his face is shown	active , skins owed 0, flags o11=91
+hits	pieces that are not shown: something grows on his hair, for which his face is shown	3 boxes in 1 folds, 1 skipped; o2 r0.17677669 d9df6b8e | o11 r0.088388346 3db8002c
+answers	pieces that are not shown: something grows on his hair, for which his face is shown	tfo_hand grown 1
+world	pieces that are not shown: everybody leaves, frame 1	-
+parts	pieces that are not shown: everybody leaves, frame 1	-
+placed	pieces that are not shown: everybody leaves, frame 1	-
+hang	pieces that are not shown: everybody leaves, frame 1	-
+dirty	pieces that are not shown: everybody leaves, frame 1	objects 11 1af70ddc: o2=273; parts 40 8e0734e6: p47=256, 2 takes, 32+3 marked again
+composed	pieces that are not shown: everybody leaves, frame 1	-; -; roots -
+snapped	pieces that are not shown: everybody leaves, frame 1	-
+stepped	pieces that are not shown: everybody leaves, frame 1	world passes 1; -
+lists	pieces that are not shown: everybody leaves, frame 1	active , skins owed 0, flags -
+hits	pieces that are not shown: everybody leaves, frame 1	0 boxes in 1 folds, 1 skipped; -
+answers	pieces that are not shown: everybody leaves, frame 1	-
+dirty	pieces that are not shown: everybody leaves, frame 2	objects -; parts -, 2 takes, 0+0 marked again
