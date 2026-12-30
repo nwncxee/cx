@@ -42,7 +42,7 @@ internal static partial class SetupPages
     internal const int Fixes = 0, Everything = 4;
 
     /// <summary>What is off under Fixes only and as the player has it under every other card.</summary>
-    private static readonly string[] Extras = ["anim.enabled", "chatlog.enabled", "tabtarget.enabled", "fps.enabled", "ui.nativemove", "ui.stocktips"];
+    private static readonly string[] Extras = ["anim.enabled", "chatlog.enabled", "tabtarget.enabled", "fps.enabled", "ui.nativemove", "ui.stocktips", "post.framegen"];
 
     /// <summary>The graphics effects that are off until somebody asks for them. A card with <see cref="SetupCard.Effects"/>
     /// turns them on and Fixes only off; the others leave them as the player has them. Written, not rungs, so a player
@@ -106,6 +106,7 @@ internal static partial class SetupPages
                 i => preset.Set(preset.Values[i])) { Needs = renderer },
             new("", "Extra effects", "Volumetric fog, simulated water, drifting mist and dust, mirrored puddles, depth of field, and silhouettes for creatures you only hear. Turn this off if the game runs slowly.", [],
                 Flag(Effects[0]), () => AllEffects() ? 1 : 0, c => c.Effects || (AllEffects() && !ReferenceEquals(c, Cards[Fixes])) ? 1 : 0, on => SetEffects(on != 0)) { Needs = renderer },
+            Switch("", "Frame generation", "Adds an extra picture between every two the game draws. Motion looks smoother on a fast screen, but the mouse and keys respond a little later. Works best from about 60 frames per second.", Alloy.Post.FrameGen, Extra(Alloy.Post.FrameGen)) with { Needs = renderer },
             Pick("Look", "Window style", "", UiKnobs.Look, ["Game art", "Flat colour"], [Theme.LookNative, Theme.LookFlat]),
             Pick("", "Text size", "", UiKnobs.Font, ["Small", "Normal", "Large", "Larger"], TextSizes),
             Switch("Sound and camera", "CX's sound", "3D sound, with echoes, and walls that muffle what's behind them.", sound, c => c.Sound),

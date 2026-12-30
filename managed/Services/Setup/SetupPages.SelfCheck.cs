@@ -79,7 +79,7 @@ internal static partial class SetupPages
         }
 
         // What a player had switched on themselves goes with Fixes only, and stays with every other card.
-        string[] own = ["anim.enabled", "chatlog.enabled", "tabtarget.enabled", "fps.enabled", "ui.nativemove", "ui.stocktips"];
+        string[] own = ["anim.enabled", "chatlog.enabled", "tabtarget.enabled", "fps.enabled", "ui.nativemove", "ui.stocktips", "post.framegen"];
         for (int c = 0; c < Cards.Length; c++)
         {
             foreach (string key in own) Flag(key).Set(true);

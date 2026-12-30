@@ -35,11 +35,13 @@ A setup with CX's windows puts all of them in place, also ones you had moved, an
 
 ## Adjusting before you start
 
-**Adjust** opens a list with a switch for each CX window, where the windows are, the graphics quality, the extra effects, the window style (the game's own art or flat colours), the text size, the sound, the camera and the character animations. It starts from the setup you had picked. Nothing changes until you press **Use This**.
+**Adjust** opens a list with a switch for each CX window, where the windows are, the graphics quality, the extra effects, frame generation, the window style (the game's own art or flat colours), the text size, the sound, the camera and the character animations. It starts from the setup you had picked. Nothing changes until you press **Use This**.
 
 CX looks at your graphics card and suggests a quality level. If the card can't run CX's renderer, the window says why, and the setups that need it can't be picked.
 
-No setup turns character animations on, and a new installation starts without them. They make characters lean, plant their feet on stairs and react to hits, and not everyone likes that, so you decide.
+No setup turns [frame generation](settings.md#frame-generation) on, because it trades quicker controls for smoother motion. If you want it, switch it on here.
+
+No setup turns character animations on either, and a new installation starts without them. They make characters lean, plant their feet on stairs and react to hits, and not everyone likes that, so you decide.
 
 ## Skipping
 
