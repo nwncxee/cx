@@ -14,7 +14,7 @@ While a CX panel is drawing, the game's own one is hidden. If the CX panel stops
 
 With **Window layout** set to **Like the game** (**Interface** > **Windows & HUD**, and what the **Recommended** setup uses), the panels are where the game has its own until you move them: the action queue at the top left, the effects beside your portrait.
 
-With **CX's own** layout, both panels sit in the middle of the screen until you move them: the action queue just above the centre and the effects list just below it, so they never overlap. If a panel's default spot would cover the chat window's starting place (on a small screen such as 1280x720), it steps sideways just past the chat window. Drag the strip above a panel to move it; it snaps to screen edges and to other CX windows. **Reset position** in a panel's settings (or `/actionqueue resetpos`, `/activeeffects resetpos`) puts it back there.
+With **CX's own** layout, both panels sit in the middle of the screen until you move them: the action queue just above the centre and the effects list just below it, so they never overlap. If a panel's default spot would cover the chat window's starting place (on a small screen such as 1280x720), it steps sideways just past the chat window. Drag the strip of dots above a panel to move it; it snaps to screen edges and to other CX windows. A panel dropped at the top of the screen sits flush against the edge, with its strip underneath instead. **Lock position** in a panel's right-click menu hides the strip and keeps the panel where it is. **Reset position** in a panel's settings (or `/actionqueue resetpos`, `/activeeffects resetpos`) puts it back there.
 
 Once moved, a panel keeps its distance to a screen point when the game window changes size, measured to the corner it grows from (where its first action or effect sits). **Anchor point** (Advanced) picks that point. On **Auto**, the default, it is the nearest corner, edge middle or the centre each time you drop the panel, so one dropped at the bottom right stays at the bottom right on a bigger screen and one in the middle stays in the middle. Picking a point pins the panel where it stands, measured from that point instead, even one you never moved. Left on **Auto**, a panel you never moved keeps its first place on any screen.
 
@@ -36,7 +36,7 @@ What CX has learned lasts until you quit the game. **Forget learned timings** in
 
 ## Preview
 
-Both panels have a **Preview** (in the panel's settings, at the top of Display, and in its right-click menu). It plays a made-up queue or set of effects on a loop, so you can try display modes, animations and overflow settings without waiting for the real thing. A **Preview** tag sits above the panel while it runs.
+Both panels have a **Preview** (in the panel's settings, at the top of Display, and in its right-click menu). It plays a made-up queue or set of effects on a loop, so you can try display modes, animations and overflow settings without waiting for the real thing. A **Preview** tag sits above the panel while it runs, or under a panel at the top of the screen.
 
 - The rows are real entries from the game's own tables: actions from `actions.2da` and spells from the spell table for the queue, icons from `effecticons.2da` for the effects list. If CX finds no usable rows it says so and the preview stays off.
 - The preview shows even when there is nothing real to show, and replaces the real rows while it runs.
@@ -192,7 +192,7 @@ A server can hold any of these settings for a session, as it can other Interface
 | `actionqueue.font` / `typeface` / `weight` / `style` / `outline` | Text | as UI, thin outline | The panel's text style. Rows grow with the text. |
 | `actionqueue.sounds` | Click sounds | `on` | Plays the interface click on cancel and menu picks. |
 | `actionqueue.anchor` | Anchor point | `Auto` (`Auto` or one of the nine points) | The screen point a moved panel keeps its distance to when the game window resizes (Advanced). |
-| `actionqueue.locked` | Lock position | `off` | Hides the drag strip. |
+| `actionqueue.locked` | Lock position | `off` | Keeps the panel in place and hides the drag strip. |
 | `actionqueue.abovenui` | Draw above NUI | `off` | Draws the panel over server NUI windows. |
 | `actionqueue.key` | Show or hide key | unbound | Hides or shows the panel for this session. |
 | `actionqueue.hidestock` | Hide the game's action queue | `on` | Hides the game's own queue while the CX panel draws. |
@@ -221,7 +221,7 @@ A server can hold any of these settings for a session, as it can other Interface
 | `activeeffects.font` / `typeface` / `weight` / `style` / `outline` | Text | as UI, thin outline | The panel's text style. Rows grow with the text. |
 | `activeeffects.sounds` | Click sounds | `on` | Plays the interface click on clicks and menu picks. |
 | `activeeffects.anchor` | Anchor point | `Auto` (`Auto` or one of the nine points) | The screen point a moved panel keeps its distance to when the game window resizes (Advanced). |
-| `activeeffects.locked` | Lock position | `off` | Hides the drag strip. |
+| `activeeffects.locked` | Lock position | `off` | Keeps the panel in place and hides the drag strip. |
 | `activeeffects.abovenui` | Draw above NUI | `off` | Draws the panel over server NUI windows. |
 | `activeeffects.key` | Show or hide key | unbound | Hides or shows the panel for this session. |
 | `activeeffects.linger` | Keep expired effects | `2000 ms` (`0`–`10000`) | How long an effect that ran out stays, faded. |

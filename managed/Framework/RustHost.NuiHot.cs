@@ -328,6 +328,41 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern nuint cxrs_nui_place_rects(NuiSnapRect* outRects, nuint cap);
 
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_nui_lock_init(nint hooks, nint frames);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_nui_lock_load(byte* text, nuint len);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern nuint cxrs_nui_lock_toggle(byte* id, nuint idLen, byte* dst, nuint cap);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern nuint cxrs_nui_lock_title_at_pointer(byte* dst, nuint cap, byte* outLocked);
+
+    /// <summary>Hooks the draw of server windows, so a locked one cannot be dragged.</summary>
+    internal static bool NuiLockInit(HookService hooks) => cxrs_nui_lock_init(hooks.RustHandle, FrameRegistry.Global.RustHandle) != 0;
+    /// <summary>Hands over the text of <c>nui.lockedwindows</c>.</summary>
+    internal static void NuiLockLoad(ReadOnlySpan<byte> text)
+    {
+        fixed (byte* p = text) cxrs_nui_lock_load(p, (nuint)text.Length);
+    }
+    /// <summary>Locks or unlocks a window by id and writes the setting's new text; its length, over
+    /// <paramref name="dst"/>'s when it did not fit.</summary>
+    internal static int NuiLockToggle(ReadOnlySpan<byte> id, Span<byte> dst)
+    {
+        fixed (byte* i = id, d = dst) return (int)cxrs_nui_lock_toggle(i, (nuint)id.Length, d, (nuint)dst.Length);
+    }
+    /// <summary>The id of the server window whose title bar is under the pointer, its length; 0 for none.</summary>
+    internal static int NuiLockTitleAtPointer(Span<byte> id, out bool locked)
+    {
+        byte on = 0;
+        int n;
+        fixed (byte* p = id) n = (int)cxrs_nui_lock_title_at_pointer(p, (nuint)id.Length, &on);
+        locked = on != 0;
+        return n;
+    }
+
     /// <summary>Arms the snap and screen fit of server windows; <paramref name="rectsCb"/> writes CX's own window
     /// rectangles (<see cref="NuiSnapRect"/>) for them to snap against.</summary>
     internal static bool NuiPlaceInit(HookService hooks, nuint rectsCb)

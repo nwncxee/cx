@@ -21,7 +21,7 @@ internal static class UiKnobs
     internal static readonly Knob<int> FontWeight, FontStyle;
     /// <summary><see cref="HoverFocus"/> is read by <see cref="UiHost"/>; the snapping toggles and
     /// <see cref="GridPx"/> are applied to <see cref="WindowSnap"/> once a frame by <see cref="WindowSnap.Sync"/>.</summary>
-    internal static readonly Knob<bool> HoverFocus, Snap, EdgeSnap, NativeMove, TextEdit, Streaming, HideHudCursor;
+    internal static readonly Knob<bool> HoverFocus, Snap, EdgeSnap, LockWindows, NativeMove, TextEdit, Streaming, HideHudCursor;
     /// <summary>Serialized saved screen positions for moved built-in native game panels (<c>key=x,y;...</c>).</summary>
     internal static readonly Knob<string> NativePos;
     /// <summary>Every CX tooltip's dwell, fade times, and background opacity, read live by <see cref="Tooltip"/>.</summary>
@@ -122,6 +122,9 @@ internal static class UiKnobs
         G.Section("Windows");
         EdgeSnap = G.Toggle("edgesnap", "Snap to screen edges", true,
                             help: "Dragged CX, server, and built-in game windows snap cleanly to screen edges and to each other. Hold Shift while dragging to disable snapping.").AllowServer();
+        LockWindows = G.Toggle("lockwindows", "Lock windows in place", false,
+                               help: "Keeps every window where it is, so a stray drag cannot move one: CX windows, server windows and built-in game panels. Resizing still works. To lock a single server window, right-click its title bar.",
+                               changed: Services.Quickbar.QuickbarService.Relayout);
         NativeMove = G.Toggle("nativemove", "Movable game panels", false,
                               help: "Drag built-in game panels to reposition them with edge and grid snapping. Hold Alt to drag from anywhere on a panel. Turning this off returns panels to their default positions.",
                               changed: NativePanelsBridge.SyncEnabled).AllowServer();
@@ -248,6 +251,8 @@ internal static class UiCategory
           "ui.stocktips is a User toggle defaulting off");
         check.Expect(KnobGroup.Find("ui.nativemove") == UiKnobs.NativeMove && !UiKnobs.NativeMove.Default && UiKnobs.NativeMove.Tier == Tier.User,
           "ui.nativemove is a User toggle defaulting off");
+        check.Expect(KnobGroup.Find("ui.lockwindows") == UiKnobs.LockWindows && !UiKnobs.LockWindows.Default && UiKnobs.LockWindows.Tier == Tier.User,
+          "ui.lockwindows is a User toggle defaulting off");
         check.Expect(KnobGroup.Find("ui.nativepos") == UiKnobs.NativePos && UiKnobs.NativePos.Tier == Tier.Hidden,
           "ui.nativepos is Hidden state");
         Theme.SelfCheck(log);

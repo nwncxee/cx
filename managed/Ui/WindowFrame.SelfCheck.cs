@@ -275,6 +275,7 @@ internal static class WindowFrameSelfCheck
         {
             WindowSnap.Inject(Array.Empty<NuiSnapRect>());
             Zones(check, Make);
+            LockAll(check, Make);
             Resize(check, Make);
             Square(check, Make);
             Move(check, Make);
@@ -340,6 +341,30 @@ internal static class WindowFrameSelfCheck
         cur.Cursor = FrameCursor.None;
         check.Expect(open == CursorKind.Move && veto == CursorKind.None && cur.CursorAt(150f, 105f) == CursorKind.None,
             $"cursor veto ({open},{veto}) and none");
+    }
+
+    private static void LockAll(Checker check, Func<Box, WindowFrame> make)
+    {
+        // Given a movable, resizable window with no lock of its own, and every window locked
+        // Then a move does not start and asks for no cursor, a resize still works, and a move works again once unlocked
+        bool saved = UiKnobs.LockWindows.V;
+        try
+        {
+            var b = new Box(100f, 100f, 300f, 200f);
+            var f = make(b);
+            f.ResizeEdges = R | B; f.Snap = false; f.MoveAnywhere = true; f.MinW = f.MinH = 50f;
+            UiKnobs.LockWindows.V = true;
+            f.Grab(150f, 150f, 0); f.Motion(250f, 250f); f.Release();
+            float lockedX = b.X, lockedY = b.Y;
+            CursorKind cursor = f.CursorAt(150f, 150f);
+            f.Grab(400f, 200f, R); f.Motion(450f, 200f); f.Release();
+            float wide = b.W;
+            UiKnobs.LockWindows.V = false;
+            f.Grab(150f, 150f, 0); f.Motion(170f, 160f); f.Release();
+            check.Expect(lockedX == 100f && lockedY == 100f && cursor == CursorKind.None && wide == 350f && b.X == 120f && b.Y == 110f,
+                $"lock all ({lockedX},{lockedY},{cursor}), resized {wide}, unlocked ({b.X},{b.Y}), want (100,100,None), 350, (120,110)");
+        }
+        finally { UiKnobs.LockWindows.V = saved; }
     }
 
     private static void Resize(Checker check, Func<Box, WindowFrame> make)

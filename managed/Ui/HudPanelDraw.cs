@@ -153,7 +153,7 @@ internal static class HudPanelDraw
         Outline(b, x0 - g * 0.5f, y0 - g * 0.5f, x1 + g * 0.5f, y1 + g * 0.5f, col, 0.6f * amount * alpha);
     }
 
-    /// <summary>The drag grip: a strip of dots across the top of an unlocked panel.</summary>
+    /// <summary>The drag grip: a strip of dots along an unlocked panel's header.</summary>
     internal static void Grip(VertexBatch b, float x0, float y0, float x1, float y1, bool hot, float alpha)
     {
         float s = Metrics.Scale;
@@ -166,9 +166,29 @@ internal static class HudPanelDraw
             Fill(b, x, cy, x + dot, cy + dot, col, (hot ? 0.95f : 0.6f) * alpha);
     }
 
+    /// <summary>Height of the drag grip, in design px.</summary>
+    private const float GripPx = 6f;
+
+    /// <summary>The header (drag grip and preview tag) of a panel whose body, rows and backdrop, starts at
+    /// <paramref name="bodyY"/>: above the body, or under it for a panel at the top of the screen
+    /// (Rust <c>hud_panel::place_head</c>). A drag (<paramref name="held"/>, the header it began with) keeps the side.
+    /// A locked panel has no grip, and stays where the grip put it.</summary>
+    internal static PanelHead PlaceHead(float bodyY, float bodyH, float tag, bool locked, int vh, PanelHead? held)
+    {
+        float grip = GripPx * Metrics.Scale, shown = locked ? 0f : grip;
+        bool below = RustHost.HudPlaceHead(bodyY, bodyH, tag + shown, tag + grip, vh, held?.Below, out float y);
+        return new PanelHead(y, bodyH, tag, shown, below);
+    }
+
+    /// <summary>The header's height for a preview tag this tall, with the grip unless the panel is locked.</summary>
+    internal static float HeadH(float tag, bool locked) => tag + (locked ? 0f : GripPx * Metrics.Scale);
+
+    /// <summary>Whether a HUD panel stays where it is: by its own lock, or with every window.</summary>
+    internal static bool Locked(Knob<bool> own) => own.V || UiKnobs.LockWindows.V;
+
     private const string PreviewText = "Preview";
 
-    /// <summary>Height of the "Preview" tag a panel wears above its grip while it shows the scripted preview.</summary>
+    /// <summary>Height of the "Preview" tag a panel wears past its grip while it shows the scripted preview.</summary>
     internal static float PreviewTagH(GlyphAtlas atlas) => atlas.LineHeight + 4f * Metrics.Scale;
 
     /// <summary>Width of the "Preview" tag.</summary>
@@ -220,8 +240,8 @@ internal static class HudPanelDraw
     }
 
     /// <summary>The default anchor under a layout like the game's: where the game queues actions (the top left corner), or
-    /// where it shows effects (left of the portrait, growing away from it). The screen's edge moves a panel with a grip
-    /// down by the grip's height.</summary>
+    /// where it shows effects (left of the portrait, growing away from it). An unlocked panel there has its grip
+    /// underneath (<see cref="PlaceHead"/>).</summary>
     internal static void GameAnchor(int vw, float minX, float minY, float maxX, bool effects, out float ax, out float ay)
     {
         float gui = Metrics.GameUiScale;
@@ -327,4 +347,24 @@ internal static class HudPanelDraw
             return true;
         }
     }
+}
+
+/// <summary>A HUD panel's header, the drag grip next to the body and the preview tag past it, and the body it belongs
+/// to. The window holds both.</summary>
+internal readonly record struct PanelHead(float BodyY, float BodyH, float Tag, float Grip, bool Below)
+{
+    public float H => Tag + Grip;
+    /// <summary>What the header takes above the body, and under it.</summary>
+    public float Above => Below ? 0f : H;
+    public float Under => Below ? H : 0f;
+    public float WindowY => BodyY - Above;
+    public float WindowH => BodyH + H;
+    public float BodyBottom => BodyY + BodyH;
+    private float Top => Below ? BodyBottom : WindowY;
+    public float TagY => Below ? Top + Grip : Top;
+    public float GripY => Below ? Top : Top + Tag;
+    /// <summary>What a drag leaves out of the window when it snaps and keeps it on the screen: the header, so the body
+    /// itself reaches the edges.</summary>
+    public FrameMargins DragMargins => new(0f, -Above, 0f, -Under);
+    public bool Holds(float py) => py >= Top && py < Top + H;
 }

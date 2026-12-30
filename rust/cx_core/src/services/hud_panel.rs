@@ -743,6 +743,27 @@ pub fn panel_room(
     [x0, y0, x1, y1]
 }
 
+/// Where a panel's rows and their backdrop (the body) go along the screen's height, and which side its header (the
+/// drag strip, with the preview tag) is on: the body's top, and true when the header hangs below it.
+///
+/// The header sits above the body while there is room. A body that comes as near the top of the screen as `reach`,
+/// too near for a header above it, goes flush with the edge and carries its header underneath, so the header never
+/// holds the panel off the top. A panel too tall for either keeps the header above and gives way to it. `held` is the
+/// side the header is on while the pointer drags it, which stays; off the screen it is out of the way.
+pub fn place_head(body_y: f32, body_h: f32, head: f32, reach: f32, vh: f32, held: Option<bool>) -> (f32, bool) {
+    let last = max_f32(vh - body_h, 0.0);
+    let y = max_f32(min_f32(body_y, last), 0.0);
+    // The half pixel takes in a place that was saved with the header against the edge.
+    let y = if y <= reach + 0.5 { 0.0 } else { y };
+    if let Some(below) = held {
+        return (y, below);
+    }
+    if head <= 0.0 || y >= head {
+        return (y, false);
+    }
+    if y + body_h + head <= vh { (y, true) } else { (min_f32(head, last), false) }
+}
+
 /// The page indicator's halves: `HIT_PAGE_PREV` in the first, `HIT_PAGE_NEXT` in the second.
 pub fn pager_hit(r: [f32; 4], x: f32, y: f32) -> u32 {
     if r[2] <= 0.0 || !rect_contains(r, x, y) {
@@ -753,6 +774,28 @@ pub fn pager_hit(r: [f32; 4], x: f32, y: f32) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_header_never_holds_a_panel_off_the_top() {
+        use super::place_head;
+        // Room above: the header is there and the body stays put.
+        assert_eq!(place_head(300.0, 40.0, 6.0, 6.0, 720.0, None), (300.0, false));
+        // Where the header used to stop against the edge, and anywhere nearer: flush, the header underneath.
+        for y in [-20.0, 0.0, 3.0, 6.0] {
+            assert_eq!(place_head(y, 40.0, 6.0, 6.0, 720.0, None), (0.0, true));
+        }
+        assert_eq!(place_head(6.6, 40.0, 6.0, 6.0, 720.0, None), (6.6, false));
+        // Locked, with no header: the same place, so locking a panel does not move it.
+        assert_eq!(place_head(6.0, 40.0, 0.0, 6.0, 720.0, None), (0.0, false));
+        // The bottom edge, and a panel with no room for a header under it.
+        assert_eq!(place_head(900.0, 40.0, 6.0, 6.0, 720.0, None), (680.0, false));
+        assert_eq!(place_head(0.0, 714.0, 6.0, 6.0, 720.0, None), (0.0, true));
+        assert_eq!(place_head(0.0, 716.0, 6.0, 6.0, 720.0, None), (4.0, false));
+        assert_eq!(place_head(0.0, 800.0, 6.0, 6.0, 720.0, None), (0.0, false));
+        // Dragged: the side holds until the release, whichever edge the body reaches.
+        assert_eq!(place_head(2.0, 40.0, 6.0, 6.0, 720.0, Some(false)), (0.0, false));
+        assert_eq!(place_head(900.0, 40.0, 6.0, 6.0, 720.0, Some(true)), (680.0, true));
+    }
+
     #[test]
     fn a_sentence_is_not_an_action_name() {
         // Stock dialog.tlk: 6398 is what actions.2da row 0 names, 6400 and 1072 are rows 1 and 7.

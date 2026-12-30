@@ -18,4 +18,5 @@ pub mod stills;
 pub mod tails;
 pub mod timers;
 pub mod window_keys;
+pub mod window_lock;
 pub mod window_place;

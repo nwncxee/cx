@@ -41,7 +41,8 @@ public sealed class EffectsService : IExtenderService
         public RustEfFrame F;
         public RustEfLayout Layout;
         public int N;
-        public float Ax, Ay, MinX, MinY, Pad, GripH, FootH, TagH;
+        public float Ax, Ay, MinX, MinY, Pad, FootH;
+        public PanelHead Head;
         public int Mx = -1, My = -1;
         /// <summary>The preview Rust was last told to show.</summary>
         public bool Previewing;
@@ -94,7 +95,8 @@ public sealed class EffectsService : IExtenderService
         _s.CtxWin = NewCtxWindow();
         _s.Frame = new WindowFrame(_s.Win)
         {
-            Locked = static () => EffectsKnobs.Locked.V,
+            Locked = static () => HudPanelDraw.Locked(EffectsKnobs.Locked),
+            Margins = static _ => _s.Head.DragMargins,
             CancelOnLock = true,
             MoveHandle = static (px, py) => OnGrip(px, py),
             SnapOrder = WindowSnap.Order.Effects,
@@ -182,7 +184,7 @@ public sealed class EffectsService : IExtenderService
     private static void SaveAnchor()
     {
         if (_s.Win is not Window w) return;
-        EffectsKnobs.Placement.SavePosition(w.X - _s.MinX + _s.Pad, w.Y - _s.MinY + _s.Pad + _s.TagH + _s.GripH, 0f, 0f, _s.Vw, _s.Vh);
+        EffectsKnobs.Placement.SavePosition(w.X - _s.MinX + _s.Pad, w.Y - _s.MinY + _s.Pad + _s.Head.Above, 0f, 0f, _s.Vw, _s.Vh);
     }
 
     /// <summary>The <c>anchor</c> knob changed: re-capture the anchor's offset from where the panel's growth corner sits now
@@ -223,7 +225,7 @@ public sealed class EffectsService : IExtenderService
             EffectsKnobs.Placement.ResolvePosition(_s.Vw, _s.Vh, 0f, 0f, 0f, 0f, out ax, out ay);
         }
         if (_s.Win is Window { W: > 0f } w) { sx0 = w.X; sx1 = w.X + w.W; }
-        HudPanelDraw.Room(_s.Vw, _s.Vh, home, false, ax, ay, _s.Pad, _s.GripH + _s.TagH, _s.FootH, sx0, sx1,
+        HudPanelDraw.Room(_s.Vw, _s.Vh, home, false, ax, ay, _s.Pad, _s.Head.Above, _s.FootH + _s.Head.Under, sx0, sx1,
                           out _s.Layout.RoomX0, out _s.Layout.RoomY0, out _s.Layout.RoomX1, out _s.Layout.RoomY1);
     }
 
@@ -257,33 +259,39 @@ public sealed class EffectsService : IExtenderService
         _s.Vw = vw; _s.Vh = vh;
         float s = Metrics.Scale;
         int mode = (int)_s.Layout.Mode, backdrop = EffectsKnobs.Backdrop.V;
-        float pad = (backdrop > 0 ? 4f : 2f) * s, grip = EffectsKnobs.Locked.V ? 0f : 6f * s;
+        float pad = (backdrop > 0 ? 4f : 2f) * s;
         float foot = _s.F.Hidden > 0 ? atlas.LineHeight + 2f * s : 0f;
-        float tag = _s.Previewing ? HudPanelDraw.PreviewTagH(atlas) : 0f, head = tag + grip;
+        float tag = _s.Previewing ? HudPanelDraw.PreviewTagH(atlas) : 0f;
+        bool locked = HudPanelDraw.Locked(EffectsKnobs.Locked);
         float minX, minY, maxX, maxY;
         if (_s.N == 0) PlaceholderBounds(out minX, out minY, out maxX, out maxY);
         else { minX = _s.F.MinX; minY = _s.F.MinY; maxX = _s.F.MaxX; maxY = _s.F.MaxY; }
         if (foot > 0f) maxX = MathF.Max(maxX, minX + UiText.Measure(atlas, "99 hidden") + 2f * s);
         if (tag > 0f) maxX = MathF.Max(maxX, minX + HudPanelDraw.PreviewTagW(atlas) - 2f * pad);
-        float w = maxX - minX + 2f * pad, h = maxY - minY + 2f * pad + head + foot;
-        float ax, ay;
+        float w = maxX - minX + 2f * pad, bodyH = maxY - minY + 2f * pad + foot;
+        float ax, bodyY;
+        PanelHead? held = null;
         if (_s.Frame is { Active: true })
         {
+            held = _s.Head;
             ax = win.X - minX + pad;
-            ay = win.Y - minY + pad + head;
+            bodyY = win.Y + _s.Head.Above;
         }
         else
         {
-            HudPanelDraw.CentreAnchor(vw, vh, minX, minY, maxX, maxY, NominalSpan(), (int)_s.Layout.Direction, pad, head,
+            HudPanelDraw.CentreAnchor(vw, vh, minX, minY, maxX, maxY, NominalSpan(), (int)_s.Layout.Direction, pad,
+                                      HudPanelDraw.HeadH(tag, locked),
                                       false, out float dx, out float dy, foot);
             if (SetupKnobs.LikeGame) HudPanelDraw.GameAnchor(vw, minX, minY, maxX, effects: true, out dx, out dy);
             EffectsKnobs.Placement.EnsureAnchored(vw, vh, 0f, 0f);
-            EffectsKnobs.Placement.ResolvePosition(vw, vh, 0f, 0f, dx, dy, out ax, out ay);
+            EffectsKnobs.Placement.ResolvePosition(vw, vh, 0f, 0f, dx, dy, out ax, out float at);
             ax = Window.ClampAxis(ax + minX - pad, w, vw) - minX + pad;
-            ay = Window.ClampAxis(ay + minY - pad - head, h, vh) - minY + pad + head;
+            bodyY = at + minY - pad;
         }
-        win.X = ax + minX - pad; win.Y = ay + minY - pad - head; win.W = w; win.H = h;
-        _s.Ax = ax; _s.Ay = ay; _s.MinX = minX; _s.MinY = minY; _s.Pad = pad; _s.GripH = grip; _s.FootH = foot; _s.TagH = tag;
+        PanelHead head = HudPanelDraw.PlaceHead(bodyY, bodyH, tag, locked, vh, held);
+        float ay = head.BodyY - minY + pad;
+        win.X = ax + minX - pad; win.Y = head.WindowY; win.W = w; win.H = head.WindowH;
+        _s.Ax = ax; _s.Ay = ay; _s.MinX = minX; _s.MinY = minY; _s.Pad = pad; _s.FootH = foot; _s.Head = head;
 
         Skin? skin = _s.Skin.Begin(_s.Log, "");
         VertexBatch under = _s.Under ??= new VertexBatch(atlas.SolidU, atlas.SolidV);
@@ -291,9 +299,10 @@ public sealed class EffectsService : IExtenderService
         under.Reset(atlas.SolidU, atlas.SolidV);
         over.Reset(atlas.SolidU, atlas.SolidV);
         over.Outline = TextStyle.HaloOf(EffectsKnobs.Text.Outline.V, EffectsKnobs.Text.Px);
-        HudPanelDraw.Backdrop(under, skin, backdrop, win.X, win.Y + head, win.X + w, win.Y + h, 1f);
-        if (tag > 0f) HudPanelDraw.PreviewTag(over, atlas, win.X, win.Y, tag);
-        if (grip > 0f) HudPanelDraw.Grip(over, win.X, win.Y + tag, win.X + w, win.Y + head, _s.GripHot || _s.Frame is { Active: true }, 1f);
+        HudPanelDraw.Backdrop(under, skin, backdrop, win.X, head.BodyY, win.X + w, head.BodyBottom, 1f);
+        if (tag > 0f) HudPanelDraw.PreviewTag(over, atlas, win.X, head.TagY, tag);
+        if (head.Grip > 0f)
+            HudPanelDraw.Grip(over, win.X, head.GripY, win.X + w, head.GripY + head.Grip, _s.GripHot || _s.Frame is { Active: true }, 1f);
         if (_s.N == 0 && _s.F.Hidden == 0) DrawPlaceholder(over, atlas, ax + minX, ay + minY, ax + maxX, ay + maxY);
 
         bool cells = mode == RustHost.EfModeIcons;
@@ -325,7 +334,7 @@ public sealed class EffectsService : IExtenderService
         if (foot > 0f)
         {
             int n = HudPanelDraw.Put(_s.Line, HudPanelDraw.Put(_s.Line, 0, _s.F.Hidden), " hidden");
-            HudPanelDraw.DrawFit(over, atlas, _s.Line.AsSpan(0, n), win.X + pad, win.Y + h - pad - foot + 2f * s + atlas.Ascent,
+            HudPanelDraw.DrawFit(over, atlas, _s.Line.AsSpan(0, n), win.X + pad, head.BodyBottom - pad - foot + 2f * s + atlas.Ascent,
                                  w - 2f * pad, Tx3, 1f);
         }
 
@@ -366,7 +375,7 @@ public sealed class EffectsService : IExtenderService
         if (_s.Frame is { Active: true } f) f.Cancel();
         _s.Tip.Cut();
         if (_s.HoverId != 0) { _s.HoverId = 0; if (_s.Armed) RustHost.EffectsHover(0); }
-        _s.TagH = 0f;
+        _s.Head = _s.Head with { Tag = 0f };
     }
 
     /// <summary>An empty panel's stand-in while the settings are open: one cell (or one row) growing the way the rows
@@ -598,9 +607,9 @@ public sealed class EffectsService : IExtenderService
     private static uint RowAt(float px, float py)
         => _s.Armed && _s.N > 0 ? RustHost.EffectsHitTest(px - _s.Ax, py - _s.Ay) : 0;
 
-    /// <summary>On the drag strip, or the preview tag above it (the header moves the panel unless it is locked).</summary>
+    /// <summary>On the drag strip, or the preview tag past it (the header moves the panel unless it is locked).</summary>
     private static bool OnGrip(float px, float py)
-        => _s.GripH > 0f && _s.Win is Window w && px >= w.X && px < w.X + w.W && py >= w.Y && py < w.Y + _s.TagH + _s.GripH;
+        => _s.Head.Grip > 0f && _s.Win is Window w && px >= w.X && px < w.X + w.W && _s.Head.Holds(py);
 
     private static bool OnMouseButton(bool down, int button, int mx, int my)
     {

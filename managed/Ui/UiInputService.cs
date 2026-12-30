@@ -384,6 +384,7 @@ public sealed unsafe class UiInputService : IExtenderService
         bool cxOver = UiHost.OverGuiAt(mx, my);
         if (UiHost.DispatchMouseButton(true, btn, mx, my, captureOnly: true)) return PointerOutcome.Taken;
         if (under.Nui && btn == SdlButtonLeft) { CX.Services.Nui.HeldImageService.OnPress(); CX.Services.NuiItems.ItemDragService.OnPress(mx, my); CX.Services.Nui.NuiModelView.OnPress(); CX.Services.Nui.NuiHapticsService.OnPress(mx, my); }
+        if (under.Nui && btn == SdlButtonRight && CX.Services.Nui.NuiWindowLock.OnRightPress(mx, my)) return PointerOutcome.Taken;
         if (under.Nui) { MarkNuiButton(btn); UiHost.Blur(); return PointerOutcome.Engine; }
         if (under.Gui && !under.MenuOurs && !cxOver) { MarkEngineButton(btn); UiHost.Blur(); return PointerOutcome.Engine; }
         if (under.Gui && !under.MenuOurs)

@@ -265,6 +265,8 @@ pub enum LayoutId {
     NuiWinInitialized,
     NuiWinPendingOpen,
     NuiWinClosed,
+    NuiWinNkName,
+    NuiWinFlags,
     NuiBindUpdateName,
     NuiBindUpdateJson,
     NuiBindUpdateStride,
@@ -1237,7 +1239,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1209] = [
+pub const LAYOUT_META: [LayoutMeta; 1211] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1477,6 +1479,8 @@ pub const LAYOUT_META: [LayoutMeta; 1209] = [
     LayoutMeta { row: "NuiWinInitialized", class_name: "Nui::JSON::JsonWindow", field_name: "initialized", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "NuiWinPendingOpen", class_name: "Nui::JSON::JsonWindow", field_name: "pendingOpen", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "NuiWinClosed", class_name: "Nui::JSON::JsonWindow", field_name: "closed", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "NuiWinNkName", class_name: "Nui::JSON::JsonWindow", field_name: "nkName", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "NuiWinFlags", class_name: "Nui::JSON::JsonWindow", field_name: "flags", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "NuiBindUpdateName", class_name: "Nui::JSON::BindUpdate", field_name: "name", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "NuiBindUpdateJson", class_name: "Nui::JSON::BindUpdate", field_name: "json", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "NuiBindUpdateStride", class_name: "Nui::JSON::BindUpdate", field_name: "stride", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2450,7 +2454,7 @@ pub const LAYOUT_META: [LayoutMeta; 1209] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1209;
+    pub const COUNT: usize = 1211;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2696,6 +2700,8 @@ impl LayoutId {
             "NuiWinInitialized" => Some(Self::NuiWinInitialized),
             "NuiWinPendingOpen" => Some(Self::NuiWinPendingOpen),
             "NuiWinClosed" => Some(Self::NuiWinClosed),
+            "NuiWinNkName" => Some(Self::NuiWinNkName),
+            "NuiWinFlags" => Some(Self::NuiWinFlags),
             "NuiBindUpdateName" => Some(Self::NuiBindUpdateName),
             "NuiBindUpdateJson" => Some(Self::NuiBindUpdateJson),
             "NuiBindUpdateStride" => Some(Self::NuiBindUpdateStride),
@@ -3816,6 +3822,7 @@ pub enum SymId {
     NkSdlCopyEvent,
     NuiWidgetRender,
     NuiJsonWindowRender,
+    NuiWindowRenderWindow,
     NuiGetImageWithCache,
     NuiArrayIndex,
     NkLayoutWidgetSpace,
@@ -4522,7 +4529,7 @@ pub enum SymId {
     FeedbackHitCheck,
 }
 
-pub const SYM_META: [SymMeta; 829] = [
+pub const SYM_META: [SymMeta; 830] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -4648,6 +4655,7 @@ pub const SYM_META: [SymMeta; 829] = [
     SymMeta { const_name: "NkSdlCopyEvent", linux_name: "_Z17nk_sdl_copy_eventP9SDL_Event", win: WinSpec::Hole("nuklear is not exported by nwmain.exe"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "NuiWidgetRender", linux_name: "_ZN3Nui6Layout6Widget6RenderEP10nk_context", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "NuiJsonWindowRender", linux_name: "_ZN3Nui4JSON10JsonWindow6RenderEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "NuiWindowRenderWindow", linux_name: "_ZN3Nui6Window12RenderWindowEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "NuiGetImageWithCache", linux_name: "_ZN3Nui6Window17GetImageWithCacheERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt8functionIFSt10shared_ptrI7NkImageEvEE", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "NuiArrayIndex", linux_name: "Nui::JSON::DynamicBinding::s_array_index", win: WinSpec::At, linux_anchored: true, unique_key: true },
     SymMeta { const_name: "NkLayoutWidgetSpace", linux_name: "nk_layout_widget_space", win: WinSpec::At, linux_anchored: true, unique_key: true },
@@ -5355,7 +5363,7 @@ pub const SYM_META: [SymMeta; 829] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 829;
+    pub const COUNT: usize = 830;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -5487,6 +5495,7 @@ impl SymId {
             "_Z17nk_sdl_copy_eventP9SDL_Event" => Some(Self::NkSdlCopyEvent),
             "_ZN3Nui6Layout6Widget6RenderEP10nk_context" => Some(Self::NuiWidgetRender),
             "_ZN3Nui4JSON10JsonWindow6RenderEv" => Some(Self::NuiJsonWindowRender),
+            "_ZN3Nui6Window12RenderWindowEv" => Some(Self::NuiWindowRenderWindow),
             "_ZN3Nui6Window17GetImageWithCacheERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt8functionIFSt10shared_ptrI7NkImageEvEE" => Some(Self::NuiGetImageWithCache),
             "Nui::JSON::DynamicBinding::s_array_index" => Some(Self::NuiArrayIndex),
             "nk_layout_widget_space" => Some(Self::NkLayoutWidgetSpace),
@@ -6319,6 +6328,7 @@ impl SymId {
             "NkSdlCopyEvent" => Some(Self::NkSdlCopyEvent),
             "NuiWidgetRender" => Some(Self::NuiWidgetRender),
             "NuiJsonWindowRender" => Some(Self::NuiJsonWindowRender),
+            "NuiWindowRenderWindow" => Some(Self::NuiWindowRenderWindow),
             "NuiGetImageWithCache" => Some(Self::NuiGetImageWithCache),
             "NuiArrayIndex" => Some(Self::NuiArrayIndex),
             "NkLayoutWidgetSpace" => Some(Self::NkLayoutWidgetSpace),
@@ -21634,6 +21644,30 @@ pub mod views {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::NuiWinClosed)) as *mut u8, val) };
         }
         #[inline]
+        pub unsafe fn nk_name(&self) -> u8 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::NuiWinNkName)) as *const u8) }
+        }
+        #[inline]
+        pub fn nk_name_ptr(&self) -> *mut u8 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::NuiWinNkName)) as *mut u8
+        }
+        #[inline]
+        pub unsafe fn set_nk_name(&self, val: u8) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::NuiWinNkName)) as *mut u8, val) };
+        }
+        #[inline]
+        pub unsafe fn flags(&self) -> u32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::NuiWinFlags)) as *const u32) }
+        }
+        #[inline]
+        pub fn flags_ptr(&self) -> *mut u32 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::NuiWinFlags)) as *mut u32
+        }
+        #[inline]
+        pub unsafe fn set_flags(&self, val: u32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::NuiWinFlags)) as *mut u32, val) };
+        }
+        #[inline]
         pub unsafe fn nui_json_window_bind(&self, ret: *mut core::ffi::c_void, leaf: isize) {
             unsafe { super::fns::nui_json_window_bind(ret, self.ptr, leaf) }
         }
@@ -24295,6 +24329,12 @@ pub mod fns {
     pub fn nui_json_window_render() -> Option<NuiJsonWindowRenderFn> {
         let p = crate::engine::symbols::resolve_sym(super::SymId::NuiJsonWindowRender);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), NuiJsonWindowRenderFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type NuiWindowRenderWindowFn = unsafe extern "C" fn(isize) -> ();
+    #[inline]
+    pub fn nui_window_render_window() -> Option<NuiWindowRenderWindowFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::NuiWindowRenderWindow);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), NuiWindowRenderWindowFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
     pub type GetModuleFn = unsafe extern "C" fn(isize) -> isize;
     #[inline]
@@ -28444,6 +28484,13 @@ impl crate::runtime::hooks::HookManager {
     }
     pub unsafe fn chain_nui_json_window_render(&mut self, handler: fns::NuiJsonWindowRenderFn, priority: i32) -> *mut fns::NuiJsonWindowRenderFn {
         self.chain_sym(SymId::NuiJsonWindowRender, handler as *const () as usize as isize, priority) as *mut fns::NuiJsonWindowRenderFn
+    }
+    pub unsafe fn install_nui_window_render_window(&mut self, handler: fns::NuiWindowRenderWindowFn) -> Option<fns::NuiWindowRenderWindowFn> {
+        let t = self.install_sym(SymId::NuiWindowRenderWindow, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NuiWindowRenderWindowFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_nui_window_render_window(&mut self, handler: fns::NuiWindowRenderWindowFn, priority: i32) -> *mut fns::NuiWindowRenderWindowFn {
+        self.chain_sym(SymId::NuiWindowRenderWindow, handler as *const () as usize as isize, priority) as *mut fns::NuiWindowRenderWindowFn
     }
     pub unsafe fn install_get_module(&mut self, handler: fns::GetModuleFn) -> Option<fns::GetModuleFn> {
         let t = self.install_sym(SymId::GetModule, handler as *const () as usize as isize);

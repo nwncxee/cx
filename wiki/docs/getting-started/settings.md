@@ -156,6 +156,16 @@ To pin a window to a specific corner, edge, or centre instead of **Auto**:
 - **Chat windows:** Click the window's gear icon (or select a click-through window from the **Window** dropdown at the top of chat settings) and change **Anchor**.
 - **HUD widgets:** Open `/settings` and set **Anchor point** / **Minimap anchor** / **Quickcast anchor** / **Target frame anchor** (under Advanced settings) for the quickbar, minimap, Quickcast widget, FPS overlay, or tab-target frame, and **Anchor point** under **Action Queue** or **Effects List** for those panels, which anchor the corner they grow from ([HUD panels](hud-panels.md#where-the-panels-sit)).
 
+## Locking windows in place
+
+Once your windows are where you want them, you can stop a stray drag from moving them:
+
+- **One server window:** right-click its title bar and pick **Lock position**. CX remembers the window by the name the server gave it, so it is still locked the next time it opens. Right-click the title bar again and pick **Unlock position** to move it. A window the server gave no name has no such menu.
+- **Everything at once:** turn on **Lock windows in place** (`ui.lockwindows`, off by default) under **Interface → Windows & HUD**, or pick **Lock all windows** in the same right-click menu. CX windows, server windows and the game panels you can move all stay put until you turn it off.
+- **One CX panel:** the action queue, effects list, minimap, Quickcast widget, quickbar and chat windows each have a lock of their own.
+
+You can still resize a window while **Lock windows in place** is on, and a locked server window too. Locking server windows needs **Improve server windows (NUI)** (`nui.enabled`), which is on by default.
+
 ## Chat window header and stretching
 
 Chat windows in the game's own look already stretch from the bar on top: see [Chatbox](chatbox.md). This part is about windows in CX's look.

@@ -111,6 +111,7 @@ global using unsafe NkTooltipFn = delegate* unmanaged<nint, nint, void>;
 global using unsafe NkSdlCopyEventFn = delegate* unmanaged<nint, void>;
 global using unsafe NuiWidgetRenderFn = delegate* unmanaged<nint, nint, void>;
 global using unsafe NuiJsonWindowRenderFn = delegate* unmanaged<nint, void>;
+global using unsafe NuiWindowRenderWindowFn = delegate* unmanaged<nint, void>;
 global using unsafe GetModuleFn = delegate* unmanaged<nint, nint>;
 global using unsafe SetChatBubbleModeFn = delegate* unmanaged<int, void>;
 global using unsafe CreatureShowFeedbackBubbleTextFn = delegate* unmanaged<nint, void>;
@@ -4935,10 +4936,14 @@ public readonly unsafe partial struct Nui__JSON__JsonWindow(IntPtr ptr)
     public ref byte BindIngest => ref *(byte*)(Ptr + EngineLayout.NuiWinIngest);
     /// <inheritdoc cref="EngineLayout.NuiWinClosed"/>
     public ref byte Closed => ref *(byte*)(Ptr + EngineLayout.NuiWinClosed);
+    /// <inheritdoc cref="EngineLayout.NuiWinFlags"/>
+    public ref uint Flags => ref *(uint*)(Ptr + EngineLayout.NuiWinFlags);
     /// <inheritdoc cref="EngineLayout.NuiIdsHead"/>
     public ref IntPtr IdsHead => ref *(IntPtr*)(Ptr + EngineLayout.NuiIdsHead);
     /// <inheritdoc cref="EngineLayout.NuiWinInitialized"/>
     public ref byte Initialized => ref *(byte*)(Ptr + EngineLayout.NuiWinInitialized);
+    /// <inheritdoc cref="EngineLayout.NuiWinNkName"/>
+    public ref byte NkName => ref *(byte*)(Ptr + EngineLayout.NuiWinNkName);
     /// <inheritdoc cref="SymbolMap.NuiJsonWindowBind"/>
     public void NuiJsonWindowBind(void* ret, IntPtr leaf) => EngineFn.NuiJsonWindowBind(ret, Ptr, leaf);
     /// <inheritdoc cref="EngineLayout.NuiWinPendingOpen"/>
@@ -6009,6 +6014,10 @@ public static unsafe class EngineFn
     private static bool _NuiJsonWindowRenderDone;
     /// <inheritdoc cref="SymbolMap.NuiJsonWindowRender"/>
     public static NuiJsonWindowRenderFn NuiJsonWindowRender => (NuiJsonWindowRenderFn)(_NuiJsonWindowRenderDone ? _NuiJsonWindowRender : Resolve(ref _NuiJsonWindowRender, ref _NuiJsonWindowRenderDone, SymbolMap.NuiJsonWindowRender));
+    private static IntPtr _NuiWindowRenderWindow;
+    private static bool _NuiWindowRenderWindowDone;
+    /// <inheritdoc cref="SymbolMap.NuiWindowRenderWindow"/>
+    public static NuiWindowRenderWindowFn NuiWindowRenderWindow => (NuiWindowRenderWindowFn)(_NuiWindowRenderWindowDone ? _NuiWindowRenderWindow : Resolve(ref _NuiWindowRenderWindow, ref _NuiWindowRenderWindowDone, SymbolMap.NuiWindowRenderWindow));
     private static IntPtr _GetModule;
     private static bool _GetModuleDone;
     /// <inheritdoc cref="SymbolMap.GetModule"/>
@@ -8953,6 +8962,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.NuiJsonWindowRender"/>; returns the slot holding the next layer, or null.</summary>
     public static NuiJsonWindowRenderFn* ChainNuiJsonWindowRender(this HookService h, NuiJsonWindowRenderFn handler, int priority) =>
         (NuiJsonWindowRenderFn*)h.Chain(SymbolMap.NuiJsonWindowRender, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.NuiWindowRenderWindow"/>; returns the original, or null.</summary>
+    public static NuiWindowRenderWindowFn InstallNuiWindowRenderWindow(this HookService h, NuiWindowRenderWindowFn handler) =>
+        (NuiWindowRenderWindowFn)h.Install(SymbolMap.NuiWindowRenderWindow, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.NuiWindowRenderWindow"/>; returns the slot holding the next layer, or null.</summary>
+    public static NuiWindowRenderWindowFn* ChainNuiWindowRenderWindow(this HookService h, NuiWindowRenderWindowFn handler, int priority) =>
+        (NuiWindowRenderWindowFn*)h.Chain(SymbolMap.NuiWindowRenderWindow, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.GetModule"/>; returns the original, or null.</summary>
     public static GetModuleFn InstallGetModule(this HookService h, GetModuleFn handler) =>
         (GetModuleFn)h.Install(SymbolMap.GetModule, (IntPtr)handler);
