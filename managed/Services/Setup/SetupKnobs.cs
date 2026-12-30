@@ -56,10 +56,10 @@ internal static partial class SetupKnobs
                 + "Choosing one resets the on/off switch of every CX window.");
         Interface.WholeSetup = true;
         Layout = G.Dropdown("layout", "Window layout", new[] { Cx, Native }, Cx, new[] { "CX's own", "Like the game" },
-            help: "Where CX's windows are until you move them. Like the game: the inventory, spellbook and map open at the top left, "
-                + "actions queue there too, and effects show beside your portrait. CX's own: windows open in the middle of the screen, "
+            help: "Where CX's windows are until you move them. Like the game: conversations, the inventory, spellbook and map open at the top left, "
+                + "actions queue there too, effects show beside your portrait, and there is no minimap. CX's own: windows open in the middle of the screen, "
                 + "with actions and effects around it. Windows you have moved stay where they are until you put them back.",
-            changed: Map.MapService.Relayout);
+            changed: static () => { Map.MapService.Relayout(); Dialog.DialogService.Relayout(); });
         Layout.WholeSetup = true;
         G.Button("putback", "Put all windows back", SetupLayout.PutWindowsBack, confirm: true,
             help: "Puts all of CX's windows and the game's own panels back in place, and the chat back to two windows. With Like the game, the quickbar also goes back to one row of wide slots at 1x scale.");

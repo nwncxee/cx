@@ -21,6 +21,7 @@ public sealed unsafe partial class DialogService
         string sLook = UiKnobs.Look.V;
         float sScale = Metrics.Scale;
         bool sSnap = UiKnobs.Snap.V;
+        string sLayout = Setup.SetupKnobs.Layout.V;
         int sVw = TextRig.ViewportW, sVh = TextRig.ViewportH;
         try
         {
@@ -134,6 +135,12 @@ public sealed unsafe partial class DialogService
                 check.Expect(df != null && df.PanelX >= 0f && df.PanelX + df.PanelW <= 1920.01f
                              && df.PanelY >= 0f && df.PanelY + df.TitleH + effMaxH <= 1080.01f && df.NpcW > 100f,
                     $"scale 3.0 unplaced on 1080p fits viewport ({df?.PanelX},{df?.PanelY} {df?.PanelW}x{(df != null ? df.TitleH + effMaxH : 0f)}, npcW={df?.NpcW})");
+
+                // Until the player moves it, a layout like the game's opens it where the game does: the top left corner.
+                Setup.SetupKnobs.Layout.V = Setup.SetupKnobs.Native;
+                Rebuild();
+                df = _frame;
+                check.Expect(df is { PanelX: 0f, PanelY: 0f }, $"like the game: the window opens at the top left ({df?.PanelX},{df?.PanelY})");
             });
         }
         finally
@@ -147,6 +154,7 @@ public sealed unsafe partial class DialogService
             UiKnobs.Look.V = sLook; Theme.Apply();
             Metrics.Scale = sScale;
             UiKnobs.Snap.V = sSnap;
+            Setup.SetupKnobs.Layout.V = sLayout;
         }
 
         if (check.Ok) log.Info("DialogService.Resize.SelfCheck: passed");

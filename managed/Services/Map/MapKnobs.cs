@@ -37,7 +37,8 @@ internal static class MapKnobs
 
         G.Section("Minimap");
         Minimap = G.Toggle("minimap", "Show persistent minimap", true,
-            help: "Keeps a compact MMO-style minimap open on your HUD while in-game.").AllowServerDisableOnly();
+            help: "Keeps a compact MMO-style minimap open on your HUD while in-game. Starts off when Window layout is Like the game.")
+            .Ladder(SetupKnobs.Layout, true, false).AllowServerDisableOnly();
         Shape = G.Dropdown("shape", "Minimap shape",
             new[] { ShapeCircle, ShapeSquare, ShapeClock }, ShapeCircle,
             new[] { "Circle", "Square", "Clock only" },

@@ -73,9 +73,23 @@ internal sealed class SetupWindow
     /// <summary>The texts or their size changed: wrap and place them again, and log where the parts came to be.</summary>
     internal void Changed() => _stale = _tell = true;
 
-    internal byte Pointer(bool? down, float x, float y) => RustHost.SetupPointer(ref Model, in _at, Draft, _rects, down, x, y);
+    internal byte Pointer(bool? down, float x, float y)
+    {
+        int layout = SetupPages.LayoutIn(Rows, Draft);
+        byte act = RustHost.SetupPointer(ref Model, in _at, Draft, _rects, down, x, y);
+        SetupPages.MinimapFollows(Rows, Draft, layout);
+        return act;
+    }
+
     internal void Wheel(float dy) => RustHost.SetupWheel(ref Model, in _at, dy);
-    internal byte Key(uint sdlKey, bool shift) => RustHost.SetupKey(ref Model, in _at, Draft, _rects, sdlKey, shift);
+
+    internal byte Key(uint sdlKey, bool shift)
+    {
+        int layout = SetupPages.LayoutIn(Rows, Draft);
+        byte act = RustHost.SetupKey(ref Model, in _at, Draft, _rects, sdlKey, shift);
+        SetupPages.MinimapFollows(Rows, Draft, layout);
+        return act;
+    }
 
     /// <summary>Put the parts in their places for this frame. False while the text cannot be measured.</summary>
     internal bool Place(float vw, float vh, ExtenderLog? log)

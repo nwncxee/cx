@@ -61,7 +61,15 @@ internal static partial class SetupPages
                                        graphics, c => c.Graphics);
         return
         [
-            Window("Chat", "", "chat.enabled") with { Section = "Windows" },
+            // First, so it is written first: it sets the minimap, and the minimap's own row has the last word.
+            new("Windows", "Window layout", "Where windows open until you move them. Switching puts them all back in place. CX's own has the minimap instead of the game's compass.", ["CX's own", "Like the game"], SetupKnobs.Layout,
+                () => Math.Max(0, SetupKnobs.Layout.ChoiceIndex), c => c.Layout,
+                i =>
+                {
+                    SetLayout(i);
+                    SetupLayout.PutWindowsBack();
+                }),
+            Window("Chat", "", "chat.enabled"),
             plates,
             Window("Combat text", "Damage and healing numbers that pop up in a fight.", "combattext.enabled") with { Needs = plates },
             Window("Conversations", "", "dialog.enabled"),
@@ -80,16 +88,9 @@ internal static partial class SetupPages
             Window("Inventory", "", "inventory.enabled"),
             Window("Spellbook", "", "spellbook.enabled"),
             map,
-            Switch("", "Minimap", "A small map of your surroundings that stays on screen.", MapKnobs.Minimap, _ => MapKnobs.Minimap.V) with { Needs = map },
+            Switch("", "Minimap", "A small map of your surroundings that stays on screen.", MapKnobs.Minimap, c => MapKnobs.Minimap.RungValue(c.Layout)) with { Needs = map },
             Window("Effects list", "The spells and effects on you, and how long they'll last.", "activeeffects.enabled"),
             Window("Action queue", "What your character is about to do.", "actionqueue.enabled"),
-            new("", "Window layout", "Where windows open until you move them. Switching puts them all back in place. CX's own does without the game's compass.", ["CX's own", "Like the game"], SetupKnobs.Layout,
-                () => Math.Max(0, SetupKnobs.Layout.ChoiceIndex), c => c.Layout,
-                i =>
-                {
-                    SetLayout(i);
-                    SetupLayout.PutWindowsBack();
-                }),
             Switch("", "Move the game's own windows", "Drag the game's windows and panels wherever you like.", UiKnobs.NativeMove,
                    c => ReferenceEquals(c, Cards[Everything]) || Extra(UiKnobs.NativeMove)(c)),
             renderer,
@@ -112,6 +113,20 @@ internal static partial class SetupPages
     {
         SetupKnobs.Layout.Set(SetupKnobs.Layout.Values[i]);
         Quickbar.QuickbarKnobs.Compass.Set(SetupKnobs.LikeGame);
+        MapKnobs.Minimap.Reset();   // the layout's own: none in the game's places
+    }
+
+    /// <summary>The layout picked on the second page, or -1 while it has no rows.</summary>
+    internal static int LayoutIn(SetupPageRow[] rows, RustSetupRow[] draft)
+        => Array.FindIndex(rows, static r => ReferenceEquals(r.Knob, SetupKnobs.Layout)) is >= 0 and int i ? draft[i].Value : -1;
+
+    /// <summary>A click or a key was handled: with another layout than <paramref name="was"/> picked, the minimap's row shows
+    /// what that layout does with it. The player can still switch it after.</summary>
+    internal static void MinimapFollows(SetupPageRow[] rows, RustSetupRow[] draft, int was)
+    {
+        int now = LayoutIn(rows, draft);
+        if (now < 0 || now == was) return;
+        draft[Array.FindIndex(rows, static r => ReferenceEquals(r.Knob, MapKnobs.Minimap))].Value = (byte)(MapKnobs.Minimap.RungValue(now) ? 1 : 0);
     }
 
     private static Knob<bool> Flag(string key)

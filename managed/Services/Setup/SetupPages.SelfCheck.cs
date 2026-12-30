@@ -32,6 +32,7 @@ internal static partial class SetupPages
         ("anim.enabled", [false, false, false, false, false]),
         ("ui.nativemove", [false, false, false, false, true]),
         ("quickbar.compass", [true, true, true, true, false]),
+        ("map.minimap", [false, false, false, false, true]),
     ];
 
     [SelfCheckSuite(SuitePhase.AfterServices)]
@@ -127,16 +128,23 @@ internal static partial class SetupPages
         // Adjust: the changes land over the card, and a row that is off writes nothing.
         RustSetupRow[] draft = Draft(rows, Cards[3]);
         draft[At("Inventory")].Value = 0;
+        int from = LayoutIn(rows, draft);
         draft[At("Window layout")].Value = 0;
+        MinimapFollows(rows, draft, from);
+        check.Expect(draft[At("Minimap")].Value == 1, "CX's own layout picked in Adjust shows the minimap on");
         draft[At("Nameplates and chat bubbles")].Value = 0;
         draft[At("Combat text")] = draft[At("Combat text")] with { Value = 0, Flags = RustHost.SetupRowOff };
         draft[At("Quality")].Value = 0;
         Apply(Cards[3], rows, draft, 1);
         check.Expect(Flag("map.enabled").V && Flag("quickbar.replace").V && !Flag("nameplate.enabled").V && !Flag("inventory.enabled").V
-                     && !SetupKnobs.LikeGame && !Flag("quickbar.compass").V,
-                     "Recommended adjusted: the nameplates off, the inventory the game's, the rest CX's in its own layout, without the compass");
+                     && !SetupKnobs.LikeGame && !Flag("quickbar.compass").V && Flag("map.minimap").V,
+                     "Recommended adjusted: the nameplates off, the inventory the game's, the rest CX's in its own layout, with the minimap for the compass");
         check.Expect(Flag("combattext.enabled").V, "a row that is off keeps what the card set");
         check.Expect(Alloy.Quality.Preset.V == "low", "the picked quality wins over the suggested one");
+        draft = Draft(rows, Cards[3]);
+        draft[At("Minimap")].Value = 1;
+        Apply(Cards[3], rows, draft, -1);
+        check.Expect(SetupKnobs.LikeGame && Flag("map.minimap").V, "Recommended with the minimap switched on in Adjust keeps it");
 
         draft = Draft(rows, Cards[1]);
         draft[At("Quickbar")].Value = 1;

@@ -21,7 +21,8 @@ off got every feature a later release turned on.
 - **A third says where the windows are.** `setup.layout` is CX's own or like the game's: the place a window has until the player
   moves it. The setups for a new player use the game's places, so a window that CX replaces opens where the old one did. Only
   the places are the game's: the windows keep CX's look. A setup in CX's own layout also hides the game's compass, whose
-  corner the minimap takes. That is written, not a rung, or players who never chose would lose their compass.
+  corner the minimap takes. That is written, not a rung, or players who never chose would lose their compass. The game has
+  no minimap, so in its layout CX's starts off; that is a rung.
 - **A setup that turns the windows on also puts them in place.** It forgets where the player had moved them, which
   puts the chat back to two windows, and in the game's layout shows one quickbar row at 1x with the game's wide slots, or
   the setup would not be what its card says. The setup before it is saved and one button brings it back.
