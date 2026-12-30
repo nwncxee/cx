@@ -404,7 +404,8 @@ internal static unsafe partial class LightmapBake
         // unions at 256 MiB a frame, which is five frames against a settle window of four. Nothing is placed
         // until every union is in; adopting needs _rectN == 0, so no OTHER rect can be inside one.
         if (!AreaUploadsIn || !PackDue || !FitDensity()) return;
-        if (!_round.Passing) cxrs_lm_pages_pass(_pages.Native);
+        // what had no room a frame ago may have it now: the player has walked on
+        cxrs_lm_pages_pass(_pages.Native);
         SortToPack();
         bool keeps = KeepsLight;
         bool? helps = null;

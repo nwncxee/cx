@@ -32,6 +32,7 @@ internal static unsafe partial class LightmapBake
         FullPageTakesTheLightOnce(check, vk);
         RoomForOnePlaceIsNotEnough(check, vk);
         ClosePlaceBeforeTheFarOne(check, vk);
+        PackingGoesOnWhereThePlayerIs(check, vk);
         WalkThroughATown(check, vk, spareMib: 500, CrowdedArea.Lamps);
         WalkThroughATown(check, vk, spareMib: 250, lamps: 0);
         WalkAmongThousands(check, vk, spareMib: 60, lamps: 0);
@@ -118,6 +119,29 @@ internal static unsafe partial class LightmapBake
         area.Walk(new Vector3(6f, 0f, 0f));
         area.Run(100);
         check.Expect(area.Round(39f) == (houses, houses) && area is { Turns: 1, Torn: 0, Foreign: 0 }, $"{area.Round(39f)} of the houses the player walked up to have their detail: {area}");
+    }
+
+    // Given a pool full of the detail of a hamlet, and four houses 79 m from it that ask for theirs where the player stands close to
+    // both, in a bake that packs one rect a frame
+    // When the first of them has found no room, and the player walks on from the hamlet before the others are looked at
+    // Then the other three have the room that is there now, and do not go without because there was none a frame before
+    private static void PackingGoesOnWhereThePlayerIs(Checker check, VkBackend vk)
+    {
+        const int hamlet = 12, houses = 4;
+        using var area = new CrowdedArea(vk, spareMib: 150, lamps: 0, surfaces: hamlet + houses, wide: 1980, high: 1980,
+                                         place: static k => k < hamlet ? new Vector3(0f, 0.1f * k, 0f) : new Vector3(79f, 0.1f * (k - hamlet), 0f));
+        area.Player = new Vector3(33f, 0f, 0f);
+        area.Run(400);
+        area.PackPerFrame = 1;
+        area.Walk(new Vector3(39.7f, 0f, 0f));
+        for (int f = 0; f < 20 && !_round.Passing; f++) area.Run(1);
+        int turn = _turn.N;
+        check.Expect(area is { Turns: 1, Baked: true } && _round.Passing && !PoolFull && area.Round(39.5f) == (0, houses), $"precondition: the houses are being packed, and the first found no room: {area}");
+        area.Walk(new Vector3(42f, 0f, 0f), stride: 1.3f);
+        area.Run(60);
+        check.Expect(_turn.N == turn, "precondition: what found no room is not asked for again yet");
+        check.Expect(area.Round(38f) == (houses - 1, houses) && area is { Turns: 1, Torn: 0, Foreign: 0 }, $"{area.Round(38f)} of the houses the player walks up to have their detail: {area}");
+        check.Expect(area.Round(38f, tier: 1) == (houses, houses), $"...and {area.Round(38f, tier: 1)} have half of it");
     }
 
     // Given a pool full of the baseline and of the detail closest to the player, in which the rest of it finds no room
