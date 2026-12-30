@@ -302,6 +302,7 @@ pub enum LayoutId {
     RulesDomains,
     ClassStride,
     ClassName,
+    ClassFeats,
     ClassNumFeats,
     ClassIsSpellCaster,
     ClassMemorizesSpells,
@@ -1234,7 +1235,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1206] = [
+pub const LAYOUT_META: [LayoutMeta; 1207] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1511,6 +1512,7 @@ pub const LAYOUT_META: [LayoutMeta; 1206] = [
     LayoutMeta { row: "RulesDomains", class_name: "CNWRules", field_name: "domains", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ClassStride", class_name: "CNWClass", field_name: "stride", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ClassName", class_name: "CNWClass", field_name: "name", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "ClassFeats", class_name: "CNWClass", field_name: "feats", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ClassNumFeats", class_name: "CNWClass", field_name: "numFeats", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ClassIsSpellCaster", class_name: "CNWClass", field_name: "isSpellCaster", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ClassMemorizesSpells", class_name: "CNWClass", field_name: "memorizesSpells", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2444,7 +2446,7 @@ pub const LAYOUT_META: [LayoutMeta; 1206] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1206;
+    pub const COUNT: usize = 1207;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2727,6 +2729,7 @@ impl LayoutId {
             "RulesDomains" => Some(Self::RulesDomains),
             "ClassStride" => Some(Self::ClassStride),
             "ClassName" => Some(Self::ClassName),
+            "ClassFeats" => Some(Self::ClassFeats),
             "ClassNumFeats" => Some(Self::ClassNumFeats),
             "ClassIsSpellCaster" => Some(Self::ClassIsSpellCaster),
             "ClassMemorizesSpells" => Some(Self::ClassMemorizesSpells),
@@ -15958,6 +15961,18 @@ pub mod views {
         #[inline]
         pub unsafe fn set_name(&self, val: u32) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::ClassName)) as *mut u32, val) };
+        }
+        #[inline]
+        pub unsafe fn feats(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::ClassFeats)) as *const isize) }
+        }
+        #[inline]
+        pub fn feats_ptr(&self) -> *mut isize {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::ClassFeats)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_feats(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::ClassFeats)) as *mut isize, val) };
         }
         #[inline]
         pub unsafe fn num_feats(&self) -> u16 {

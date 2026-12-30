@@ -3302,6 +3302,8 @@ public readonly unsafe partial struct CNWClass(IntPtr ptr)
     public ref int CanCastSpontaneously => ref *(int*)(Ptr + EngineLayout.ClassCanCastSpontaneously);
     /// <inheritdoc cref="SymbolMap.ClassLoadFeatsTable"/>
     public void ClassLoadFeatsTable(IntPtr table, CNWRules rules) => EngineFn.ClassLoadFeatsTable(Ptr, table, rules.Ptr);
+    /// <inheritdoc cref="EngineLayout.ClassFeats"/>
+    public ref IntPtr Feats => ref *(IntPtr*)(Ptr + EngineLayout.ClassFeats);
     /// <inheritdoc cref="EngineLayout.ClassIsArcane"/>
     public ref int IsArcane => ref *(int*)(Ptr + EngineLayout.ClassIsArcane);
     /// <inheritdoc cref="EngineLayout.ClassIsSpellCaster"/>

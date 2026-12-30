@@ -1379,6 +1379,7 @@ offset	CNWRules	classes	0x110	0x110	# RulesClasses
 offset	CNWRules	domains	0x128	0x128	# RulesDomains
 offset	CNWClass	stride	0x530	0x530	# ClassStride
 offset	CNWClass	name	0x0	0x0	# ClassName
+offset	CNWClass	feats	0x2b0	0x2b0	# ClassFeats
 offset	CNWClass	numFeats	0x2b8	0x2b8	# ClassNumFeats
 offset	CNWClass	isSpellCaster	0x4d8	0x4d8	# ClassIsSpellCaster
 offset	CNWClass	memorizesSpells	0x4ec	0x4ec	# ClassMemorizesSpells

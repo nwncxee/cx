@@ -21,6 +21,10 @@ use crate::runtime::service::HostContext;
 use crate::services::{read_slot, require_classes, require_syms};
 
 const CHAIN_PRIORITY: i32 = 50;
+/// One feat record: the feat (u16), the class level it is granted at (u8), how it is taken (u8), then three ints.
+const RECORD_BYTES: usize = 16;
+/// "How it is taken" of a feat the class gives by itself.
+const GRANTED: u8 = 0;
 
 static LOAD_FEATS_SLOT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static GET_FEAT_SLOT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
@@ -94,11 +98,29 @@ unsafe extern "C" fn on_load_feats_table(class: isize, table: isize, rules: isiz
     let view = CNWClass::new(class);
     let counted = unsafe { view.num_feats() };
     if let Some(filled) = cut_to(counted, STATE.filled.load(Ordering::Relaxed)) {
+        let feats = unsafe { view.feats() };
         unsafe { view.set_num_feats(filled) };
+        for i in usize::from(filled)..usize::from(counted) {
+            if feats == 0 {
+                break;
+            }
+            let record = unsafe { core::ptr::read_unaligned((feats + (i * RECORD_BYTES) as isize) as *const [u8; 4]) };
+            if let Some((feat, level)) = would_grant(record) {
+                crate::runtime::log::global_info(&format!(
+                    "ClassFeats: leftover memory past the list reads as feat {feat} granted at level {level} -- dropped"
+                ));
+            }
+        }
         crate::runtime::log::global_info(&format!(
             "ClassFeats: a class counts {counted} feats and has {filled}: its table names feats that feat.2da leaves blank -- the rest is dropped"
         ));
     }
+}
+
+/// The feat a dropped record would have given and the class level it would have given it at. No class level is 0.
+fn would_grant(record: [u8; 4]) -> Option<(u16, u8)> {
+    let [lo, hi, level, how] = record;
+    (how == GRANTED && level != 0).then(|| (u16::from_le_bytes([lo, hi]), level))
 }
 
 /// The count to write back, or None when every counted record was written.
@@ -144,6 +166,13 @@ mod tests {
         let (counted, filled) = engine_walk(&rows);
         assert_eq!((counted, filled), (114, 111), "three records are counted and never written");
         assert_eq!(cut_to(counted, filled), Some(111));
+    }
+
+    #[test]
+    fn a_leftover_record_grants_only_as_the_engine_reads_it() {
+        assert_eq!(would_grant([0x58, 0x01, 2, 0]), Some((344, 2)), "Ki Strike +3 at level 2");
+        assert_eq!(would_grant([0x58, 0x01, 2, 3]), None, "taken from the list, not granted");
+        assert_eq!(would_grant([0; 4]), None, "cleared memory grants nothing");
     }
 
     #[test]

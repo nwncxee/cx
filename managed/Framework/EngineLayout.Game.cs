@@ -820,6 +820,9 @@ public static unsafe partial class EngineLayout
     public static readonly int ClassStride = Field("CNWClass", "stride");
     /// <inheritdoc cref="ClassStride"/>
     public static readonly int ClassName = Field<uint>("CNWClass", "name");
+    /// <summary>CNWClass: its feat list (<c>+0x2b0</c> on both builds), 16-byte records of a feat, the level it is granted at and
+    /// how it is taken (0 = granted), allocated by <c>CNWClass::LoadFeatsTable</c>.</summary>
+    public static readonly int ClassFeats = Field<IntPtr>("CNWClass", "feats");
     /// <summary>CNWClass: how many records its feat list holds (<c>+0x2b8</c> on both builds; written by
     /// <c>CNWClass::LoadFeatsTable</c>, Linux @0x11a5e40 / Windows @0x14029a9a0).</summary>
     public static readonly int ClassNumFeats = Field<ushort>("CNWClass", "numFeats");
