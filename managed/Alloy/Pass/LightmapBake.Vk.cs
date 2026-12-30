@@ -157,7 +157,7 @@ internal static unsafe partial class LightmapBake
     {
         BakeVkState q = _vkb;
         q.QN = 0;
-        if (!Enabled || _bakePage < 0 || q.Layers == 0 || !q.Built) return;
+        if (!Enabled || _bakePage < 0 || q.Layers == 0 || !q.Built || !CasterPass.VkCastersMade) return;
         int size = BakeCubeSize;
         int cubes = ActiveCubes;
         int steps = Math.Min(Hold ? HoldLightsPerFrame : BackgroundLightsPerFrame, cubes);
@@ -480,6 +480,12 @@ internal static unsafe partial class LightmapBake
         s.Layers = 0; s.ClearDue = false; s.PoolWaits = false;
     }
 
+    /// <summary>The cubes this frame's flush drew are those of the open page's next lights, with every caster in them. When not,
+    /// they are queued again.</summary>
+    private static bool CubesDrawn
+        => _vkb is { QN: > 0 } q && q.QPage == _bakePage && q.QFrom == _bakeLight && q.QSet == SetHash
+           && !CasterPass.VkBakeCubes.IsNull && CasterPass.VkCastersMade;
+
     /// <summary>The page's light steps whose cubes this frame's flush baked, then its finish bands, then the next
     /// page's coverage: <see cref="Step"/>'s loop with the cube already rendered.</summary>
     private static void VkSteps()
@@ -487,7 +493,7 @@ internal static unsafe partial class LightmapBake
         BakeVkState q = _vkb;
         int bands = Hold ? HoldEncodeBands : 1;
         if (_bakePage < 0) { if (!BeginPage()) return; }
-        else if (q.QN > 0 && q.QPage == _bakePage && q.QFrom == _bakeLight && q.QSet == SetHash && !CasterPass.VkBakeCubes.IsNull)
+        else if (CubesDrawn)
             for (int k = 0; k < q.QN && _bakeLight < _bakeLights.Count; k++)
             {
                 if (!VkBakeLight(q.QLight[k], k)) break;

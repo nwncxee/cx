@@ -140,6 +140,13 @@ pub unsafe extern "C" fn cxrs_casters_awaits(t: *mut Casters, id: u32, forget: u
     unsafe { (*t).awaits(id, forget != 0).into() }
 }
 
+/// Whether a caster that stands waits for the first image of its texture: see [`Casters::uncut`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_casters_uncut(t: *const Casters) -> u8 {
+    // SAFETY: see the module's.
+    unsafe { (*t).uncut().into() }
+}
+
 /// Nobody is listed any more: see [`Casters::drop_list`], for 1 [`Casters::release`], and for 2, which a check asks, [`Casters::forget`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_casters_drop(t: *mut Casters, how: u8) {
@@ -244,6 +251,7 @@ mod tests {
 
             (cxrs_casters_arrived(t, 0), cxrs_casters_arrived(t, 7));
             assert_eq!([(0, 0), (7, 1), (7, 0)].map(|(id, forget)| cxrs_casters_awaits(t, id, forget)), [0, 1, 0]);
+            assert_eq!(cxrs_casters_uncut(t), 0);
             cxrs_casters_drop(t, 0);
             assert_eq!(((*view.head).count, (*view.head).generation, (*view.head).before), (0, -1, 1));
             cxrs_casters_drop(t, 1);

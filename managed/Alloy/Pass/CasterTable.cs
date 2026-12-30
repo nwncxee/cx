@@ -174,6 +174,7 @@ internal static unsafe class CasterTable
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_casters_says(IntPtr t, Pass* pass, int slot, Says* says);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_casters_arrived(IntPtr t, uint id);
     [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_casters_awaits(IntPtr t, uint id, byte forget);
+    [DllImport("cxrs")] private static extern byte cxrs_casters_uncut(IntPtr t);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_casters_drop(IntPtr t, byte how);
     [DllImport("cxrs")] private static extern void cxrs_casters_audit(IntPtr t, Pass* pass);
     [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_casters_audited(IntPtr t, int k, byte** name, int* len);
@@ -283,6 +284,8 @@ internal static unsafe class CasterTable
     internal static void Arrived(TexId id) => cxrs_casters_arrived(_table, id.Value);
     /// <summary>For a check: whether the next refresh looks for <paramref name="id"/>'s casters, which it does not once it was made to forget it.</summary>
     internal static bool AwaitsForCheck(TexId id, bool forget) => cxrs_casters_awaits(_table, id.Value, forget ? (byte)1 : (byte)0) != 0;
+    /// <summary>Whether one that stands still waits for the first image of its texture, and casts solid, or nothing, until then.</summary>
+    internal static bool Uncut => cxrs_casters_uncut(_table) != 0;
     /// <summary>Nobody is listed any more, and the next frame collects.</summary>
     internal static void Drop() => cxrs_casters_drop(_table, 0);
     /// <summary>For a check: as before the first frame.</summary>

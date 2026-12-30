@@ -37,6 +37,8 @@ public sealed unsafe partial class CasterPass
     /// <summary>This frame's casters the static set has not taken yet; 0 = the static set is complete. Those that move time and again (e.g.
     /// under <c>DbAnim.Rate</c>) are none of them, so they do not hold <see cref="LightmapBake"/> forever.</summary>
     internal static int HeldStill => CasterTable.Now.Held;
+    /// <summary>A caster of the static set still waits for the first image of its texture: it casts solid, or nothing, until that is in.</summary>
+    internal static bool StillUncut => CasterTable.Uncut;
     /// <summary>Frames a moved caster stays held before joining the static set (<c>shadow.dynhold</c>). A caster that flips between the
     /// two sets costs a static-set event, and so a re-bake of every cube it stood in; holding it costs nothing
     /// extra, because the dynamic layer re-bakes every frame anyway.</summary>

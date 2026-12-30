@@ -332,7 +332,7 @@ internal static unsafe partial class LightmapBake
     }
 
     /// <summary>Bumped whenever the baked texel payload or bake-time shadow filtering changes.</summary>
-    private const long BakeLookVersion = 4;
+    private const long BakeLookVersion = 5;
 
     /// <summary>Every dial the bake stage reads: a change to any of them is a different look, so a different key.</summary>
     private static ulong ShadowLook()

@@ -953,6 +953,10 @@ public sealed unsafe partial class CasterPass
     /// <summary>The lightmap bake's scratch cubes on Vulkan, as the last flush left them; null before the first.</summary>
     internal static ImageId VkBakeCubes => _vk.Bake;
 
+    /// <summary>The last flush drew every caster with its own pipeline: none is still to be made. A map is drawn anew when one is,
+    /// but what is lit by those cubes meanwhile keeps the light that came through the caster.</summary>
+    internal static bool VkCastersMade => _vk.DepthWaits == 0 && _vk.Links.Count == 0 && _vk.PendingContent.Count == 0;
+
     /// <summary>Bytes of video memory those cubes hold: four a texel, as <see cref="VkArray"/> makes them.</summary>
     internal static long VkBakeCubeBytes => (long)_vk.BakeCubes * CubeFaces * _vk.BakeSize * _vk.BakeSize * 4;
 

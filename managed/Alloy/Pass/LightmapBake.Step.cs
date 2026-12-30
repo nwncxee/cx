@@ -113,6 +113,8 @@ internal static unsafe partial class LightmapBake
         int page = Queued().Lowest;
         // the lowest page first, so every resident one is baked before a page that waits for room holds the bake up
         if (page == int.MaxValue || page >= Layers && !VkEnsurePages(page + 1, exact: false)) return false;
+        // the page keeps the shadows it is made with, in the cache too: not while one of the set casts a slab, or cannot be drawn
+        if (CasterPass.StillUncut || !CasterPass.VkCastersMade) return false;
         _bakeRects.Clear(); _bakeLights.Clear(); _bakePicks.Clear();
         for (int ri = 0; ri < _rectN; ri++)
         {
