@@ -168,6 +168,7 @@ public static unsafe partial class DbAnim
 
     [DllImport("cxrs")] private static extern IntPtr cxrs_xforms_new(XformShell* shell, XformView* view, int* layout, int n);
     [DllImport("cxrs")] private static extern Asked cxrs_xforms_one(IntPtr t, int i, ComposeCause why, How way);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_xforms_rests(IntPtr t, int i);
     [DllImport("cxrs")] private static extern Asked cxrs_xforms_pending(IntPtr t, float gui, uint then);
     [DllImport("cxrs")] private static extern Asked cxrs_xforms_settle(IntPtr t, float gui);
     [DllImport("cxrs")] private static extern Asked cxrs_xforms_answered(IntPtr t);
@@ -260,6 +261,9 @@ public static unsafe partial class DbAnim
 
     /// <summary>Composes object <paramref name="i"/> for <paramref name="why"/>, unless nothing of it changed.</summary>
     private static void Compose(int i, ComposeCause why = ComposeCause.Other, How way = How.Whole) => Heard(cxrs_xforms_one(_xforms, i, why, way));
+
+    /// <summary>For a getter: most of what is asked about stands as it was composed, which a call that asks nothing and says nothing tells.</summary>
+    private static void ComposeAsked(int i) { if (cxrs_xforms_rests(_xforms, i) == 0) Compose(i); }
 
     /// <summary>Answers what the call asks until it is done, then does what it said. Neither may compose anything itself.</summary>
     private static void Heard(Asked what)

@@ -207,6 +207,20 @@ impl Stage {
         self.heard(what)
     }
 
+    /// As a getter asks; whether it was at rest, and then composing it does nothing indeed.
+    fn asked_about(&mut self, id: u32) -> bool {
+        let w = self.w;
+        let rests = self.x.rests(&w, index(id));
+        let state = |s: &mut Self| {
+            let (r, h) = (s.row(id), &s.x.head);
+            (h.total, h.snaps, h.placed, h.no_part, r.flags, r.marks, r.kid_of, r.kid_head, r.snap_part, s.w.obj_world(index(id)))
+        };
+        let was = state(self);
+        let told = self.one(id, 0);
+        assert!(!rests || told.is_empty() && was == state(self), "it was at rest, and something was done");
+        rests
+    }
+
     fn pending(&mut self) -> Vec<Event> {
         let what = self.x.pending(&self.w.clone(), self.interface, None);
         self.heard(what)

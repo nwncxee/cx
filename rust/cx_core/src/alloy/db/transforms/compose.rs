@@ -619,6 +619,9 @@ impl Xforms {
                         continue;
                     };
                     self.work.job = Job::Objects { from, at: k + 1, end };
+                    if self.rests(w, i) {
+                        continue;
+                    }
                     self.push(i, cause::DIRTY_LIST, true);
                     return true;
                 }

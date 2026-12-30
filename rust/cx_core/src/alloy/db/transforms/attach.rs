@@ -261,6 +261,21 @@ impl Xforms {
         w.obj_pos(i) == r.from_pos && w.obj_rot(i) == r.from_rot && w.obj_scale(i) == r.from_scale
     }
 
+    /// Whether there is nothing to do for object `i`, nor for what it carries: most of what is marked or asked about was composed when it moved.
+    /// (Whether that is so of a piece of a creature takes a look at what hangs on it, which is left to the composing.)
+    #[inline]
+    pub fn rests(&mut self, w: &World, i: usize) -> bool {
+        if i >= self.rows.n || w.obj_seam_flags(i) & w.shell.piece != 0 {
+            return false;
+        }
+        if w.obj_attach_to(i) == 0 {
+            return self.stands(w, i);
+        }
+        let still = self.sits_still(w, i, None);
+        self.head.unchanged += i64::from(still);
+        still
+    }
+
     /// Whether nobody carries object `i` and it is composed as it is now.
     pub(super) fn stands(&mut self, w: &World, i: usize) -> bool {
         let r = &self.rows[i];

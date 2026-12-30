@@ -88,6 +88,14 @@ pub unsafe extern "C" fn cxrs_xforms_one(t: *mut Transforms, i: i32, why: u8, wa
     row(t, i).map_or(ask::NOTHING, |i| t.of.one(&t.world, i, why, way))
 }
 
+/// Whether [`cxrs_xforms_one`] would find nothing to do for object `i`: see [`Xforms::rests`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_xforms_rests(t: *mut Transforms, i: i32) -> u8 {
+    // SAFETY: the module's.
+    let t = unsafe { &mut *t };
+    row(t, i).map_or(0, |i| u8::from(t.of.rests(&t.world, i)))
+}
+
 /// Composes what was marked, then the object `then` unless that is 0: see [`Xforms::pending`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_xforms_pending(t: *mut Transforms, interface: f32, then: u32) -> i32 {
@@ -289,7 +297,7 @@ mod tests {
             let view = view.assume_init();
             // no such rows
             for i in [-1, OBJECTS as i32, i32::MIN, i32::MAX] {
-                assert_eq!(cxrs_xforms_one(t, i, 0, 0), ask::NOTHING);
+                assert_eq!((cxrs_xforms_one(t, i, 0, 0), cxrs_xforms_rests(t, i)), (ask::NOTHING, 0));
                 cxrs_xforms_seat(t, i);
                 cxrs_xforms_let_go(t, i);
                 cxrs_xforms_new_tree(t, i, i, i);
@@ -306,6 +314,7 @@ mod tests {
             world.obj_attach_part.cast_mut().add(h).write(first as i32 + 1);
             assert_eq!((cxrs_xforms_settled(t, 1.0), cxrs_xforms_settle(t, 1.0), cxrs_xforms_settled(t, 1.0)), (0, ask::NOTHING, 1));
             assert_eq!((*world.obj_pos.add(h), *world.obj_sphere.add(h)), ([m as f32, 0.0, 2.0], [m as f32, 0.0, 2.0, 1.0]));
+            assert_eq!((cxrs_xforms_rests(t, m as i32), cxrs_xforms_rests(t, h as i32)), (1, 1));
             let head = &raw const *view.head;
             assert!((*head).events_n > 0 && !(*head).events.is_null() && *view.counts.add(h) > 0);
 

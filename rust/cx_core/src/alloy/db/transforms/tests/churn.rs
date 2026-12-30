@@ -178,7 +178,7 @@ fn session(seed: u32, frames: usize) {
                     // whoever is asked for is where it has to be now, whatever else is still to be done
                     s.settle();
                     s.goes(a, [d.roll(40) as f32, 1.0, 0.0]);
-                    s.one(b, 0);
+                    s.asked_about(b);
                     let m = Model { s: &s };
                     if !hangs(&s, b, a) || !s.w.lives(s.w.obj_attach_to(i)) {
                         assert!(same(&s.w.obj_world(index(b)), &m.world(index(b))), "{b} asked for at {frame}");

@@ -500,3 +500,31 @@ fn what_the_audit_counts() {
     }
     assert_eq!(frames, super::super::audit::SHARES);
 }
+
+/// Who stands as it was composed is not gone through again, and whatever is another wakes it.
+#[test]
+fn what_rests_and_what_does_not() {
+    let mut s = Stage::new(16, 64);
+    let (man, hat, head) = (s.make([1.0, 0.0, 0.0], 2, false), s.make([0.0; 3], 1, false), s.make([0.0; 3], 1, false));
+    s.set(s.w.obj_seam_flags, index(head), PIECE);
+    s.rides(hat, man, 1, 0);
+    s.rides(head, man, 1, 0);
+    assert!(!s.asked_about(man) && !s.x.rests(&s.w.clone(), usize::MAX));
+    s.settle();
+    s.taken();
+    assert_eq!([man, hat, head].map(|id| s.asked_about(id)), [true, true, false], "of a piece it is not said");
+    let (still, n) = (s.x.head.unchanged, s.x.head.total);
+    s.w.mark_object(index(man), XFORM);
+    s.w.mark_object(index(hat), XFORM);
+    s.settle();
+    assert_eq!((s.x.head.unchanged - still, s.x.head.total), (1, n), "the hat is counted, and nobody composed");
+
+    s.set(s.w.obj_pos, index(man), [2.0, 0.0, 0.0]);
+    assert_eq!([hat, man].map(|id| s.asked_about(id)), [false, true], "whoever asks for the hat has the man composed first");
+    s.behaves(index(man), 7);
+    assert!(!s.asked_about(man), "the game may place it");
+    s.behaves(index(man), 0);
+    assert!(s.asked_about(man));
+    s.x.head.pose_gen += 1;
+    assert!(!s.asked_about(hat) && !s.asked_about(head));
+}

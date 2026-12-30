@@ -122,7 +122,7 @@ public static unsafe partial class DbAnim
     {
         if (!SceneDb.Objects.Valid(obj)) return Matrix4x4.Identity;
         int i = obj.Index;
-        Compose(i);
+        ComposeAsked(i);
         return SceneDb.ObjWorld[i];
     }
 
@@ -132,7 +132,7 @@ public static unsafe partial class DbAnim
     {
         if ((uint)part >= (uint)SceneDb.MaxParts || !SceneDb.Parts.LiveAt(part)) return Matrix4x4.Identity;
         DbId obj = SceneDb.PartObj[part];
-        if (SceneDb.Objects.Valid(obj)) Compose(obj.Index);
+        if (SceneDb.Objects.Valid(obj)) ComposeAsked(obj.Index);
         return SceneDb.PartWorld[part];
     }
 
