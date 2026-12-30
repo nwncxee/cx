@@ -285,16 +285,22 @@ fn a_part_that_is_posed_twice_is_where_it_was_posed_last() {
 
 #[test]
 fn the_interfaces_scale_is_heard_once() {
-    let mut s = Stage::new(16, 64);
-    let (panel, icon) = (s.make([4.0, 4.0, 0.0], 2, false), s.make([0.0; 3], 1, false));
-    s.rides(icon, panel, 1, 4);
-    s.settle();
-    s.taken();
-    s.interface = 2.0;
-    let all = s.settle();
-    assert!(near(s.at(icon), [2.0, 2.0, 1.0]) && s.w.objects().dirty_at(index(icon)) != 0);
-    assert!(all.iter().any(|e| (e.what, e.obj) == (event::MOVED, index(icon) as i32)));
-    assert!(s.x.settled(&s.w.clone(), 2.0));
+    // whichever of them has the first row there is
+    for icon_first in [false, true] {
+        let mut s = Stage::new(16, 64);
+        let first = s.make([4.0, 4.0, 0.0], 2, false);
+        let second = s.make([4.0, 4.0, 0.0], 2, false);
+        let (panel, icon) = if icon_first { (second, first) } else { (first, second) };
+        assert_eq!(index(first), 1);
+        s.rides(icon, panel, 1, 4);
+        s.settle();
+        s.taken();
+        s.interface = 2.0;
+        let all = s.settle();
+        assert!(near(s.at(icon), [2.0, 2.0, 1.0]) && s.w.objects().dirty_at(index(icon)) != 0);
+        assert!(all.iter().any(|e| (e.what, e.obj) == (event::MOVED, index(icon) as i32)));
+        assert!(s.x.settled(&s.w.clone(), 2.0));
+    }
 }
 
 /// Whoever rode somebody larger is of his own size once that one is gone, and not when something moves him next.

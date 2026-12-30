@@ -559,3 +559,24 @@ fn what_rests_and_what_does_not() {
     s.x.head.pose_gen += 1;
     assert!(!s.asked_about(hat) && !s.asked_about(head));
 }
+
+/// Whoever was composed alone is as it was composed, and still does not rest: whom it carries is owed a place.
+#[test]
+fn nobody_rests_whose_riders_are_owed_a_place() {
+    let mut s = Stage::new(16, 64);
+    let (man, hat, gem) = (s.make([1.0, 0.0, 0.0], 2, false), s.make([0.0; 3], 2, false), s.make([0.0; 3], 1, false));
+    s.rides(hat, man, 1, 0);
+    s.rides(gem, hat, 1, 0);
+    s.settle();
+    assert_eq!([man, hat].map(|id| s.asked_about(id)), [true; 2]);
+    s.goes(man, [5.0, 0.0, 0.0]);
+    s.one(man, how::ALONE);
+    assert!(near(s.at(man), [5.0, 0.0, 0.0]) && near(s.at(hat), [1.0, 0.0, 1.0]));
+    assert!(!s.asked_about(man));
+    assert!(near(s.at(hat), [5.0, 0.0, 1.0]) && near(s.at(gem), [5.0, 0.0, 2.0]));
+    s.moved(hat, XFORM);
+    s.set(s.w.part_pos, s.part(hat, 1), [0.0, 0.0, 3.0]);
+    s.one(hat, how::ALONE);
+    assert!(near(s.at(gem), [5.0, 0.0, 2.0]) && !s.asked_about(hat));
+    assert!(near(s.at(gem), [5.0, 0.0, 4.0]));
+}
