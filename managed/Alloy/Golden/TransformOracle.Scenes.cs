@@ -168,6 +168,7 @@ internal sealed unsafe partial class TransformScript
         foreach (float by in (float[])[0.19f, 0.2f, 0.205f, 0.21f, 0.25f]) { Goes(door, SceneDb.ObjPos[door.Index] + new Vector3(0, by, 0)); Frame($"it slides by {F(by)}"); Goes(door, new Vector3(0, 4, 5)); Frame($"and back from {F(by)}"); }
         for (int k = 1; k <= 8; k++) { Faces(door, Turn(Vector3.UnitZ, k * 0.03f)); Frame($"it turns, frame {k}"); }
         SceneDb.ObjPos[door.Index] = new Vector3(1, 1, 1); Frame("written and not said");
+        _check.Expect(DbAnim.XformsAuditedNow() == " objects not drawn where they are 1", $"a door that was put elsewhere and not said to be is found, not{DbAnim.XformsAudited()}");
         SceneDb.Touch(door, Dirty.Anim); Frame("said to be animated");
         SceneDb.ObjPos[hung.Index] = new Vector3(2, 2, 2); SceneDb.Touch(hung, Dirty.Material); Frame("said to be painted");
         SceneDb.Touch(hung, Dirty.Anim); Frame("a rider said to be animated");

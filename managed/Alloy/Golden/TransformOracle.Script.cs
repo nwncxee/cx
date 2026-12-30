@@ -124,6 +124,9 @@ internal sealed unsafe partial class TransformScript
         _between?.Invoke();
         DbAnim.Settle();
         Row(name);
+        // (those write what nobody is told of, take a part from under what hangs on it, or have numbers that equal nothing)
+        if (_chapter is not ("standing" or "slowly" or "scales" or "not finite" or "anchors that go"))
+            _check.Expect(DbAnim.XformsAuditedNow().Length == 0, $"{_chapter}: {name}: everything is where it is, not{DbAnim.XformsAudited()}");
         DbFeed.FoldForCheck();
         SceneDb.Objects.TakeDirty();
         SceneDb.Parts.TakeDirty();
