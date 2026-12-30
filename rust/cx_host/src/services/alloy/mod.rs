@@ -3,6 +3,7 @@ pub mod casters;
 pub mod content_table;
 pub mod color_look;
 pub mod db;
+pub mod emitters;
 pub mod hit_test;
 pub mod kept_texels;
 pub mod light_volume;

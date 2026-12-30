@@ -14,11 +14,22 @@ use super::emitter_pool::{DrawKey, EmitterPool, FIND_FULL, FIND_HIT, FIND_RECLAI
 use crate::alloy::scene::emitter_sim::{emit_rng_mix, emit_select_mover, emit_want_f32};
 use crate::alloy::scene::types::WindSourceRec;
 
+mod detonate;
+mod follow;
 mod motion;
+mod say;
 mod step;
 #[cfg(test)]
 mod tests;
 pub(crate) mod vec3;
+mod walk;
+mod world;
+
+pub use detonate::request_bursts;
+pub use follow::{CHUNK_IN_SCENE, Deed, Picture, deed};
+pub use say::{Line, Say, line, verdict};
+pub use walk::{Look, Seen, Sleeper, Source, sleep};
+pub use world::World;
 
 use vec3::{V3, add, len, sub};
 
@@ -43,6 +54,7 @@ pub mod mode {
 /// What an emitter's node says it does with its particles.
 pub mod flag {
     pub const P2P: i32 = 1;
+    pub const P2P_BEZIER: i32 = 1 << 1;
     pub const WIND: i32 = 1 << 2;
     pub const BOUNCE: i32 = 1 << 4;
     pub const RANDOM: i32 = 1 << 5;
@@ -59,6 +71,10 @@ pub mod halt {
     pub const BLAST: i32 = 1;
     /// [`super::View::casts`] wait for what they hit, which C# writes into them and calls again.
     pub const CASTS: i32 = 2;
+    /// [`super::View::pictures`] wait for their textures, which C# takes, writes into them and calls again.
+    pub const PICTURES: i32 = 3;
+    /// [`super::View::deeds`] are to be done before the walk goes on: who comes next is on an object that one of them is about.
+    pub const DEEDS: i32 = 4;
 }
 
 /// The most particles there may ever be.
@@ -150,6 +166,7 @@ pub struct Slot {
 pub struct Ask {
     pub part: i32,
     pub obj: u32,
+    pub scene: u32,
     /// The generation of the part, by which its slot is found, and that of the object, by which its chance begins.
     pub part_gen: u32,
     pub owner_gen: u32,
@@ -166,7 +183,6 @@ pub struct Ask {
     pub trail: u8,
     pub has_owner: u8,
     pub has_target: u8,
-    pub has_scene: u8,
     pub faded: u8,
     pub detonate: u8,
     pub tex_pending: u8,
@@ -176,6 +192,7 @@ pub struct Ask {
     pub projectile: u8,
     pub cone_cap: f32,
     pub wind_strength: f32,
+    pub wind_length: f32,
     pub birth_rate: f32,
     pub life: f32,
     pub velocity: f32,
@@ -207,8 +224,9 @@ pub struct Ask {
     pub owner_rot: Quat,
     pub target_pos: V3,
     pub target_rot: Quat,
-    /// The colour of the wake a projectile leaves.
+    /// The colour of the wake a projectile leaves and of what a blast stirs up, and how much that glows.
     pub tint: V3,
+    pub glow: f32,
 }
 
 /// What came of an [`Ask`].
@@ -229,16 +247,19 @@ impl Answer {
     const NONE: Self = Self { slot: -1, faded: 0, rate0: 0, asked: 0, pad: 0 };
 }
 
-/// A particle's way that the ground may cut. C# writes the last four.
+/// A particle's way that the ground may cut. C# writes where it does.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[repr(C)]
 pub struct Cast {
     pub ask: i32,
     pub rec: i32,
+    pub scene: u32,
     pub was: V3,
     pub end: V3,
     pub point: V3,
     pub normal: V3,
+    /// It is an object that flies.
+    pub chunk: u8,
     pub hit: u8,
 }
 
@@ -254,7 +275,13 @@ pub struct Wake {
 #[repr(C)]
 pub struct Blast {
     pub ask: i32,
+    pub obj: u32,
+    pub model: u32,
     pub at: V3,
+    pub strength: f32,
+    pub length: f32,
+    pub tint: V3,
+    pub glow: f32,
     /// It flies, so it stirs no more than a gust.
     pub projectile: u8,
 }
@@ -282,6 +309,11 @@ pub struct Tell {
     pub landed: i32,
     /// Slots that were found to say what cannot be, by [`Sim::sound`] or by C#.
     pub astray: i32,
+    /// Emitters in view that were left empty for no reason of the above, those that throw objects, and those looked at whole that aim at
+    /// something.
+    pub idle: i32,
+    pub chunks: i32,
+    pub aimed: i32,
 }
 
 /// Where everything lies until the next call.
@@ -302,6 +334,15 @@ pub struct View {
     pub grew: *const u32,
     pub answers: *const Answer,
     pub tell: *mut Tell,
+    /// What the walk met, and what it wants done; and by object the id of the one that was thrown, which C# writes when it made one.
+    pub seen: *mut Seen,
+    pub pictures: *mut Picture,
+    pub sources: *const Source,
+    pub lines: *const Line,
+    pub deeds: *const Deed,
+    pub thrown: *mut u32,
+    /// Everybody who was stepped since the frame began.
+    pub asks: *const Ask,
     pub slots_n: i32,
     pub arena: i32,
     pub chunk_n: i32,
@@ -312,9 +353,16 @@ pub struct View {
     pub freed_n: i32,
     pub grew_n: i32,
     pub answers_n: i32,
+    pub pictures_n: i32,
+    pub sources_n: i32,
+    pub lines_n: i32,
+    pub deeds_n: i32,
+    pub asks_n: i32,
     /// Of the arena how much was ever given out, and in how many pieces what came back lies.
     pub top: i32,
     pub free_n: i32,
+    /// Slots that somebody has. While there is none, and nobody is filed as an emitter either, a walk would find nothing to do.
+    pub held_n: i32,
     pub blast: Blast,
 }
 
@@ -364,6 +412,7 @@ enum At {
 pub struct Sim {
     pool: EmitterPool,
     slots: Vec<Slot>,
+    held: i32,
     index: Vec<u32>,
     records: Vec<Particle>,
     /// By record the object of a chunk and what C# knows of it; as long as the arena once a chunk was born.
@@ -379,6 +428,7 @@ pub struct Sim {
     tell: Tell,
     blast: Blast,
     at: At,
+    walk: walk::Walk,
 }
 
 /// A record whose particle was born since C# last looked.
@@ -397,12 +447,12 @@ const AT_REST: i32 = 4096;
 const MOST_LINKS: i32 = 65_536;
 
 impl Sim {
-    pub fn new(max_emitters: usize, max_parts: usize) -> Self {
+    pub fn new(max_emitters: usize, max_parts: usize, max_objects: usize) -> Self {
         Self {
             pool: new_emitter_pool(max_emitters, max_parts, MIN_SLOTS, MAX_SLOTS as u32),
-            slots: Vec::new(), index: Vec::new(), records: Vec::new(), chunk_obj: Vec::new(), chunk_flags: Vec::new(), drawn: Vec::new(),
+            slots: Vec::new(), held: 0, index: Vec::new(), records: Vec::new(), chunk_obj: Vec::new(), chunk_flags: Vec::new(), drawn: Vec::new(),
             casts: Vec::new(), wakes: Vec::new(), released: Vec::new(), freed: Vec::new(), grew: Vec::new(), answers: Vec::new(),
-            tell: Tell::default(), blast: Blast::default(), at: At::Ask(0),
+            tell: Tell::default(), blast: Blast::default(), at: At::Ask(0), walk: walk::Walk::new(max_parts, max_objects),
         }
     }
 
@@ -412,9 +462,13 @@ impl Sim {
             chunk_obj: self.chunk_obj.as_mut_ptr(), chunk_flags: self.chunk_flags.as_mut_ptr(), drawn: self.drawn.as_ptr(), casts: self.casts.as_mut_ptr(),
             wakes: self.wakes.as_ptr(), released: self.released.as_ptr(), freed: self.freed.as_ptr(), grew: self.grew.as_ptr(),
             answers: self.answers.as_ptr(), tell: &raw mut self.tell,
+            seen: &raw mut self.walk.seen, pictures: self.walk.pictures.as_mut_ptr(), sources: self.walk.sources.as_ptr(), lines: self.walk.lines.as_ptr(),
+            deeds: self.walk.deeds.as_ptr(), thrown: self.walk.thrown.lent(), asks: self.walk.asks.as_ptr(),
             slots_n: self.pool.tab_n as i32, arena: self.index.len() as i32, chunk_n: self.chunk_obj.len() as i32, drawn_n: self.drawn.len() as i32,
             casts_n: self.casts.len() as i32, wakes_n: self.wakes.len() as i32, released_n: self.released.len() as i32, freed_n: self.freed.len() as i32,
-            grew_n: self.grew.len() as i32, answers_n: self.answers.len() as i32, top: self.pool.slot_top as i32, free_n: self.pool.free_count() as i32, blast: self.blast,
+            grew_n: self.grew.len() as i32, answers_n: self.answers.len() as i32,
+            pictures_n: self.walk.pictures.len() as i32, sources_n: self.walk.sources.len() as i32, lines_n: self.walk.lines.len() as i32,
+            deeds_n: self.walk.deeds.len() as i32, asks_n: self.walk.asks.len() as i32, top: self.pool.slot_top as i32, free_n: self.pool.free_count() as i32, held_n: self.held, blast: self.blast,
         }
     }
 
@@ -424,6 +478,12 @@ impl Sim {
         self.freed.clear();
         self.grew.clear();
         self.wakes.clear();
+        self.walk.heard();
+    }
+
+    /// What was said of the emitters so far.
+    pub fn say(&mut self) -> &mut Say {
+        &mut self.walk.say
     }
 
     pub fn tell(&self) -> &Tell {
@@ -450,6 +510,7 @@ impl Sim {
         if slot.tex != 0 {
             self.released.push(slot.tex);
         }
+        self.held -= i32::from(slot.part >= 0);
         self.slots[s] = Slot { index: s as i32, part: -1, seen: self.pool.frame, ..Slot::default() };
     }
 
@@ -486,6 +547,7 @@ impl Sim {
         }
         self.tell.reclaimed += i32::from(found.action == FIND_RECLAIMED);
         self.vacate(s);
+        self.held += 1;
         let slot = &mut self.slots[s];
         slot.part = part;
         slot.part_gen = part_gen;
@@ -519,8 +581,15 @@ impl Sim {
         }
     }
 
-    /// Nobody has a slot any more.
+    /// The part of row `part` is gone, and what was known of it by row.
+    pub fn part_died(&mut self, part: usize) {
+        self.walk.forget(part);
+        self.forget_part(part as i32);
+    }
+
+    /// Nobody has a slot any more, and nobody sleeps.
     pub fn reset_all(&mut self) {
+        self.walk.reset();
         for r in 0..self.chunk_obj.len() {
             if self.chunk_obj[r] != 0 {
                 self.freed.push(self.chunk_obj[r]);
@@ -564,17 +633,6 @@ impl Sim {
             && self.index.get(from..from + n).is_some_and(|block| {
                 block[..n.min(LOOKED_AT)].iter().all(own) && (n > LOOKED_AT || block.iter().map(|&k| k as usize - 1 - from).sum::<usize>() == n * n.saturating_sub(1) / 2)
             })
-    }
-
-    /// A frame, by its number, in which nobody is to be stepped: nothing is drawn, and time goes on for whoever is not looked at.
-    pub fn rest(&mut self, frame: i32, steps: bool) {
-        self.begin(frame);
-        self.at = At::Ask(0);
-        self.answers.clear();
-        self.drawn.clear();
-        if steps {
-            self.reclaim();
-        }
     }
 
     /// One slot at most that nothing has looked at for a while.

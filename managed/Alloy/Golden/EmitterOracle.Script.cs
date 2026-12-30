@@ -67,6 +67,22 @@ internal static partial class RecipeOracle
             Emit("blasts of stones", EmStoneBlasts);
             Emit("a picture late and unseen", EmLateUnseen);
             Emit("a blast and its own object", EmOwnObject);
+            Emit("everything asked of each", EmAsks);
+            Emit("beside the eye", EmPlanes);
+            Emit("whom it is aimed by", EmAimedBy);
+            Emit("who sets off whom", EmSetsOff);
+            Emit("another model", EmReplaced);
+            Emit("against its owner", EmAgainst);
+            Emit("many asleep", EmManyAsleep);
+            Emit("a long look away", EmLookAway);
+            Emit("mist beside a blast", EmMistBlast);
+            Emit("touched in their sleep", EmTouched);
+            Emit("the least that wakes", EmLeast);
+            Emit("whose blast it is", EmWhoseBlast);
+            Emit("stones that lie", EmStonesLie);
+            Emit("asleep when all ends", EmAllEnds);
+            Emit("another scene too", EmOtherScene);
+            Emit("said no more", EmSaidNoMore);
         }
 
         private void Emit(string name, Action play) => Seats(name, () =>
@@ -96,7 +112,7 @@ internal static partial class RecipeOracle
         /// air, the emitters, the particle pass.</summary>
         private sealed class EmitStage : IDisposable
         {
-            internal static readonly string[] Kinds = ["walk", "births", "slots", "state", "sleep", "particles", "order", "chunks", "asked", "air", "held", "handed", "drawn", "said"];
+            internal static readonly string[] Kinds = ["walk", "births", "slots", "state", "sleep", "particles", "order", "chunks", "ask", "asked", "air", "mist", "held", "handed", "drawn", "said"];
             private readonly Script _s;
             internal readonly List<string> Heard = [];
             internal readonly EmitterSim.ForCheck Sim;
@@ -107,6 +123,8 @@ internal static partial class RecipeOracle
             internal float Dt = 1f / 32f;
             internal int Views = 1;
             internal bool Draws = true, Steps = true, Late;
+            /// <summary>A scene that is seen after the world's views.</summary>
+            internal DbId? Other;
             private int _frame;
 
             internal EmitStage(Script s)
@@ -160,6 +178,7 @@ internal static partial class RecipeOracle
             {
                 WorldImpulses.Frame(_s._world, ++_frame, Dt);
                 for (int v = 0; v < Views; v++) Sim.Step(_s._world, Dt, again: v > 0);
+                if (Other is { } other) Sim.Step(other, Dt, again: Views > 0);
             }
 
             internal IEnumerable<(string Kind, string What)> Rows(StringBuilder? said, string key)
@@ -167,6 +186,7 @@ internal static partial class RecipeOracle
                 Action<string>? all = said == null ? null : line => said.Append(key).Append('\t').Append(line).Append('\n');
                 foreach ((string, string) row in Sim.Rows(all)) yield return row;
                 yield return ("air", $"{AlloyWind.ForCheck.Said()}, {Impulses()}");
+                yield return ("mist", GroundMist.EmittedForCheck());
                 if (Draws) foreach ((string, string) row in Particles.RowsForCheck(all)) yield return row;
                 yield return ("held", string.Join(' ', _s._on.Tex.Files.Keys.Where(static f => f.StartsWith("orp_", StringComparison.Ordinal)).Select(static f => $"{f} {TexRegistry.RefsOf(f)}")));
                 yield return ("said", Heard.Count == 0 ? "-" : EmitterSim.ForCheck.List([.. Heard], all, " | "));
@@ -430,7 +450,7 @@ internal static partial class RecipeOracle
                 DbId a = Puffs(Fx("orp_trail", Puff("Fountain", flags, static d => (d.SpawnType, d.Render) = (1, "Linked"), Says(Ctl.EmBirthRate, 10f), Says(Ctl.EmLifeExp, 0.5f))), new Vector3(0, 5, 1));
                 Folds($"{name}: stands", 4);
                 float x = 0f;
-                foreach (float step in (float[])[0.03125f, 0.03125f, 0.03125f, 0.03125f, 0.5f, 0.5f, 0f, 0f, 3f, 0.01f, -1f]) { Moved(a, new Vector3(x += step, 5, 1)); Fold($"{name}: by {step.ToString(CultureInfo.InvariantCulture)} to {x.ToString(CultureInfo.InvariantCulture)}{(step == 0f ? $" ({_rows.Count % 7})" : "")}"); }
+                foreach (float step in (float[])[0.03125f, 0.03125f, 0.03125f, 0.03125f, 0.5f, 0.5f, 0f, 0f, 3f, 0.01f, -1f]) { Moved(a, new Vector3(x += step, 5, 1)); Fold($"{name}: by {step.ToString(CultureInfo.InvariantCulture)} to {x.ToString(CultureInfo.InvariantCulture)}{(step == 0f ? $" ({(_rows.Count - _rows.FindAll(Asked).Count) % 7})" : "")}"); }
                 Runs($"{name}: stands again", 24);
                 Moved(a, new Vector3(x + 60f, 5, 1)); Folds($"{name}: far away at once", 3);
                 Ends(a); Fold($"{name}: gone");
@@ -605,7 +625,7 @@ internal static partial class RecipeOracle
             foreach (DbId id in all) Moved(id, SceneDb.ObjPos[id.Index] + new Vector3(0, 200, 0)); Folds("all are far away", 3);
             DbId cone = Puffs(Fx("orp_cone", Puff(def: static d => d.DeadSpace = 0.5f, more: Says(Ctl.EmSpread, 6f)), Puff(def: static d => d.DeadSpace = 3f, more: Says(Ctl.EmSpread, 6f))), new Vector3(0, 5, 1)); Folds("one that shuns the camera", 6);
             _puffs.Look(new Vector3(0, 5, 1), Vector3.UnitY); Folds("the camera is in it", 3); FrameInputs.HasCamera = false; Folds("and there is none", 3); FrameInputs.HasCamera = true;
-            foreach (DbId id in all) SceneDb.ObjModel[id.Index]!.Classification = HitTest.ClassEffect; Folds("effects are seen from afar", 3);
+            foreach (DbId id in all) { SceneDb.ObjModel[id.Index]!.Classification = HitTest.ClassEffect; EmitterModels.Restate(SceneDb.ObjModel[id.Index]!); } Folds("effects are seen from afar", 3);
         }
 
         private void EmOrder()

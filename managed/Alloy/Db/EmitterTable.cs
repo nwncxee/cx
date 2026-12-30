@@ -49,6 +49,8 @@ internal static unsafe class EmitterTable
     [DllImport("cxrs")] private static extern void cxrs_emitters_clear(IntPtr t, byte what);
 
     private static readonly IntPtr _table = Open(out _view);
+    /// <summary>Rust's, for the calls that go over them.</summary>
+    internal static IntPtr Handle => _table;
     private static readonly View _view;
 
     private static IntPtr Open(out View view)

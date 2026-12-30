@@ -91,7 +91,7 @@ internal static unsafe partial class EmitterSim
     // C1: Fountain chunk emitter births fx_rainice, scales it, starts "impact", drops iceshard, and fires detonate.
     private static void IceStormFountainAndNestedChain(Checker check, DbId scene)
     {
-        Emitter e = ChunkEmitter(ModeFountain, "fx_rainice", rate: 10f, life: 2f, scale: 1.75f);
+        EmitterByHand e = ChunkEmitter(ModeFountain, "fx_rainice", rate: 10f, life: 2f, scale: 1.75f);
         e.Scene = scene;
         int s = Slot0(in e);
         ref Slot slot = ref _tab[s];
@@ -123,7 +123,7 @@ internal static unsafe partial class EmitterSim
     // C2: Recycled chunk (detached on death, re-initialized on rebirth) AND same-frame reap + rebirth.
     private static void RecycledAndSameFrameReapRebirth(Checker check, DbId scene)
     {
-        Emitter e = ChunkEmitter(ModeFountain, "fx_rainice", rate: 10f, life: 0.5f, scale: 1.75f);
+        EmitterByHand e = ChunkEmitter(ModeFountain, "fx_rainice", rate: 10f, life: 0.5f, scale: 1.75f);
         e.Scene = scene;
         int s = Slot0(in e);
         ref Slot slot = ref _tab[s];
@@ -180,7 +180,7 @@ internal static unsafe partial class EmitterSim
     // C3: Explosion chunk emitter (fresh burst and post-expiration recycled burst).
     private static void ExplosionChunkFreshAndRecycled(Checker check, DbId scene)
     {
-        Emitter e = ChunkEmitter(ModeExplosion, "fx_rainice", rate: 2f, life: 0.5f, scale: 1.5f);
+        EmitterByHand e = ChunkEmitter(ModeExplosion, "fx_rainice", rate: 2f, life: 0.5f, scale: 1.5f);
         e.Scene = scene;
         int s = Slot0(in e);
         ref Slot slot = ref _tab[s];
@@ -221,7 +221,7 @@ internal static unsafe partial class EmitterSim
     // C4: SingleEmitter constructs ChunkyParticle without calling ChunkyParticle::initialize (no "impact", no ScaleObject).
     private static void SingleChunkDoesNotPlayImpactOrScale(Checker check, DbId scene)
     {
-        Emitter e = ChunkEmitter(ModeSingle, "fx_rainice", rate: 1f, life: 2f, scale: 2.5f);
+        EmitterByHand e = ChunkEmitter(ModeSingle, "fx_rainice", rate: 1f, life: 2f, scale: 2.5f);
         e.Scene = scene;
         int s = Slot0(in e);
         ref Slot slot = ref _tab[s];
@@ -241,7 +241,7 @@ internal static unsafe partial class EmitterSim
     // C5: RenderNothing updates position every frame, and updates orientation ONLY when spin != 0 && Splat == 0.
     private static void RenderNothingOrientationPreservation(Checker check, DbId scene)
     {
-        Emitter e = ChunkEmitter(ModeFountain, "fx_rainice", rate: 10f, life: 2f, scale: 1f);
+        EmitterByHand e = ChunkEmitter(ModeFountain, "fx_rainice", rate: 10f, life: 2f, scale: 1f);
         e.Scene = scene;
         e.Spin = 3f;
         int s = Slot0(in e);
@@ -279,7 +279,7 @@ internal static unsafe partial class EmitterSim
     // C6: Pooled chunks are destroyed on Grow when had == 0 && oldCap > 0, and on EmitterSim.Reset().
     private static void GrowAndResetFreeChunksWithoutLeak(Checker check, DbId scene)
     {
-        Emitter e = ChunkEmitter(ModeFountain, "fx_rainice", rate: 10f, life: 0.5f, scale: 1f);
+        EmitterByHand e = ChunkEmitter(ModeFountain, "fx_rainice", rate: 10f, life: 0.5f, scale: 1f);
         e.Scene = scene;
         int s = Slot0(in e);
         ref Slot slot = ref _tab[s];
@@ -438,9 +438,9 @@ internal static unsafe partial class EmitterSim
         }
     }
 
-    private static Emitter ChunkEmitter(int mode, string chunkName, float rate, float life, float scale)
+    private static EmitterByHand ChunkEmitter(int mode, string chunkName, float rate, float life, float scale)
     {
-        Emitter e = Params(mode);
+        EmitterByHand e = Params(mode);
         e.Chunk = true;
         e.ChunkName = chunkName;
         e.BirthRate = rate;

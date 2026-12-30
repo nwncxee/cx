@@ -18,11 +18,11 @@ internal static unsafe partial class EmitterSim
     /// <summary>An in-view emitter the pass will decline for want of a texture: said once per texture when the registry
     /// has given up on it (or the emitter names none), and nothing while it is still loading or waits for a slot in the full
     /// texture table.</summary>
-    private static void NoteNoTexture(ref Slot slot)
+    private static void NoteNoTexture(uint tex, int part)
     {
-        var id = new TexId(slot.Tex);
-        if (id.IsNull ? !string.IsNullOrEmpty(TexNamed(slot.Part)) : !TexRegistry.GaveUp(id)) return;
-        SayNoTexture(_log, _noTexSaid, id.IsNull ? "" : TexRegistry.ResrefOf(id), slot.Part);
+        var id = new TexId(tex);
+        if (id.IsNull ? !string.IsNullOrEmpty(TexNamed(part)) : !TexRegistry.GaveUp(id)) return;
+        SayNoTexture(_log, _noTexSaid, id.IsNull ? "" : TexRegistry.ResrefOf(id), part);
     }
 
     /// <summary>The line for texture <paramref name="tex"/> ("" for an emitter that names none), naming the model of

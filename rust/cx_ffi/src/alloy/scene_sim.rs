@@ -15,7 +15,7 @@ use cx_core::alloy::scene::{
     air_drift_tint, air_ground_params, air_ground_tint, air_leaf_advance_due, air_leaf_tint,
     air_mote_glow, air_profile, air_quality_budget, air_ribbon_advance_accum, air_ribbon_tint,
     air_settle_keep, air_turn_wrap, cam_after_nui, cam_depth_range, cam_ortho,
-    cam_perspective, cam_view_of, cam_viewport_scales,     emit_radius_arm,     emit_view_radius_of,     frame_delta_clamp, frame_read_p11, frame_read_view_forward, gui_grow_cap, gui_is_lit_scene,
+    cam_perspective, cam_view_of, cam_viewport_scales, frame_delta_clamp, frame_read_p11, frame_read_view_forward, gui_grow_cap, gui_is_lit_scene,
     gui_partition_layers, gui_plan_stage, gui_stream_layout, mist_db_add_dirty_slice,
     mist_db_collapse_if_wide, placeable_holdable, placeable_retire_elapsed, target_shape_classify,
     target_shape_distance, tile_fade_box_above_plane, tile_fade_live, tile_fade_plane,
@@ -341,38 +341,6 @@ pub unsafe extern "C" fn cxrs_p18_scene_target_shape_classify(
         range,
         on_self != 0,
     )
-}
-
-// ===========================================================================
-// 3. EmitterSim
-// ===========================================================================
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_scene_emit_view_radius(
-    mass: f32,
-    life: f32,
-    vel: f32,
-    rand_vel: f32,
-    wind: f32,
-    sx0: f32,
-    sx1: f32,
-    sy0: f32,
-    sy1: f32,
-    smx: f32,
-    smy: f32,
-) -> f32 {
-    emit_view_radius_of(mass, life, vel, rand_vel, wind, sx0, sx1, sy0, sy1, smx, smy)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_scene_emit_radius_arm(
-    effect: u8,
-    aimed: u8,
-    target_dist: f32,
-    ballistic: f32,
-    chunk_reach: f32,
-) -> f32 {
-    emit_radius_arm(effect != 0, aimed != 0, target_dist, ballistic, chunk_reach)
 }
 
 // ===========================================================================

@@ -15,7 +15,7 @@
 #![allow(clippy::manual_range_contains, clippy::too_many_arguments)]
 
 pub mod emitter_pool;
-#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[cfg(not(verus_keep_ghost))]
 pub mod emitters;
 pub mod fluid_hull;
 pub mod fluid_water;

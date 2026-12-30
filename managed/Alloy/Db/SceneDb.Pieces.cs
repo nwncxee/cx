@@ -31,6 +31,9 @@ public static unsafe partial class SceneDb
     /// <summary>What the links refused or survived, for <c>/alloy</c>: counted by Rust, read in place.</summary>
     private static readonly RustPieceCounts* _pieces = RustHost.cxrs_scene_piece_counts();
 
+    /// <summary>What they are before Rust goes over pieces, for <see cref="SayCut"/> after it.</summary>
+    internal static RustPieceCounts PiecesNow => *_pieces;
+
     /// <summary>The pieces <paramref name="parent"/> owns, head first. The walk latches each piece's next
     /// link before handing the piece over, so a body that destroys what it is given still reaches the rest;
     /// it ends at a link whose record is gone, because that index has been recycled and its next link is the
@@ -81,7 +84,7 @@ public static unsafe partial class SceneDb
     }
 
     /// <summary>Says the first walk ever cut short, whichever side walked it.</summary>
-    private static void SayCut(in RustPieceCounts before)
+    internal static void SayCut(in RustPieceCounts before)
     {
         if (before.Capped == 0 && _pieces->Capped != 0)
             Seam.Facade.Log?.Always($"seam: a walk over one object's owned pieces reached {PieceWalkCap} "

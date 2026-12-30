@@ -15,6 +15,7 @@ pub mod db;
 pub mod db_anim;
 pub mod db_scene;
 
+pub mod emitter_models;
 pub mod emitter_pool;
 pub mod emitter_sim;
 pub mod emitters;

@@ -26,10 +26,8 @@ public sealed class ModelDef
     /// name the FILE states; the model cache then rewrites it to the resref the model was asked for, counting
     /// the difference (the engine's "Model Names Differ").</summary>
     public string Name = "";
-    /// <summary>The number of <see cref="Name"/> among the blasts (<c>WorldImpulses.ModelHash</c>), and the name it is of.</summary>
-    internal uint ImpulseHash;
-    /// <inheritdoc cref="ImpulseHash"/>
-    internal string? ImpulseOf;
+    /// <summary>The id Rust knows it by, or knew it by last (<c>CX.Alloy.Db.EmitterModels</c>); 0 before the first.</summary>
+    internal uint EmitterRow;
     /// <summary>The model's name as its file states it, case kept (<c>Model+0x10</c>): what an object made
     /// without a name of its own is called, and so what a GUI panel loaded from a <c>.gui</c> is named.</summary>
     public string StatedName = "";
@@ -703,11 +701,6 @@ public sealed class EmitterDef
 
     private string? _modeSrc, _renderSrc, _blendSrc;
     private int _modeCache, _renderCache, _blendCache;
-    private Vector4[]? _ballisticRestSrc;
-    private float _ballisticRestCache;
-    private ModelDef? _mistModel;
-    private string? _mistNode;
-    private bool _isMist;
 
     /// <summary>Cached update mode ordinal (<c>0=Fountain, 1=Single, 2=Explosion, 3=Lightning</c>), refreshed only if <see cref="Update"/> changes.</summary>
     internal int UpdateMode => ReferenceEquals(_modeSrc, Update) ? _modeCache : CacheUpdateMode();
@@ -748,45 +741,6 @@ public sealed class EmitterDef
     private int CacheUpdateMode() { _modeCache = ParseUpdateMode(Update); _modeSrc = Update; return _modeCache; }
     private int CacheRenderType() { _renderCache = ParseRenderType(Render); _renderSrc = Render; return _renderCache; }
     private int CacheBlendType() { _blendCache = ParseBlendType(Blend); _blendSrc = Blend; return _blendCache; }
-
-    /// <summary>Retrieve cached un-animated, windless ballistic radius computed from <paramref name="rest"/>.</summary>
-    internal bool TryGetRestBallistic(Vector4[] rest, out float radius)
-    {
-        if (ReferenceEquals(_ballisticRestSrc, rest))
-        {
-            radius = _ballisticRestCache;
-            return true;
-        }
-        radius = 0f;
-        return false;
-    }
-
-    /// <summary>Cache un-animated, windless ballistic radius for <paramref name="rest"/>.</summary>
-    internal void RememberRestBallistic(Vector4[] rest, float radius)
-    {
-        _ballisticRestCache = radius;
-        _ballisticRestSrc = rest;
-    }
-
-    /// <summary>Retrieve cached ground-mist classification for (<paramref name="model"/>, <paramref name="nodeName"/>) observed while <c>AirScene.On()</c>.</summary>
-    internal bool TryGetKnownMist(ModelDef model, string nodeName, out bool isMist)
-    {
-        if (ReferenceEquals(_mistModel, model) && ReferenceEquals(_mistNode, nodeName))
-        {
-            isMist = _isMist;
-            return true;
-        }
-        isMist = false;
-        return false;
-    }
-
-    /// <summary>Record ground-mist classification for (<paramref name="model"/>, <paramref name="nodeName"/>).</summary>
-    internal void RememberMist(ModelDef model, string nodeName, bool isMist)
-    {
-        _isMist = isMist;
-        _mistModel = model;
-        _mistNode = nodeName;
-    }
 }
 
 /// <summary>Reference node: a model attached at this node by name.</summary>

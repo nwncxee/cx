@@ -479,7 +479,10 @@ impl Sim {
                         hand.slot.tex_wait = 0.0;
                     }
                     if ready && ask.wind_strength != 0.0 {
-                        self.blast = Blast { ask: k as i32, at: m.pos, projectile: u8::from(projectile) };
+                        self.blast = Blast {
+                            ask: k as i32, obj: ask.obj, model: ask.model, at: m.pos, strength: ask.wind_strength, length: ask.wind_length, tint: ask.tint, glow: ask.glow,
+                            projectile: u8::from(projectile),
+                        };
                         return false;
                     }
                 }

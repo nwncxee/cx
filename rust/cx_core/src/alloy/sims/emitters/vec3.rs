@@ -64,6 +64,12 @@ pub fn least(a: f32, b: f32) -> f32 {
     if a.is_nan() || a < b { a } else { b }
 }
 
+/// The larger, or what is no number, as `MathF.Max` has it.
+#[inline]
+pub fn most(a: f32, b: f32) -> f32 {
+    if a.is_nan() || a > b || a == b && b.is_sign_negative() { a } else { b }
+}
+
 #[inline]
 pub fn abs(x: f32) -> f32 {
     f32::from_bits(x.to_bits() & 0x7fff_ffff)

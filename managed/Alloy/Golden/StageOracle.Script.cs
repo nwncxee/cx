@@ -74,10 +74,16 @@ internal static partial class RecipeOracle
         {
             int from = _rows.Count;
             play();
-            string all = string.Join('\n', _rows.Skip(from).Where(r => _draws != null || !r.StartsWith("order\t", StringComparison.Ordinal)));
+            List<string> all = _rows[from..].FindAll(r => _draws != null || !r.StartsWith("order\t", StringComparison.Ordinal)), asks = all.FindAll(Asked);
+            all.RemoveAll(Asked);
             _rows.RemoveRange(from, _rows.Count - from);
-            _rows.Add($"digest\t{_scene}: {name}\t{TexRegistry.OracleHost.Digest(all)}");
+            _rows.Add($"digest\t{_scene}: {name}\t{TexRegistry.OracleHost.Digest(string.Join('\n', all))}");
+            if (asks.Count != 0) _rows.Add($"asks\t{_scene}: {name}\t{TexRegistry.OracleHost.Digest(string.Join('\n', asks))}");
         }
+
+        /// <summary>A row of a kind that came to the emitters' table after the others, whose digests and names it leaves alone.</summary>
+        private static bool Asked(string row)
+            => row.StartsWith("ask\t", StringComparison.Ordinal) || row.StartsWith("asks\t", StringComparison.Ordinal) || row.StartsWith("mist\t", StringComparison.Ordinal);
 
         // ---- the scenes ----
 

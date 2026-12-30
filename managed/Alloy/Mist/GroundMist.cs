@@ -767,6 +767,9 @@ internal static partial class GroundMist
         s.Gen++;
     }
 
+    /// <summary>Whether <see cref="TrySource"/> takes anything: not in an area that was laid and has no floor.</summary>
+    internal static bool Takes => !(_s.Laid && _s.Fx0 > _s.Fx1);
+
     /// <summary>One frame of a mist emitter at <paramref name="at"/> reaching <paramref name="reach"/>: returns true
     /// whenever the mist field owns the area (suppressing vanilla sprites), queueing the source when its disc reaches
     /// at least one floor column within <c>Floor &lt;= at.Z + rise</c> and source capacity allows. Returns false only
@@ -775,7 +778,7 @@ internal static partial class GroundMist
     internal static bool TrySource(Vector3 at, float reach)
     {
         GroundMistState s = _s;
-        if (s.Laid && s.Fx0 > s.Fx1) return false;
+        if (!Takes) return false;
         if (!float.IsFinite(at.X) || !float.IsFinite(at.Y) || !float.IsFinite(at.Z)) return true;
         float r = float.IsFinite(reach) ? Math.Clamp(reach, MinReach, MaxReach) : MinReach;
         float rise = float.IsFinite(reach) ? Math.Clamp(reach, MinReach, MaxSourceRise) : MinReach;

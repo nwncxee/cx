@@ -290,27 +290,6 @@ public static unsafe partial class RustHost
         => cxrs_p18_scene_target_shape_classify(
             shape, &world, &caster, &cursor, sizeX, sizeY, range, onSelf ? (byte)1 : (byte)0);
 
-    // ---- 3. EmitterSim ----
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern float cxrs_p18_scene_emit_view_radius(
-        float mass, float life, float vel, float randVel, float wind,
-        float sx0, float sx1, float sy0, float sy1, float smx, float smy);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern float cxrs_p18_scene_emit_radius_arm(
-        byte effect, byte aimed, float targetDist, float ballistic, float chunkReach);
-
-    internal static float P18SceneEmitViewRadius(
-        float mass, float life, float vel, float randVel, float wind,
-        float sx0, float sx1, float sy0, float sy1, float smx, float smy)
-        => cxrs_p18_scene_emit_view_radius(mass, life, vel, randVel, wind, sx0, sx1, sy0, sy1, smx, smy);
-
-    internal static float P18SceneEmitRadiusArm(
-        bool effect, bool aimed, float targetDist, float ballistic, float chunkReach)
-        => cxrs_p18_scene_emit_radius_arm(
-            effect ? (byte)1 : (byte)0, aimed ? (byte)1 : (byte)0, targetDist, ballistic, chunkReach);
-
     // ---- 4. AlloyCamera & AlloyWind ----
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
