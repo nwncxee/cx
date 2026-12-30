@@ -72,18 +72,26 @@ internal static class DbEmitterChannels
         ModelDef? m = SceneDb.PartModel[part];
         NodeDef? nd = m != null && (uint)SceneDb.PartNode[part] < (uint)m.Nodes.Length
                     ? m.Nodes[SceneDb.PartNode[part]] : null;
-        bool burst = nd?.Emitter != null && string.Equals(nd.Emitter.Update, "Explosion", StringComparison.OrdinalIgnoreCase);
         EmitterTable.Block rest = default;
+        if (nd != null) RestOf(nd, ref rest);
+        EmitterTable.Open(part, in rest, nd != null && IsBurst(nd));
+    }
+
+    /// <summary>Does the emitter of this node count its particles by the burst?</summary>
+    internal static bool IsBurst(NodeDef nd) => nd.Emitter != null && string.Equals(nd.Emitter.Update, "Explosion", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The node's rest keys, channel by channel; nothing for one it does not state.</summary>
+    internal static void RestOf(NodeDef nd, ref EmitterTable.Block rest)
+    {
         for (int ch = 0; ch < _ids.Length; ch++)
         {
-            ControllerTrack? c = nd?.Controller(_ids[ch]);
+            ControllerTrack? c = nd.Controller(_ids[ch]);
             rest[ch] = c == null || c.Values.Length == 0 ? default
                 : new Vector4(c.Values[0],
                               c.Columns > 1 && c.Values.Length > 1 ? c.Values[1] : 0f,
                               c.Columns > 2 && c.Values.Length > 2 ? c.Values[2] : 0f,
                               c.Columns > 3 && c.Values.Length > 3 ? c.Values[3] : 0f);
         }
-        EmitterTable.Open(part, in rest, burst);
     }
 
     /// <summary>This part died or was re-tenanted: drop its block, so a recycled part index cannot inherit another emitter's animation.</summary>

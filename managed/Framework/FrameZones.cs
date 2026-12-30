@@ -228,8 +228,8 @@ public static class FrameZones
         /// <see cref="Ai"/> otherwise reports mixed in with the SP server's own AI step.</summary>
         Anim,
         /// <summary>Nested in <see cref="Anim"/> (NOT subtracted) -- <c>DbAnim.Pose</c>, one bracket per run applied
-        /// to one object: the controller sampling walk over the object's parts (<c>PoseTree</c>, for its model and
-        /// the shown .lod alternate) and the same run over its grafted pieces (<c>PoseComposition</c>). Timed per run
+        /// to one object: the controller sampling walk over the object's parts (<c>posing</c> in Rust, for its model and
+        /// the shown .lod alternate) and the same run over its grafted pieces. Timed per run
         /// and not per controller: an object steps one or two runs, a run samples tens of controllers, and two clock
         /// reads a controller would cost about what the cheaper controllers do.</summary>
         AnimPose,
