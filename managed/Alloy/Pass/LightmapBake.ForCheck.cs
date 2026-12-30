@@ -30,8 +30,13 @@ internal static unsafe partial class LightmapBake
     internal sealed class RecordsForCheck : IDisposable
     {
         private readonly float[] _was = [.. _rec];
+        private readonly int[] _wasOf = [.. _recRect];
 
-        public void Dispose() => _was.CopyTo(_rec, 0);
+        public void Dispose()
+        {
+            _was.CopyTo(_rec, 0);
+            _wasOf.CopyTo(_recRect, 0);
+        }
     }
 
     /// <summary>The area's set of static lights by itself: no page, no rect, charts offered or not, and an area that is loaded when the

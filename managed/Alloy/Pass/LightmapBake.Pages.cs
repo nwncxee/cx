@@ -30,9 +30,6 @@ internal static unsafe partial class LightmapBake
         VkFreeScratch();
     }
 
-    /// <summary>Pages up to the last one holding a placed rect (an evicted fine page leaves a hole below it).</summary>
-    private static int PagesUsed => cxrs_lm_packer_pages_used(_packer);
-
     // ---------------------------------------------------------------------------------------------------
     // The pass's own frame accounting.
 

@@ -19,8 +19,9 @@ internal sealed class LightmapAreaPlan
 {
     /// <summary>"CXLA" little-endian.</summary>
     private const uint Magic = 0x414c5843;   // not-an-offset: the file's first four bytes
-    /// <summary>Bumped with the layout below or with anything the plan's fields mean (5: full off-frustum static caster admission).</summary>
-    internal const int Version = 5;
+    /// <summary>Bumped with the layout below or with anything the plan's fields mean (6: rects in rows, the packer's state is none of
+    /// it, and <see cref="Asks"/>).</summary>
+    internal const int Version = 6;
     /// <summary>Unions one plan may ask the install to hold at once. A page's union is at most 48 MiB (three planes), and an
     /// area that wants more than this is refused rather than allowed to bloat the heap while it waits for the
     /// edge. ponytail: upload straight out of the inflate if an area ever legitimately needs more.</summary>
@@ -33,12 +34,11 @@ internal sealed class LightmapAreaPlan
     internal ulong SetHash;
     internal Vector4[] SetPosR = [];
     internal Vector3[] SetCol = [];
-    /// <summary>The page plan: how many pages, the area-wide halving, the texels placed, and per page its
-    /// class and its open shelf.</summary>
-    internal int Layers, AreaHalve, PackPage, FinePage;
-    internal long PlacedArea;
-    internal byte[] PageClass = [];
-    internal int[] ShelfX = [], ShelfY = [], ShelfH = [];
+    /// <summary>The page plan: how many pages, and the area-wide halving. Where the next rect goes follows from the rects.</summary>
+    internal int Layers, AreaHalve;
+    /// <summary>The texels that the area would ask for with its lamps, for which the pool had no room, so the set is one without
+    /// them (<c>LightmapBake.LampsOut</c>); 0 = they are in it.</summary>
+    internal long Asks;
     /// <summary>The page blobs whose unions cover this plan's rects, and where each sits on its page.</summary>
     internal BakeCache.Union[] Unions = [];
     internal Rec[] Rects = [];
@@ -69,9 +69,7 @@ internal sealed class LightmapAreaPlan
             b.Write(SetPosR[i].X); b.Write(SetPosR[i].Y); b.Write(SetPosR[i].Z); b.Write(SetPosR[i].W);
             b.Write(SetCol[i].X); b.Write(SetCol[i].Y); b.Write(SetCol[i].Z);
         }
-        b.Write(Layers); b.Write(AreaHalve); b.Write(PackPage); b.Write(FinePage); b.Write(PlacedArea);
-        b.Write(PageClass.Length);
-        for (int i = 0; i < PageClass.Length; i++) { b.Write(PageClass[i]); b.Write(ShelfX[i]); b.Write(ShelfY[i]); b.Write(ShelfH[i]); }
+        b.Write(Layers); b.Write(AreaHalve); b.Write(Asks);
         b.Write(Unions.Length);
         for (int i = 0; i < Unions.Length; i++)
         {
@@ -110,17 +108,10 @@ internal sealed class LightmapAreaPlan
                 p.SetPosR[i] = new Vector4(b.ReadSingle(), b.ReadSingle(), b.ReadSingle(), b.ReadSingle());
                 p.SetCol[i] = new Vector3(b.ReadSingle(), b.ReadSingle(), b.ReadSingle());
             }
-            p.Layers = b.ReadInt32(); p.AreaHalve = b.ReadInt32(); p.PackPage = b.ReadInt32(); p.FinePage = b.ReadInt32(); p.PlacedArea = b.ReadInt64();
-            int pages = b.ReadInt32();
-            if (pages != LightmapBake.MaxPages || (uint)p.Layers > (uint)pages || (uint)p.AreaHalve > 8u || p.PlacedArea < 0) { why = "truncation"; return null; }
-            p.PageClass = new byte[pages]; p.ShelfX = new int[pages]; p.ShelfY = new int[pages]; p.ShelfH = new int[pages];
-            for (int i = 0; i < pages; i++)
-            {
-                p.PageClass[i] = b.ReadByte(); p.ShelfX[i] = b.ReadInt32(); p.ShelfY[i] = b.ReadInt32(); p.ShelfH[i] = b.ReadInt32();
-                if ((uint)p.ShelfX[i] > LightmapBake.PageSize || (uint)p.ShelfY[i] > LightmapBake.PageSize || (uint)p.ShelfH[i] > LightmapBake.PageSize) { why = "truncation"; return null; }
-            }
+            p.Layers = b.ReadInt32(); p.AreaHalve = b.ReadInt32(); p.Asks = b.ReadInt64();
+            if ((uint)p.Layers > LightmapBake.MaxPages || (uint)p.AreaHalve > 8u || p.Asks < 0) { why = "truncation"; return null; }
             int un = b.ReadInt32();
-            if ((uint)un > (uint)LightmapBake.MaxPages * 4u) { why = "truncation"; return null; }
+            if ((uint)un > LightmapBake.MaxPages * MaxPageUnions) { why = "truncation"; return null; }
             p.Unions = new BakeCache.Union[un];
             for (int i = 0; i < un; i++)
             {
@@ -140,8 +131,7 @@ internal sealed class LightmapAreaPlan
                 };
                 rec.C = new Vector3(b.ReadSingle(), b.ReadSingle(), b.ReadSingle()); rec.R = b.ReadSingle();
                 if ((uint)rec.Page >= p.Layers || rec.W <= 0 || rec.H <= 0
-                    || (long)rec.X + rec.W > LightmapBake.PageSize || (long)rec.Y + rec.H > LightmapBake.PageSize
-                    || rec.X < 0 || rec.Y < 0 || !(rec.S > 0f)) { why = "truncation"; return null; }
+                    || !LightmapBake.IsPlace(rec.X, rec.W) || !LightmapBake.IsPlace(rec.Y, rec.H) || !(rec.S > 0f)) { why = "truncation"; return null; }
                 p.Rects[i] = rec;
             }
             return p;
@@ -152,6 +142,8 @@ internal sealed class LightmapAreaPlan
     /// <summary>Static lights and rects a plan may name: both are a whole area's, and a file claiming more is
     /// not one of ours.</summary>
     private const int MaxSet = 1 << 16, MaxRects = 1 << 20;
+    /// <summary>The page blobs a plan names for one page, at most.</summary>
+    internal const int MaxPageUnions = 4;
 
     /// <summary>True for exactly the name <see cref="BakeCache.Save"/> mints (16 lowercase hex digits and
     /// <see cref="BakeCache.Ext"/>), so a plan can never name <c>..</c> or a path the cache folder does not hold.</summary>
@@ -181,7 +173,8 @@ internal static unsafe partial class LightmapBake
     }
     private static AreaUploadState _areaUp = new();
     /// <summary>The page blobs this area's rects live in: what the plan named plus every union this visit
-    /// baked. Written to the plan at the release.</summary>
+    /// read back, in the order the pages held them. One on a place that is another rect's since is under that one's own, and
+    /// uploaded in this order they make the page as it is. Written to the plan at the release.</summary>
     private static readonly List<BakeCache.Union> _areaUnions = new();
     /// <summary>Area-cache census for the release line: rects taken off the plan, rects that had to be probed
     /// per rect after all, newcomers the plan never named, adopted rects nobody enrolled, and the refusals.</summary>
@@ -272,7 +265,10 @@ internal static unsafe partial class LightmapBake
     {
         ulong want = (ulong)Interlocked.Read(ref _areaKeyPending);
         while (_cache.TryTakeArea(out ulong k, out LightmapAreaPlan? p))
+        {
+            if (p is { Asks: > 0 }) _lampless.Areas.TryAdd(k, p.Asks);
             if (k == want || !_answerIn || _answerKey != want) { _answerKey = k; _answerPlan = p; _answerIn = true; }
+        }
     }
 
     /// <summary>The load's own plan is in, and under the settings of the moment: the area is a full cache hit.</summary>
@@ -309,6 +305,12 @@ internal static unsafe partial class LightmapBake
         if (!_areaWant || !_answerIn || _answerKey != _areaKey) return;
         ulong key = _answerKey; LightmapAreaPlan? plan = _answerPlan;
         if (plan == null) { _answerIn = false; _answerPlan = null; _areaWant = false; _areaAsked = false; return; }
+        // read too late for the edge to know (Lampless): the pool has no room for the lamps, and the walk is to close without them
+        if (plan.Asks > PoolTexels && !_drift.LampsOut)
+        {
+            _drift.LampsOut = true;
+            if (_closed) { Reopen(); SetHash = 0; }
+        }
         // CX-56 step 2 closes the set on the edge frame's own walk, which runs before this: the same set is the check passed
         bool confirmed = _closed && SetHash == plan.SetHash;
         string? no = (SetHash != 0 || _closed) && !confirmed ? $"the live walk closed on another static set first ({SetHash:x16}, the plan has {plan.SetHash:x16}: {SetDiff(plan.SetPosR, plan.SetCol, plan.SetPosR.Length)})"
@@ -323,15 +325,8 @@ internal static unsafe partial class LightmapBake
             _log?.Always($"LightmapBake: the area bake cache for {key:x16} is REFUSED at the edge -- {no}; the area packs and probes its rects as on a first visit");
             return;
         }
-        if (!TryRestorePacker(plan.PageClass, plan.ShelfX, plan.ShelfY, plan.ShelfH, plan.PackPage, plan.FinePage))
-        {
-            _areaLate++;
-            _log?.Always($"LightmapBake: the area bake cache for {key:x16} is REFUSED at the edge -- invalid packer state; the area packs and probes its rects as on a first visit");
-            return;
-        }
         if (plan.Layers > 0 && !VkEnsurePages(plan.Layers, exact: true))
         {
-            cxrs_lm_packer_clear(_packer);
             _areaLate++;
             _log?.Always($"LightmapBake: the area bake cache for {key:x16} is REFUSED at the edge -- could not allocate {plan.Layers} resident pages");
             return;
@@ -348,7 +343,8 @@ internal static unsafe partial class LightmapBake
     {
         _setPosR = plan.SetPosR; _setCol = plan.SetCol; _setN = plan.SetPosR.Length;
         SetHash = plan.SetHash;
-        _areaHalve = plan.AreaHalve; _placedArea = plan.PlacedArea;
+        _areaHalve = plan.AreaHalve; _placedArea = 0;
+        cxrs_lm_pages_clear(_pages.Native);
         for (int k = 0; k < plan.Rects.Length; k++)
         {
             ref LightmapAreaPlan.Rec p = ref plan.Rects[k];
@@ -360,6 +356,8 @@ internal static unsafe partial class LightmapBake
             };
             (_owners[ri] ??= new List<int>(2)).Clear();
             _byKey[p.Key] = ri;
+            _placedArea += Area(_rects[ri]);
+            cxrs_lm_pages_hold(_pages.Native, p.Page);
             _pending++;
         }
         _areaBase = 0; _areaClaimed = 0;
@@ -452,20 +450,26 @@ internal static unsafe partial class LightmapBake
         return true;
     }
 
-    /// <summary>A union this visit read back joins the plan: a page bake's own readback, or -- while
-    /// <see cref="_uSnap"/> is up -- one of <see cref="AreaSnap"/>'s whole pages, which replaces every baked
-    /// union of that page in the plan that goes out.</summary>
+    /// <summary>A union this visit read back joins the area's: a page bake's own readback, or -- while
+    /// <see cref="_uSnap"/> is up -- one of <see cref="AreaSnap"/>'s whole pages, which replaces every union that page
+    /// had before, in the plan that goes out too.</summary>
     private static void AreaUnionBaked(string file, int page, int x0, int y0, int w, int h)
-        => (_uSnap ? _areaSnapUnions : _areaUnions).Add(new BakeCache.Union { File = file, Page = page, X0 = x0, Y0 = y0, W = w, H = h });
+    {
+        var u = new BakeCache.Union { File = file, Page = page, X0 = x0, Y0 = y0, W = w, H = h };
+        if (_uSnap) { _areaSnapUnions.Add(u); _areaUnions.RemoveAll(o => o.Page == page); }
+        _areaUnions.Add(u);
+    }
 
     /// <summary>The plan's union list: what this visit baked, minus every page a snapshot re-read whole, plus
-    /// those snapshots. Pure -- the self-check drives it; cold -- once per visit.</summary>
-    internal static BakeCache.Union[] MergeUnions(List<BakeCache.Union> baked, List<BakeCache.Union> snap)
+    /// those snapshots; of a page in more of them than a plan takes, the last ones. Pure -- the self-check drives it; cold -- once per
+    /// visit.</summary>
+    internal static BakeCache.Union[] MergeUnions(IReadOnlyList<BakeCache.Union> baked, List<BakeCache.Union> snap)
     {
-        Span<bool> re = stackalloc bool[MaxPages];
-        for (int i = 0; i < snap.Count; i++) if ((uint)snap[i].Page < MaxPages) re[snap[i].Page] = true;
+        Span<int> left = stackalloc int[MaxPages]; left.Fill(LightmapAreaPlan.MaxPageUnions);
+        foreach (var u in snap) left[u.Page] = 0;
         var all = new List<BakeCache.Union>(baked.Count + snap.Count);
-        for (int i = 0; i < baked.Count; i++) if ((uint)baked[i].Page >= MaxPages || !re[baked[i].Page]) all.Add(baked[i]);
+        for (int i = baked.Count - 1; i >= 0; i--) if (left[baked[i].Page]-- > 0) all.Add(baked[i]);
+        all.Reverse();
         all.AddRange(snap);
         return all.ToArray();
     }
@@ -508,7 +512,7 @@ internal static unsafe partial class LightmapBake
     private static bool AreaWriteReady
         => _areaKey != 0 && !AreaSettled && Enabled && SetHash != 0 && _closed && !_edgePending
         && (!_areaAdopted || _areaSetOk || _areaDrift > 0) && _rectN > 0 && AllBaked && (WaitingRects == 0 || _landed > 0)
-        && _refused + _pastCap == 0 && _bakeSkips == 0 && MeshChart.InFlight == 0;
+        && _refused + _pastCap == 0 && _bakeSkips == 0 && MeshChart.InFlight == 0 && !LampsToGo;
 
     /// <summary>Once a frame: drive the page readbacks a pending plan is waiting on, or -- for a visit no hold
     /// released -- write the plan once the bake has been calm for <see cref="AreaCalmFrames"/>.</summary>
@@ -595,7 +599,8 @@ internal static unsafe partial class LightmapBake
         LightmapAreaPlan? plan = _areaPlanOut;
         if (plan == null) return;
         _areaPlanOut = null;
-        plan.Unions = MergeUnions(_areaUnions, _areaSnapUnions);
+        // of those from before the plan was built: what has been baked since lies where rects of the plan did
+        plan.Unions = MergeUnions(plan.Unions, _areaSnapUnions);
         lost += _areaSnapMissed; _areaSnapMissed = 0;
         if (lost > 0)
         {
@@ -603,8 +608,6 @@ internal static unsafe partial class LightmapBake
             _log?.Always($"LightmapBake: the area bake cache for {plan.Key:x16} is written SHORT -- {lost} page(s) went without a readback (the area ended first, "
                        + "or the card refused one), so their rects carry no union and the next visit probes them one by one");
         }
-        // a plan written short is written again, and these blobs hold its pages still
-        if (_areaUp.Short) { _areaUnions.Clear(); _areaUnions.AddRange(plan.Unions); }
         _cache.SaveArea(plan);
         _log?.Info($"LightmapBake: area bake cache {plan.Key:x16} written -- {plan.Rects.Length} rects on {plan.Layers} pages over {plan.Unions.Length} page blob(s)"
                  + $" ({_areaSnapUnions.Count} read back whole), static set {plan.SetHash:x16}");
@@ -646,21 +649,16 @@ internal static unsafe partial class LightmapBake
                    : _refused + _pastCap > 0 ? $"{_refused + _pastCap} rect(s) were refused or past the page cap"
                    : !AllBaked ? (_areaAdopted && !_areaSetOk ? "the adopted set drifted, so the area is still re-keying" : "rects are still pending")
                    : _bakeSkips > 0 ? $"{_bakeSkips} bake step(s) were skipped"
+                   : LampsToGo ? "the pool has no room for its lamps, and the area is baked again without them"
                    : waiting > 0 && _landed == 0 ? "the page pool has room for no page" : null;
         if (no != null) { _log?.Info($"LightmapBake: the area bake cache for {_areaKey:x16} is NOT written -- {no}"); return; }
-        // the pages the pool has no room for go out empty and the rects waiting on them are left out: the next visit
-        // enrols those as newcomers, where a plan with their room taken and nothing in it would leave holes
+        // the rects waiting on pages the pool has no room for are left out: the next visit enrols those as newcomers
         int pages = waiting > 0 ? Math.Min(PagesUsed, Layers) : PagesUsed;
-        long placed = _placedArea;
-        if (waiting > 0)
-            for (int ri = 0; ri < _rectN; ri++) if (_rects[ri].State == RState.Queued && _rects[ri].Page >= Layers) placed -= Area(_rects[ri]);
-        ExportPacker(pages, out byte[] pageClass, out int[] shelfX, out int[] shelfY, out int[] shelfH, out int packPage, out int finePage);
         var plan = new LightmapAreaPlan
         {
             Key = _areaKey, Settings = AreaSettingsHash(), SetHash = SetHash,
             SetPosR = new Vector4[_setN], SetCol = new Vector3[_setN],
-            Layers = pages, AreaHalve = _areaHalve, PackPage = packPage, FinePage = finePage, PlacedArea = placed,
-            PageClass = pageClass, ShelfX = shelfX, ShelfY = shelfY, ShelfH = shelfH,
+            Layers = pages, AreaHalve = _areaHalve, Asks = _drift.LampsOut ? _lampless.Areas.GetValueOrDefault(_areaKey) : 0,
             Unions = _areaUnions.ToArray(),
         };
         _areaWritten = true; _areaUp.Short = waiting > 0;
@@ -681,11 +679,14 @@ internal static unsafe partial class LightmapBake
             };
         }
         _areaPlanOut = plan; _areaSnapNext = 0; _areaSnapMissed = 0; _areaSnapUnions.Clear(); Array.Clear(_areaSnapWant);
+        // a page that has been baked bit by bit is in more blobs than a plan takes, or than are worth reading
+        Span<int> unions = stackalloc int[MaxPages]; unions.Clear();
+        for (int i = 0; i < _areaUnions.Count; i++) unions[_areaUnions[i].Page]++;
         int want = 0; long snap = 0;
         for (int ri = 0; ri < _rectN; ri++)
         {
             ref Rect r = ref _rects[ri];
-            if (r.State != RState.Landed || r.Page < 0 || r.Unioned || _areaSnapWant[r.Page]) continue;
+            if (r.State != RState.Landed || r.Page < 0 || r.Unioned && unions[r.Page] <= LightmapAreaPlan.MaxPageUnions || _areaSnapWant[r.Page]) continue;
             _areaSnapWant[r.Page] = true; want++;
             if (AreaSnapRegion(r.Page, out _, out _, out int w, out int h)) snap += (long)w * h * TexelBytes;
         }
@@ -716,14 +717,12 @@ internal static unsafe partial class LightmapBake
             Key = 0xA1B2C3D4E5F60718UL, Settings = 0x1122334455667788UL, SetHash = 0xDEADBEEFUL,
             SetPosR = [new Vector4(1f, 2f, 3f, 12.5f), new Vector4(-4f, 5f, 6f, 30f)],
             SetCol = [new Vector3(1f, 0.5f, 0.25f), Vector3.One],
-            Layers = 3, AreaHalve = 1, PackPage = 2, FinePage = 1, PlacedArea = 123456789L,
-            PageClass = new byte[MaxPages], ShelfX = new int[MaxPages], ShelfY = new int[MaxPages], ShelfH = new int[MaxPages],
+            Layers = 3, AreaHalve = 1, Asks = 12345678901L,
             Unions = [new BakeCache.Union { File = "0123456789abcdef.lmp", Page = 0, X0 = 16, Y0 = 32, W = 256, H = 128 },
                       new BakeCache.Union { File = "fedcba9876543210.lmp", Page = 2, X0 = 0, Y0 = 0, W = 64, H = 64 }],
             Rects = [new LightmapAreaPlan.Rec { Key = 7, Key0 = 7, Halved = 1, Tier = 2, Page = 0, X = 18, Y = 34, W = 32, H = 16, S = 0.5f, C = new Vector3(9f, 8f, 7f), R = 4f },
                      new LightmapAreaPlan.Rec { Key = 9, Key0 = 8, Halved = 2, Tier = 0, Page = 2, X = 2, Y = 2, W = 8, H = 8, S = 0.25f, C = Vector3.Zero, R = 1f }],
         };
-        plan.PageClass[0] = ClassBase; plan.PageClass[2] = ClassFine; plan.ShelfX[0] = 512; plan.ShelfY[0] = 64; plan.ShelfH[0] = 18;
         var ms = new MemoryStream();
         plan.SerializeTo(ms);
         byte[] blob = ms.ToArray();
@@ -731,8 +730,7 @@ internal static unsafe partial class LightmapBake
         check.Expect(back != null && why == null, "the plan round-trips");
         check.Expect(back != null && back.Key == plan.Key && back.Settings == plan.Settings && back.SetHash == plan.SetHash, "the key, the settings hash and the set hash round-trip");
         check.Expect(back != null && back.SetPosR.Length == 2 && back.SetPosR[1].W == 30f && back.SetCol[0].Y == 0.5f, "the static set round-trips");
-        check.Expect(back != null && back.Layers == 3 && back.AreaHalve == 1 && back.PlacedArea == 123456789L
-                     && back.PageClass[2] == ClassFine && back.ShelfX[0] == 512 && back.ShelfH[0] == 18, "the page plan round-trips");
+        check.Expect(back is { Layers: 3, AreaHalve: 1, Asks: 12345678901L }, "the page plan round-trips, and what the area asked for with its lamps");
         check.Expect(back != null && back.Unions.Length == 2 && back.Unions[1].File == "fedcba9876543210.lmp" && back.Unions[0].X0 == 16 && back.Unions[0].H == 128,
                      "the unions round-trip with the page origin a whole upload needs");
         check.Expect(back != null && back.Rects.Length == 2 && back.Rects[0].Key == 7 && back.Rects[1].Key0 == 8
@@ -748,6 +746,8 @@ internal static unsafe partial class LightmapBake
         // where a texel lives, which is the one thing the install cannot check for itself
         plan.Rects[0].X = PageSize; ms = new MemoryStream(); plan.SerializeTo(ms);
         check.Expect(LightmapAreaPlan.Deserialize(new MemoryStream(ms.ToArray()), out why) == null && why == "truncation", "a rect running off its page is refused");
+        plan.Rects[0].X = 17; ms = new MemoryStream(); plan.SerializeTo(ms);
+        check.Expect(LightmapAreaPlan.Deserialize(new MemoryStream(ms.ToArray()), out why) == null && why == "truncation", "a rect across the page's blocks is refused");
         plan.Rects[0].X = 18; plan.Unions[1].Page = 9; ms = new MemoryStream(); plan.SerializeTo(ms);
         check.Expect(LightmapAreaPlan.Deserialize(new MemoryStream(ms.ToArray()), out why) == null && why == "truncation", "a union on a page the plan never allocated is refused");
         plan.Unions[1].Page = 2;
@@ -776,6 +776,10 @@ internal static unsafe partial class LightmapBake
                      "a page read back whole drops the unions this visit baked on it, and no other page's");
         check.Expect(MergeUnions(baked, new List<BakeCache.Union>()).Length == 3, "a visit with nothing to read back writes the unions it baked");
         check.Expect(MergeUnions(new List<BakeCache.Union>(), snapped).Length == 1, "a visit that baked nothing writes its snapshots");
+        for (int i = 0; i < 9; i++) baked.Add(new() { File = i + BakeCache.Ext, Page = 2, X0 = 0, Y0 = 0, W = 32, H = 32 });
+        merged = MergeUnions(baked, new List<BakeCache.Union>());
+        check.Expect(merged.Length == 7 && merged[2].File == "c" + BakeCache.Ext && merged[3].File == "5" + BakeCache.Ext && merged[6].File == "8" + BakeCache.Ext,
+                     "of a page baked in more parts than a plan takes, the last are written, in their order");
         // the union upload lands a rect only where the plan placed it: the key alone would hand a rect minted
         // this visit another placement's texels
         var un = new BakeCache.Union { File = "u" + BakeCache.Ext, Page = 2, X0 = 100, Y0 = 200, W = 256, H = 256 };

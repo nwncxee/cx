@@ -31,125 +31,22 @@ internal static unsafe partial class LightmapBake
         check.Expect(KeySampleBeats(false, 0ul, ulong.MaxValue), "the first rect offered is not taken as the sample");
         check.Expect(KeySampleBeats(true, 9ul, 8ul) && !KeySampleBeats(true, 8ul, 9ul) && !KeySampleBeats(true, 8ul, 8ul),
           "the key sample is not the lowest key of the area, so two runs can sample different rects");
-        // the packer, on a scratch page state
-        int layers = Layers;
-        long placedWas = _placedArea;
-        WindowState winWas = _win;
-        _win = new WindowState();
-        NativePacker packerWas = SnapshotPacker();
-        Layers = 1; cxrs_lm_packer_clear(_packer);
-        var a = new Rect { W = 100, H = 50 }; var b = new Rect { W = 100, H = 40 }; var c = new Rect { W = 4000, H = 60 };
-        // oracle: hand-worked cells -- a side plus two gutters of 2, up to a multiple of 4
-        check.Expect(Cell(1) == 8 && Cell(4) == 8 && Cell(5) == 12 && Cell(100) == 104 && Cell(50) == 56, "a cell is the rect and its gutters in whole blocks");
-        check.Expect(Place(ref a) && Place(ref b), "two rects fit an empty page");
-        check.Expect(a.Page == 0 && b.Page == 0 && a.X == 2 && a.Y == 2 && b.X == 106 && b.Y == 2, $"the second rect sits one cell past the first, on the first shelf (a {a.X},{a.Y} b {b.X},{b.Y})");
-        check.Expect(Place(ref c) && c.X == 2 && c.Y == 58, $"a rect too wide for the shelf opens a new shelf one cell below (c {c.X},{c.Y})");
-        var big = new Rect { W = 4000, H = 4000 };
-        check.Expect(!Place(ref big), "a rect past the last page under the cap is refused, not placed");
         float near = Lightmap.Near.V;
         check.Expect(DesiredTier(0f) == 0 && DesiredTier(near * 100f) == Baseline && (Baseline < 1 || DesiredTier(near * 1.5f) == 1), "the tier doubles out from lightmap.near to the baseline");
-        if (Baseline > 0 && _rectN == 0)
-        {
-            Layers = 2; cxrs_lm_packer_clear(_packer);
-            int rb = NewRect(), rf = NewRect();
-            _rects[rb] = new Rect { Key = 1, W = 100, H = 50, Tier = Baseline, Page = -1 }; _rects[rf] = new Rect { Key = 2, W = 100, H = 50, Tier = 0, Page = -1, C = new Vector3(near * 1.5f, 0f, 0f) };
-            _byKey[1] = rb; _byKey[2] = rf;
-            check.Expect(Place(ref _rects[rb]) && Place(ref _rects[rf]) && _rects[rb].Page != _rects[rf].Page, "a baseline rect and a fine rect open pages of their own");
-            _rects[rf].State = RState.Landed;
-            var fill = new Rect { W = 4000, H = 4080, Tier = 0 };
-            check.Expect(!Place(ref fill), "a fine rect past the cap is refused before eviction");
-            int fp = _rects[rf].Page;
-            check.Expect(EvictPage(1f) < 0, "a page inside the next tier's radius is never evicted (the hysteresis)");
-            _rects[rf].C = new Vector3(near * 8f, 0f, 0f);
-            check.Expect(EvictPage(1f) == fp && Place(ref fill) && fill.Page == fp, "the fine page past its tier is evicted and re-opened for the next fine rect");
-            check.Expect(_rects[rf].State == RState.PastCap && !_byKey.ContainsKey(2) && _free.Count == 1, "the evicted rect is dead, unkeyed and its entry free for reuse");
-            check.Expect(Halve(Halve(7, 0), 2) == Halve(7, 2) && Halve(7, 2) != Halve(7, 3) && Halve(7, 0) == 7, "a re-halved key is the key a fresh enrol computes");
-            _rectN = 0; _byKey.Clear(); _free.Clear(); cxrs_lm_packer_clear(_packer);
-        }
+        check.Expect(Halve(Halve(7, 0), 2) == Halve(7, 2) && Halve(7, 2) != Halve(7, 3) && Halve(7, 0) == 7, "a re-halved key is the key a fresh enrol computes");
         // the camera window. Oracle: hand-worked distances
         check.Expect(InWindow(new Vector3(100f, 0f, 0f), 0f, Vector3.Zero, 100f) && !InWindow(new Vector3(100.5f, 0f, 0f), 0f, Vector3.Zero, 100f)
                      && InWindow(new Vector3(0f, 105f, 0f), 5f, Vector3.Zero, 100f), "a rect is in the window when its sphere reaches the radius");
         check.Expect(RectDensity(8, false, true) == 4 && RectDensity(2, false, true) == 2 && RectDensity(8, true, true) == 8 && RectDensity(8, false, false) == 8,
                      "exterior ground bakes at 4 texels a metre at most; interiors and placeables at the knob");
-        if (_rectN == 0)
-        {
-            float w = Lightmap.Window.V;
-            var unionsWas = _areaUnions.ToArray();
-            Layers = 2; cxrs_lm_packer_clear(_packer);
-            int rb = NewRect();
-            (_owners[rb] ??= new List<int>(2)).Clear();
-            _rects[rb] = new Rect { Key = 3, W = 100, H = 50, Tier = Baseline, Page = -1, State = RState.Landed, C = new Vector3(w * 1.3f, 0f, 0f), R = w * 0.1f };
-            _byKey[3] = rb;
-            check.Expect(Place(ref _rects[rb]) && _rects[rb].Page == 0, "a baseline rect opens the first page");
-            check.Expect(EvictPage(0f) < 0, "with no window a baseline page is never evicted");
-            _win = new WindowState { On = true, C = Vector3.Zero };
-            check.Expect(EvictPage(0f) < 0, "a baseline page whose rect's sphere is inside the window's 1.25 margin is never evicted, even for a baseline newcomer");
-            _rects[rb].R = 0f;
-            check.Expect(EvictPage(0f) == 0 && _rects[rb].State == RState.PastCap && cxrs_lm_packer_page_class(_packer, 0) == 0 && cxrs_lm_packer_pack_page(_packer) == 0,
-                         "a baseline page past the window's margin is evicted and re-opened");
-            _rectN = 0; _byKey.Clear(); _free.Clear(); cxrs_lm_packer_clear(_packer);
-            _areaUnions.Clear(); _areaUnions.AddRange(unionsWas);
-        }
-        if (Baseline > 0 && _rectN == 0)
-        {
-            var unionsWas = _areaUnions.ToArray();
-            Layers = 2; cxrs_lm_packer_clear(_packer);
-            _win = new WindowState { On = true, C = Vector3.Zero };
-            int rb = NewRect(), rf = NewRect();
-            (_owners[rb] ??= new List<int>(2)).Clear();
-            (_owners[rf] ??= new List<int>(2)).Clear();
-            _rects[rb] = new Rect { Key = 10, W = 4000, H = 4080, Tier = Baseline, Page = -1, State = RState.Landed, C = Vector3.Zero, R = Lightmap.Window.V * 2f };
-            _rects[rf] = new Rect { Key = 11, W = 4000, H = 4080, Tier = 0, Page = -1, State = RState.Landed, C = new Vector3(near * 1.5f, 0f, 0f) };
-            _byKey[10] = rb; _byKey[11] = rf;
-            check.Expect(Place(ref _rects[rb]) && Place(ref _rects[rf]), "both classes fill the 2-page latch fixture");
-            bool noFine = false, noBase = false;
-            check.Expect(!PackTryEvict(true, false, 1f, ref noFine, ref noBase) && noFine && !noBase,
-                         "a failed fine eviction latches fine-only refusal");
-            _rects[rf].C = new Vector3(near * 8f, 0f, 0f);
-            check.Expect(!PackTryEvict(true, false, 1f, ref noFine, ref noBase) && _rects[rf].State == RState.Landed,
-                         "once fine eviction latches, subsequent fine rects do not re-scan or evict pages in the same Pack()");
-            _rectN = 0; _byKey.Clear(); _free.Clear(); cxrs_lm_packer_clear(_packer);
-            _areaUnions.Clear(); _areaUnions.AddRange(unionsWas);
-        }
-        if (_rectN == 0)
-        {
-            var unionsWas = _areaUnions.ToArray();
-            var planWas2 = _areaPlan; var upWas2 = _areaUp;
-            bool holdWas2 = Hold;
-            int pastCapWas = _pastCap, frameWas = _frame, newAtWas = _newAt, areaHalveWas = _areaHalve;
-            Layers = 1; cxrs_lm_packer_clear(_packer);
-            _areaPlan = null; _win = new WindowState { On = true, C = Vector3.Zero };
-            Hold = false; _areaHalve = 0;
-            int rb = NewRect();
-            (_owners[rb] ??= new List<int>(2)).Clear();
-            _rects[rb] = new Rect { Key = 20, W = 4000, H = 4080, Tier = Baseline, Page = -1, State = RState.Landed, C = Vector3.Zero, R = Lightmap.Window.V * 2f };
-            _byKey[20] = rb;
-            bool placedFull = Place(ref _rects[rb]);
-            bool noFine = false, noBase = false;
-            check.Expect(placedFull && !PackTryEvict(false, false, 0f, ref noFine, ref noBase) && noBase && noFine,
-                         "a failed baseline eviction latches both baseline and fine refusals");
-            for (int m = 0; m < 4; m++)
-            {
-                int rm = NewRect();
-                (_owners[rm] ??= new List<int>(2)).Clear();
-                _rects[rm] = new Rect { Key = (ulong)(30 + m), W = 100, H = 100, Tier = Baseline, Page = -1, State = RState.Packing, S = 0f };
-                _byKey[_rects[rm].Key] = rm;
-                _toPack.Add(rm);
-            }
-            _newAt = 0; _frame = SettleFrames + 1;
-            Pack();
-            check.Expect(_toPack.Count == 0 && _rects[rb].State == RState.Landed && _pastCap == pastCapWas + 4,
-                         "Pack on a full un-evictable page settles queued rects to PastCap without probing or evicting live baseline pages");
-            long hz = Stopwatch.Frequency;
-            check.Expect(!PackOverBudget(0, hz, false) && !PackOverBudget(hz / 1000, hz, false)
-                         && PackOverBudget(hz * 3 / 1000, hz, false) && !PackOverBudget(hz * 3 / 1000, hz, true),
-                         "Pack enforces the 2 ms frame budget outside the loading hold and ignores it during the hold");
-            _rectN = 0; _byKey.Clear(); _free.Clear(); _toPack.Clear(); cxrs_lm_packer_clear(_packer);
-            _areaPlan = planWas2; _areaUp = upWas2; _areaUnions.Clear(); _areaUnions.AddRange(unionsWas);
-            Hold = holdWas2; _pastCap = pastCapWas; _frame = frameWas; _newAt = newAtWas; _areaHalve = areaHalveWas;
-        }
-        _win = winWas; _placedArea = placedWas;
-        Layers = layers; RestorePacker(packerWas);
+        // oracle: hand-worked cells -- a side plus two gutters of 2, up to a multiple of 4
+        check.Expect(Cell(1) == 8 && Cell(4) == 8 && Cell(5) == 12 && Cell(100) == 104 && Cell(50) == 56, "a cell is the rect and its gutters in whole blocks");
+        check.Expect(IsPlace(2, 50) && IsPlace(PageSize - 54, 50) && !IsPlace(3, 50) && !IsPlace(PageSize - 50, 50) && !IsPlace(-2, 50), "a rect lies two texels into whole blocks of the page");
+        if (_rectN == 0) PlacesSelfCheck(check);
+        long hz = Stopwatch.Frequency;
+        check.Expect(!PackOverBudget(0, hz, false) && !PackOverBudget(hz / 1000, hz, false)
+                     && PackOverBudget(hz * 3 / 1000, hz, false) && !PackOverBudget(hz * 3 / 1000, hz, true),
+                     "Pack enforces the 2 ms frame budget outside the loading hold and ignores it during the hold");
         // the key
         int setN = _setN;
         if (_setPosR.Length < 1) { _setPosR = new Vector4[1]; _setCol = new Vector3[1]; }
@@ -223,7 +120,7 @@ internal static unsafe partial class LightmapBake
         AbortReadback();
         check.Expect(ReadbackIdle && _uncached == un + 4, "abandoning a readback drops the stash and counts its rects");
         // CX-102: and the pack may reuse a stashed rect's entry or its page space between the stash and the
-        // issue (EvictPage Kills landed rects and re-opens the page), which would put the new tenant's key over
+        // issue (GiveUp kills landed rects for others), which would put the new tenant's key over
         // the old tenant's pixels in the blob the NEXT session adopts
         if (_rectN == 0)
         {

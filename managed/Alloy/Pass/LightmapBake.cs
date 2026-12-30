@@ -57,6 +57,8 @@ internal static unsafe partial class LightmapBake
     /// the four set indices page C's bytes belong to (-1 = none).</summary>
     internal const int RecFloats = 8;
     private static readonly float[] _rec = new float[AlloyRenderer.MaxOwned * RecFloats];
+    /// <summary>Per slot, the rect whose place its record names; -1 = none.</summary>
+    private static readonly int[] _recRect = new int[AlloyRenderer.MaxOwned];
     private static int _dirtyLo = int.MaxValue, _dirtyHi = -1;
     /// <summary>Depth steps the scratch depth holds: light l of a page writes (l + 1) / this under GREATER,
     /// so the pushed triangles (<see cref="BakeGs"/>) that overlap along a shared edge add a light ONCE -- the
@@ -163,6 +165,7 @@ internal static unsafe partial class LightmapBake
         _log = log;
         Array.Fill(_slotRect, -1);
         Array.Fill(_rec, -1f);
+        Array.Fill(_recRect, -1);
         TouchEnrolEpoch();
         _cache.Attach(log);
     }
@@ -202,40 +205,31 @@ internal static unsafe partial class LightmapBake
     /// fine rect, while a changed key far behind the player re-bakes at its current distance tier.</summary>
     private static void Enrol(int i, int vao, int item, int tier, bool coarsenNew = false)
     {
-        if (!MeshChart.Atlas(vao, item, out int w, out int h, out ulong content, out Vector3 bmin, out Vector3 bmax)) return;
-        if (!AlloyRenderer.SlotPlacement(i, out _, out _, out Matrix4x4 model)) return;
-        // the instance's world sphere off the CHART's bounds: the engine's part bbox is unpopulated on tile
-        // parts (min == max), and a light reaches what the mesh actually spans
-        float sx = new Vector3(model.M11, model.M12, model.M13).Length();
-        Vector3 c = Vector3.Transform((bmin + bmax) * 0.5f, model);
-        float r = (bmax - bmin).Length() * 0.5f * MathF.Max(sx, 1e-3f);
-        if (_win.On && !InWindow(c, r, _win.C, Lightmap.Window.V)) return;
+        if (!Surface.Of(i, vao, item, out Surface at)) return;
+        if (_win.On && !InWindow(at.C, at.R, _win.C, Lightmap.Window.V)) return;
         int halved = tier + _areaHalve;
-        int density = RectDensity(Lightmap.Density.V, FrameInputs.Interior, AlloyRenderer.TileSlot(i));
-        float s = density / MeshChart.AtlasTexelsPerUnit * MathF.Max(sx, 1e-3f) / (1 << halved);
-        int rw = (int)MathF.Ceiling(w * s), rh = (int)MathF.Ceiling(h * s);
-        if (rw > MaxRect || rh > MaxRect) { s *= (float)MaxRect / Math.Max(rw, rh); rw = (int)MathF.Ceiling(w * s); rh = (int)MathF.Ceiling(h * s); }
+        (int rw, int rh, float s) = at.Size(halved);
         if (rw <= 0 || rh <= 0) { _slotRect[i] = -2; TouchEnrolEpoch(); return; }
-        ulong key0 = BakeKey(content, model, c, r, density), key = Halve(key0, halved);
-        LogKeySample(content, model, c, r, key);
-        if (_byKey.TryGetValue(key, out int ri))
+        ulong key0 = BakeKey(at.Content, at.Model, at.C, at.R, at.Density), key = Halve(key0, halved);
+        LogKeySample(at.Content, at.Model, at.C, at.R, key);
+        int ri = RectOf(key0, tier);
+        if (ri >= 0)
         {
             AttachSlot(i, ri);
             return;
         }
         if (coarsenNew && _win.On)
         {
-            int distTier = Math.Min(Math.Max(tier, DesiredTier((c - _win.C).Length())), Baseline);
+            int distTier = Math.Min(Math.Max(tier, DesiredTier((at.C - _win.C).Length())), Baseline);
             if (distTier != tier)
             {
                 tier = distTier;
                 halved = tier + _areaHalve;
-                s = density / MeshChart.AtlasTexelsPerUnit * MathF.Max(sx, 1e-3f) / (1 << halved);
-                rw = (int)MathF.Ceiling(w * s); rh = (int)MathF.Ceiling(h * s);
-                if (rw > MaxRect || rh > MaxRect) { s *= (float)MaxRect / Math.Max(rw, rh); rw = (int)MathF.Ceiling(w * s); rh = (int)MathF.Ceiling(h * s); }
+                (rw, rh, s) = at.Size(halved);
                 if (rw <= 0 || rh <= 0) { _slotRect[i] = -2; TouchEnrolEpoch(); return; }
                 key = Halve(key0, halved);
-                if (_byKey.TryGetValue(key, out ri))
+                ri = RectOf(key0, tier);
+                if (ri >= 0)
                 {
                     AttachSlot(i, ri);
                     return;
@@ -244,14 +238,51 @@ internal static unsafe partial class LightmapBake
         }
         if (_free.Count == 0 && _rectN == MaxRects) { _slotRect[i] = -2; _refused++; TouchEnrolEpoch(); return; }
         ri = NewRect();
-        _rects[ri] = new Rect { Key = key, Key0 = key0, Slot = i, Vao = vao, Item = item, Page = -1, W = rw, H = rh, S = s, C = c, R = r, State = RState.Packing, Content = content, Halved = halved, Tier = tier };
+        _rects[ri] = new Rect { Key = key, Key0 = key0, Slot = i, Vao = vao, Item = item, Page = -1, W = rw, H = rh, S = s, C = at.C, R = at.R, State = RState.Packing, Content = at.Content, Halved = halved, Tier = tier };
         (_owners[ri] ??= new List<int>(2)).Clear();
         _owners[ri]!.Add(i);
         _byKey[key] = ri;
         _slotRect[i] = ri;
         TouchEnrolEpoch();
+        if (_toPack.Count == 0) _round.From = _frame;
         _toPack.Add(ri); _newAt = _frame; if (_areaAdopted) _areaNew++;
         Enrolled(minted: true);
+    }
+
+    /// <summary>A charted surface where it stands: what its rect holds, and how large that is.</summary>
+    private struct Surface
+    {
+        internal ulong Content;
+        internal Matrix4x4 Model;
+        internal Vector3 C; internal float R;
+        internal int Density;
+        private int _w, _h;
+        private float _scale;
+
+        /// <summary>The surface in slot <paramref name="i"/>. False = it has no chart, or no place.</summary>
+        internal static bool Of(int i, int vao, int item, out Surface at)
+        {
+            at = default;
+            if (!MeshChart.Atlas(vao, item, out at._w, out at._h, out at.Content, out Vector3 bmin, out Vector3 bmax)) return false;
+            if (!AlloyRenderer.SlotPlacement(i, out _, out _, out at.Model)) return false;
+            // the instance's world sphere off the CHART's bounds: the engine's part bbox is unpopulated on tile
+            // parts (min == max), and a light reaches what the mesh actually spans
+            at._scale = MathF.Max(new Vector3(at.Model.M11, at.Model.M12, at.Model.M13).Length(), 1e-3f);
+            at.C = Vector3.Transform((bmin + bmax) * 0.5f, at.Model);
+            at.R = (bmax - bmin).Length() * 0.5f * at._scale;
+            at.Density = RectDensity(Lightmap.Density.V, FrameInputs.Interior, AlloyRenderer.TileSlot(i));
+            return true;
+        }
+
+        /// <summary>The sides of its rect at the density halved so many times, and the texels of that to one of its chart.</summary>
+        internal readonly (int W, int H, float S) Size(int halved)
+        {
+            float s = Density / MeshChart.AtlasTexelsPerUnit * _scale / (1 << halved);
+            (int w, int h) = ((int)MathF.Ceiling(_w * s), (int)MathF.Ceiling(_h * s));
+            if (w <= MaxRect && h <= MaxRect) return (w, h, s);
+            s *= (float)MaxRect / Math.Max(w, h);
+            return ((int)MathF.Ceiling(_w * s), (int)MathF.Ceiling(_h * s), s);
+        }
     }
 
     private static void AttachSlot(int i, int ri)
@@ -290,19 +321,21 @@ internal static unsafe partial class LightmapBake
         if (HasRecord(i)) SetRecord(i, -1f, 0f, 0f, 0f, Pick.None);
     }
 
-    /// <summary>Retire a rect that cannot be drawn: its readers forget it and enrol again next frame.</summary>
-    private static void Drop(int ri, bool queued = true)
+    /// <summary>Retire a queued rect that cannot be drawn: its readers forget it and enrol again next frame.</summary>
+    private static void Drop(int ri)
     {
-        if (queued) _pending--; _refused++;
+        _pending--; _refused++;
         var o = _owners[ri];
         if (o != null && o.Count > 0) { for (int k = 0; k < o.Count; k++) _slotRect[o[k]] = -1; o.Clear(); TouchEnrolEpoch(); }
         Kill(ri);
     }
 
-    /// <summary>A rect is dead: unkeyed, unowned, its entry free. The owners are the caller's to re-point.</summary>
+    /// <summary>A rect is dead: unkeyed, unowned, its place and its entry free. The owners are the caller's to re-point, and so
+    /// are the records that name it.</summary>
     private static void Kill(int ri)
     {
         ref Rect r = ref _rects[ri];
+        Unplace(ref r);
         r.State = RState.PastCap; r.Slot = -1;
         _byKey.Remove(r.Key);
         _free.Push(ri);
@@ -355,8 +388,12 @@ internal static unsafe partial class LightmapBake
         return h;
     }
 
-    private static void SetRecord(int i, float page, float x, float y, float s, Pick pick)
+    /// <summary>Slot <paramref name="i"/>'s record from here on: a place on a page and the rect it is of, or none.</summary>
+    private static void SetRecord(int i, float page, float x, float y, float s, Pick pick, int ri = -1)
     {
+        if (_recRect[i] >= 0) _rects[_recRect[i]].Records--;
+        if (ri >= 0) _rects[ri].Records++;
+        _recRect[i] = ri;
         int o = i * RecFloats;
         _rec[o] = page; _rec[o + 1] = x; _rec[o + 2] = y; _rec[o + 3] = s;
         _rec[o + 4] = pick.L0; _rec[o + 5] = pick.L1; _rec[o + 6] = pick.L2; _rec[o + 7] = pick.L3;
@@ -368,7 +405,7 @@ internal static unsafe partial class LightmapBake
     private static void WriteRecord(int i, int ri)
     {
         ref Rect r = ref _rects[ri];
-        SetRecord(i, r.Page, r.X, r.Y, r.S, PickOf(r.C, r.R));
+        SetRecord(i, r.Page, r.X, r.Y, r.S, PickOf(r.C, r.R), ri);
     }
 
     /// <summary>A rect's four mover lights (<see cref="PickLights"/>), by value.</summary>
@@ -390,6 +427,7 @@ internal static unsafe partial class LightmapBake
     private static void Land(int ri, bool hit)
     {
         _rects[ri].State = RState.Landed;
+        _rects[ri].Alone = _rects[ri].Tier < Baseline;
         TouchEnrolEpoch();
         _landed++; if (hit) _landedHits++;
         if (Held && _firstLandT == 0) _firstLandT = Stopwatch.GetTimestamp();
@@ -436,7 +474,7 @@ internal static unsafe partial class LightmapBake
     /// <summary>Drop the stashed rects that no longer describe the pixels the stash would read -- one the pack
     /// has killed, re-landed or moved to another page -- and count them uncached; returns what is left.
     /// Without this a blob carries the NEW tenant's key over the OLD tenant's pixels, which the next session
-    /// adopts as a bake: a permanently wrong-lit surface. <see cref="EvictPage"/> is the live path.</summary>
+    /// adopts as a bake: a permanently wrong-lit surface. <see cref="GiveUp"/> is the live path.</summary>
     private static int StashValid()
     {
         for (int k = _defRects.Count - 1; k >= 0; k--)
@@ -600,7 +638,11 @@ internal static unsafe partial class LightmapBake
 
     /// <summary>The world edge: every rect, record and page assignment describes an area that is gone. The
     /// GL names stay (the pages are re-packed from zero), the cache thread's queue is drained.</summary>
-    internal static void Revoke()
+    internal static void Revoke() => Revoke(keepPages: false);
+
+    /// <summary>As <see cref="Revoke()"/>. With <paramref name="keepPages"/> the same area is baked again at once, and a card short of
+    /// memory may not give the pages a second time.</summary>
+    private static void Revoke(bool keepPages)
     {
         DropHold();
         FlushKeySample();
@@ -611,7 +653,7 @@ internal static unsafe partial class LightmapBake
         _areaHalve = 0;
         Repack();
         if (_areaEdge && _vkb.Layers > 0) _vkb.AreaEdgeHeldMib = (long)_vkb.Layers * PageMiB;
-        if (_vkb.Layers > 0) VkFreePages();
+        if (_vkb.Layers > 0 && !keepPages) VkFreePages();
         _vkb.PoolWaits = false;   // the next area asks for its own pages at once, whatever the last one was refused
         _landed = _landedHits = _refused = _pastCap = _bakeSkips = _uncached = 0; _pageMs = 0; _pageMsN = 0;
         _logLeft = LogCap; _knownLogged = false; _keyReported = false; _keyHave = false; _keyKey = 0;
@@ -657,26 +699,21 @@ internal static unsafe partial class LightmapBake
                    + PhaseStats()
                    + (_cslEdges > 0 ? $", {_cslEdges} ComputeStaticLighting edges" : "");
         _drewBaked = _drewNoRect = _drewRefused = _drewPending = _drewLandedUnbaked = 0;
-        _bakeSkips = 0; _allocRun = 0; _evicted = 0; _cache.Allocated = 0; _cslEdges = 0; _bakeSteps = 0; _pageMs = 0; _pageMsN = 0;
+        _bakeSkips = 0; _allocRun = 0; _evicted = _turn.TurnedAway = 0; _cache.Allocated = 0; _cslEdges = 0; _bakeSteps = 0; _pageMs = 0; _pageMsN = 0;
         return s;
     }
 
-    /// <summary>Landed rects per tier and the pages of each class. Cold: once a period.</summary>
+    /// <summary>Landed rects per tier, and those the pool had no room for. Cold: once a period.</summary>
     private static string TierStats()
     {
         if (Baseline == 0) return "";
         Span<int> per = stackalloc int[MaxTiers]; per.Clear();
         for (int ri = 0; ri < _rectN; ri++) if (_rects[ri].State == RState.Landed) per[_rects[ri].Tier]++;
-        int fine = 0, basePages = 0;
-        for (int p = 0; p < PagesUsed; p++)
-        {
-            byte cls = cxrs_lm_packer_page_class(_packer, p);
-            if (cls == ClassFine) fine++; else if (cls == ClassBase) basePages++;
-        }
         var sb = new System.Text.StringBuilder(", tiers");
         for (int t = 0; t <= Baseline; t++) sb.Append(t == 0 ? " " : " / ").Append(per[t]);
-        sb.Append($" rects landed, pages {basePages} baseline + {fine} fine");
+        sb.Append(" rects landed");
         if (_evicted > 0) sb.Append($", {_evicted} evicted");
+        if (_turn.TurnedAway > 0) sb.Append($", {_turn.TurnedAway} of detail turned away");
         return sb.ToString();
     }
 

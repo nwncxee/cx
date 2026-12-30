@@ -88,6 +88,8 @@ internal static unsafe partial class LightmapBake
         public bool PoolWaits;
         public int PoolWaitEased;
         public long PoolWaitFrame;
+        /// <summary>The most pages there are, by count alone: a self-check's stand-in for the device; -1 = the device makes them.</summary>
+        public int PagesForCheck = -1;
         /// <summary>The light steps the shadow bracket queued cubes for: page, first light, static set, and each
         /// step's light index into the set.</summary>
         public readonly int[] QLight = new int[VkCubes];
@@ -376,6 +378,10 @@ internal static unsafe partial class LightmapBake
         return true;
     }
 
+    /// <summary>A pool that waits for room is to ask the device again.</summary>
+    private static bool PoolAsksAgain
+        => _vkb is not { PoolWaits: true, Dev: VkBackend vk } s || VramLadder.Eased != s.PoolWaitEased || vk.Frame >= s.PoolWaitFrame + VkBackend.MoveBackPeriod;
+
     /// <summary>Ensure resident Vulkan page arrays hold at least <paramref name="need"/> layers (clamped to
     /// <see cref="PoolLimit"/>), allocating lazily on first demand; Rust copies layers <c>0..oldLayers</c> over on
     /// step-2 growth and clears plane C's new ones. False when it could not: refused for room, the pool keeps its pages
@@ -395,7 +401,13 @@ internal static unsafe partial class LightmapBake
         int target = PoolAllocLayers(need, s.Layers, cap, exact);
         if (target <= 0) return false;
         if (target <= s.Layers) { VkClearPages(); return true; }
-        if (s.PoolWaits && VramLadder.Eased == s.PoolWaitEased && vk.Frame < s.PoolWaitFrame + VkBackend.MoveBackPeriod) return false;
+        if (!PoolAsksAgain) return false;
+        if (s.PagesForCheck >= 0)
+        {
+            (s.PoolWaits, s.PoolWaitEased, s.PoolWaitFrame) = (target > s.PagesForCheck, VramLadder.Eased, vk.Frame);
+            if (!s.PoolWaits) s.Layers = target;
+            return !s.PoolWaits;
+        }
         bool record = s.Cl != null, carry = record && !s.ClearDue && s.Layers > 0;
         long bytes = (long)target * PageMiB << 20;
         RustAlloyLightmapOut o;

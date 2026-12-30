@@ -99,13 +99,16 @@ internal static unsafe partial class LightmapBake
     /// keeps the shadows it is made with, in the cache too, and one that joins while it is open is in the next light's.</summary>
     private static bool CastersIn => !CasterPass.StillUncut && CasterPass.VkCastersMade;
 
+    /// <summary>What was packed is all queued or in: nothing more is on its way to the page that opens next.</summary>
+    private static bool PassQueued => Shown && _toPack.Count == 0 && Queued().Probing == 0;
+
     /// <summary>Open the lowest page holding queued rects: the band of its rects the scratch's columns hold, from the
     /// leftmost cell on, the static lights reaching any of them, the scratch cleared and their coverage laid down.</summary>
     private static bool BeginPage()
     {
         // a queued rect is a pending one: with none pending there is no page to open.
         // Under the hold, Pack() already settled enrolments, so open the page immediately without a second settle wait.
-        if (_pending == 0 || (!Hold && _frame - _queuedAt < SettleFrames)) return false;
+        if (_pending == 0 || !Hold && _frame - _queuedAt < SettleFrames && !PassQueued) return false;
         // the bake renders the STATIC caster set: a caster still waiting out the mover hold (every one on a fresh load)
         // or a freshly admitted caster generation awaiting re-collect is not in the static set yet; cap wait frames so animated props cannot deadlock
         if (RustHost.P18PassLightLmHeldWaitContinues(CasterPass.HeldStill, CasterPass.CollectDue, _held.Frames, CasterPass.DynHoldFrames))
@@ -119,9 +122,14 @@ internal static unsafe partial class LightmapBake
         if (page == int.MaxValue || page >= Layers && !VkEnsurePages(page + 1, exact: false)) return false;
         if (!CastersIn) return false;
         _bakeRects.Clear(); _bakeLights.Clear(); _bakePicks.Clear();
+        // the detail and the baseline have rows of their own on it: baked one after the other, neither has the rows between
+        // encoded and read back
+        bool? fine = null;
         for (int ri = 0; ri < _rectN; ri++)
         {
             if (_rects[ri].State != RState.Queued || _rects[ri].Page != page) continue;
+            bool detail = _rects[ri].Tier < Baseline;
+            if ((fine ??= detail) != detail) continue;
             // no live owner, or the chart range moved out from under it (a VDO slot re-pointed): the rect
             // cannot draw, so it is dropped and its readers re-enrol into a fresh one rather than land black
             ref Rect r = ref _rects[ri];
@@ -258,7 +266,7 @@ internal static unsafe partial class LightmapBake
         if (!ReadbackIdle) { CollectReadback(); IssueStashed(); }
         if (ReadbackIdle) QueueReadback(page, x0, y0, x1 - x0, y1 - y0, _bakeRects);
         // CX-102: a copy still draining must not turn this landing into a cache miss -- its region waits and is
-        // queued the moment the PBO is free. A landed rect keeps its page and place until a Repack.
+        // queued the moment the PBO is free, with the rects that have kept their place until then.
         else StashReadback(page, x0, y0, x1 - x0, y1 - y0, _bakeRects);
         for (int k = 0; k < _bakeRects.Count; k++) { Land(_bakeRects[k], false); _pending--; }
         double ms = (Stopwatch.GetTimestamp() - _pageT0) * 1000.0 / Stopwatch.Frequency;
