@@ -358,6 +358,11 @@ internal static unsafe partial class LightmapBake
     internal static bool PackOverBudget(long elapsedTicks, long frequency, bool hold)
         => RustHost.P18PassLightLmPackOverBudget(elapsedTicks, frequency, hold);
 
+    /// <summary>Has this frame's part of a pass, which began at <paramref name="t0"/>, gone through its share with <paramref name="rects"/>
+    /// of them?</summary>
+    private static bool PackOver(int rects, long t0)
+        => _vkb.PackForCheck > 0 ? !Hold && rects >= _vkb.PackForCheck : PackOverBudget(Stopwatch.GetTimestamp() - t0, Stopwatch.Frequency, Hold);
+
     /// <summary>The order the new rects are packed in: the baseline first, then the detail from the player outward, a ring
     /// at a time (<c>cx_core</c>'s <c>lm_pack_ring</c>), and the tallest first within a ring, which fills the shelves. A
     /// pool too small for all of the detail then holds what the player sees closest.</summary>
@@ -399,7 +404,8 @@ internal static unsafe partial class LightmapBake
         // unions at 256 MiB a frame, which is five frames against a settle window of four. Nothing is placed
         // until every union is in; adopting needs _rectN == 0, so no OTHER rect can be inside one.
         if (!AreaUploadsIn || !PackDue || !FitDensity()) return;
-        if (!_round.Passing) cxrs_lm_pages_pass(_pages.Native);
+        // what had no room a frame ago may have it now: the player has walked on
+        cxrs_lm_pages_pass(_pages.Native);
         SortToPack();
         bool keeps = KeepsLight;
         bool? helps = null;
@@ -409,7 +415,7 @@ internal static unsafe partial class LightmapBake
         // a rect that gets no place may leave its entry to another, and one that gets it may add to the list
         for (int k = 0; k < _toPack.Count; k++)
         {
-            if (k > 0 && PackOverBudget(Stopwatch.GetTimestamp() - t0, Stopwatch.Frequency, Hold))
+            if (k > 0 && PackOver(k, t0))
             {
                 _toPack.RemoveRange(0, k);
                 PackDone(placedN);

@@ -167,6 +167,8 @@ internal static unsafe partial class LightmapBake
         internal const int Near = 10, Lamps = 3, Tiles = 2, Candle = Lamps + Tiles, Glow = Candle + 1;
         internal const float Reach = 5000f;
         private const int SampleFrames = 30;
+        /// <summary>About what the bake's two milliseconds are enough for.</summary>
+        internal const int PackOfAFrame = 200;
         /// <summary>The card, and what the pool leaves free on it: an eighth.</summary>
         private const long CardMib = 8192, ReserveMib = CardMib / 8;
         private const ulong Key = 0xC0DED;   // not-an-offset: an area key of the check's own
@@ -180,11 +182,15 @@ internal static unsafe partial class LightmapBake
         /// <summary>The most frames in a row in which more than a few of the surfaces within thirty metres of the player lacked the
         /// full density, and half of it, once the area was in baked light.</summary>
         internal int Blurred, Coarse;
+        /// <summary>The frames that ended before the pass that they packed did.</summary>
+        internal int Cut;
         /// <summary>The MiB that the card has to spare for the bake, the rects that land in a frame, and whether the bake keeps to a
         /// window round the player.</summary>
         internal long Spare;
         internal float Pace = 6f;
         internal bool Window;
+        /// <summary>The rects that a frame of the packing goes through, on any machine.</summary>
+        internal int PackPerFrame { set => _vkb.PackForCheck = value; }
         /// <summary>The pages the device makes, whatever it says it has to spare.</summary>
         internal int DevicePages = MaxPages;
         /// <summary>The surfaces close by that had the full density when the area last changed to baked light.</summary>
@@ -229,7 +235,7 @@ internal static unsafe partial class LightmapBake
             _areaKey = 0;
             Revoke();
             _set = new LightsForCheck(_heard.Add);
-            (_vkb, _turn) = (new BakeVkState { Dev = vk, ChartFilled = true }, new());
+            (_vkb, _turn) = (new BakeVkState { Dev = vk, ChartFilled = true, PackForCheck = PackOfAFrame }, new());
             MeshArena.ResetForCheck();
             for (int k = 0; k < surfaces; k++) Put(place?.Invoke(k) ?? new Vector3(k < Near ? 2f * (Near - k) : 100f + 10f * k, 0f, 0f));
             // the player stands at the origin, among the lamps
@@ -463,6 +469,7 @@ internal static unsafe partial class LightmapBake
                 _pending--; Land(ri, false); _landing--;
             }
             Pack();
+            if (_round.Passing) Cut++;
             ShowStep();
 
             if (Baked && !_wasBaked) { Stale += Enumerable.Range(0, Surfaces).Count(OldLight); DetailShown = Detailed; }

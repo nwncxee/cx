@@ -32,10 +32,13 @@ internal static unsafe partial class LightmapBake
         FullPageTakesTheLightOnce(check, vk);
         RoomForOnePlaceIsNotEnough(check, vk);
         ClosePlaceBeforeTheFarOne(check, vk);
+        PackingGoesOnWhereThePlayerIs(check, vk);
         WalkThroughATown(check, vk, spareMib: 500, CrowdedArea.Lamps);
         WalkThroughATown(check, vk, spareMib: 250, lamps: 0);
         WalkAmongThousands(check, vk, spareMib: 60, lamps: 0);
         WalkAmongThousands(check, vk, spareMib: 100, CrowdedArea.Lamps);
+        WalkAmongThousands(check, vk, spareMib: 60, lamps: 0, packPerFrame: 8);
+        WalkAmongThousands(check, vk, spareMib: 100, CrowdedArea.Lamps, packPerFrame: 8);
         LampsStayOutOnTheNextVisit(check, vk);
         LampsStayOutInTheNextSession(check, vk);
         PlanOutlivesANewLight(check, vk, spareMib: 300, side: 1750);
@@ -116,6 +119,29 @@ internal static unsafe partial class LightmapBake
         area.Walk(new Vector3(6f, 0f, 0f));
         area.Run(100);
         check.Expect(area.Round(39f) == (houses, houses) && area is { Turns: 1, Torn: 0, Foreign: 0 }, $"{area.Round(39f)} of the houses the player walked up to have their detail: {area}");
+    }
+
+    // Given a pool full of the detail of a hamlet, and four houses 79 m from it that ask for theirs where the player stands close to
+    // both, in a bake that packs one rect a frame
+    // When the first of them has found no room, and the player walks on from the hamlet before the others are looked at
+    // Then the other three have the room that is there now, and do not go without because there was none a frame before
+    private static void PackingGoesOnWhereThePlayerIs(Checker check, VkBackend vk)
+    {
+        const int hamlet = 12, houses = 4;
+        using var area = new CrowdedArea(vk, spareMib: 150, lamps: 0, surfaces: hamlet + houses, wide: 1980, high: 1980,
+                                         place: static k => k < hamlet ? new Vector3(0f, 0.1f * k, 0f) : new Vector3(79f, 0.1f * (k - hamlet), 0f));
+        area.Player = new Vector3(33f, 0f, 0f);
+        area.Run(400);
+        area.PackPerFrame = 1;
+        area.Walk(new Vector3(39.7f, 0f, 0f));
+        for (int f = 0; f < 20 && !_round.Passing; f++) area.Run(1);
+        int turn = _turn.N;
+        check.Expect(area is { Turns: 1, Baked: true } && _round.Passing && !PoolFull && area.Round(39.5f) == (0, houses), $"precondition: the houses are being packed, and the first found no room: {area}");
+        area.Walk(new Vector3(42f, 0f, 0f), stride: 1.3f);
+        area.Run(60);
+        check.Expect(_turn.N == turn, "precondition: what found no room is not asked for again yet");
+        check.Expect(area.Round(38f) == (houses - 1, houses) && area is { Turns: 1, Torn: 0, Foreign: 0 }, $"{area.Round(38f)} of the houses the player walks up to have their detail: {area}");
+        check.Expect(area.Round(38f, tier: 1) == (houses, houses), $"...and {area.Round(38f, tier: 1)} have half of it");
     }
 
     // Given a pool full of the baseline and of the detail closest to the player, in which the rest of it finds no room
@@ -271,10 +297,10 @@ internal static unsafe partial class LightmapBake
 
     // Given a town of five thousand surfaces, most of a metre or less and some of a house front's size, on a card with one page to
     // spare or, for its lamps, with two
-    // When the player runs through it for two minutes
+    // When the player runs through it for two minutes, and the bake packs all that waits in a frame or two, or eight rects a frame
     // Then it changes to baked light once, at its density, the lamps in it; what they come close to has half its density within a
     // second, all the way, and on two pages the whole of it; and no surface is in another's light
-    private static void WalkAmongThousands(Checker check, VkBackend vk, long spareMib, int lamps)
+    private static void WalkAmongThousands(Checker check, VkBackend vk, long spareMib, int lamps, int packPerFrame = CrowdedArea.PackOfAFrame)
     {
         const float side = 300f, run = 0.1f;   // m, and m a frame
         const int surfaces = 5000;
@@ -292,12 +318,14 @@ internal static unsafe partial class LightmapBake
         using var town = new CrowdedArea(vk, spareMib, lamps, surfaces, place: k => places[k], chart: k => sizes[k]) { Pace = 40f, Window = true };
         town.Run(1200);
         check.Expect(town is { Turns: 1, Baked: true } && town.LampsInSet == lamps, $"precondition: the town is shown in baked light, its lamps in it: {town}");
-        int evicted = _evicted;
+        (int evicted, int cut) = (_evicted, town.Cut);
+        town.PackPerFrame = packPerFrame;
         for (int k = 0; k < 6; k++) town.Walk(new Vector3(side * rnd.NextSingle(), side * rnd.NextSingle(), 0f), run);
         check.Expect(town is { Turns: 1, Torn: 0, Foreign: 0, Baked: true } && town.LampsInSet == lamps && _areaHalve == 0, $"a run through a town changed its light, or showed a surface in another's: {town}");
         check.Expect(town.Coarse <= 60, $"what the player ran up to had less than half its density for {town.Coarse} frames in a row: {town}");
         check.Expect(town.Blurred <= 60 || PoolLimit == 1, $"what the player ran up to went without its full density for {town.Blurred} frames in a row on {PoolLimit} pages: {town}");
         check.Expect(_evicted > evicted, "precondition: the pool is too small for the detail of all the places they came by");
+        check.Expect(packPerFrame == CrowdedArea.PackOfAFrame || town.Cut - cut > 500, $"precondition: {town.Cut - cut} frames ended before the pass that they packed did");
     }
 
     // Given an area whose lamps went for want of room
