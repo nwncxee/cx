@@ -262,6 +262,51 @@ internal static class SpellbookSelfCheck
                       && SpellbookStore.StripPort("host:") == "host:" && SpellbookStore.StripPort("host:123456") == "host:123456"
                       && SpellbookStore.StripPort("Singleplayer") == "Singleplayer" && SpellbookStore.StripPort("") == "",
                 "StripPort drops only a trailing :port of one to five digits");
+
+            // A character on a server's vault is keyed by its file there, so a disguise or rename keeps its data, and
+            // what older builds filed under each name shown is copied over once. Oracle: key names written by hand.
+            const string server = "203.0.113.7:5121";
+            string trueName = server + PlayerIdentity.Sep + "Anna Smith", disguise = server + PlayerIdentity.Sep + "Hooded Stranger";
+            string vaultKey = PlayerIdentity.KeyFor(server, "AnnaSmith", trueName);
+            string oddFile = SpellbookStore.HostIdentityKey(PlayerIdentity.KeyFor(server, "anna.smith", trueName));
+            string otherOddFile = SpellbookStore.HostIdentityKey(PlayerIdentity.KeyFor(server, "anna+smith", trueName));
+            string tildeName = SpellbookStore.HostIdentityKey(server + PlayerIdentity.Sep + "~AnnaSmith");
+            check.Expect(vaultKey == PlayerIdentity.KeyFor(server, "annasmith", disguise) && PlayerIdentity.HasCharacter(vaultKey)
+                      && SpellbookStore.HostIdentityKey(vaultKey) == "203_0_113_7__~annasmith"
+                      && SpellbookStore.HostIdentityKey(PlayerIdentity.KeyFor("203.0.113.7:5122", "annasmith", trueName)) == "203_0_113_7__~annasmith"
+                      && tildeName == "203_0_113_7__annasmith" && oddFile != otherOddFile
+                      && PlayerIdentity.KeyFor(server, "", disguise) == disguise,
+                $"a vault character's key holds its file and not the name shown, never meets a name's key, and is the name when there is no file (key='{SpellbookStore.HostIdentityKey(vaultKey)}', tilde='{tildeName}', odd='{oddFile}' vs '{otherOddFile}')");
+
+            ReadOnlySpan<CxBuffStep> own = stackalloc CxBuffStep[] { new() { SpellId = 74, ClassIdx = 0 } };
+            ReadOnlySpan<CxBuffStep> worn = stackalloc CxBuffStep[] { new() { SpellId = 99, ClassIdx = 0 } };
+            SpellbookStore.SaveBuffSeq(trueName, "fight", own);
+            SpellbookStore.SaveExclusions(trueName, new HashSet<uint> { 58 });
+            SpellbookStore.SaveBuffSeq(disguise, "fight", worn);
+            SpellbookStore.SaveBuffSeq(disguise, "travel", worn);
+            SpellbookStore.ForgetMigrationCache();
+            int before = SpellbookStore.Adoptions;
+            SpellbookStore.AdoptName(vaultKey, server + PlayerIdentity.Sep);
+            int unnamed = SpellbookStore.Adoptions - before;
+            SpellbookStore.AdoptName(vaultKey, trueName);
+            string first = string.Join(",", SpellbookStore.ListBuffSeqs(vaultKey));
+            SpellbookStore.AdoptName(vaultKey, disguise);
+            string both = string.Join(",", SpellbookStore.ListBuffSeqs(vaultKey));
+            int adopted = SpellbookStore.Adoptions - before;
+            Span<CxBuffStep> fight = stackalloc CxBuffStep[4];
+            int fightN = SpellbookStore.LoadBuffSeq(vaultKey, "fight", fight);
+            SpellbookStore.LoadExclusions(vaultKey, seen);
+            check.Expect(unnamed == 0 && first == "fight" && both == "fight,travel" && adopted == 2
+                      && fightN == 1 && fight[0].SpellId == 74 && seen.Count == 1 && seen.Contains(58),
+                $"each name's sets reach the vault character when it is first shown, and what it holds already stays (first={first}, both={both}, adopted={adopted}, fight={fight[0].SpellId}, excl={seen.Count})");
+
+            SpellbookStore.DeleteBuffSeq(vaultKey, "travel");
+            SpellbookStore.ForgetMigrationCache();
+            SpellbookStore.AdoptName(vaultKey, disguise);
+            string later = string.Join(",", SpellbookStore.ListBuffSeqs(vaultKey));
+            string left = string.Join(",", SpellbookStore.ListBuffSeqs(disguise));
+            check.Expect(later == "fight" && left == "fight,travel" && SpellbookStore.Adoptions - before == 2,
+                $"a name is copied once: a sequence deleted afterwards stays deleted in a new session, and the name's own entries are left in place (vault={later}, name={left})");
         }
         finally
         {

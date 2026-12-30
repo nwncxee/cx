@@ -4,10 +4,9 @@ using CX.Engine;
 
 namespace CX.Framework;
 
-/// <summary>Who is playing where, for per-character persisted state such as the radial layout: the connected
-/// server's <c>ip:port</c> and the local creature's first + last name off its stats block -- not the display name,
-/// which a disguise (<c>SetName</c>) rewrites into the override field. Cold reads through the app object; the
-/// address call heap-allocates a CExoString, so never per frame. Empty parts when not in a game.</summary>
+/// <summary>Who is playing where, for per-character persisted state such as the radial layout: the connected server's
+/// <c>ip:port</c> and the character's file on its vault, or its name when it has none. Cold reads through the app
+/// object; the address call heap-allocates a CExoString. Empty parts when not in a game.</summary>
 public static unsafe class PlayerIdentity
 {
     private const int MaxNameLen = 128;
@@ -127,7 +126,7 @@ public static unsafe class PlayerIdentity
     }
 
     /// <summary>The local creature's "First Last" (either half alone when the other is empty), "" when there is
-    /// no local creature. Survives a disguise: the override name lives in another field.</summary>
+    /// no local creature. The name others see: a disguise (<c>CNWCCreature::SetName</c>) overwrites both halves.</summary>
     public static string CharacterName()
     {
         IntPtr obj = Creature();
@@ -168,11 +167,33 @@ public static unsafe class PlayerIdentity
         return Convert.ToHexString(digest.AsSpan(0, 4)).ToLowerInvariant();
     }
 
-    /// <summary>Both halves as one key, <c>server|character</c>; the character half may be empty before the roster fills.</summary>
-    public static string Key() => ServerAddress() + Sep + CharacterName();
-    /// <summary>True when a <see cref="Key"/> carries a character (the roster had the local player).</summary>
+    /// <summary>Server and character as one key: <c>server| ~file</c> for a character on the server's vault, which a
+    /// disguise or rename leaves alone, else <c>server|name</c>. The character half is empty until the creature exists.</summary>
+    public static string Key() => Key(out _);
+
+    /// <summary><see cref="Key()"/>, and in <paramref name="nameKey"/> the <c>server|name</c> key of the name shown now.</summary>
+    public static string Key(out string nameKey)
+    {
+        string server = ServerAddress();
+        nameKey = server + Sep + CharacterName();
+        return Creature() == IntPtr.Zero ? nameKey : KeyFor(server, SanitizePart(RustHost.LoginVaultFile(server)), nameKey);
+    }
+
+    internal static string KeyFor(string server, string vaultFile, string nameKey)
+        => vaultFile.Length == 0 ? nameKey : server + Sep + VaultMark + vaultFile.ToLowerInvariant();
+
+    /// <summary>True when a <see cref="Key()"/> names its character by vault file.</summary>
+    internal static bool IsVaultKey(string key)
+    {
+        int sep = key.IndexOf(Sep, StringComparison.Ordinal);
+        return sep >= 0 && key.AsSpan(sep + Sep.Length).StartsWith(VaultMark);
+    }
+
+    /// <summary>True when a <see cref="Key()"/> carries a character (the roster had the local player).</summary>
     public static bool HasCharacter(string key) => !key.EndsWith(Sep, StringComparison.Ordinal);
     internal const string Sep = "|";
+    /// <summary>Marks a vault file. <see cref="CharacterName"/> trims its halves, so no name starts with this.</summary>
+    internal const string VaultMark = " ~";
 
     /// <summary>Engine bytes as chars one-to-one, as the roster and the plate read them.</summary>
     private static string Text(byte* buf, uint len)

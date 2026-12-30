@@ -24,11 +24,19 @@ Opening your spellbook (using NWN's normal spellbook key or button) brings up th
 
 ### One character on several servers
 
-CX files loadouts, Spell Radial profiles, buff sequences, and Quickcast exclusions under the server's address and the character's name. The port is not part of that address, so a world that runs several servers on one address and different ports shows the same data for a character on all of them.
+CX files loadouts, Spell Radial profiles, buff sequences, and Quickcast exclusions under the server's address and the character. The port is not part of that address, so a world that runs several servers on one address and different ports shows the same data for a character on all of them.
 
 Earlier versions did include the port, which gave the same character a separate, empty set on each of those servers. The first time such a character logs in after updating, CX copies what was saved under every port of that address into the shared set. Where two servers both had an entry of the same name, the one from the server you are logging in to is kept. The copy happens once per character, and the old per-port entries are left in `cx.cfg`.
 
 Servers on different addresses still keep separate data.
+
+### Disguises and renames
+
+On a server that keeps your characters for you (a server vault, as most persistent worlds have), CX knows a character by its file there and not by its name. A disguise, a new name, or a title added to the name leaves your loadouts, radial profiles, sequences, and hidden spells as they were.
+
+Earlier versions went by the name, so every disguise had a separate set. The first time you wear a name after updating, CX copies what was saved under it into the character's one set. If the character already has an entry of the same name, that one is kept, and hidden spells are copied only while the character has none. The old entries are left in `cx.cfg`.
+
+A character is still known by its name in single player, on a server that takes characters from your own computer, and as a DM. That also goes for a character you have just made on a server, until the next time you log in with it.
 
 ## NWN2-Style Quickcast Widget
 
