@@ -29,7 +29,7 @@ Click the line, or press **Enter**, to start typing. The button at its left end 
 
 **Escape** also stops typing. Your text is kept, unless you turn off **Keep unsent drafts** (`chat.drafts`); then **Escape** clears it, as the game does.
 
-The bar can be moved. Point at it and drag the handle at its right end, or drag the edge to change its width. **Put the input line back** on the gear page returns it to its place at full width.
+Until you move it, the bar is level with the game's compass. To move it, point at it and drag the handle at its right end. Drag the edge to change only its width. **Put the input line back** on the gear page returns it to its place at full width.
 
 **Lock the input line**, below that choice, keeps the bar where it is and takes its handles away. It is separate from the windows' own locks.
 

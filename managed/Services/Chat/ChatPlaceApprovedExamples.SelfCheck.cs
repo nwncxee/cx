@@ -99,6 +99,13 @@ internal static class ChatPlaceApprovedExamples
         // Then the window and the input line stand 17 pixels higher, clear of the bar
         m.Follow(1920f, 1080f, 0f, m.StripRise(1920f, 1080f) + 17f);
         check.Expect(At(m, 0, 882, 720, 120) && m.BarHome(1920f, 1080f, 17f) is { Y: 1002, H: 28 }, $"G6 the chat stands clear of a taller quickbar ({Show(m)})");
+
+        // Given the game's compass, which ends 56 pixels from the foot of the screen, and CX's quickbar, 52 pixels tall
+        // Then the input line ends where the compass does; without the compass it stands on the quickbar, as over a taller one
+        float level = Quickbar.QuickbarService.ChatLift(1920f, 1080f, 1f, 1028f, compass: true);
+        check.Expect(m.BarHome(1920f, 1080f, level).Bottom == 1024f, $"G6 the input line ends level with the compass, at 1024 (lift {level})");
+        check.Expect(Quickbar.QuickbarService.ChatLift(1920f, 1080f, 1f, 1028f, compass: false) == 19f && Quickbar.QuickbarService.ChatLift(1920f, 1080f, 1f, 1000f, compass: true) == 47f,
+            "G6 with no compass, or over a quickbar that reaches higher, it stands on the quickbar");
     }
 
     private static KeyValuePair<string, string>[] Old(params (string Key, string Value)[] changed)
@@ -214,6 +221,9 @@ internal static class ChatPlaceApprovedExamples
                 "G13 the handle and the edge are at the right end");
             bar.Press(ChatStripZone.Width, 717, 1033); bar.Motion(517, 1033); bar.Release(517, 1033);
             check.Expect(bar.Rect is { X: 0, Y: 1019, W: 520, H: 28 }, $"G13 the edge narrows it ({bar.Rect.W})");
+            bar.Sync(1920, 1080, 1f, m.BarHome(1920f, 1080f, 23f));
+            check.Expect(!place.IsPlaced && bar.Rect is { X: 0, Y: 996, W: 520 }, $"G13 with only its width changed it still follows its place ({bar.Rect.Y})");
+            bar.Sync(1920, 1080, 1f, home);
             bar.Press(ChatStripZone.Move, 505, 1033); bar.Motion(705, 733); bar.Release(705, 733);
             var next = new ChatInputBar();
             next.Sync(1920, 1080, 1f, home);

@@ -37,18 +37,15 @@ internal sealed class ChatInputBar
 
     private static WindowPlacement Place => ChatKnobs.InputPlacement;
 
-    /// <summary>The bar's place on this screen: <paramref name="r"/> until the player moves it. True when it moved. Allocates
+    /// <summary>The bar's place on this screen: <paramref name="r"/> until the player moves it or changes its width. True when it moved. Allocates
     /// nothing.</summary>
     public bool Sync(float vw, float vh, float scale, CxRect r)
     {
         _vw = vw; _vh = vh; _scale = scale; _homeW = r.W;
         if (_frame.Active || vw <= 0f || vh <= 0f) return false;
-        if (Place.IsPlaced)
-        {
-            float w = Place.W!.V;
-            if (w > 0f) r.W = System.Math.Clamp(w, System.MathF.Min(MinPx * scale, vw), vw);
-            Place.ResolvePosition((int)vw, (int)vh, r.W, r.H, r.X, r.Y, out r.X, out r.Y);
-        }
+        float w = Place.W!.V;
+        if (w > 0f) r.W = System.Math.Clamp(w, System.MathF.Min(MinPx * scale, vw), vw);
+        if (Place.IsPlaced) Place.ResolvePosition((int)vw, (int)vh, r.W, r.H, r.X, r.Y, out r.X, out r.Y);
         if (r.X == Rect.X && r.Y == Rect.Y && r.W == Rect.W && r.H == Rect.H) return false;
         Rect = r;
         return true;
@@ -76,7 +73,11 @@ internal sealed class ChatInputBar
 
     private void Save(bool resized)
     {
-        if (resized) Place.SaveWidth(System.MathF.Abs(Rect.W - _homeW) < 0.5f ? 0f : Rect.W);
+        if (resized)
+        {
+            Place.SaveWidth(System.MathF.Abs(Rect.W - _homeW) < 0.5f ? 0f : Rect.W);
+            if (!Place.IsPlaced) return;   // a line that was never moved keeps following its place
+        }
         Place.SavePosition(Rect.X, Rect.Y, Rect.W, Rect.H, (int)_vw, (int)_vh);
     }
 }

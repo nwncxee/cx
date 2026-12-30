@@ -179,7 +179,7 @@ public sealed partial class SettingsWindow
             if (win.InputMode == InputMode.Bar)
                 AddToggle(rows, SetAct.LockInput, "Lock the input line", ChatKnobs.InputLocked.V, 0,
                           "Keeps the input line where it is, at the width it has. Its handles go away.");
-            if (win.InputMode == InputMode.Bar && ChatKnobs.InputPlacement.IsPlaced)
+            if (win.InputMode == InputMode.Bar && (ChatKnobs.InputPlacement.IsPlaced || !ChatKnobs.InputPlacement.W!.IsDefault))
                 rows.Add(new Row { Ctl = KnobKind.Button, Act = SetAct.ResetInputBar, Text = "Put the input line back",
                                    HelpText = "Moves the input line back under the chat, where the game has it, at its full width." });
         }

@@ -290,18 +290,26 @@ public sealed unsafe partial class QuickbarService
         return CxShowing && l.W > 0f;
     }
 
-    /// <summary>How many screen pixels CX's quickbar, where it first stands, reaches up over the foot of the game's chat
-    /// layout, which is made for the game's lower bar: the chat moves up by that much. 0 once the player placed the bar.
-    /// Per frame: allocates nothing.</summary>
+    /// <summary>How many screen pixels the chat stands above the game's place for it, which is made for the game's lower
+    /// quickbar: clear of CX's where that first stands, and with the input line level with the compass. 0 with the game's
+    /// quickbar. Per frame: allocates nothing.</summary>
     internal static float ChatLift(float vw, float vh, float guiScale)
     {
-        if (!CxShowing || QuickbarKnobs.IsVertical || vw <= 0f || vh <= 0f) return 0f;
+        if (!CxShowing || vw <= 0f || vh <= 0f) return 0f;
         float top = vh;
-        if (!_cx.LooseMode) HomeTop(_cx.Layout, 0, 0f, QuickbarKnobs.Placement, vw, vh, ref top);
-        else
-            for (int k = 0; k < Math.Clamp(_cx.LooseCount, 1, QuickbarLayout.Sets); k++)
-                HomeTop(_cx.Loose[k], k, QuickbarKnobs.GapY.V, QuickbarKnobs.LoosePlacements[k], vw, vh, ref top);
-        return Math.Max(0f, RustHost.ChatStockStrip(vw, vh, guiScale).Bottom - top);
+        int loose = QuickbarKnobs.IsVertical || !_cx.LooseMode ? 0 : Math.Clamp(_cx.LooseCount, 1, QuickbarLayout.Sets);
+        for (int k = 0; k < loose; k++) HomeTop(_cx.Loose[k], k, QuickbarKnobs.GapY.V, QuickbarKnobs.LoosePlacements[k], vw, vh, ref top);
+        if (!QuickbarKnobs.IsVertical && !_cx.LooseMode) HomeTop(_cx.Layout, 0, 0f, QuickbarKnobs.Placement, vw, vh, ref top);
+        return ChatLift(vw, vh, guiScale, top, CompassShows);
+    }
+
+    /// <summary>The lift over a quickbar whose top is at <paramref name="top"/>. The game's chat window and its compass end at
+    /// the same height, over its input line; CX's line is not under the compass but beside it, so it ends there too.</summary>
+    internal static float ChatLift(float vw, float vh, float guiScale, float top, bool compass)
+    {
+        float foot = RustHost.ChatStockStrip(vw, vh, guiScale).Bottom;
+        if (compass) top = Math.Min(top, RustHost.ChatStockWindow(vw, vh, guiScale, ChatPane.Whole, 0f).Bottom);
+        return Math.Max(0f, foot - top);
     }
 
     private static void HomeTop(QuickbarLayout l, int bar, float gap, WindowPlacement place, float vw, float vh, ref float top)
