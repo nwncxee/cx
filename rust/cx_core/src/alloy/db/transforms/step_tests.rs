@@ -349,16 +349,31 @@ fn numbers_that_are_none_stop_nothing() {
     let mut s = Stage::new(16, 64);
     let (man, hat) = (s.make([1.0, 0.0, 0.0], 3, true), s.make([0.0; 3], 1, false));
     s.rides(hat, man, 2, 0);
+    // nor is it what the audit looks for
+    let sound = |s: &mut Stage, x: f32| {
+        s.x.audit_all(&s.w.clone());
+        for k in 0.. {
+            let Some((what, n)) = s.x.audited(k) else { break };
+            assert_eq!(n, 0, "{what} with {x}");
+        }
+    };
     for x in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX, 0.0, -1.0] {
         s.goes(man, [x, 0.0, 0.0]);
         s.settle();
+        sound(&mut s, x);
         s.set(s.w.obj_scale, index(man), x);
         s.goes(man, [1.0, 0.0, 0.0]);
         s.settle();
         s.settle();
+        sound(&mut s, x);
         s.set(s.w.obj_rot, index(man), [x, x, 0.0, 1.0]);
         s.w.mark_object(index(man), XFORM);
+        s.x.rows[index(man)].vis_scale = x;
+        s.x.head.scales += 1;
         s.settle();
+        sound(&mut s, x);
+        s.x.rows[index(man)].vis_scale = 1.0;
+        s.x.head.scales += 1;
         s.set(s.w.obj_scale, index(man), 1.0);
         s.set(s.w.obj_rot, index(man), UNTURNED);
     }

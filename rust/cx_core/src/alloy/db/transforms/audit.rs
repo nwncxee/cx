@@ -45,6 +45,11 @@ pub(super) struct Audit {
     pub(super) last: [i32; KINDS],
 }
 
+/// Whether `a` is not what `b` is. What is no number equals nothing, and is still what was written.
+fn other(a: &[f32], b: &[f32]) -> bool {
+    a.iter().zip(b).any(|(a, b)| a != b && !(a.is_nan() && b.is_nan()))
+}
+
 impl Xforms {
     /// Walks one share, and closes the walk after its last.
     pub(super) fn audit(&mut self, w: &World) {
@@ -85,12 +90,12 @@ impl Xforms {
         }
         wrong(Kind::Waits, r.marks & mark::WAITS != 0);
         wrong(Kind::Owed, r.flags & flag::CHILDREN_DUE != 0);
-        wrong(Kind::Moved, r.flags & flag::MOVED != 0 || r.composed_at != self.head.pose_gen || w.obj_pos(i) != r.from_pos || w.obj_rot(i) != r.from_rot || w.obj_scale(i) != r.from_scale);
+        wrong(Kind::Moved, r.flags & flag::MOVED != 0 || r.composed_at != self.head.pose_gen || other(&w.obj_pos(i), &r.from_pos) || other(&w.obj_rot(i), &r.from_rot) || other(&[w.obj_scale(i)], &[r.from_scale]));
         // one part a walk, another one each time
         let parts = w.parts_of(i);
         let p = parts.start + self.audit.walk % parts.len().max(1);
         wrong(Kind::Posed, !parts.is_empty() && w.parts().live_at(p) && !self.drawn_as_posed(w, i, p));
-        wrong(Kind::Scale, self.scale_said(w, i).is_some_and(|s| s != r.from_attach));
+        wrong(Kind::Scale, self.scale_said(w, i).is_some_and(|s| other(&[s], &[r.from_attach])));
         let l = self.levels[i];
         wrong(Kind::Levels, (l.levels >= 2) != (l.at != 0) || l.at != 0 && self.lod_list[l.at as usize - 1] as usize != i);
     }
