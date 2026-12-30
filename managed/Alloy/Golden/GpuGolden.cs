@@ -179,6 +179,7 @@ internal static partial class GpuGolden
         ReflShadeSelfCheck(vk, check, log);
         ShadowPlaneSelfCheck(vk, check, log);
         NearMoverSelfCheck(vk, check, log);
+        MoverDebtSelfCheck(vk, check, log);
         AmbientClassApprovedSelfCheck(vk, check, log);
         SofteningApprovedSelfCheck(vk, check, log);
         TranslucenceApprovedSelfCheck(vk, check, log);

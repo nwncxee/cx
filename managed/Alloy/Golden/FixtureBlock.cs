@@ -26,6 +26,13 @@ internal sealed class FixtureBlock(LooseMember[] members, int bytes)
         return this;
     }
 
+    /// <summary>...and one float.</summary>
+    internal FixtureBlock SetEach(string name, ReadOnlySpan<float> elements)
+    {
+        for (int i = 0; i < elements.Length; i++) Lanes(name, i, elements.Slice(i, 1));
+        return this;
+    }
+
     private FixtureBlock Lanes<T>(string name, int element, ReadOnlySpan<T> lanes) where T : unmanaged
     {
         int i = Array.FindIndex(members, m => m.Name == name);

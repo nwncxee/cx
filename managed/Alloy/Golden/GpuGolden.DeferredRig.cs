@@ -41,10 +41,23 @@ internal sealed class DeferredRigScene
     internal float[] PartAlpha = [];
     /// <summary>The stock point-light curve alone: no near-field core, no subsurface leak, no wrap of either kind.</summary>
     internal bool Plain;
+    /// <summary>What the lightmap says of each ownership slot; none = every slot unbaked.</summary>
+    internal RigChart[] Charts = [];
+    /// <summary>The creatures under the cube slots' lights. A slot's map of movers is dark all over, so where a creature's
+    /// shadow falls is what its sphere alone says.</summary>
+    internal RigMover[] Movers = [];
     /// <summary>The froxel table built by the shipped light grid (<c>cx_alloy::light_grid</c>, its begin and record as
     /// a frame calls them) into its own table, rather than dispatched here into the rig's.</summary>
     internal bool RustGrid;
 }
+
+/// <summary>One slot's record as <c>CxChart</c> reads it: the rect on its page (page, u, v, scale), then the set numbers of the
+/// four lights whose movers it has a share for.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal readonly record struct RigChart(Vector4 Rec, Vector4 Pick);
+
+/// <summary>A creature's sphere (xyz, radius) and the cube slot whose light it stands in.</summary>
+internal readonly record struct RigMover(int Slot, Vector4 Ball);
 
 /// <summary>One pixel of a rig scene, in the order <c>CxRigPixel</c> reads it: the <c>CxGbuf</c> fields the twin packs,
 /// the record texel's four slots and visibilities, then how far the frame depth sits past the record's (a share).</summary>
@@ -145,12 +158,14 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>The froxel table the walk reads: the rig's own, or the light grid's, which the grid keeps.</summary>
         public BufferId WalkCounts, WalkIdx, WalkMovers;
         public ImageId Tex2D, TexU2D, Tex2DArray, Depth2DArray, TexCube, TexCubeArray, DepthCubeArray, Tex3D;
+        /// <summary>The half-size share the mover debt answers with, and its lights' map of movers: null in a scene with none.</summary>
+        public ImageId Debt, MoverCubes;
         public SamplerId Linear, Shadow;
 
         public void Destroy(VkBackend vk)
         {
             foreach (ImageId i in (ReadOnlySpan<ImageId>)[G0, G1, G2, Depth, Vis, Key, Hdr, Rec, Tex2D, TexU2D, Tex2DArray,
-                                                          Depth2DArray, TexCube, TexCubeArray, DepthCubeArray, Tex3D]) vk.Destroy(i);
+                                                          Depth2DArray, TexCube, TexCubeArray, DepthCubeArray, Tex3D, Debt, MoverCubes]) vk.Destroy(i);
             foreach (BufferId b in (ReadOnlySpan<BufferId>)[Lights, Counts, Idx, Movers, Stats, Draws, Chart, Pass, Def,
                                                             LooseWalk, LooseFilm, LooseBuild, ZeroUbo, Read]) vk.Destroy(b);
         }
@@ -215,7 +230,8 @@ public sealed unsafe partial class AlloyRenderer
         f.Lights = RigBuffer(vk, MemoryMarshal.AsBytes(sc.Lights.AsSpan()), BufferUse.Storage, "rig lights");
         f.Counts = vk.CreateBuffer(new BufferDesc(clusters * AlloyLights.ClusterHeadWords * sizeof(uint), BufferUse.Storage, MemoryKind.Device, "rig froxel heads"));
         f.Idx = vk.CreateBuffer(new BufferDesc((long)clusters * AlloyLights.ClusterCap * sizeof(uint), BufferUse.Storage, MemoryKind.Device, "rig froxel lists"));
-        f.Movers = vk.CreateBuffer(new BufferDesc(CasterPass.MaxCubes * CasterPass.DynSpheres * 16, BufferUse.Storage, MemoryKind.Device, "rig movers"));
+        f.Movers = sc.Movers.Length > 0 ? RigBuffer(vk, MemoryMarshal.AsBytes(RigBalls(sc)), BufferUse.Storage, "rig movers")
+                 : vk.CreateBuffer(new BufferDesc(CasterPass.MaxCubes * CasterPass.DynSpheres * 16, BufferUse.Storage, MemoryKind.Device, "rig movers"));
         f.Stats = vk.CreateBuffer(new BufferDesc(VkDefStatsWords * sizeof(uint), BufferUse.Storage | BufferUse.CopySrc,
                                                  MemoryKind.Device, "rig stats"));
         int slots = Math.Max(sc.Sheen.Length, 1);
@@ -224,7 +240,8 @@ public sealed unsafe partial class AlloyRenderer
         for (int i = 0; i < slots; i++) draws[i].Alpha = i < sc.PartAlpha.Length ? sc.PartAlpha[i] : 1f;
         for (int i = 0; i < sc.Sheen.Length; i++) draws[i].Ext.Ext1 = sc.Sheen[i];
         f.Draws = RigBuffer(vk, MemoryMarshal.AsBytes(draws.AsSpan()), BufferUse.Storage, "rig draws");
-        f.Chart = vk.CreateBuffer(new BufferDesc(slots * LightmapBake.RecFloats * sizeof(float) * 2, BufferUse.Storage, MemoryKind.Device, "rig chart"));
+        f.Chart = sc.Charts.Length > 0 ? RigBuffer(vk, MemoryMarshal.AsBytes(sc.Charts.AsSpan()), BufferUse.Storage, "rig chart")
+                : vk.CreateBuffer(new BufferDesc(slots * LightmapBake.RecFloats * sizeof(float) * 2, BufferUse.Storage, MemoryKind.Device, "rig chart"));
         f.Pass = vk.CreateBuffer(new BufferDesc(PassBytes, BufferUse.Uniform, MemoryKind.Upload, "rig pass block"));
         f.Def = vk.CreateBuffer(new BufferDesc(Std140.BlockBytes<DeferredBlock>(), BufferUse.Uniform, MemoryKind.Upload, "rig deferred block"));
         f.ZeroUbo = vk.CreateBuffer(new BufferDesc(ZeroUboBytes, BufferUse.Uniform, MemoryKind.Device, "rig zero block"));
@@ -266,7 +283,10 @@ public sealed unsafe partial class AlloyRenderer
         int w = sc.W, h = sc.H, lights = sc.Lights.Length / DeferredRigScene.LightFloats;
         Matrix4x4 vp = sc.View * sc.Proj;
         if (!Matrix4x4.Invert(vp, out Matrix4x4 invVp)) return null;
-        RigBlocks(vk, sc, f, walk, film, build, invVp, out byte[] pass, out byte[] def);
+        RigBlocks(sc, invVp, out byte[] pass, out byte[] def);
+        f.LooseWalk = RigLoose(vk, walk, sc, lights, w);
+        f.LooseFilm = RigLoose(vk, film, sc, lights, w);
+        f.LooseBuild = RigLoose(vk, build, sc, lights, w);
         BufferId cases = RigBuffer(vk, MemoryMarshal.AsBytes(sc.Pixels.AsSpan()), BufferUse.Storage, "rig pixels");
         if (cases.IsNull || f.LooseWalk.IsNull || f.LooseFilm.IsNull || f.LooseBuild.IsNull) { vk.Destroy(cases); return null; }
         var cl = new CommandList("rig frame", 1 << 20, log);
@@ -275,14 +295,7 @@ public sealed unsafe partial class AlloyRenderer
         cl.ClearImage(f.Hdr);
         cl.ZeroBuffer(f.Stats);
 
-        cl.SetPipeline(fill);
-        cl.BindSet(0, new BindSet(default, [new BufferBinding(SsboSlots.GoldenIn, cases), new BufferBinding(SsboSlots.Chart, f.Chart)],
-            default, [new ImageBinding(0, f.G0), new ImageBinding(1, f.G1), new ImageBinding(2, f.G2), new ImageBinding(3, f.Depth),
-                      new ImageBinding(4, f.Vis), new ImageBinding(5, f.Key)]));
-        var fp = new RigFillPush { W = w, H = h, Pzz = sc.Proj.M33, Pzw = sc.Proj.M43 };
-        cl.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<RigFillPush>(in fp)));
-        cl.Dispatch((w + 7) / 8, (h + 7) / 8);
-
+        RigFill(cl, sc, f, fill, cases);
         (f.WalkCounts, f.WalkIdx, f.WalkMovers) = (f.Counts, f.Idx, f.Movers);
         if (sc.RustGrid)
         {
@@ -320,6 +333,18 @@ public sealed unsafe partial class AlloyRenderer
         return px;
     }
 
+    /// <summary>The scene's surfaces into the G-buffer, the frame depth and the shadow record.</summary>
+    private static void RigFill(CommandList cl, DeferredRigScene sc, RigFrame f, PipelineId fill, BufferId cases)
+    {
+        cl.SetPipeline(fill);
+        cl.BindSet(0, new BindSet(default, [new BufferBinding(SsboSlots.GoldenIn, cases), new BufferBinding(SsboSlots.Chart, f.Chart)],
+            default, [new ImageBinding(0, f.G0), new ImageBinding(1, f.G1), new ImageBinding(2, f.G2), new ImageBinding(3, f.Depth),
+                      new ImageBinding(4, f.Vis), new ImageBinding(5, f.Key)]));
+        var fp = new RigFillPush { W = sc.W, H = sc.H, Pzz = sc.Proj.M33, Pzw = sc.Proj.M43 };
+        cl.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<RigFillPush>(in fp)));
+        cl.Dispatch((sc.W + 7) / 8, (sc.H + 7) / 8);
+    }
+
     /// <summary>The light grid's table, volume and stages on <paramref name="vk"/> destroyed, after a golden's frames
     /// through <see cref="DeferredRigScene.RustGrid"/>: the next frame makes them again.</summary>
     internal static void RigGridRelease(VkBackend vk)
@@ -355,13 +380,14 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>The pass block, the deferred block and the three loose blocks, every term a literal of this rig.</summary>
-    private static void RigBlocks(VkBackend vk, DeferredRigScene sc, RigFrame f, VkDefStage walk, VkDefStage film,
-                                  VkDefStage build, in Matrix4x4 invVp, out byte[] pass, out byte[] def)
+    /// <summary>The pass block and the deferred block, every term a literal of this rig.</summary>
+    private static void RigBlocks(DeferredRigScene sc, in Matrix4x4 invVp, out byte[] pass, out byte[] def)
     {
         int w = sc.W, h = sc.H, lights = sc.Lights.Length / DeferredRigScene.LightFloats;
         var pb = default(PassBlock);
         for (int i = 0; i < sc.Cubes.Length; i++) { pb.Light[i] = sc.Cubes[i]; pb.Fade[i].Value = 1f; }
+        foreach (RigMover m in sc.Movers) pb.DynPage[m.Slot].Value = 1f;
+        if (sc.Movers.Length > 0) pb.LocalPlane = new Vector2(0.3f, 1f / 512f);
         pb.LocalSoft = new Vector4(2f, 0f, 0f, 4f);
         pb.LocalFloor = 0.1f;
         pb.Ambient = new Vector3(0.2f);
@@ -390,10 +416,6 @@ public sealed unsafe partial class AlloyRenderer
         };
         def = new byte[Std140.BlockBytes<DeferredBlock>()];
         MemoryMarshal.Write(def, in b);
-
-        f.LooseWalk = RigLoose(vk, walk, sc, lights, w);
-        f.LooseFilm = RigLoose(vk, film, sc, lights, w);
-        f.LooseBuild = RigLoose(vk, build, sc, lights, w);
     }
 
     /// <summary>Stage <paramref name="st"/>'s loose block filled with the rig's literals, on a buffer of its own.</summary>
@@ -418,6 +440,7 @@ public sealed unsafe partial class AlloyRenderer
             .Set("uPad", [2f / w, 2f / sc.H])
             .Set("uTally", 0)
             .Set("uWalkCount", 1)
+            .SetEach("uSlotLight", RigSlotLights(sc))
             .Bytes;
         return RigBuffer(vk, loose, BufferUse.Uniform, "rig loose");
     }
@@ -453,7 +476,7 @@ public sealed unsafe partial class AlloyRenderer
                     });
                     break;
                 case VkBindKind.StorageImage:
-                    images[ni++] = new ImageBinding(o.Binding, o.Binding == 0 ? f.Hdr : f.Rec, default, 0);
+                    images[ni++] = new ImageBinding(o.Binding, o.Name == "uMoverOccOut" ? f.Debt : o.Binding == 0 ? f.Hdr : f.Rec, default, 0);
                     break;
                 default:
                     sampled[nt++] = o.Binding switch
@@ -471,7 +494,7 @@ public sealed unsafe partial class AlloyRenderer
                             "sampler2DArrayShadow" => new ImageBinding(o.Binding, f.Depth2DArray, f.Shadow),
                             "samplerCube" => new ImageBinding(o.Binding, f.TexCube, f.Linear),
                             "samplerCubeArray" => new ImageBinding(o.Binding, f.DepthCubeArray, f.Linear),
-                            "samplerCubeArrayShadow" => new ImageBinding(o.Binding, f.DepthCubeArray, f.Shadow),
+                            "samplerCubeArrayShadow" => new ImageBinding(o.Binding, o.Name == "uLocalDynShadow" && !f.MoverCubes.IsNull ? f.MoverCubes : f.DepthCubeArray, f.Shadow),
                             "sampler3D" => new ImageBinding(o.Binding, f.Tex3D, f.Linear),
                             _ => new ImageBinding(o.Binding, f.Tex2D, f.Linear),
                         },

@@ -133,8 +133,9 @@ float CxDebtAt(ivec2 p, float z, float viewDepth)
             vec3 c, L; float att, f2, nr, nl;
             if (!CxPointLight(uLights[li * 2], cs.rgb, worldPos, g.N, c, L, att, f2, nr, nl) || nl <= 0.0) continue;
             float lum = dot(CxPointDiffuse(c, att, nr, nl), vec3(0.2126, 0.7152, 0.0722));
+            // a light past the four the surface's pick holds owes its mover's shadow too, by estimate: two surfaces side
+            // by side pick different lights, and a shadow left out of one of them ends at its edge
             int ch = CxPickChan(CxLightSet(int(cs.w)), g.lmPick);
-            if (ch >= 4) continue;
             CxMoverOwe(slot, ch, lum, nr, true, worldPos, g.N, dfade, g.lmMover, g.lmTexel, lmSub);
         }
     // a baked shadow keeps uLocalFloor of its light (cx_bake_f), so a mover's takes back only the rest; the channel
