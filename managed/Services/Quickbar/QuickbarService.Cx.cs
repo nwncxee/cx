@@ -290,6 +290,27 @@ public sealed unsafe partial class QuickbarService
         return CxShowing && l.W > 0f;
     }
 
+    /// <summary>How many screen pixels CX's quickbar, where it first stands, reaches up over the foot of the game's chat
+    /// layout, which is made for the game's lower bar: the chat moves up by that much. 0 once the player placed the bar.
+    /// Per frame: allocates nothing.</summary>
+    internal static float ChatLift(float vw, float vh, float guiScale)
+    {
+        if (!CxShowing || QuickbarKnobs.IsVertical || vw <= 0f || vh <= 0f) return 0f;
+        float top = vh;
+        if (!_cx.LooseMode) HomeTop(_cx.Layout, 0, 0f, QuickbarKnobs.Placement, vw, vh, ref top);
+        else
+            for (int k = 0; k < Math.Clamp(_cx.LooseCount, 1, QuickbarLayout.Sets); k++)
+                HomeTop(_cx.Loose[k], k, QuickbarKnobs.GapY.V, QuickbarKnobs.LoosePlacements[k], vw, vh, ref top);
+        return Math.Max(0f, RustHost.ChatStockStrip(vw, vh, guiScale).Bottom - top);
+    }
+
+    private static void HomeTop(QuickbarLayout l, int bar, float gap, WindowPlacement place, float vw, float vh, ref float top)
+    {
+        if (place.IsPlaced || l.W <= 0f) return;
+        RustHost.QuickbarLooseDefaultPos(bar, false, vw, vh, l.W, l.H, gap, l.S, out _, out float y);
+        top = Math.Min(top, y);
+    }
+
     private static void WriteCxSnapRects(ref SnapRectSink sink)
     {
         if (!CxShowing) return;

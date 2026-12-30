@@ -1,5 +1,6 @@
 using CX.Framework;
 using CX.Ui;
+using CX.Services.Setup;
 
 namespace CX.Services.CombatText;
 
@@ -20,7 +21,7 @@ internal static class CombatTextKnobs
         G = KnobGroup.Declare("combattext", "Interface", "Nameplates & Combat", master: "Enable CX combat text",
             masterHelp: "Draws crisp, outlined damage numbers and combat banners stacked neatly above each target. Off uses stock floating text.",
             parent: "nameplate.enabled", order: 222, title: "Combat text");
-        Enabled = G.Master!.AllowServer();
+        Enabled = G.Master!.Ladder(SetupKnobs.Interface, false, true, true).AllowServer();
         Max = G.Slider("max", "Max numbers per target", 1, 16, 1, 6,
                        help: "Maximum damage numbers shown on one creature at once before older ones disappear.").AllowServer();
         Life = G.Slider("life", "Display duration", 200, 6000, 100, 1200, "ms",

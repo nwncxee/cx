@@ -1,0 +1,53 @@
+# First Launch: Choosing a Setup
+
+!!! info "Good to know first"
+    Have CX installed. If you haven't yet, start with [Install and Set Up](install.md).
+
+The first time you reach the main menu with CX, a window asks how much CX should change. You can take a ready-made setup, adjust one, or skip the question. Nothing you pick is final: every part has its own switch in the settings.
+
+## The setups
+
+| Setup | Windows | Graphics | Sound and camera |
+| --- | --- | --- | --- |
+| **Just the fixes** | The game's own | The game's own | The game's own |
+| **Better graphics, original interface** | The game's own | CX | CX |
+| **CX windows, original graphics** | CX, familiar layout | The game's own | The game's own |
+| **Recommended** | CX, familiar layout | CX | CX |
+| **Everything** | CX, all of them | CX | CX |
+
+**CX, familiar layout** means that things stay where you know them. The chat sits in its usual corner, in the game's own font, with the line you type in always visible. Nameplates, conversations, examine windows and the right-click menu are CX's, and your inventory, spellbook, map and quickbar stay the game's.
+
+**Everything** also replaces the inventory, the spellbook, the area map, the quickbar, the effects list and the action queue.
+
+**Just the fixes** still gives you what CX repairs in the game. You see no CX window, and a later version won't switch one on for you.
+
+## Which one is for me?
+
+- **I only installed CX for the bug fixes, or I want to build my setup from nothing.** Take **Just the fixes**, then switch on what you like, one at a time, in the settings.
+- **I want the game to look better and work as it always did.** Take **Better graphics, original interface**.
+- **I want one or two of the windows.** Take the nearest setup, press **Adjust** and switch the windows on or off there.
+- **I only want to move the game's own windows around.** Press **Adjust** and turn on **Move the game's own windows**. It works with every setup.
+- **I don't know.** Take **Recommended**.
+
+## Adjusting before you start
+
+**Adjust** opens a list with a switch for each CX window, the graphics quality, the window style (the game's own art or flat colours), the text size, the sound, the camera and the character animations. It starts from the setup you had picked. Nothing changes until you press **Use this**.
+
+CX looks at your graphics card and suggests a quality level. If the card can't run CX's renderer, the window says why, and the setups that need it can't be picked.
+
+No setup turns character animations on, and a new installation starts without them. They make characters lean, plant their feet on stairs and react to hits, and not everyone likes that, so you decide.
+
+## Skipping
+
+- **On a new installation**, skipping gives you **Just the fixes**.
+- **If you used CX before this window existed**, it appears once. Press **Keep my setup** and your settings stay as they are.
+
+If you never changed your CX chat windows or your font, those two look different after the update either way. The chat now starts out looking like the [game's own](chatbox.md), and CX uses the game's own fonts.
+
+## After you choose
+
+Turning CX's graphics on or off needs a restart of the game. The window tells you when that is so, and offers to close the game for you.
+
+To see the window again, open the settings with the **gear icon** in the lower-left corner of the main menu and press **Set up CX again** under **General**. CX saves the setup you had before you pick a new one, and **Bring back my earlier setup**, below it, restores that. Press it again to swap back.
+
+Next up: [Settings and First Tour](settings.md).

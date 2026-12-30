@@ -85,7 +85,8 @@ public sealed partial class ChatWindow
     /// scrollbar, padding, and input bar independently of other chat windows.</summary>
     public float Scale = DefaultScale;
     /// <summary>Live chrome scale for this window: <see cref="Metrics.Scale"/> multiplied by its clamped <see cref="Scale"/>.</summary>
-    public float ChromeScale => Metrics.Scale * (float.IsFinite(Scale) ? System.Math.Clamp(Scale, MinScale, MaxScale) : DefaultScale);
+    public float ChromeScale => Metrics.Scale * ClampedScale;
+    private float ClampedScale => float.IsFinite(Scale) ? System.Math.Clamp(Scale, MinScale, MaxScale) : DefaultScale;
     /// <summary>Per-window background opacity in [0,1]: 0 hides the background and frame, 1 draws solid (opaque).</summary>
     public float BgOpacity = DefaultBgOpacity;
     /// <summary>Gradient direction in degrees: 0 runs left to right, 90 top to bottom (Radial ignores it).</summary>
@@ -129,8 +130,8 @@ public sealed partial class ChatWindow
     /// Build reads it to highlight the hovered frame.</summary>
     public int HoveredPortrait = -1;
 
-    /// <summary>The shell sets this each rebuild = own-input && typing. The input strip + dropdown only
-    /// exist (render + hit-test) while it's true.</summary>
+    /// <summary>The shell sets this each rebuild: typing in this window, or an input line that always shows. The input strip
+    /// + dropdown only exist (render + hit-test) while it's true.</summary>
     public bool FooterVisible;
 
     /// <summary>Put the input strip at the top of the window, under the tab bar, instead of along its bottom edge.
@@ -218,6 +219,9 @@ public sealed partial class ChatWindow
         if (isSticky(ch)) Active.StickyChannel = ch;
     }
 
+    /// <summary>A channel picked in the list (<see cref="PickStays"/>).</summary>
+    internal void PickChannel(Channel ch) => SelectChannel(ch, PickStays ? static c => c != Channel.Tell : ChatKnobs.IsSticky);
+
     /// <summary>Advance <see cref="SendChannel"/> to the next selectable channel in <see cref="SendChannels"/> order
     /// (<paramref name="back"/>: previous), wrapping around. Leaves <see cref="Tab.StickyChannel"/> untouched so
     /// stepping past a sticky channel never alters what a non-sticky send reverts to. Returns true when the channel
@@ -288,11 +292,12 @@ public sealed partial class ChatWindow
     /// <summary>The grab bar's height now: 0 with the setting off.</summary>
     public float WinGrabH => StretchesFromTop ? GrabBarPx * ChromeScale : 0f;
     /// <summary>Top y of the tab row, under the grab bar.</summary>
-    public float TabsTop => Y + WinGrabH;
+    public float TabsTop => GameLook ? HeadTop : Y + WinGrabH;
     /// <summary>Whether the window draws tabs, and a row for them: a lone tab is not drawn.</summary>
     public bool HasTabRow => _tabs.Length > 1;
-    /// <summary>The whole header: the grab bar and the tab row, each only when the window has it.</summary>
-    public float HeaderH => WinGrabH + (HasTabRow ? WinTabBarH : 0f);
+    /// <summary>What the body starts under: the grab bar and the tab row, each only when the window has it; in the game's
+    /// look the bar alone.</summary>
+    public float HeaderH => GameLook ? Sizes.Bar : WinGrabH + (HasTabRow ? WinTabBarH : 0f);
     /// <summary>Maximum tab width (when few tabs). Tabs shrink to share the bar evenly.</summary>
     public static float MaxTabW => 120f * Metrics.Scale;
     public float WinMaxTabW => 120f * ChromeScale;
@@ -320,7 +325,7 @@ public sealed partial class ChatWindow
     public static float MinW => 200f * Metrics.Scale;
     public float WinMinW => 200f * ChromeScale;
     public static float MinH => 120f * Metrics.Scale;
-    public float WinMinH => 120f * ChromeScale;
+    public float WinMinH => GameLook ? Sizes.Folded : 120f * ChromeScale;
     /// <summary>Scrollbar track width (px): the engine's own bar under the native look, else a thin gutter at
     /// the body's right edge. The text width reserves it either way, so the wider bar never overlaps a line.</summary>
     public static float ScrollbarW => Render.ChatSkin.Native ? NativeChrome.BarWidth(Metrics.Scale) : 8f * Metrics.Scale;
@@ -410,6 +415,7 @@ public sealed partial class ChatWindow
     public bool OverScrollThumb(float mx, float my)
     {
         if (ContentH <= ViewH || ViewH <= 0f) return false;
+        if (GameLook) return RustHost.ChatScrollbar(Art, out float gt, out float gh).Has(mx, my) && my >= gt && my < gt + gh;
         SyncBar(Render.ChatSkin.Native);
         return _bar.OverThumb(mx, my);
     }
@@ -426,6 +432,7 @@ public sealed partial class ChatWindow
     /// and on its bare track, which stay the window's.</summary>
     private bool BarDown(float mx, float my)
     {
+        if (GameLook) return GameBarDown(mx, my);
         if (ContentH <= ViewH || ViewH <= 0f) return false;
         SyncBar(Render.ChatSkin.Native);
         if (!_bar.MouseDown(mx, my)) return false;
@@ -437,26 +444,31 @@ public sealed partial class ChatWindow
     public bool HeaderShown = true;
 
     /// <summary>Top y of the one-row input strip, inside the frame: along its bottom edge, or with
-    /// <see cref="InputOnTop"/> under the tab bar -- in its place while it hides. Only live while <see cref="FooterVisible"/>.</summary>
-    public float StripTop => InputOnTop ? Y + (HeaderShown ? HeaderH : 0f) : Y + H - WinFooterH;
+    /// <see cref="InputOnTop"/> under the tab bar -- in its place while it hides. In the game's look it hangs under the frame
+    /// (<see cref="StripInside"/>). Only live while <see cref="FooterVisible"/>.</summary>
+    public float StripTop => InputMode == InputMode.Bar ? BarRect.Y
+        : GameLook ? (StripInside ? Y + H - StripH : Y + H)
+        : InputOnTop ? Y + (HeaderShown ? HeaderH : 0f) : Y + H - WinFooterH;
     /// <summary>The dropdown button (closed state) on the strip's top row (where the renderer draws it).</summary>
-    public bool OverDropdownButton(float mx, float my)
-        => mx >= X && mx < X + WinDropdownW && my >= StripTop && my < StripTop + WinFooterH;
+    public bool OverDropdownButton(float mx, float my) => StripZoneAt(mx, my) == ChatStripZone.Button;
     /// <summary>Top y of channel-list item <paramref name="i"/>. The list stacks over the body, away from the window
     /// edge the strip sits on: up from the strip along the bottom, down from it under the tab bar.</summary>
-    public float ChannelItemTop(int i) => InputOnTop ? StripTop + WinFooterH * (i + 1) : StripTop - WinFooterH * (i + 1);
+    public float ChannelItemTop(int i) => StripIsGame ? RustHost.ChatListRowTop(GameList, GameScale, FontRegistry.StockChatPx, i)
+        : InputOnTop ? StripTop + WinFooterH * (i + 1) : StripTop - WinFooterH * (i + 1);
+    internal float ListRowH => StripIsGame ? Sizes.ListRow : WinFooterH;
     /// <summary>Channel-list item under the pointer while open: returns the <see cref="SendChannels"/>
     /// index of the hit channel, or -1. Only selectable rows are hit-testable (Tell hidden when other
     /// channels exist); the row counter runs over visible entries so the geometry matches the renderer.</summary>
     public int ChannelItemAt(float mx, float my)
     {
-        if (mx < X || mx >= X + WinDropdownW) return -1;
+        CxRect box = StripIsGame ? GameList : new CxRect(X, 0f, WinDropdownW, 0f);
+        if (mx < box.X || mx >= box.Right) return -1;
         int row = 0;
-        for (int i = 0; i < SendChannels.Length; i++)
+        foreach (Channel ch in ListOrder)
         {
-            if (!CanSelect(SendChannels[i])) continue;
+            if (!CanSelect(ch)) continue;
             float top = ChannelItemTop(row);
-            if (my >= top && my < top + WinFooterH) return i;
+            if (my >= top && my < top + ListRowH) return System.Array.IndexOf(SendChannels, ch);
             row++;
         }
         return -1;
@@ -484,7 +496,7 @@ public sealed partial class ChatWindow
     private const float TabDragThreshold = 6f;
 
     /// <summary>Whether this window has a grab bar that stretches it.</summary>
-    internal bool StretchesFromTop => ChatKnobs.StretchTop.V;
+    internal bool StretchesFromTop => GameLook || ChatKnobs.StretchTop.V;
 
     /// <summary>The pointer is on the grab bar, as <see cref="SetHoverTab"/> last saw it.</summary>
     private bool _grabHover;
@@ -492,7 +504,7 @@ public sealed partial class ChatWindow
     internal bool GrabHot => _grabHover || Stretching;
     private bool Stretching => (_frame.GrabEdges & RustHost.FrameEdgeTop) != 0;
 
-    private bool OverGrab(float mx, float my) => StretchesFromTop && Contains(mx, my) && my <= TabsTop;
+    private bool OverGrab(float mx, float my) => GameLook ? OverBar(mx, my) : StretchesFromTop && Contains(mx, my) && my <= TabsTop;
 
     /// <summary>True while a tab is being dragged (for cross-window drop detection).
     /// The hold phase (pre-threshold) is not a drag — no reorder, no cross-window drop.</summary>
@@ -513,7 +525,7 @@ public sealed partial class ChatWindow
             GripPx = 14f,
             EdgePx = GrabBarPx,
             BandFilter = (_, _, bands) => StretchesFromTop ? (byte)(bands & RustHost.FrameEdgeTop) : (byte)0,
-            ZoneScale = () => ChromeScale,
+            ZoneScale = () => GameLook ? GameScale : ChromeScale,
             InclusiveZones = true,
             ZonesInside = true,
             MinSize = () => (WinMinW, WinMinH),
@@ -525,7 +537,10 @@ public sealed partial class ChatWindow
             Cursor = FrameCursor.None,
             ThresholdResizes = false,
             InclusiveThreshold = true,
-            MoveHandle = (mx, my) => !HasTabRow || (my <= Y + HeaderH && TabAt(mx, my) < 0),
+            MoveHandle = (mx, my) => GameLook ? OverHead(mx, my) && TabAt(mx, my) < 0
+                                              : !HasTabRow || (my <= Y + HeaderH && TabAt(mx, my) < 0),
+            OnApplied = Dragged,
+            OnClick = () => { if (_barPress) ToggleFold(); },
         };
     }
 
@@ -616,7 +631,8 @@ public sealed partial class ChatWindow
     public int TabBarDropIndex(float mx, float my)
     {
         if (ClickThrough) return -1;
-        if (my < Y || my > TabsTop + WinTabBarH || mx < X || mx >= X + W - ButtonsW) return -1;
+        float top = GameLook ? System.Math.Min(HeadTop, Y) : Y, bottom = GameLook ? System.Math.Max(HeadTop + WinTabBarH, Y + Sizes.Bar) : TabsTop + WinTabBarH;
+        if (my < top || my > bottom || mx < X || mx >= X + W - ButtonsW) return -1;
         int n = _tabs.Length;
         float tw = TabWFor(n);
         int i = (int)((mx - X) / tw);
@@ -625,36 +641,26 @@ public sealed partial class ChatWindow
 
     /// <summary>True while dragging, resizing, or scrubbing the scrollbar -- the shell consumes
     /// pointer-motion only then.</summary>
-    public bool Dragging => _grab != Grab.None || _frame.Active || _bar.Dragging;
+    public bool Dragging => _grab != Grab.None || _frame.Active || ScrollDragging;
 
     /// <summary>True while the window is being moved or resized, the drags that snap to the grid.</summary>
     public bool Placing => _frame.Placing;
 
     /// <summary>True while the scrollbar thumb is being dragged (the shell resets the fade clock as it moves).</summary>
-    public bool ScrollDragging => _bar.Dragging;
+    public bool ScrollDragging => _bar.Dragging || _thumbDrag;
 
     private bool Contains(float mx, float my) => mx >= X && mx <= X + W && my >= Y && my <= Y + H;
 
     /// <summary>True when a press, wheel or hover at the point belongs to this window rather than the game.</summary>
-    public bool TakesPointer(float mx, float my) => !ClickThrough && Contains(mx, my);
+    public bool TakesPointer(float mx, float my) => !ClickThrough && (Contains(mx, my) || OverHead(mx, my));
 
     /// <summary>Full UI hit-test: frame + input strip + open channel dropdown.</summary>
     public bool HitTestFull(float mx, float my)
     {
         if (ClickThrough) return false;
-        if (Contains(mx, my)) return true;
-        if (!FooterVisible) return false;
-        if (ChannelListOpen)
-        {
-            int rows = 0;
-            foreach (Channel ch in SendChannels) if (CanSelect(ch)) rows++;
-            for (int i = 0; i < rows; i++)
-            {
-                float top = ChannelItemTop(i);
-                if (mx >= X && mx < X + WinDropdownW && my >= top && my < top + WinFooterH) return true;
-            }
-        }
-        return false;
+        if (Contains(mx, my) || OverHead(mx, my)) return true;
+        if (StripZoneAt(mx, my) != ChatStripZone.None) return true;
+        return FooterVisible && ChannelListOpen && (StripIsGame ? GameList.Has(mx, my) : ChannelItemAt(mx, my) >= 0);
     }
 
     /// <summary>Grow the rect to the current scaled minimum. Called when Metrics.Scale or per-window Scale changes so a
@@ -665,8 +671,10 @@ public sealed partial class ChatWindow
     /// <paramref name="vpW"/>x<paramref name="vpH"/>. Called after a completed drag/resize, window creation, or anchor-mode change.</summary>
     public void CaptureAnchor(float vpW, float vpH)
     {
+        float h = OpenH > 0f ? OpenH : H, y = Y + H - h;   // a folded window's place is the one it opens to
         SavedW = W;
-        SavedH = H;
+        SavedH = h;
+        _screenH = vpH;
         if (vpW <= 0f || vpH <= 0f)
         {
             if (AnchorMode != UiAnchorMode.Auto)
@@ -674,9 +682,9 @@ public sealed partial class ChatWindow
             return;
         }
         float cw = System.MathF.Min(W, vpW);
-        float ch = System.MathF.Min(H, vpH);
+        float ch = System.MathF.Min(h, vpH);
         float cx = Window.ClampAxis(X, cw, vpW);
-        float cy = Window.ClampAxis(Y, ch, vpH);
+        float cy = Window.ClampAxis(y, ch, vpH);
         RustHost.UiAnchorCapture((byte)AnchorMode, cx, cy, cw, ch, vpW, vpH,
             out ResolvedAnchor, out AnchorOffX, out AnchorOffY);
     }
@@ -686,6 +694,7 @@ public sealed partial class ChatWindow
     /// Lazily captures an in-memory anchor for legacy configs without one. Returns true when the rect changed.</summary>
     public bool ApplyViewport(float vpW, float vpH)
     {
+        _screenH = vpH;
         if (vpW <= 0f || vpH <= 0f || Dragging) return false;
         if (SavedW <= 0f || SavedH <= 0f) { SavedW = W; SavedH = H; }
         float nw = System.MathF.Min(System.MathF.Max(SavedW, WinMinW), vpW);
@@ -703,6 +712,7 @@ public sealed partial class ChatWindow
             RustHost.UiAnchorResolve(ResolvedAnchor, AnchorOffX, AnchorOffY, nw, nh, vpW, vpH,
                 clamp: true, out nx, out ny);
         }
+        Fold(ref ny, ref nh);
         if (nx == X && ny == Y && nw == W && nh == H) return false;
         X = nx; Y = ny; W = nw; H = nh;
         Dirty = true;
@@ -710,7 +720,11 @@ public sealed partial class ChatWindow
     }
 
     public bool OverResizeGrip(float mx, float my)
-        => mx >= X + W - WinResizeGrip && mx <= X + W && my >= Y + H - WinResizeGrip && my <= Y + H;
+        => !GameLook && mx >= X + W - WinResizeGrip && mx <= X + W && my >= Y + H - WinResizeGrip && my <= Y + H;
+
+    /// <summary>The corner grip lies on the input strip here: an always visible strip must leave it reachable.</summary>
+    internal bool GripOverStrip(float mx, float my)
+        => InputMode == InputMode.Attached && !InputOnTop && !Locked && OverResizeGrip(mx, my);
 
     /// <summary>Set by the shell while a tab is dragged anywhere: a window with no tab row draws where one can be dropped.</summary>
     internal bool ShowDropRow;
@@ -719,7 +733,7 @@ public sealed partial class ChatWindow
     /// the body's top right, clear of the scrollbar and under an input strip on top.</summary>
     internal void GearRect(out float x0, out float y0, out float x1, out float y1)
     {
-        if (HasTabRow)
+        if (HasTabRow || GameLook)
         {
             x1 = X + W; x0 = x1 - WinGearW;
             y0 = TabsTop; y1 = y0 + WinTabBarH;
@@ -734,6 +748,7 @@ public sealed partial class ChatWindow
     /// <summary>True when the pointer is over the [⚙] button.</summary>
     public bool OverGear(float mx, float my)
     {
+        if (GameLook && !OverHead(mx, my)) return false;
         GearRect(out float x0, out float y0, out float x1, out float y1);
         return mx >= x0 && mx < x1 && my >= y0 && my <= y1;
     }
@@ -754,8 +769,9 @@ public sealed partial class ChatWindow
     /// either changed (a rebuild is due).</summary>
     public bool SetHoverTab(float mx, float my, System.DateTime now)
     {
-        int t = Contains(mx, my) && !OverGear(mx, my) ? TabAt(mx, my) : -1;
-        bool grab = OverGrab(mx, my), grabChanged = grab != _grabHover;
+        bool head = TrackHead(mx, my);
+        int t = (Contains(mx, my) || OverHead(mx, my)) && !OverGear(mx, my) ? TabAt(mx, my) : -1;
+        bool grab = OverGrab(mx, my), grabChanged = grab != _grabHover || head;
         _grabHover = grab;
         if (t == HoveredTab) return grabChanged;
         if (HoveredTab >= 0) { LeftTab = HoveredTab; LeftSince = now; }
@@ -766,7 +782,7 @@ public sealed partial class ChatWindow
     /// <summary>Tab index under the pointer in the tab bar, or -1 (bar background = the move handle, or no tab row).</summary>
     private int TabAt(float mx, float my)
     {
-        if (!HasTabRow || my < TabsTop || my > TabsTop + WinTabBarH) return -1;
+        if (!HasTabRow || my < TabsTop || my > TabsTop + WinTabBarH || (GameLook && !OverHead(mx, my))) return -1;
         int n = _tabs.Length;
         float tw = TabWFor(n);
         int i = (int)((mx - X) / tw);
@@ -788,14 +804,14 @@ public sealed partial class ChatWindow
             if (ChannelListOpen)
             {
                 int item = ChannelItemAt(mx, my);
-                if (item >= 0) { SelectChannel(SendChannels[item], ChatKnobs.IsSticky); UiSound.PlaySelect(); }
+                if (item >= 0) { PickChannel(SendChannels[item]); UiSound.PlaySelect(); }
                 ChannelListOpen = false;                           // any click closes the list
                 _pressConsumed = true;
                 return true;
             }
-            if (OverDropdownButton(mx, my)) { ChannelListOpen = true; UiSound.PlayButton(); _pressConsumed = true; return true; }
-            if (mx >= X && mx < X + W && my >= StripTop && my < StripTop + WinFooterH)
-            { _pressConsumed = true; return true; }                // click in the input strip: consume, no-op
+            ChatStripZone zone = GripOverStrip(mx, my) ? ChatStripZone.None : StripZoneAt(mx, my);
+            if (zone == ChatStripZone.Button) { ChannelListOpen = true; UiSound.PlayButton(); }
+            if (zone != ChatStripZone.None) { _pressConsumed = true; return true; }   // a click in the line itself is a no-op here
         }
 
         if (!TakesPointer(mx, my)) { _pressConsumed = false; return false; }
@@ -803,7 +819,8 @@ public sealed partial class ChatWindow
         // Scrollbar track stops one ResizeGrip above the bottom (see SyncBar), so thumb and grip never share the
         // bottom-right corner -- both stay grabbable regardless of test order.
         if (BarDown(mx, my)) return true;
-        _frame.DragThreshold = HasTabRow ? 0f : TabDragThreshold;
+        _barPress = OverBar(mx, my);
+        _frame.DragThreshold = HasTabRow && !_barPress ? 0f : TabDragThreshold;
         if (_frame.Press(mx, my)) return true;
         int tab = TabAt(mx, my);
         if (tab >= 0)
@@ -829,6 +846,7 @@ public sealed partial class ChatWindow
         // a resize puts the far edge on the grid, at least the minimum, flush with the screen edge or a neighbour's edge within the magnet;
         // the top edge follows the pointer, flush with a neighbour's edge within the magnet.
         if (_frame.Motion(mx, my)) return true;
+        if (_thumbDrag) { DragThumb(my); return true; }
         if (_bar.Dragging)
         {
             // Absolute anchor: the pointer's travel from the grab maps straight to ScrollPx (drag DOWN -> toward newest).
@@ -865,8 +883,9 @@ public sealed partial class ChatWindow
     /// the up would leave it thinking the button is still held.</summary>
     public bool MouseUp(float mx, float my)
     {
-        bool c = _frame.Release(mx, my) | _bar.MouseUp() | (_grab != Grab.None) | _pressConsumed;
+        bool c = _frame.Release(mx, my) | _bar.MouseUp() | (_grab != Grab.None) | _thumbDrag | _pressConsumed;
         _grab = Grab.None;
+        _thumbDrag = false;
         _pressConsumed = false;
         return c;
     }
@@ -881,6 +900,7 @@ public sealed partial class ChatWindow
         _frame.Cancel();
         _bar.MouseUp();
         _grab = Grab.None;
+        _thumbDrag = false;
         _pressConsumed = false;
         return placed;
     }
@@ -906,8 +926,15 @@ public sealed partial class ChatWindow
     /// the frame's own edge bounds it, top or bottom, it stops inside that edge (<see cref="FrameEdge"/>).</summary>
     public void BodyRect(out float bx, out float by, out float bw, out float bh, bool headerVisible = true)
     {
+        if (GameLook)
+        {
+            bx = X; bw = W; by = Y + Sizes.Bar;
+            bh = System.Math.Max(0f, Y + H - (FooterVisible && StripInside ? StripH : 0f) - by);
+            return;
+        }
+        bool strip = FooterVisible && InputMode != InputMode.Bar;
         float edge = FrameEdge, top = headerVisible ? HeaderH : 0f;
-        bool stripTop = FooterVisible && InputOnTop, stripBottom = FooterVisible && !InputOnTop;
+        bool stripTop = strip && InputOnTop, stripBottom = strip && !InputOnTop;
         bx = X; bw = W;
         by = stripTop ? StripTop + WinFooterH : Y + (top > 0f ? top : edge);
         bh = Y + H - (stripBottom ? WinFooterH : edge) - by;
@@ -917,6 +944,7 @@ public sealed partial class ChatWindow
     /// are excluded: tabs are content (the user arranges them per window), rect is position.</summary>
     public void CopySettingsFrom(ChatWindow src)
     {
+        SetGameLook(src.GameLook);
         Toggles = src.Toggles;
         InputOnTop = src.InputOnTop;
         AnimEnabled = src.AnimEnabled;

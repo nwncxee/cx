@@ -26,6 +26,13 @@ public static class InputStripLayout
     internal static void EditArea(ChatWindow win, GlyphAtlas atlas, int textLength, bool counter,
                                   out float startX, out float editW)
     {
+        if (win.StripIsGame)
+        {
+            CxStripParts p = win.StripParts;
+            startX = p.TextX0;
+            editW = p.TextX1 - p.TextX0 - CounterReserve(win, atlas, textLength, counter);
+            return;
+        }
         startX = win.X + win.WinDropdownW + win.WinPad;
         editW = win.X + win.W - win.WinPad - startX - CounterReserve(win, atlas, textLength, counter);
     }
@@ -52,12 +59,7 @@ public static class InputStripLayout
     /// <summary>True when (<paramref name="x"/>,<paramref name="y"/>) is inside the visible strip and right of the
     /// channel chip -- where a click places the caret rather than opening the channel list.</summary>
     public static bool InEditArea(ChatWindow win, float x, float y)
-    {
-        if (!win.FooterVisible) return false;
-        float top = win.StripTop;
-        return y >= top && y < top + win.WinFooterH
-            && x >= win.X + win.WinDropdownW && x < win.X + win.W;
-    }
+        => win.StripZoneAt(x, y) == ChatStripZone.Field;
 
     /// <summary>Pointer → UTF-16 index: the nearest caret boundary, or with <paramref name="charUnder"/> the index
     /// of the char the pointer is over (what double-click word selection needs), on the line as scrolled by

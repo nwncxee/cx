@@ -47,6 +47,10 @@ pub struct Probe {
     pub name: ArrayString<256>,
     /// "driver name, driver info, version".
     pub driver: ArrayString<256>,
+    /// [`rank`] of its type: 3 discrete, 2 integrated, 1 virtual, 0 anything else.
+    pub kind: u8,
+    /// Its own memory: the device-local heaps together.
+    pub local_bytes: u64,
 }
 
 /// What the last probe or open chose, for the queries an engine with no device still asks.
@@ -251,15 +255,17 @@ pub(crate) fn pick(instance: &ash::Instance, why: &mut LineBuf) -> Outcome<(vk::
         let text = if first_unfit.as_str().is_empty() { "the Vulkan loader lists no usable device" } else { first_unfit.as_str() };
         return refuse(why, Refusal::Unsupported, text);
     };
+    // SAFETY: a query on the live instance for a device it enumerated.
+    let memory = unsafe { instance.get_physical_device_memory_properties(phys) };
     let probe = Probe {
         vendor_id: s.props.vendor_id,
         device_id: s.props.device_id,
         name: bounded(fault::c_text(&s.props.device_name)),
         driver: s.driver,
+        kind: rank(s.props.device_type) as u8,
+        local_bytes: local_bytes(&memory),
     };
     record(probe);
-    // SAFETY: a query on the live instance for a device it enumerated.
-    let memory = unsafe { instance.get_physical_device_memory_properties(phys) };
     let props = DeviceProps {
         probe,
         limits: s.props.limits,
@@ -353,6 +359,12 @@ fn bounded(s: &str) -> ArrayString<256> {
     let mut a = ArrayString::new();
     a.push_str(&s[..floor_char_boundary(s, 256)]);
     a
+}
+
+/// The size of the device-local heaps together.
+fn local_bytes(m: &vk::PhysicalDeviceMemoryProperties) -> u64 {
+    let heaps = &m.memory_heaps[..(m.memory_heap_count as usize).min(vk::MAX_MEMORY_HEAPS)];
+    heaps.iter().filter(|h| h.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL)).map(|h| h.size).sum()
 }
 
 /// A device kind's preference: discrete 3, integrated 2, virtual 1, anything else 0.

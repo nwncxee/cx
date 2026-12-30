@@ -435,10 +435,10 @@ public sealed class EffectsService : IExtenderService
         if (n > 0)
         {
             ReadOnlySpan<char> all = _s.Line.AsSpan(0, n);
-            timeX = right - UiText.Measure(atlas, all);
+            timeX = right - UiText.MeasureFigures(atlas, all);
             float pen = timeX;
-            if (mark > 0) pen = UiText.DrawTyped(over, atlas, all[..mark], pen, baseline, Accent2, float.MaxValue, a);
-            UiText.DrawTyped(over, atlas, all[mark..], pen, baseline, warn ? Warn : Tx2, float.MaxValue, a);
+            if (mark > 0) pen = UiText.DrawFigures(over, atlas, all[..mark], pen, baseline, Accent2, float.MaxValue, a);
+            UiText.DrawFigures(over, atlas, all[mark..], pen, baseline, warn ? Warn : Tx2, float.MaxValue, a);
         }
         float penX = HudPanelDraw.DrawFit(over, atlas, _s.Name.AsSpan(0, nameLen), textX, baseline, timeX - 6f * s - textX,
                                           gone ? Tx3 : Tx, a);

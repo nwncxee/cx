@@ -1,0 +1,33 @@
+# ADR-0072: The setup choices decide which features start on
+
+Category: Interface.
+
+## Status
+
+Proposed 2026-12-30.
+
+## Context
+
+CX has some twenty features that replace a part of the game, each with a switch of its own (ADR 0046). A new player met all of
+them at once, in the mix we ship. Some players want only the bug fixes, some only the windows, some only the graphics, and
+`cx.cfg` could not say any of that: it holds what differs from the defaults (ADR 0044), so a player who had switched everything
+off got every feature a later release turned on.
+
+## Decision
+
+- **Two saved choices drive the switches**, as the graphics preset does (ADR 0052). `setup.interface` is the game's own, the
+  familiar layout or everything, and each CX window's master ladders on it. `setup.camera` is the game's own or CX's, for the
+  camera modes. What we ship by default is the familiar layout and CX's camera.
+- **Graphics and sound need no choice of their own.** Each hangs from one switch, `alloy.enabled` and `sound.enabled`.
+- **A new feature says where it belongs.** A self-check fails for a master that follows neither choice and is not listed with
+  the reason why it may stay as it is.
+- **A setup window at the main menu makes the choices** on the first launch. A player who skips it gets the bug fixes alone. A
+  player who had a `cx.cfg` before the window existed sees it once, and skipping changes none of their settings.
+
+## Consequences
+
+Moving a choice resets the switches under it, also those the player had set by hand, as picking a graphics preset does.
+
+A feature added later is off for a player who chose the game's own, and on for the others where its ladder says so.
+
+The bug fixes have no switch here. They are on in every setup.

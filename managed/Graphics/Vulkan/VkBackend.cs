@@ -110,6 +110,18 @@ internal sealed unsafe partial class VkBackend : IDevice
     /// <summary>The probed device, its driver and version, in one line (empty before a probe).</summary>
     internal static string ProbedDriverSummary => Text(&cxrs_vk_dev_probed_driver);
 
+    /// <summary>What kind of card the probe picked (3 discrete, 2 integrated, 1 virtual, 0 anything else, 255 before a
+    /// probe) and how much memory of its own it has.</summary>
+    internal static (byte Kind, ulong LocalBytes) ProbedClass
+    {
+        get
+        {
+            ulong bytes = 0;
+            byte kind = cxrs_vk_dev_probed_class(&bytes);
+            return (kind, bytes);
+        }
+    }
+
     /// <summary>The backend on the first device that can run it, or null (logged) when none can. <paramref name="capMib"/>
     /// caps device-local memory (0: no cap); <paramref name="oneQueue"/> rides every submit on the graphics queue;
     /// <paramref name="lowLatency"/> sets the initial low-latency pacing state; <paramref name="hostApart"/> takes the CPU's

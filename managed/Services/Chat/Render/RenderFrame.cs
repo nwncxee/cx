@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using CX.Framework;
 using CX.Ui;
 
 using CX.Services.Chat.Core.Model;
@@ -22,6 +23,11 @@ public sealed class RenderFrame
     /// <see cref="SkinOver"/> draw under the body, the rest over it (the open channel list).</summary>
     public SkinCmd[] Skin = System.Array.Empty<SkinCmd>();
     public int SkinOver;
+    /// <summary>The game look's art, empty in CX's: pieces below <see cref="ArtOver"/> draw under the body, the rest over it.</summary>
+    public CxArtQuad[] Art = System.Array.Empty<CxArtQuad>();
+    public int ArtOver;
+    /// <summary>Vertex range of a game-style input line's caret, which pulses at draw time.</summary>
+    public int CaretStart, CaretEnd;
     public int BodyStart, BodyEnd;    // vertex indices bounding the animated body slice
     public float Bx, By, Bw, Bh;      // body rect (px, y-down) -- the scissor for the body draw
     public bool Scrolled;             // active tab scrolled up (ScrollPx != 0): freeze the fade -- reading history

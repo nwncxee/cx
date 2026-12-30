@@ -587,6 +587,10 @@ public static unsafe partial class EngineLayout
     /// <summary>CGuiInGameChatWindow -&gt; shown flag (int). <c>Show</c> (Linux nm 0x67b140, Windows rva 0x87a940) tests-then-sets
     /// it; Windows' <c>DoSplitScreen</c> inlines the same test-activate-set at +0xaf0.</summary>
     public static readonly int ChatWindowShown = Field<int>("CGuiInGameChatWindow", "shown");
+    /// <summary>CGuiInGameChatWindow -&gt; non-zero while the chat is one window, 0 once it is split (int). The split-off window
+    /// exists either way. <c>DoSplitScreen</c> (Linux nm 0x67b310, Windows rva 0x879560) returns when it is 0 already and
+    /// clears it after, at +0xc70 / +0xaf8.</summary>
+    public static readonly int ChatWindowCombined = Field<int>("CGuiInGameChatWindow", "combined");
     /// <summary>CGuiEdit -&gt; <c>CAurString* m_pString</c>, the text object <c>CGuiEdit::GetText</c> (exported on both,
     /// Linux nm 0x592680 / Windows 0x1e93b0) reads its lines from; HandleEnter clears it through the same pointer.</summary>
     public static readonly int GuiEditString = Field<CX.Engine.CAurString>("CGuiEdit", "string");

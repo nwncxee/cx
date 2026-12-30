@@ -17,21 +17,13 @@ public sealed unsafe partial class ChatService
     /// <summary>Always-closed stub passed to non-focused window builds so EmitSettings doesn't duplicate.</summary>
     private static readonly SettingsWindow _closedSettings = new();
 
-    /// <summary>Builds the windows from the persisted state, observes ingest, and registers the framework Window
-    /// whose content-draw is the whole chatbox. The atlas is the frame host's (<c>UiHostService</c> bakes it at
+    /// <summary>Observes ingest and registers the framework Window whose content-draw is the whole chatbox; the chat
+    /// windows themselves are <see cref="PutUp"/>'s. The atlas is the frame host's (<c>UiHostService</c> bakes it at
     /// <c>ui.font</c>), so the first content draw is the first real build.</summary>
     private static void InitRender(ExtenderLog log, HookService hooks)
     {
-        // Tabs are pure receive-filters; the send channel is the dropdown (window-level).
-        // Default is a single All tab; the player adds per-channel tabs via the settings window.
-        _layout = NewLayout();
-        LoadConfig();   // the bag bound pre-main: rects, toggles, tabs are there at Initialize
         SettingsShare.Applied += ReloadConfig;
         _store.AddObserver(OnIngest);  // new line -> slide-in/hold + rebuild (cold network thread)
-        // The chatbox is the extender's one text surface, so it is where any service's on-screen notice
-        // lands -- an Alloy dropout above all. Set here rather than published as a chat API: Notice is the
-        // seam, and nothing outside this file needs to know a chatbox drew the line.
-        Notice.Sink = EchoLocal;
 
         // Register the framework Window whose content IS the whole chatbox. UiHostService drives
         // DrawContent once per frame in z-order; the framework input layer (UiInputService) routes captured
@@ -114,7 +106,7 @@ public sealed unsafe partial class ChatService
 
         public int Priority => 1;
 
-        public bool WantsKey(int key) => key == KeySlash;
+        public bool WantsKey(int key) => key == KeySlash && _layout != null;
 
         public void Fire(uint key, int sdlMods)
         {
@@ -124,19 +116,6 @@ public sealed unsafe partial class ChatService
         }
 
         public void FireMouse(int button, int sdlMods) { }
-    }
-
-    /// <summary>Project every chat window onto the live viewport using its anchor point and canonical size,
-    /// clamping transiently without overwriting the saved anchor or size so restoring the window size snaps it back.
-    /// Legacy configs without an anchor lazily capture one in memory on the first valid viewport frame.</summary>
-    private static void SyncViewportAnchors()
-    {
-        float vpW = TextRig.ViewportW, vpH = TextRig.ViewportH;
-        if (_layout == null || vpW <= 0f || vpH <= 0f) return;
-        ChatWindow[] wins = _layout.Windows;
-        for (int i = 0; i < wins.Length; i++)
-            if (wins[i].ApplyViewport(vpW, vpH))
-                _ingest.Pending = true;
     }
 
     /// <summary>The chat window's per-frame content draw (UiHostService, via <see cref="UiHost.DrawFrame"/>). Lays
@@ -158,16 +137,23 @@ public sealed unsafe partial class ChatService
         // is documented idempotent and zero-alloc, so the move is safe.
         bool inModule = GameGate.InModule;
         if (_wasInModule && !inModule) ResetSession();
+        if (!_wasInModule && inModule) ReadGameChatHeights();
         _wasInModule = inModule;
+        FollowSwitch();
+        if (_layout == null)   // chat.enabled=0: the stock chat runs, and only the main menu's credit line draws
+        {
+            if (!inModule && !GameGate.InGame) ChatRenderer.DrawOverlay();
+            return;
+        }
         // First frame in a module: a server other than the last one takes the old server's Tell tabs with it.
-        if (inModule && _layout is { WorldPending: true } entered && entered.EnterWorld(PlayerIdentity.ServerAddress()))
+        if (inModule && _layout.WorldPending && _layout.EnterWorld(PlayerIdentity.ServerAddress()))
         {
             _log?.Info("[chat] another server: the last one's tell tabs are closed");
             DirtyAll();
             Rebuild();
         }
 
-        if (Owns(IsTyping, _settings) && _layout != null && UnusableTypingReason(_layout.Focused) is string closeWhy)
+        if (Owns(IsTyping, _settings) && UnusableTypingReason(_layout.Focused) is string closeWhy)
         {
             _log?.Info($"[chat] {closeWhy} -- closing typing line");
             CloseActiveInput();
@@ -245,7 +231,8 @@ public sealed unsafe partial class ChatService
             Tab active = wins[i].Active;
             if (!active.Matches(line)) continue;
             wins[i].Dirty = true;
-            float grow = WindowRenderer.MeasureBlock(wins[i], line, WindowAtlas(wins[i], atlas)) + WindowRenderer.MsgGap;
+            float grow = WindowRenderer.MeasureGrowth(wins[i], line, WindowAtlas(wins[i], atlas));
+            if (wins[i].GameLook) grow = RustHost.ChatPushes(wins[i].ContentH, wins[i].ViewH, grow);
             if (active.ScrollPx == 0f && i == fi && wins[i].AnimEnabled && UiMotion.Enabled) ChatAnim.AddResidual(grow);
             else if (active.ScrollPx != 0f) active.ScrollPx += grow;
         }
@@ -378,7 +365,10 @@ public sealed unsafe partial class ChatService
         return TextRig.BakedFace(FaceName(win), WindowFacePx(win)) ?? atlas;
     }
 
-    private static float WindowFacePx(ChatWindow win) => TextRig.FacePx(win.FontPx);
+    /// <summary>The height the window's face is baked at: its own text size, the UI's, or in the game's look and font the
+    /// game's.</summary>
+    private static float WindowFacePx(ChatWindow win)
+        => win.GameLook && win.FontPx <= 0 && win.Typeface == FontRegistry.ChatName ? StockFacePx(win) : TextRig.FacePx(win.FontPx);
 
     private static bool HasCustomChromeScale(ChatWindow win)
         => float.IsFinite(win.Scale) && MathF.Abs(Math.Clamp(win.Scale, ChatWindow.MinScale, ChatWindow.MaxScale) - 1f) > 0.001f;
@@ -419,6 +409,7 @@ public sealed unsafe partial class ChatService
             {
                 if (!FollowsUi(wins[i])) _winFaces.Next.Add((FaceName(wins[i]), WindowFacePx(wins[i])));
                 if (HasCustomChromeScale(wins[i])) _winFaces.Next.Add(("", WindowChromePx(wins[i])));
+                if (wins[i].StripIsGame) _winFaces.Next.Add((StripFace, StockFacePx(wins[i])));
             }
         _winFaces.Stale.Clear();
         foreach (var k in _winFaces.Held)
@@ -444,13 +435,14 @@ public sealed unsafe partial class ChatService
 
     private static RenderFrame BuildOneWindow(ChatWindow win, bool focused, GlyphAtlas atlas, int winIndex)
     {
-        bool footer = focused && IsTyping && win.HasSendable && !win.ClickThrough;
+        bool typing = focused && IsTyping && win.HasSendable && !win.ClickThrough;
+        bool footer = typing || (AlwaysShows(win) && win.HasSendable && !win.ClickThrough);   // idle: the line as it was left
         win.FooterVisible = footer;
         win.ShowDropRow = _anyTabDrag;
         bool grip = (winIndex == _hoverIndex) || win.Dragging || _anyTabDrag;
         var frame = WindowRenderer.Build(win, focused ? _settings : _closedSettings, _store, WindowAtlas(win, atlas),
-            footer, footer ? Edit.Text : "", footer ? Edit.Cursor : 0, grip,
-            footer ? Edit.Selection : null, chrome: WindowChromeAtlas(win, atlas));
+            footer, typing ? Edit.Text : footer ? win.Active.Draft : "", typing ? Edit.Cursor : -1, grip,
+            typing ? Edit.Selection : null, chrome: WindowChromeAtlas(win, atlas), strip: footer ? StripAtlas(win, atlas) : null);
         frame.ApplyResidual = focused && win.AnimEnabled;
         frame.AboveNui = win.AboveNui;
         return frame;
@@ -479,6 +471,7 @@ public sealed unsafe partial class ChatService
         KeyboardMode(false);                // drop any keyboard capture left from the old session
         _settings.Reset();                  // close + drop any half-owned press so no stray up gets eaten next session
         _editPress = _editDrag = false;     // likewise an edit-text press
+        _gameChat.Bar.Cancel();
         if (_layout != null) ResetLayoutForSession(_layout);
     }
 

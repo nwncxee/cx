@@ -211,9 +211,13 @@ internal static class HudPanelDraw
     /// and grip above the rows, <paramref name="foot"/> anything below.</summary>
     internal static void CentreAnchor(int vw, int vh, float minX, float minY, float maxX, float maxY, float spanX, int direction,
                                       float pad, float head, bool above, out float ax, out float ay, float foot = 0f)
-        => RustHost.HudHomeAnchor(vw, vh, minX, minY, maxX, maxY, spanX, direction, pad, head, foot, CentreGapPx * Metrics.Scale,
-                                  above, ChatWindow.DefaultX, ChatWindow.DefaultY, ChatWindow.DefaultW, ChatWindow.DefaultH,
-                                  out ax, out ay);
+    {
+        float ground = vh - Services.Quickbar.QuickbarService.ChatLift(vw, vh, Metrics.GameUiScale);
+        CxRect chat = RustHost.ChatStockWindow(vw, ground, Metrics.GameUiScale, ChatPane.Whole, 0f);
+        float bottom = RustHost.ChatStockStrip(vw, ground, Metrics.GameUiScale).Bottom;
+        RustHost.HudHomeAnchor(vw, vh, minX, minY, maxX, maxY, spanX, direction, pad, head, foot, CentreGapPx * Metrics.Scale,
+                               above, chat.X, chat.Y, chat.W, bottom - chat.Y, out ax, out ay);
+    }
 
     /// <summary>The room a panel's rows may fill next frame, relative to its anchor, for its layout's <c>room</c>
     /// (Rust <c>hud_panel::panel_room</c>): the screen less the panel's pad, head and foot, and short of the quickbar (each

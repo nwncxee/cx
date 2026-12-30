@@ -288,11 +288,22 @@ A client without `cx_cap_heldpick` ignores the `held.pick` keys, so keep sending
 Every `.ttf` a hak, the module or NWSync supplies joins the client's Typeface lists while that content is loaded,
 listed under the family name its own name table gives (never its resref), beside the fonts installed on the machine.
 The base game's own `.ttf` fonts (Neverwinter Nights EE Default, NWN_Main_Text, JetBrains Mono and the rest) are
-listed too, at the top of every list under `default`; a family your content ships under one of their names replaces
-the game's files and keeps that place. A loose file in `override/` is not listed. A family you ship in several files (a
-regular, a bold, an italic) takes the weight and style rows the way an installed family does, by the nearest weight;
-a family of one file draws that file as it is, whatever weight or style is asked. Your family wins over an installed
-one of the same name.
+listed too, at the top of every list under `default` and `game chat`; a family your content ships under one of their
+names replaces the game's files and keeps that place. A loose file in `override/` is not listed. A family you ship in
+several files (a regular, a bold, an italic) takes the weight and style rows the way an installed family does, by the
+nearest weight; a family of one file draws that file as it is, whatever weight or style is asked. Your family wins over
+an installed one of the same name.
+
+Two names stand for whatever copy of a game font wins by resref, a loose one in `override/` included, as they do for the
+game itself:
+
+| name | draws |
+|---|---|
+| `default` | `fnt_default`. CX's own DejaVu Sans stands in for its bold, light and slanted letters, and for the whole font when the file cannot be drawn. |
+| `game chat` | `fnt_default_hr` while the player's Large Font option is on, `fnt_default` while it is off. The lists call it "Game chat font". |
+
+So a hak or an `override/` file that replaces `fnt_default` changes every CX window left on `default`, along with the
+game's own text. `DejaVu Sans` is listed on every machine, because CX ships it.
 
 The game's classic bitmap fonts are listed with them: any `fnt_*.txi` glyph table whose atlas, a `.dds` or `.tga` of the
 same name, draws every letter from A to Z in both cases. Each has one weight and no italic. The game's own go by these

@@ -172,11 +172,14 @@ public static partial class WindowRenderer
     /// <summary>Assemble a chatbox frame. <paramref name="atlas"/> is the body face (the window's own); <paramref name="chrome"/>
     /// the UI face the tab bar, buttons, input strip and channel list draw in -- null = the body face.
     /// <paramref name="showFooter"/> draws the edit line; <paramref name="showGrip"/> the corner resize grip;
-    /// <paramref name="counter"/> overrides <c>chat.counter</c>; <paramref name="native"/> overrides <c>ChatSkin.Native</c>.</summary>
+    /// <paramref name="counter"/> overrides <c>chat.counter</c>; <paramref name="native"/> overrides <c>ChatSkin.Native</c>;
+    /// <paramref name="strip"/> is the face a game-style input line draws in -- null = the body face.</summary>
     public static RenderFrame Build(ChatWindow win, SettingsWindow settings, ChatStore store, GlyphAtlas atlas,
                                     bool showFooter, string editText, int caret, bool showGrip,
-                                    (int start, int end)? selection = null, GlyphAtlas? chrome = null, bool? counter = null, bool? native = null)
+                                    (int start, int end)? selection = null, GlyphAtlas? chrome = null, bool? counter = null, bool? native = null, GlyphAtlas? strip = null)
     {
+        bool look = win.GameLook;
+        List<CxArtQuad>? art = win.StripIsGame ? new List<CxArtQuad>() : null;
         byte bgA = OpacityByte(win.BgOpacity);
         byte headerA = System.Math.Max(HeaderA, bgA);
         byte inputA = System.Math.Max(InputA, bgA);
@@ -194,9 +197,6 @@ public static partial class WindowRenderer
         var portraits = new List<PortraitQuad>();
         var hits = new List<PortraitHit>();
         var spans = new List<LineSpanVerts>();
-        float lh = atlas.LineHeight;
-        float glyphBaseline = atlas.Ascent;
-        float descentGap = lh - atlas.Ascent;
 
         var tabs = win.Tabs;
         int activeTab = win.ActiveTab;
@@ -212,11 +212,12 @@ public static partial class WindowRenderer
         bool hasUnread = false;
         for (int i = 0; i < tabs.Count; i++) if (tabs[i].Unread && i != activeTab) { hasUnread = true; break; }
         if (win.ClickThrough) showGrip = false;
-        bool inside = showGrip || settings.Open || hasUnread;
-        bool showHeader = !win.ClickThrough && (!win.AutoHideHeader || inside), showFrame = !win.ClickThrough && (!win.AutoHideFrame || inside);
+        bool inside = (look ? win.HeadOpen || win.ShowDropRow : showGrip) || settings.Open || hasUnread;
+        bool showHeader = !win.ClickThrough && (!win.AutoHideHeader || inside), showFrame = !look && !win.ClickThrough && (!win.AutoHideFrame || inside);
         win.HeaderShown = showHeader;
         float fa = p.Frame.a;
-        if (sk != null)
+        if (look) { }   // its own art, laid once the text is measured
+        else if (sk != null)
         {
             if (showFrame && bgA > 0)
             {
@@ -234,17 +235,19 @@ public static partial class WindowRenderer
         int blinkStart = 0, blinkEnd = 0, hoverStart = 0, hoverEnd = 0, leftStart = 0, leftEnd = 0;
         if (showHeader)
         {
-            // The tab row, under the grab bar when there is one. A lone tab is not drawn, and there is no row for it.
+            // The tab row, under the grab bar when there is one. A lone tab is not drawn, and there is no row for it. In the
+            // game's look the row is a band of its own over the window.
             int drawn = tabs.Count > 1 ? tabs.Count : 0;
-            float barTop = win.TabsTop, barBot = drawn > 0 ? barTop + win.WinTabBarH : barTop;
-            bool header = barBot > win.Y;
-            if (header && sk != null) Art(NativeChrome.Header, win.X, win.Y, win.X + win.W, barBot, Tint(headerA));
+            float barTop = win.TabsTop, barBot = drawn > 0 || look ? barTop + win.WinTabBarH : barTop;
+            float headTop = look ? barTop : win.Y;
+            bool header = barBot > headTop;
+            if (header && sk != null) Art(NativeChrome.Header, win.X, headTop, win.X + win.W, barBot, Tint(headerA));
             else if (header)
             {
-                b.Rect(win.X, win.Y, win.X + win.W, barBot, p.TabBar.r, p.TabBar.g, p.TabBar.b, p.TabBar.a);
+                b.Rect(win.X, headTop, win.X + win.W, barBot, p.TabBar.r, p.TabBar.g, p.TabBar.b, p.TabBar.a);
                 Fill(b, win.X, barBot - 1f, win.X + win.W, barBot, Border, p.TabBar.a);
             }
-            if (barTop > win.Y) EmitGrabBar(b, win, p, barTop, sk, headerA);
+            if (!look && barTop > win.Y) EmitGrabBar(b, win, p, barTop, sk, headerA);
             float tabW = win.TabWFor(tabs.Count);
             float ul = 2f * chromeScale;   // the active / unread underline
             // Unread tabs first, in one run of vertices the draw blinks: a warning-colour plate over the whole tab
@@ -314,12 +317,9 @@ public static partial class WindowRenderer
         // frame later WITHOUT the text reflowing. Portraits draw in a second pass over the body (before the
         // tail chrome); the settings panel is tail-drawn so it naturally covers them.
         bool portraitsOn = (win.Toggles & ChatToggle.Portrait) != 0;
-        float portraitW = lh;                       // gutter-width icon...
-        float portraitH = lh / PortraitAspect;      // ...grown tall to the real portrait shape (~1.56 rows)
-        float gutter = portraitW + win.WinPad;
-        // Reserve the scrollbar column unconditionally (even when the content fits and no track draws): the
-        // text width stays stable, so lines don't reflow the moment history grows past one screen.
-        float maxTextW = bw - 2 * win.WinPad - win.WinScrollbarW;
+        var lay = new LineLayout(win, atlas, bw);
+        float lh = lay.Row, maxTextW = lay.MaxTextW;
+        win.LineStep = lh + lay.Gap(false);
 
         // Version before View: an Append mid-build then misses next frame and heals, never a stale hit.
         int storeVer = store.Version;
@@ -348,13 +348,12 @@ public static partial class WindowRenderer
             for (int li = 0; li < nAll; li++)
             {
                 bool hasP = BuildRunes(win, all[li], portraitsOn, runes, cols);
-                float indent = hasP ? gutter : 0f;
-                List<TextWrapper.LineSpan> wr = TextWrapper.WrapRunes(runes, maxTextW - indent, atlas.AdvanceOfCached);
-                blockH[li] = hasP ? System.Math.Max(wr.Count * lh, descentGap + portraitH) : wr.Count * lh;
-                contentH += blockH[li];
+                List<TextWrapper.LineSpan> wr = TextWrapper.WrapRunes(runes, maxTextW - lay.Indent(hasP), atlas.AdvanceOfCached);
+                blockH[li] = lay.Block(wr.Count, hasP);
+                // The game keeps the space under every line, the last one's included.
+                contentH += blockH[li] + (li > 0 || look ? lay.Gap(hasP) : 0f);
             }
-            if (nAll > 1) contentH += (nAll - 1) * MsgGap;
-            contentH += BottomPad;
+            contentH += lay.TopPad + lay.BottomPad;
             win.WrapCache = new LayoutCache(blockH, contentH, nAll, maxTextW, active.ChannelMask,
                 active.PlayerId, active.PinnedName, win.Toggles, storeVer, (int)win.TimeFormat, (int)win.TimeSource, atlas, filters);
         }
@@ -364,6 +363,7 @@ public static partial class WindowRenderer
         if (active.ScrollPx > maxScroll) active.ScrollPx = maxScroll;
         if (active.ScrollPx < 0f) active.ScrollPx = 0f;
         win.ContentH = contentH; win.ViewH = bh;
+        if (look) EmitGameWindow(b, win, art!, bgA);
 
         // Pass 2: place from the bottom (newest block's bottom = body bottom, pushed down by ScrollPx) and emit
         // blocks intersecting the viewport PLUS a margin above and below, so content sliding out under the
@@ -372,18 +372,20 @@ public static partial class WindowRenderer
         float easeMargin = ChatAnim.MaxResidualPx;
         int bodyStart = b.VertexCount;   // the animated (fade/slide/scroll) slice starts here
         b.Outline = halo;
-        float rowBottom = by + bh - BottomPad + active.ScrollPx;
+        // Text that does not fill the game's window starts at its top.
+        float rowBottom = by + (look ? System.Math.Min(bh, contentH) : bh) - lay.BottomPad + active.ScrollPx;
         for (int li = 0; li < nAll; li++)
         {
+            if (li > 0 || look) rowBottom -= lay.Gap(portraitsOn && !string.IsNullOrEmpty(all[li].PortraitResref));
             float top = rowBottom - blockH[li];
             if (top < by + bh + easeMargin && rowBottom > by - easeMargin)   // viewport + ease margin
             {
                 int spanStart = b.VertexCount;   // this line's verts (rows + portrait frame) -> one fade unit
                 bool hasPortrait = BuildRunes(win, all[li], portraitsOn, runes, cols);
-                float indent = hasPortrait ? gutter : 0f;
+                float indent = lay.Indent(hasPortrait);
                 float availW = maxTextW - indent;
-                bool gutterRight = hasPortrait && win.Align == TextAlign.Right;
-                float rowX = bx + win.WinPad + (gutterRight ? 0f : indent);
+                bool gutterRight = hasPortrait && !look && win.Align == TextAlign.Right;
+                float rowX = bx + lay.Left + (gutterRight ? 0f : indent);
                 List<TextWrapper.LineSpan> wraps = TextWrapper.WrapRunes(runes, availW, atlas.AdvanceOfCached);
                 float row0X = rowX, row0Extra = 0f;
                 for (int w = 0; w < wraps.Count; w++)
@@ -392,21 +394,18 @@ public static partial class WindowRenderer
                     RowAlign.Compute(win.Align, atlas, runes, span, availW, w == wraps.Count - 1,
                              out float xOff, out float spaceExtra);
                     if (w == 0) { row0X = rowX + xOff; row0Extra = spaceExtra; }
-                    EmitRow(b, atlas, runes, cols, span, rowX + xOff, top + w * lh + glyphBaseline, spaceExtra);
+                    EmitRow(b, atlas, runes, cols, span, rowX + xOff, top + w * lh + lay.Base, spaceExtra);
                 }
                 if (hasPortrait)
                 {
-                    float px = gutterRight
-                        ? bx + win.WinPad + maxTextW - portraitW
-                        : bx + win.WinPad;
-                    float py = top + descentGap;
+                    float portraitW = lay.PortraitW, portraitH = lay.PortraitH, fw = lay.Frame;
+                    float px = gutterRight ? bx + lay.Left + maxTextW - portraitW : bx + lay.PortraitDx;
+                    float py = top + lay.PortraitDy;
                     bool hovered = win.HoveredPortrait == hits.Count;
-                    var fc = hovered ? PortraitFrameHover : PortraitFrame;
-                    b.Rect(px - PortraitFrameW, py - PortraitFrameW, px + portraitW + PortraitFrameW, py + portraitH + PortraitFrameW,
-                           fc.r, fc.g, fc.b, fc.a);
-                    portraits.Add(new PortraitQuad(px, py, portraitW, portraitH, all[li].PortraitResref, all[li].Timestamp));
-                    hits.Add(new PortraitHit(px - PortraitFrameW, py - PortraitFrameW,
-                        portraitW + 2 * PortraitFrameW, portraitH + 2 * PortraitFrameW, all[li].PlayerId, all[li].SenderName));
+                    var fc = hovered ? look ? C(GameEditRgb) : PortraitFrameHover : look ? C(GameFrameRgb) : PortraitFrame;
+                    b.Rect(px - fw, py - fw, px + portraitW + fw, py + portraitH + fw, fc.r, fc.g, fc.b, fc.a);
+                    portraits.Add(new PortraitQuad(px, py, portraitW, portraitH, all[li].PortraitResref, all[li].Timestamp, look));
+                    hits.Add(new PortraitHit(px - fw, py - fw, portraitW + 2 * fw, portraitH + 2 * fw, all[li].PlayerId, all[li].SenderName));
                 }
                 else if (all[li].SenderName.Length > 0 && wraps.Count > 0 && NameSpan(win, all[li], runes, wraps[0]) is var (n0, n1) && n1 > n0)
                 {
@@ -421,7 +420,7 @@ public static partial class WindowRenderer
                 }
                 if (b.VertexCount > spanStart) spans.Add(new LineSpanVerts(spanStart, b.VertexCount, all[li].Timestamp));
             }
-            rowBottom = top - MsgGap;              // gap before the next (older) message
+            rowBottom = top;                       // the next (older) message takes its gap off this
             if (rowBottom <= by - easeMargin) break;   // past the top margin -> older blocks are all off it
         }
         b.Outline = 0f;
@@ -431,7 +430,7 @@ public static partial class WindowRenderer
         // thumb whose size shows how much history there is and whose position shows where in it the view sits.
         // Only when the content overflows AND the pointer is over the window (or mid-scrub) -- it's a hover
         // affordance, kept up during a drag so the thumb doesn't vanish under the grabbing pointer.
-        if (contentH > bh && (showGrip || win.ScrollDragging))
+        if (!look && contentH > bh && (showGrip || win.ScrollDragging))
         {
             if (sk != null)
             {
@@ -455,12 +454,16 @@ public static partial class WindowRenderer
             }
         }
 
-        if (showFooter)
+        int caretStart = 0, caretEnd = 0;
+        if (showFooter && win.StripIsGame)
+            EmitGameStrip(b, strip ?? atlas, win, editText, caret, selection, p, art!, counter ?? ChatKnobs.Counter.V, out caretStart, out caretEnd);
+        else if (showFooter)
             EmitInputStrip(b, chrome, win, editText, caret, selection, p, sk, counter ?? ChatKnobs.Counter.V, inputA);
 
         // Resize grip: three nested parallel diagonal lines in the bottom-right corner (the classic
-        // "gripper"), shown while the pointer is over the window.
-        if (showGrip && !win.Locked)
+        // "gripper"), shown while the pointer is over the window; in the game's look, with the header, at the bar's right end.
+        if (look && showHeader && !win.Locked) EmitGameGrip(b, win);
+        if (showGrip && !win.Locked && !look)
         {
             float gr = ((GripRgb >> 16) & 0xFF) / 255f, gg = ((GripRgb >> 8) & 0xFF) / 255f, gb = (GripRgb & 0xFF) / 255f;
             float cx = win.X + win.W - 3f, cy = win.Y + win.H - 3f;   // inset so the outer line clears the border
@@ -470,7 +473,7 @@ public static partial class WindowRenderer
         }
 
         // Where a dragged tab can land on a window with no tab row to show it.
-        if (tabs.Count == 1 && win.ShowDropRow && !win.ClickThrough)
+        if (tabs.Count == 1 && win.ShowDropRow && !win.ClickThrough && !look)
         {
             float dy0 = win.TabsTop, dy1 = dy0 + win.WinTabBarH;
             Backdrop(b, p, sk != null, win.X, dy0, win.X + win.W, dy1);
@@ -480,8 +483,8 @@ public static partial class WindowRenderer
         // [⚙], shown on hover (or settings open): at the tab row's right end, or with no tab row over the text on a
         // backdrop. A tell window's name shares that backdrop while the header shows, since nothing else there says who
         // the player is talking to.
-        bool gear = showGrip || settings.Open;
-        string name = tabs.Count == 1 && showHeader && active.Ephemeral ? active.Label : "";
+        bool gear = look ? showHeader : showGrip || settings.Open;
+        string name = tabs.Count == 1 && showHeader && (active.Ephemeral || look) ? active.Label : "";
         if (gear || name.Length > 0)
         {
             win.GearRect(out float gx0, out float gy0, out float gx1, out float gy1);
@@ -491,7 +494,8 @@ public static partial class WindowRenderer
                 float room = gx0 - win.X - 3f * win.WinPad;
                 float nw = name.Length > 0 ? System.Math.Min(UiText.Measure(chrome, name), room) : 0f;
                 float cx0 = nw > 0f ? gx0 - nw - win.WinPad : gx0, cx1 = gear ? gx1 : gx0 + win.WinPad;
-                Backdrop(b, p, sk != null, cx0, gy0, cx1, gy1);
+                if (look) cx0 = win.X;   // the header band is there already, the name at its left
+                else Backdrop(b, p, sk != null, cx0, gy0, cx1, gy1);
                 if (nw > 0f) UiText.Draw(b, chrome, name, cx0 + win.WinPad, gearBase, p.TabTextRgb, cx0 + win.WinPad + nw);
             }
             if (gear)
@@ -501,7 +505,9 @@ public static partial class WindowRenderer
         // Channel dropdown list (open): stacked over the body (away from the strip), so it draws LAST = on top.
         // The chosen channel wears the panel's nav look: a lit row with an accent bar at its left.
         int skinOver = sk?.Count ?? 0;   // the art from here on sits over the body, where the list covers it
-        if (showFooter && win.ChannelListOpen)
+        int artOver = art?.Count ?? 0;
+        if (showFooter && win.ChannelListOpen && win.StripIsGame) EmitGameList(b, strip ?? atlas, win, art!);
+        else if (showFooter && win.ChannelListOpen)
         {
             float fh = win.WinFooterH, lx0 = win.X, lx1 = win.X + win.WinDropdownW;
             float minTop = float.MaxValue, maxBot = float.MinValue;
@@ -565,6 +571,8 @@ public static partial class WindowRenderer
         {
             Verts = b.ToArray(), Count = b.VertexCount, Portraits = portraits, Spans = spans,
             Skin = sk != null ? sk.ToArray() : System.Array.Empty<SkinCmd>(), SkinOver = skinOver,
+            Art = art != null ? art.ToArray() : System.Array.Empty<CxArtQuad>(), ArtOver = artOver,
+            CaretStart = caretStart, CaretEnd = caretEnd,
             BodyStart = bodyStart, BodyEnd = bodyEnd, Bx = bx, By = by, Bw = bw, Bh = bh,
             Scrolled = active.ScrollPx != 0f,
             LastScroll = win.LastScroll,
@@ -723,12 +731,13 @@ public static partial class WindowRenderer
     {
         bool portraitsOn = (win.Toggles & ChatToggle.Portrait) != 0;
         win.BodyRect(out _, out _, out float bw, out _);
-        float maxTextW = bw - 2 * win.WinPad - win.WinScrollbarW;
+        var lay = new LineLayout(win, atlas, bw);
         List<Rune> runes = _runesScratch ??= new List<Rune>();
         List<uint> cols = _colsScratch ??= new List<uint>();
         bool hasP = BuildRunes(win, line, portraitsOn, runes, cols);
-        float indent = hasP ? atlas.LineHeight + win.WinPad : 0f;
-        float textH = TextWrapper.WrapRunes(runes, maxTextW - indent, atlas.AdvanceOfCached).Count * atlas.LineHeight;
+        int rows = TextWrapper.WrapRunes(runes, lay.MaxTextW - lay.Indent(hasP), atlas.AdvanceOfCached).Count;
+        if (lay.Game) return lay.Block(rows, hasP);
+        float textH = rows * atlas.LineHeight;
         return hasP ? System.Math.Max(textH, atlas.LineHeight / PortraitAspect) : textH;
     }
 
@@ -771,7 +780,7 @@ public static partial class WindowRenderer
 
         List<Rune> runes = _runesScratch ??= new List<Rune>();
         InputStripLayout.Layout(win, atlas, editText, runes, counter, out float startX, out float editW);
-        int caretR = InputStripLayout.RuneIndex(runes, caret);
+        int caretR = InputStripLayout.RuneIndex(runes, System.Math.Max(0, caret));
         float penX = startX - InputStripLayout.Follow(win, atlas, runes, caretR, editW);
         float fy = win.StripTop;
 
@@ -810,7 +819,7 @@ public static partial class WindowRenderer
         else EmitRunes(b, atlas, runes, line, penX, fy + baseDrop, EditRgb);
         b.ClearClip();
         float cx = RowAlign.Measure(atlas, runes, 0, caretR, penX);
-        b.Rect(cx, fy + ins + 1f, cx + 2f, fy + fh - ins - 1f, p.TabActive.r, p.TabActive.g, p.TabActive.b, 1f);
+        if (caret >= 0) b.Rect(cx, fy + ins + 1f, cx + 2f, fy + fh - ins - 1f, p.TabActive.r, p.TabActive.g, p.TabActive.b, 1f);
 
         if (counter)
         {

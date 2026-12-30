@@ -1,5 +1,6 @@
 using CX.Framework;
 using CX.Ui;
+using CX.Services.Setup;
 
 namespace CX.Services.Dialog;
 
@@ -24,7 +25,7 @@ internal static class DialogKnobs
         G = KnobGroup.Declare("dialog", "Interface", "Dialog", master: "Enable CX dialog window",
             masterHelp: "Replaces the stock conversation box with a resizable, scrollable CX window. Falls back to stock while the HUD is hidden (such as in cutscenes).",
             order: 240, title: "Dialog window");
-        Enabled = G.Master!.AllowServer();
+        Enabled = G.Master!.Ladder(SetupKnobs.Interface, false, true, true).AllowServer();
         Size = G.Slider("size", "Window scale", 0.75f, 2f, 0.05f, 1f, "x",
                         help: "Scales the dialog window chrome and spacing relative to the game's UI scale.",
                         changed: DialogService.Relayout).AllowServer();

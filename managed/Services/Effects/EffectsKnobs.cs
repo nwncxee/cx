@@ -1,5 +1,6 @@
 using CX.Framework;
 using CX.Ui;
+using CX.Services.Setup;
 
 namespace CX.Services.Effects;
 
@@ -41,7 +42,7 @@ internal static class EffectsKnobs
         G = KnobGroup.Declare("activeeffects", "Interface", "Effects List", master: "Enable CX effects panel",
             masterHelp: "Replaces the effect icons with a CX panel that names each effect, shows how long it has been on you, and learns roughly how long it lasts.",
             masterDefault: false, order: 226, title: "Effects list");
-        Enabled = G.Master!;
+        Enabled = G.Master!.Ladder(SetupKnobs.Interface, false, false, true);
 
         G.Section("Display");
         Preview = HudPanelKnobs.Preview(G, "set of effects", "effecticons.2da");

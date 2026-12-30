@@ -8,6 +8,7 @@ using CX.Alloy.Db;
 using CX.Alloy.Mdl;
 using CX.Alloy.Seam;
 using CX.Framework;
+using CX.Services.Anim;
 
 namespace CX.Alloy;
 
@@ -79,11 +80,12 @@ internal sealed unsafe partial class TransformScript
         }
     }
 
-    /// <summary>What a frame reads of the session, as a script starts: a sun, no lamp, the knobs at what they are shipped with.</summary>
+    /// <summary>What a frame reads of the session, as a script starts: a sun, no lamp, the knobs at what the table was recorded with.</summary>
     private void Pins()
     {
         void Hold<T>(Knob<T> k, T v) => _pins.Hold(k.V, k.SetTransient, v);
         Hold(Renderer.AnimDist, 30f); Hold(Renderer.LodHyst, 0.1f); Hold(Shadows.Dist, 60f); Hold(Shadows.CubeDist, 40f); Hold(Dangly.Enabled, true);
+        Hold(AnimKnobs.Enabled, true);   // the smoothed curves are one of the animations, which ship off
         _pins.Hold(FrameInputs.HasSun, static v => FrameInputs.HasSun = v, true);
         _pins.Hold(FrameInputs.SunDir, static v => FrameInputs.SunDir = v, new Vector3(0.6f, 0f, -0.8f));
         _pins.Hold(FrameInputs.Interior, static v => FrameInputs.Interior = v, false);

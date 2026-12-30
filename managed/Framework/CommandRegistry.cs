@@ -20,8 +20,9 @@ public sealed unsafe class CommandRegistry
 
     /// <summary>One registered command, as enumeration sees it. <paramref name="Name"/> carries the leading slash,
     /// <paramref name="Aliases"/> dispatch to the same handler, <paramref name="Help"/> is the one line a listing
-    /// prints, and <paramref name="Exempt"/> dispatches even while <see cref="Gate"/> is closed.</summary>
-    public sealed record Command(string Name, string[] Aliases, string Help, Handler Run, bool Exempt = false);
+    /// prints, and <paramref name="Exempt"/> dispatches even while <see cref="Gate"/> is closed. While
+    /// <paramref name="When"/> answers false the command is unknown, as if never registered.</summary>
+    public sealed record Command(string Name, string[] Aliases, string Help, Handler Run, bool Exempt = false, Func<bool>? When = null);
 
     [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
     private static extern nint cxrs_cmd_create();
@@ -77,6 +78,14 @@ public sealed unsafe class CommandRegistry
     /// <summary><see cref="Register(string, string, Handler, string[])"/> with <paramref name="exempt"/>: the command
     /// dispatches even while <see cref="Gate"/> is closed.</summary>
     public bool Register(string name, string help, Handler run, bool exempt, params string[] aliases)
+        => Register(name, help, run, exempt, null, aliases);
+
+    /// <summary><see cref="Register(string, string, Handler, string[])"/> for a command that exists only while
+    /// <paramref name="when"/> answers true.</summary>
+    public bool Register(string name, string help, Handler run, Func<bool> when, params string[] aliases)
+        => Register(name, help, run, exempt: false, when, aliases);
+
+    private bool Register(string name, string help, Handler run, bool exempt, Func<bool>? when, string[] aliases)
     {
         byte[] nameBytes = Encoding.UTF8.GetBytes(name);
         byte[] packedAliases = PackAliases(aliases);
@@ -100,7 +109,7 @@ public sealed unsafe class CommandRegistry
             return false;
         }
         string[] alt = Array.ConvertAll(aliases, Norm);
-        var cmd = new Command(canon, alt, help, run, exempt);
+        var cmd = new Command(canon, alt, help, run, exempt, when);
         while (_all.Count <= (int)slot) _all.Add(cmd);
         _all[(int)slot] = cmd;
         return true;
@@ -140,8 +149,11 @@ public sealed unsafe class CommandRegistry
         byte hasSpace = 0;
         byte gate = (Gate == null || Gate()) ? (byte)1 : (byte)0;
         fixed (byte* p = utf8)
-            return cxrs_cmd_lookup(_rust, p, (nuint)utf8.Length, gate, &slot, null, 0, &fullLen, &argsStart, &hasSpace) != 0;
+            return cxrs_cmd_lookup(_rust, p, (nuint)utf8.Length, gate, &slot, null, 0, &fullLen, &argsStart, &hasSpace) != 0
+                   && Exists(_all[(int)slot]);
     }
+
+    private static bool Exists(Command c) => c.When == null || c.When();
 
     private bool Lookup(string text, out string cmd, out string args, out bool hasSpace, [NotNullWhen(true)] out Command? c)
     {
@@ -168,7 +180,7 @@ public sealed unsafe class CommandRegistry
         args = sp != 0 && aStart < fl ? Encoding.UTF8.GetString(fullBuf, aStart, fl - aStart) : "";
         hasSpace = sp != 0;
         c = _all[(int)slot];
-        return true;
+        return Exists(c);
     }
 
     private static string Norm(string n)
@@ -242,6 +254,12 @@ public sealed unsafe class CommandRegistry
         open = true;
         check.Expect(r.TryDispatch("/probe x", out _) && seen == "x", "an open gate dispatches as before");
         check.Expect(r.Commands.Count == 3 && r.Commands[2].Exempt && !r.Commands[0].Exempt, "enumeration carries the exemption");
+
+        bool there = false;
+        check.Expect(r.Register("/tide", "tide help", _ => "in", () => there, "/td"), "a command with a condition registers");
+        check.Expect(!r.TryDispatch("/tide", out reply) && reply == null && !r.Knows("/td"), "while its condition is false it is unknown");
+        there = true;
+        check.Expect(r.TryDispatch("/td", out reply) && reply == "in" && r.Knows("/tide"), "while its condition is true it dispatches");
 
         log.Info(check.Ok ? "CommandRegistry.SelfCheck: passed" : "CommandRegistry.SelfCheck: FAILED");
     }

@@ -195,6 +195,7 @@ public sealed unsafe class UiInputService : IExtenderService
     {
         ThemeTransition.NotePointer(mx, my);
         UiHost.Clicks = clicks;
+        if (btn == SdlButtonLeft) CX.Services.Chat.ChatService.NotePress(mx, my);
         if (CaptureMay(new LiveEsc()) && CX.Services.Nui.NuiWindowKeys.CapturesButton(btn, mods)) return 1;
         bool ours = MenuWindowAt(mx, my);
         bool radial = RustHost.UiVanillaRadialOpen();

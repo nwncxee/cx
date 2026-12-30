@@ -220,10 +220,8 @@ public sealed unsafe partial class ChatService
                     if (TellLog.Allow(Environment.TickCount64, _log)) _log?.Info($"[chat] tell auto-open: pinned tell tab cap ({MaxAutoTellTabs}) reached for peer=#{nameTag}");
                     break;
                 }
-                ChatWindow main = _layout.Main;
-                float offset = _layout.Count * 30f;
                 var tab = new Tab(TellLabel(name, line.PlayerId), 0x002, line.PlayerId) { PinnedName = name };
-                var win = new ChatWindow(main.X + offset, main.Y + offset, main.W, main.H, new[] { tab });
+                ChatWindow win = WindowNearMain(tab);
                 if (_layout.AddWindow(win) != null)
                 {
                     if (TellLog.Allow(Environment.TickCount64, _log)) _log?.Info($"[chat] tell auto-open: new window for peer=#{nameTag} (pid={line.PlayerId})");
@@ -345,10 +343,8 @@ public sealed unsafe partial class ChatService
             }
             case TellRoute.NewWindow:
             {
-                ChatWindow main = _layout.Main;
-                float offset = _layout.Count * 30f;
                 var tab = new Tab(TellLabel(name, playerId), 0x002, playerId) { PinnedName = name };
-                var win = new ChatWindow(main.X + offset, main.Y + offset, main.W, main.H, new[] { tab });
+                ChatWindow win = WindowNearMain(tab);
                 if (_layout.AddWindow(win) != null)
                 {
                     _layout.FocusedIndex = _layout.Count - 1;

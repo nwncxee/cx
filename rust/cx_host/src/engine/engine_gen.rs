@@ -835,6 +835,7 @@ pub enum LayoutId {
     ChatWindowParent,
     ChatWindowSplit,
     ChatWindowShown,
+    ChatWindowCombined,
     GuiEditString,
     GuiEditReadOnly,
     AurStringSetTextSlot,
@@ -1237,7 +1238,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1209] = [
+pub const LAYOUT_META: [LayoutMeta; 1210] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2047,6 +2048,7 @@ pub const LAYOUT_META: [LayoutMeta; 1209] = [
     LayoutMeta { row: "ChatWindowParent", class_name: "CGuiInGameChatWindow", field_name: "parent", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ChatWindowSplit", class_name: "CGuiInGameChatWindow", field_name: "split", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ChatWindowShown", class_name: "CGuiInGameChatWindow", field_name: "shown", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "ChatWindowCombined", class_name: "CGuiInGameChatWindow", field_name: "combined", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "GuiEditString", class_name: "CGuiEdit", field_name: "string", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "GuiEditReadOnly", class_name: "CGuiEdit", field_name: "readOnly", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "AurStringSetTextSlot", class_name: "CAurString", field_name: "vtbl.SetText", probe: ProbeKind::VtblSlot, embedded: false, count: 0 },
@@ -2450,7 +2452,7 @@ pub const LAYOUT_META: [LayoutMeta; 1209] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1209;
+    pub const COUNT: usize = 1210;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -3266,6 +3268,7 @@ impl LayoutId {
             "ChatWindowParent" => Some(Self::ChatWindowParent),
             "ChatWindowSplit" => Some(Self::ChatWindowSplit),
             "ChatWindowShown" => Some(Self::ChatWindowShown),
+            "ChatWindowCombined" => Some(Self::ChatWindowCombined),
             "GuiEditString" => Some(Self::GuiEditString),
             "GuiEditReadOnly" => Some(Self::GuiEditReadOnly),
             "AurStringSetTextSlot" => Some(Self::AurStringSetTextSlot),
@@ -3905,6 +3908,7 @@ pub enum SymId {
     SdlGetWindowWmInfo,
     SdlCreateWindow,
     RiShutdown,
+    ClientQuit,
     SdlGlCreateContext,
     SdlGlSetSwapInterval,
     SdlGlGetDrawableSize,
@@ -4521,7 +4525,7 @@ pub enum SymId {
     FeedbackHitCheck,
 }
 
-pub const SYM_META: [SymMeta; 828] = [
+pub const SYM_META: [SymMeta; 829] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -4736,6 +4740,7 @@ pub const SYM_META: [SymMeta; 828] = [
     SymMeta { const_name: "SdlGetWindowWmInfo", linux_name: "SDL_GetWindowWMInfo", win: WinSpec::Nm("SDL_GetWindowWMInfo"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SdlCreateWindow", linux_name: "SDL_CreateWindow", win: WinSpec::Nm("SDL_CreateWindow"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "RiShutdown", linux_name: "_ZN15RenderInterface8ShutdownEi", win: WinSpec::Nm("?Shutdown@RenderInterface@@SAXH@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ClientQuit", linux_name: "_Z4Quitv", win: WinSpec::Nm("?Quit@@YAXXZ"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SdlGlCreateContext", linux_name: "SDL_GL_CreateContext", win: WinSpec::Nm("SDL_GL_CreateContext"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SdlGlSetSwapInterval", linux_name: "SDL_GL_SetSwapInterval", win: WinSpec::Nm("SDL_GL_SetSwapInterval"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SdlGlGetDrawableSize", linux_name: "SDL_GL_GetDrawableSize", win: WinSpec::Nm("SDL_GL_GetDrawableSize"), linux_anchored: false, unique_key: true },
@@ -5353,7 +5358,7 @@ pub const SYM_META: [SymMeta; 828] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 828;
+    pub const COUNT: usize = 829;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -5574,6 +5579,7 @@ impl SymId {
             "SDL_GetWindowWMInfo" => Some(Self::SdlGetWindowWmInfo),
             "SDL_CreateWindow" => Some(Self::SdlCreateWindow),
             "_ZN15RenderInterface8ShutdownEi" => Some(Self::RiShutdown),
+            "_Z4Quitv" => Some(Self::ClientQuit),
             "SDL_GL_CreateContext" => Some(Self::SdlGlCreateContext),
             "SDL_GL_SetSwapInterval" => Some(Self::SdlGlSetSwapInterval),
             "SDL_GL_GetDrawableSize" => Some(Self::SdlGlGetDrawableSize),
@@ -6405,6 +6411,7 @@ impl SymId {
             "SdlGetWindowWmInfo" => Some(Self::SdlGetWindowWmInfo),
             "SdlCreateWindow" => Some(Self::SdlCreateWindow),
             "RiShutdown" => Some(Self::RiShutdown),
+            "ClientQuit" => Some(Self::ClientQuit),
             "SdlGlCreateContext" => Some(Self::SdlGlCreateContext),
             "SdlGlSetSwapInterval" => Some(Self::SdlGlSetSwapInterval),
             "SdlGlGetDrawableSize" => Some(Self::SdlGlGetDrawableSize),
@@ -11583,6 +11590,18 @@ pub mod views {
         #[inline]
         pub unsafe fn set_shown(&self, val: i32) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::ChatWindowShown)) as *mut i32, val) };
+        }
+        #[inline]
+        pub unsafe fn combined(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::ChatWindowCombined)) as *const i32) }
+        }
+        #[inline]
+        pub fn combined_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::ChatWindowCombined)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_combined(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::ChatWindowCombined)) as *mut i32, val) };
         }
         #[inline]
         pub unsafe fn chat_window_do_split_screen(&self, arg: i32) {
@@ -23884,25 +23903,19 @@ pub mod fns {
         let p = crate::engine::symbols::resolve_sym(super::SymId::StartLoadBar);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), StartLoadBarFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
-    pub type AppendToChatBufferFn = unsafe extern "C" fn(isize, isize) -> i64;
-    #[inline]
-    pub fn append_to_chat_buffer() -> Option<AppendToChatBufferFn> {
-        let p = crate::engine::symbols::resolve_sym(super::SymId::AppendToChatBuffer);
-        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), AppendToChatBufferFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
-    }
-    pub type ChatWindowSetFilterFn = unsafe extern "C" fn(isize) -> i64;
+    pub type ChatWindowSetFilterFn = unsafe extern "C" fn(isize, u32, isize, u32) -> ();
     #[inline]
     pub fn chat_window_set_filter() -> Option<ChatWindowSetFilterFn> {
         let p = crate::engine::symbols::resolve_sym(super::SymId::ChatWindowSetFilter);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ChatWindowSetFilterFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
-    pub type ChatWindowShowFn = unsafe extern "C" fn(isize) -> i64;
+    pub type ChatWindowShowFn = unsafe extern "C" fn(isize) -> ();
     #[inline]
     pub fn chat_window_show() -> Option<ChatWindowShowFn> {
         let p = crate::engine::symbols::resolve_sym(super::SymId::ChatWindowShow);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ChatWindowShowFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
-    pub type ChatPromptShowFn = unsafe extern "C" fn(isize) -> i64;
+    pub type ChatPromptShowFn = unsafe extern "C" fn(isize) -> ();
     #[inline]
     pub fn chat_prompt_show() -> Option<ChatPromptShowFn> {
         let p = crate::engine::symbols::resolve_sym(super::SymId::ChatPromptShow);
@@ -24725,6 +24738,12 @@ pub mod fns {
     pub fn ri_shutdown() -> Option<RiShutdownFn> {
         let p = crate::engine::symbols::resolve_sym(super::SymId::RiShutdown);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), RiShutdownFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type ClientQuitFn = unsafe extern "C" fn() -> ();
+    #[inline]
+    pub fn client_quit() -> Option<ClientQuitFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::ClientQuit);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ClientQuitFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
     pub type SdlGlCreateContextFn = unsafe extern "C" fn(isize) -> isize;
     #[inline]
@@ -27965,13 +27984,6 @@ impl crate::runtime::hooks::HookManager {
     pub unsafe fn chain_start_load_bar(&mut self, handler: fns::StartLoadBarFn, priority: i32) -> *mut fns::StartLoadBarFn {
         self.chain_sym(SymId::StartLoadBar, handler as *const () as usize as isize, priority) as *mut fns::StartLoadBarFn
     }
-    pub unsafe fn install_append_to_chat_buffer(&mut self, handler: fns::AppendToChatBufferFn) -> Option<fns::AppendToChatBufferFn> {
-        let t = self.install_sym(SymId::AppendToChatBuffer, handler as *const () as usize as isize);
-        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AppendToChatBufferFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
-    }
-    pub unsafe fn chain_append_to_chat_buffer(&mut self, handler: fns::AppendToChatBufferFn, priority: i32) -> *mut fns::AppendToChatBufferFn {
-        self.chain_sym(SymId::AppendToChatBuffer, handler as *const () as usize as isize, priority) as *mut fns::AppendToChatBufferFn
-    }
     pub unsafe fn install_chat_window_set_filter(&mut self, handler: fns::ChatWindowSetFilterFn) -> Option<fns::ChatWindowSetFilterFn> {
         let t = self.install_sym(SymId::ChatWindowSetFilter, handler as *const () as usize as isize);
         if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ChatWindowSetFilterFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
@@ -28937,6 +28949,13 @@ impl crate::runtime::hooks::HookManager {
     }
     pub unsafe fn chain_ri_shutdown(&mut self, handler: fns::RiShutdownFn, priority: i32) -> *mut fns::RiShutdownFn {
         self.chain_sym(SymId::RiShutdown, handler as *const () as usize as isize, priority) as *mut fns::RiShutdownFn
+    }
+    pub unsafe fn install_client_quit(&mut self, handler: fns::ClientQuitFn) -> Option<fns::ClientQuitFn> {
+        let t = self.install_sym(SymId::ClientQuit, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ClientQuitFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_client_quit(&mut self, handler: fns::ClientQuitFn, priority: i32) -> *mut fns::ClientQuitFn {
+        self.chain_sym(SymId::ClientQuit, handler as *const () as usize as isize, priority) as *mut fns::ClientQuitFn
     }
     pub unsafe fn install_sdl_gl_create_context(&mut self, handler: fns::SdlGlCreateContextFn) -> Option<fns::SdlGlCreateContextFn> {
         let t = self.install_sym(SymId::SdlGlCreateContext, handler as *const () as usize as isize);

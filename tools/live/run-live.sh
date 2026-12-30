@@ -11,6 +11,7 @@
 #   tools/live/run-live.sh --menu              # boot to the MAIN MENU and stop there (no module at all)
 #   tools/live/run-live.sh --connect HOST:PORT --keys 'script'   # join a running server; the keys drive the login
 #   tools/live/run-live.sh --menu --saves DIR  # ...with saved games copied in, so Load has something
+#   tools/live/run-live.sh --menu --first-run  # ...as a new player: no cx.cfg, so the setup window comes up
 #   tools/live/run-live.sh --menu --expect-exit 25 --keys 'sleep:6000;click:640,655'
 #                                              # ...and PASS only if that click made the client quit: a
 #                                              # binary "GUI picking works" signal that needs no screenshot
@@ -60,6 +61,7 @@ KEEP=0
 BESIDE_CLIENT=0
 LONG_SLOT=""
 CFG_LINES=()
+FIRST_RUN=0
 MOVE_ALIASES=()
 CHAR="${LIVE_CHAR:-fighter}"
 LADDER_MODULE="cxladder"
@@ -125,6 +127,9 @@ while [ $# -gt 0 ]; do
         --boot-timeout)  BOOT_TIMEOUT="$2"; shift 2 ;;
         --min-lit)       MIN_LIT="$2"; shift 2 ;;
         --cfg)           CFG_LINES+=("$2"); shift 2 ;;
+        # A player who has just installed CX: no cx.cfg at all, which is what brings up the setup window at the main menu.
+        # Every other run is a player who has answered it (setup.stage=2), so it never covers what the run is about.
+        --first-run)     FIRST_RUN=1; shift ;;
         --out)           OUT="$2"; shift 2 ;;
         --keys)          KEYS="$2"; shift 2 ;;
         # Record the session to FILE (any container ffmpeg writes, .mkv or .mp4): the client window from the area
@@ -153,6 +158,10 @@ while [ $# -gt 0 ]; do
         *) echo "run-live: unknown option $1" >&2; exit 2 ;;
     esac
 done
+if [ "$FIRST_RUN" = 1 ] && { [ ${#CFG_LINES[@]} -gt 0 ] || [ -n "$SHOWCASE$ANISO" ]; }; then
+    echo "run-live: --first-run writes no cx.cfg, so it takes no --cfg, --aniso or --showcase: --cfg setup.stage=1 is a new player with settings" >&2
+    exit 2
+fi
 
 # The ladder is just a module, so --module cxladder and --ladder are the same request. Its own
 # timeline runs to t+48 s, so a shorter soak would grade rungs that had not been reached yet.
@@ -337,7 +346,10 @@ if [ -n "$SHOWCASE" ]; then
 fi
 
 # ---- cx.cfg -------------------------------------------------------------------------------------
-{
+rm -f "$USER_DIR/cx.cfg"
+[ "$FIRST_RUN" = 1 ] || {
+    # The setup window has been answered; --cfg setup.stage=0 asks a player from before it, 1 a new one.
+    echo "setup.stage=2"
     # The ladder's and a showcase's own clocks start as the area loads, and their keys with the end of the loading screen: it
     # is not to stay for the textures round the player there. An explicit --cfg line after these wins.
     { [ "$LADDER" = 1 ] || [ -n "$SHOWCASE" ]; } && echo "ui.loadwait=0"

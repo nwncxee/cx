@@ -1,7 +1,7 @@
 //! Pure-Rust vanilla chat prompt command dispatch (`managed/Services/Chat/PromptCommandService.cs`).
 
 use core::ffi::c_void;
-use core::sync::atomic::{AtomicPtr, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicPtr, Ordering};
 
 use crate::engine::engine_gen::SymId;
 use crate::engine::engine_gen::fns::ChatHandleEnterFn;
@@ -14,15 +14,14 @@ const MAX_LINE_BYTES: usize = 4096;
 pub type KnowsCb = unsafe extern "C" fn(ptr: *const u8, len: usize) -> u8;
 pub type DispatchCb = unsafe extern "C" fn(ptr: *const u8, len: usize);
 
-static EMPTY_CSTR: [u8; 1] = [0];
 static SLOT_ENTER: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static APP_MANAGER_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static KNOWS_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static DISPATCH_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
-static PROBE_STATE: AtomicU8 = AtomicU8::new(0); // 0=unprobed, 1=ok, 2=failed
 
-const REQUIRED_SYMS: [SymId; 6] = [
+const REQUIRED_SYMS: [SymId; 7] = [
     SymId::ChatHandleEnter,
+    SymId::ChatHandleEsc,
     SymId::GuiEditGetText,
     SymId::AppendToMsgBuffer,
     SymId::AppManager,
@@ -30,10 +29,9 @@ const REQUIRED_SYMS: [SymId; 6] = [
     SymId::ExoStringDtor,
 ];
 
-const REQUIRED_CLASSES: [&str; 5] = [
+const REQUIRED_CLASSES: [&str; 4] = [
     "CGuiInGameChatPrompt",
     "CGuiEdit",
-    "CAurString",
     "CClientExoApp",
     "CClientExoAppInternal",
 ];
@@ -65,49 +63,25 @@ fn read_line_into(edit: CGuiEdit, dst: &mut [u8; MAX_LINE_BYTES]) -> usize {
     out_len
 }
 
-fn try_clear(edit: CGuiEdit) -> bool {
-    let str_view = unsafe { edit.string() };
-    if str_view.is_null() {
-        return false;
-    }
-    let state = match PROBE_STATE.load(Ordering::Acquire) {
-        0 => {
-            let ok = unsafe { crate::engine::builds::global().probe_class("CAurString", str_view.ptr as usize) };
-            let next = if ok { 1 } else { 2 };
-            PROBE_STATE.store(next, Ordering::Release);
-            next
-        }
-        s => s,
-    };
-    if state != 1 {
-        return false;
-    }
-    let empty_addr = (&raw const EMPTY_CSTR).cast::<u8>() as usize as isize;
-    unsafe { str_view.set_text(empty_addr) };
-    true
-}
-
+/// The prompt's Enter. A CX command closes the prompt as Escape does, which clears the line, drops the focus and tells
+/// the server the same as Enter, and sends nothing. The engine's own body does it because the line's text object is
+/// CX's while Alloy runs and the engine's otherwise.
 unsafe extern "C" fn on_enter(prompt: isize) {
-    let mut hit = false;
     let mut line_buf = [0u8; MAX_LINE_BYTES];
-    let mut line_len = 0usize;
-
-    if prompt != 0 {
-        let edit = CGuiInGameChatPrompt::new(prompt).edit();
-        line_len = read_line_into(edit, &mut line_buf);
-        if let Some(knows) = unsafe { crate::services::read_trampoline::<KnowsCb>(&KNOWS_CB) }
-            && unsafe { knows(line_buf.as_ptr(), line_len) } != 0
-        {
-            hit = try_clear(edit);
+    if prompt != 0
+        && let Some(close) = crate::engine::engine_gen::fns::chat_handle_esc()
+        && let Some(knows) = unsafe { crate::services::read_trampoline::<KnowsCb>(&KNOWS_CB) }
+        && let Some(dispatch) = unsafe { crate::services::read_trampoline::<DispatchCb>(&DISPATCH_CB) }
+    {
+        let len = read_line_into(CGuiInGameChatPrompt::new(prompt).edit(), &mut line_buf);
+        if unsafe { knows(line_buf.as_ptr(), len) } != 0 {
+            unsafe { close(prompt) };
+            unsafe { dispatch(line_buf.as_ptr(), len) };
+            return;
         }
     }
-
     if let Some(next) = unsafe { crate::services::read_slot::<ChatHandleEnterFn>(&SLOT_ENTER) } {
         unsafe { next(prompt) };
-    }
-
-    if hit && let Some(dispatch) = unsafe { crate::services::read_trampoline::<DispatchCb>(&DISPATCH_CB) } {
-        unsafe { dispatch(line_buf.as_ptr(), line_len) };
     }
 }
 
@@ -154,7 +128,6 @@ impl RustService for PromptCommandRustService {
             core::ptr::with_exposed_provenance_mut(app_mgr as usize),
             Ordering::Release,
         );
-        PROBE_STATE.store(0, Ordering::Release);
 
         let slot = unsafe { ctx.hooks.chain_chat_handle_enter(on_enter, ENTER_PRIORITY) };
         if slot.is_null() {

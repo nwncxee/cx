@@ -2,7 +2,7 @@
 //!
 //! Hooks `CQuickChat::Activate` and `CQuickChat::UnHide` so the stock quick-chat panel is hidden
 //! whenever the engine opens or unhides it, while clearing the panel's hidden bit so `UnHide`
-//! never mistakes our hide for a toggled-off menu.
+//! never mistakes our hide for a toggled-off menu. With the chatbox off the stock panel runs untouched.
 
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicIsize, AtomicPtr, Ordering};
@@ -37,14 +37,18 @@ unsafe extern "C" fn on_activate(self_ptr: isize) {
     if let Some(orig) = unsafe { read_trampoline::<fns::QuickChatActivateFn>(&ACTIVATE_ORIG) } {
         unsafe { orig(self_ptr) };
     }
-    opened(self_ptr);
+    if super::chat::active() {
+        opened(self_ptr);
+    }
 }
 
 unsafe extern "C" fn on_un_hide(self_ptr: isize) {
     if let Some(orig) = unsafe { read_trampoline::<fns::QuickChatUnHideFn>(&UNHIDE_ORIG) } {
         unsafe { orig(self_ptr) };
     }
-    opened(self_ptr);
+    if super::chat::active() {
+        opened(self_ptr);
+    }
 }
 
 /// Hide the stock quick-chat panel if active and clear its hidden bit.
@@ -92,7 +96,7 @@ pub fn init(ctx: &mut HostContext<'_>, opened_cb: Option<OpenedCb>) -> bool {
         ),
     );
     ctx.log
-        .info("ChatService: the voice command menu draws in the chatbox; the stock panel stays hidden");
+        .info("ChatService: the voice command menu draws in the chatbox while that is on; the stock panel then stays hidden");
     true
 }
 

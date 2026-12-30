@@ -1,4 +1,5 @@
 using CX.Framework;
+using CX.Services.Setup;
 
 namespace CX.Services.Camera;
 
@@ -154,7 +155,7 @@ public sealed class CameraModeKnobs
         G.PanelStatus = () => ModeLine(mode, submenu);
         G.Status = () => CameraService.Mode == mode ? ModeLine(mode, submenu) + "\n" + MouseLookService.Report()
                                                    : ModeLine(mode, submenu);
-        Enabled = G.Master!.AllowServer();
+        Enabled = G.Master!.Ladder(SetupKnobs.Camera, false, true).AllowServer();
         G.Section("View & feel");
         PinYaw = G.Slider("pinyaw", "Pinned heading", -1f, 360f, 1f, -1f, "deg", Tier.ChatOnly,
                           help: "Holds the view for a repeatable measurement. -1 = off.").AllowServer();

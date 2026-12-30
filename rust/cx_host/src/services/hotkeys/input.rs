@@ -16,12 +16,13 @@ use crate::engine::engine_gen::{SymId, fns};
 use crate::runtime::hotkey_store;
 use crate::runtime::knobs::KnobRef;
 use crate::runtime::service::HostContext;
-use crate::services::{read_slot, read_trampoline};
+use crate::services::{read_slot, read_trampoline, store_trampoline};
 use crate::platform::sync::SpinMutex;
 
 const KEY_PRESS_MAJOR: u8 = 0x36;
 const KEY_PRESS_MINOR: u8 = 0x40;
-const ENTER_OBSERVER_PRIORITY: i32 = 10;
+/// Chain priority of the observers of the stock chat prompt.
+pub const PROMPT_OBSERVER_PRIORITY: i32 = 10;
 
 static ENABLED_KNOB: KnobRef = KnobRef::new(b"hotkeys.enabled");
 
@@ -38,7 +39,7 @@ impl DebounceState {
 static DEBOUNCE: SpinMutex<DebounceState> = SpinMutex::new(DebounceState::new());
 static TYPING: AtomicBool = AtomicBool::new(false);
 
-static CHAT_ON_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static CHAT_ON_SLOT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CLICK_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static ENTER_SLOT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static ESC_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
@@ -127,8 +128,8 @@ pub fn emit(code: i32) -> bool {
 
 unsafe extern "C" fn on_chat_on(self_ptr: isize) {
     TYPING.store(true, Ordering::Release);
-    if let Some(orig) = unsafe { read_trampoline::<fns::SetFocusChatPromptFn>(&CHAT_ON_ORIG) } {
-        unsafe { orig(self_ptr) };
+    if let Some(next) = unsafe { read_slot::<fns::SetFocusChatPromptFn>(&CHAT_ON_SLOT) } {
+        unsafe { next(self_ptr) };
     }
 }
 
@@ -160,7 +161,14 @@ unsafe extern "C" fn on_chat_lose(self_ptr: isize) {
     }
 }
 
-pub fn init(ctx: &mut HostContext<'_>, chat_enabled: bool) -> bool {
+/// The stock prompt the player was typing in is gone, closed by no key or click: its module ended.
+pub fn typing_over() {
+    TYPING.store(false, Ordering::Release);
+}
+
+/// Observe the stock chat prompt, so an armed chord typed into it stays with it. The chatbox answers the opener before
+/// the observer hears it (`hud::chat`), so with the chatbox on nothing here ever fires.
+pub fn init(ctx: &mut HostContext<'_>) -> bool {
     if !crate::services::require_syms(
         ctx,
         &[
@@ -176,32 +184,27 @@ pub fn init(ctx: &mut HostContext<'_>, chat_enabled: bool) -> bool {
     }
     ctx.log
         .info("HotkeyInputService: registered as a chord consumer (framework owns raw capture)");
-    if !chat_enabled {
-        let a = ctx.hooks.install_sym(
-            SymId::SetFocusChatPrompt,
-            on_chat_on as *const () as usize as isize,
-        );
-        let b = ctx.hooks.install_sym(
-            SymId::ChatHandleLMouseDown,
-            on_chat_click as *const () as usize as isize,
-        );
-        let c = ctx.hooks.chain_sym(
-            SymId::ChatHandleEnter,
-            on_chat_enter as *const () as usize as isize,
-            ENTER_OBSERVER_PRIORITY,
-        );
-        let d = ctx
-            .hooks
-            .install_sym(SymId::ChatHandleEsc, on_chat_esc as *const () as usize as isize);
-        let e = ctx.hooks.install_sym(
-            SymId::ChatHandleLoseFocus,
-            on_chat_lose as *const () as usize as isize,
-        );
-        CHAT_ON_ORIG.store(core::ptr::with_exposed_provenance_mut(a as usize), Ordering::Release);
-        CLICK_ORIG.store(core::ptr::with_exposed_provenance_mut(b as usize), Ordering::Release);
-        ENTER_SLOT.store(c.cast::<c_void>(), Ordering::Release);
-        ESC_ORIG.store(core::ptr::with_exposed_provenance_mut(d as usize), Ordering::Release);
-        LOSE_ORIG.store(core::ptr::with_exposed_provenance_mut(e as usize), Ordering::Release);
+    let a = unsafe { ctx.hooks.chain_set_focus_chat_prompt(on_chat_on, PROMPT_OBSERVER_PRIORITY) };
+    let b = ctx.hooks.install_sym(
+        SymId::ChatHandleLMouseDown,
+        on_chat_click as *const () as usize as isize,
+    );
+    let c = ctx.hooks.chain_sym(
+        SymId::ChatHandleEnter,
+        on_chat_enter as *const () as usize as isize,
+        PROMPT_OBSERVER_PRIORITY,
+    );
+    let d = ctx
+        .hooks
+        .install_sym(SymId::ChatHandleEsc, on_chat_esc as *const () as usize as isize);
+    let e = ctx.hooks.install_sym(
+        SymId::ChatHandleLoseFocus,
+        on_chat_lose as *const () as usize as isize,
+    );
+    CHAT_ON_SLOT.store(a.cast::<c_void>(), Ordering::Release);
+    ENTER_SLOT.store(c.cast::<c_void>(), Ordering::Release);
+    for (slot, tramp) in [(&CLICK_ORIG, b), (&ESC_ORIG, d), (&LOSE_ORIG, e)] {
+        let _ = store_trampoline(slot, tramp);
     }
     true
 }
@@ -209,7 +212,7 @@ pub fn init(ctx: &mut HostContext<'_>, chat_enabled: bool) -> bool {
 pub fn reset_for_test() {
     DEBOUNCE.lock().entries.clear();
     TYPING.store(false, Ordering::Release);
-    CHAT_ON_ORIG.store(core::ptr::null_mut(), Ordering::Release);
+    CHAT_ON_SLOT.store(core::ptr::null_mut(), Ordering::Release);
     CLICK_ORIG.store(core::ptr::null_mut(), Ordering::Release);
     ENTER_SLOT.store(core::ptr::null_mut(), Ordering::Release);
     ESC_ORIG.store(core::ptr::null_mut(), Ordering::Release);

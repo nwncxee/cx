@@ -79,7 +79,7 @@ public static unsafe class ChatRenderer
     // ---- draw ---------------------------------------------------------------------------------
 
     /// <summary>True when a published frame has any flat vertices or native skin art to record.</summary>
-    internal static bool HasDraw(RenderFrame rf) => rf.Count > 0 || rf.Skin.Length > 0;
+    internal static bool HasDraw(RenderFrame rf) => rf.Count > 0 || rf.Skin.Length > 0 || rf.Art.Length > 0;
 
     /// <summary>Hot: record the published frames (one per chat window) on <paramref name="above"/>'s side of NUI. Applies the fade/slide/scroll per frame;
     /// the slide residual only moves the focused window's body (<see cref="RenderFrame.ApplyResidual"/>), and a
@@ -136,7 +136,7 @@ public static unsafe class ChatRenderer
     {
         opaqueCount = 0;
         if (residual != 0f) return false;
-        if (rf.BlinkEnd > rf.BlinkStart && UiMotion.Enabled) return false;
+        if ((rf.BlinkEnd > rf.BlinkStart || rf.CaretEnd > rf.CaretStart) && UiMotion.Enabled) return false;
         if (rf.HoverEnd > rf.HoverStart && HoverT(now, rf.HoverSince) < 1f) return false;
         if (rf.LeftEnd > rf.LeftStart && HoverT(now, rf.LeftSince) < 1f) return false;
         if (rf.Scrolled || !rf.AnimEnabled) { opaqueCount = rf.Spans.Count; return true; }
@@ -174,6 +174,12 @@ public static unsafe class ChatRenderer
             int bs = f.Rf.BlinkStart * Floats, be = f.Rf.BlinkEnd * Floats;
             for (int v = bs; v < be; v += Floats) dst[v + 7] *= ba;
         }
+        // The game's caret: from full to half strength and back once a second.
+        if (f.Rf.CaretEnd > f.Rf.CaretStart && UiMotion.Enabled)
+        {
+            float ca = 0.75f + 0.25f * System.MathF.Cos(System.Environment.TickCount64 % 1000 * (System.MathF.Tau / 1000f));
+            for (int v = f.Rf.CaretStart * Floats, en = f.Rf.CaretEnd * Floats; v < en; v += Floats) dst[v + 7] *= ca;
+        }
         // Tab hover: the entered tab's plate eases in, the left tab's eases out.
         if (f.Rf.HoverEnd > f.Rf.HoverStart)
         {
@@ -193,6 +199,7 @@ public static unsafe class ChatRenderer
     {
         RenderFrame rf = f.Rf;
         float[] s = f.Scratch;
+        ChatArt.Draw(rf.Art, 0, rf.ArtOver);
         DrawArt(rf, 0, rf.SkinOver);
         if (rf.BodyStart > 0) TextRig.DrawBatch(s, rf.BodyStart);
 
@@ -205,6 +212,7 @@ public static unsafe class ChatRenderer
             DrawPortraits(rf.Portraits, residual, now, ls, rf.Scrolled, rf.AnimEnabled, rf.HoldSec, UiMotion.ScaleSec((float)rf.FadeSec), bx, by, bw, bh);
         }
 
+        ChatArt.Draw(rf.Art, rf.ArtOver, rf.Art.Length);
         DrawArt(rf, rf.SkinOver, rf.Skin.Length);
         int tail = rf.Count - rf.BodyEnd;
         if (tail > 0) TextRig.DrawBatch(s.AsSpan(rf.BodyEnd * Floats), tail);
@@ -242,7 +250,7 @@ public static unsafe class ChatRenderer
         {
             float a = scrolled ? 1f : ChatAnim.FadeAlpha(now, quads[i].Ts, ls, animEnabled, holdSec, fadeSec);
             if (a <= 0f) continue;
-            int tid = TextRig.ResolvePortraitTid(quads[i].Resref);
+            int tid = TextRig.ResolvePortraitTid(quads[i].Resref, quads[i].Exact ? quads[i].W : 0f);
             if (tid == 0) continue;
             TextRig.FillQuad(ref v, quads[i], residual, a);   // slide with the body + fade
             TextRig.DrawPortraitQuad(tid, in v, true, true, bx, by, bw, bh);

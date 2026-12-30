@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using CX.Framework;
 
 namespace CX.Ui;
@@ -30,6 +31,20 @@ public static unsafe partial class TextRig
                      $"a refused typeface falls back to the first binding that bakes: {sheet ?? "no sheet"} on {drawn ?? "nothing"} after {tried.Count} rebind(s)");
         sheet = RescueBake<string>(bindings, Rebind, () => null, out drawn);
         check.Expect(sheet == null && drawn == null, "with no binding that bakes there is no sheet and no font named");
+        // A font read from new content that sinks the re-bake is given up and the rest bakes; oracle: a bake that refuses one name.
+        var faces = new List<string> { "cx-refont-good", "cx-refont-bad" };
+        var dropped = new List<string>();
+        List<string> live = new(faces);
+        List<string> Blame() => live.Where(f => f == "cx-refont-bad").ToList();
+        void Reread() => live = faces.Except(dropped).ToList();
+        bool baked = BakeWithoutRefused(() => Blame().Count == 0, Blame, dropped.Add, Reread);
+        check.Expect(baked && dropped.SequenceEqual(new[] { "cx-refont-bad" }) && live.Count == 1, $"a refused new font is dropped and the rest baked ({dropped.Count} dropped)");
+        dropped.Clear();
+        baked = BakeWithoutRefused(() => false, () => new List<string>(), dropped.Add, Reread);
+        check.Expect(!baked && dropped.Count == 0, "a bake that fails with no font to blame drops none and says so");
+        int bakes = 0;
+        baked = BakeWithoutRefused(() => { bakes++; return false; }, () => new List<string> { "cx-refont-bad" }, _ => { }, () => { });
+        check.Expect(!baked && bakes == DropRounds + 1, $"a font that cannot be dropped does not bake for ever ({bakes} bakes)");
         string said = RefusedFontText("Bad\nFont\0" + new string('x', 200), "glyph 3: its bounding box is inside out");
         check.Expect(said.StartsWith("The UI font \"BadFont" + new string('x', DialogNameChars - 7) + "\" is not valid", StringComparison.Ordinal)
                      && said.Contains("glyph 3: its bounding box is inside out") && said.Contains("built-in font is used instead"),

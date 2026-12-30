@@ -17,9 +17,9 @@ namespace CX.Ui;
 /// </summary>
 public static unsafe partial class TextRig
 {
-    /// <summary>The UI typeface's <see cref="FontRegistry"/> name: the embedded DejaVuSans (third_party/dejavu,
-    /// Bitstream Vera licence) unless <c>font.default=</c> overrides it. Shipped rather than searched:
-    /// a per-machine font meant per-machine metrics. Whatever it is bound to only ever decides how TEXT looks --
+    /// <summary>The UI typeface's <see cref="FontRegistry"/> name: the game's own font, or the embedded DejaVuSans
+    /// (third_party/dejavu, Bitstream Vera licence) before the game's content is read. Neither is searched for on the
+    /// machine: a per-machine font meant per-machine metrics. Whatever it is bound to only ever decides how TEXT looks --
     /// the chrome's icons come from <see cref="Icons"/>.</summary>
     private const string DefaultFace = FontRegistry.DefaultName;
 
@@ -47,7 +47,11 @@ public static unsafe partial class TextRig
         (0x0100, 0x017F, "Latin Extended-A", false),
         (0x0400, 0x04FF, "Cyrillic", false),
         (0x2013, 0x2014, "– — dashes", false),
+        (0x2018, 0x201E, "‘ ’ “ ” „ quotes", false),
+        (0x2022, 0x2022, "• bullet", false),
         (0x2026, 0x2026, "… ellipsis", false),
+        (0x20AC, 0x20AC, "€ euro", false),
+        (0x2122, 0x2122, "™ trade mark", false),
         (0x21BB, 0x21BB, "↻ restart", true),
         (0x25B8, 0x25B8, "▸ disclosure", true),
         (0x25BE, 0x25BE, "▾ arrow", true),
@@ -855,31 +859,91 @@ public static unsafe partial class TextRig
     }
 
     /// <summary>Re-reads every face the sheet is baked from, the default's binding included, and re-bakes when any font
-    /// changed under its name: the module's content brought or took a family. Cold, main thread.</summary>
-    public static void Refont()
+    /// changed under its name: the content was read, or the module's brought or took a family. A font the bake refuses is
+    /// dropped (<see cref="FontRegistry.Refuse"/>) and the rest baked without it, so one bad file in a hak neither keeps the
+    /// UI on its old fonts nor sinks every later bake. <paramref name="renamed"/> re-bakes though no font changed: a name
+    /// now stands for another font, and every owner of a face has to ask again. Cold, main thread.</summary>
+    public static void Refont(bool renamed = false)
     {
         lock (_bakeLock)
         {
             if ((_sheet == null && _batchDepth == 0) || _log == null || _requests.Count == 0) return;
-            if (!FontRegistry.Bind(_typeface)) { FontRegistry.Bind(DefaultFace); _typeface = DefaultFace; }   // its family left with the content
-            bool moved = false;
+            List<FaceRequest> before = new(_requests);
+            if (!Reread() && !renamed) return;
+            bool ok = BakeWithoutRefused(BakeAll, () => RefusedFonts(before), DropFont, () => Reread());
+            if (ok) { if (_sheet != null) _log.Info("TextRig: the content's fonts changed; sheet re-baked"); return; }
             for (int i = 0; i < _requests.Count; i++)
-            {
-                FaceRequest r = _requests[i];
-                if (r.IconsOnly) continue;
-                if (FontRegistry.Bytes(r.Typeface) is not byte[] b || b.AsSpan().SequenceEqual(r.Font)) continue;   // the same font re-read is no change
-                _requests[i] = r with { Font = b, Index = FontRegistry.Index(r.Typeface) };
-                moved = true;
-            }
-            if (!moved) return;
-            BeginBatch();
-            _batchDirty = true;
-            _batchFullRebake = true;
-            if (_sheet != null) FontChanged?.Invoke();
-            else _batchFontChanged = true;
-            if (EndBatch()) { if (_sheet != null) _log.Info("TextRig: the content's fonts changed; sheet re-baked"); }
-            else _log.Info("TextRig: the content's fonts changed but the re-bake was refused; the old sheet stays");
+                if (before.FindIndex(b => b.Typeface == _requests[i].Typeface && b.Px == _requests[i].Px && b.IconsOnly == _requests[i].IconsOnly) is >= 0 and int at)
+                    _requests[i] = before[at];
+            _log.Always("TextRig: the content's fonts changed but the re-bake was refused; the old sheet stays");
         }
+    }
+
+    /// <summary>Points every request at the font its name draws now. False when none moved. Under <see cref="_bakeLock"/>.</summary>
+    private static bool Reread()
+    {
+        if (!FontRegistry.Bind(_typeface)) { FontRegistry.Bind(DefaultFace); _typeface = DefaultFace; }   // its family left with the content
+        bool moved = false;
+        for (int i = 0; i < _requests.Count; i++)
+        {
+            FaceRequest r = _requests[i];
+            if (r.IconsOnly) continue;
+            if (FontRegistry.Bytes(r.Typeface) is not byte[] b || b.AsSpan().SequenceEqual(r.Font)) continue;   // the same font re-read is no change
+            _requests[i] = r with { Font = b, Index = FontRegistry.Index(r.Typeface) };
+            moved = true;
+        }
+        return moved;
+    }
+
+    /// <summary>One full bake of the requests as they stand; false when it is refused.</summary>
+    private static bool BakeAll()
+    {
+        BeginBatch();
+        _batchDirty = true;
+        _batchFullRebake = true;
+        if (_sheet != null) FontChanged?.Invoke();
+        else _batchFontChanged = true;
+        return EndBatch();
+    }
+
+    /// <summary>The typefaces whose font is not the one <paramref name="before"/> held and cannot be baked alone.</summary>
+    private static List<string> RefusedFonts(List<FaceRequest> before)
+    {
+        var refused = new List<string>();
+        foreach (FaceRequest r in _requests.ToArray())
+        {
+            if (r.IconsOnly || refused.Contains(r.Typeface) || before.Exists(b => ReferenceEquals(b.Font, r.Font))) continue;
+            if (AtlasSheet.Bake(new[] { r }, Ranges, Icons, StartSide, _log!, buildMips: false) == null) refused.Add(r.Typeface);
+        }
+        return refused;
+    }
+
+    /// <summary>Gives up the font behind <paramref name="typeface"/>, out loud: <c>default</c>'s is the UI typeface's when one is picked.</summary>
+    private static void DropFont(string typeface)
+    {
+        string name = typeface == DefaultFace ? _typeface : typeface;
+        _log?.Always($"TextRig: the font {name} now draws cannot be used; drawing the one it falls back to");
+        FontRegistry.Refuse(name);
+    }
+
+    /// <summary>How many times <see cref="BakeWithoutRefused"/> gives up fonts before it gives up the bake: the picked
+    /// typeface, then the game's font under <c>default</c>, then whatever a window asks for.</summary>
+    private const int DropRounds = 3;
+
+    /// <summary><paramref name="bake"/>, and while it is refused: <paramref name="drop"/> each font <paramref name="refused"/>
+    /// blames, <paramref name="reread"/> what the names draw now, and bake again. False, with nothing baked, when no font is to
+    /// blame or <see cref="DropRounds"/> were not enough.</summary>
+    internal static bool BakeWithoutRefused(Func<bool> bake, Func<List<string>> refused, Action<string> drop, Action reread)
+    {
+        for (int round = 0; round < DropRounds; round++)
+        {
+            if (bake()) return true;
+            List<string> bad = refused();
+            if (bad.Count == 0) return false;
+            foreach (string name in bad) drop(name);
+            reread();
+        }
+        return bake();
     }
 
     /// <summary>Point every request of the default typeface at font <paramref name="index"/> of <paramref name="font"/> (the
@@ -915,14 +979,16 @@ public static unsafe partial class TextRig
         => RustHost.UiTextPreferMediumPortrait(name, len);
 
     /// <summary>Portrait texture, preferring the MEDIUM size variant of the resref and falling back to the resref as
-    /// given: the engine hands the chat log a tiny (<c>_t</c>) portrait and both portrait paths magnify it. Nothing is
-    /// cached or allocated -- the rewrite happens in the stack buffer the resref is marshalled into.</summary>
-    internal static int ResolvePortraitTid(string resref)
+    /// given: the engine hands the chat log a tiny (<c>_t</c>) portrait and both portrait paths magnify it. With
+    /// <paramref name="drawnW"/> it is the smallest variant that is not magnified at that width, as the game's chat draws it
+    /// pixel for pixel. Nothing is cached or allocated -- the rewrite happens in the stack buffer the resref is marshalled into.</summary>
+    internal static int ResolvePortraitTid(string resref, float drawnW = 0f)
     {
         if (resref.Length == 0) return 0;
         Span<byte> name = stackalloc byte[17];
         int len = FillCName(resref, name);
         int at = PreferMedium(name, len);
+        if (at >= 0 && drawnW > 0f) name[at] = RustHost.ChatPortraitLetter((byte)resref[at], drawnW);
         if (at >= 0)
         {
             int tid;
@@ -984,6 +1050,8 @@ public static unsafe partial class TextRig
     /// 100/128, because linear filtering samples across the content/pad boundary; a fraction, so it holds at every
     /// resolution. ponytail: a portrait ever cropped or showing a black band, this one const is the knob (1.0 = raw).</summary>
     private const float PortraitContentV = 98f / 128f;   // 0.765625, nominal 0.78125 less two texel rows
+    /// <summary>The same for a portrait drawn texel for pixel, where nothing samples across the boundary.</summary>
+    private const float PortraitExactV = 100f / 128f;
 
     /// <summary>Two triangles for a portrait quad. The engine uploads portraits GL-bottom-origin, so the
     /// image arrives upside down: map the quad top to V=1 (image top) and the bottom to the content floor,
@@ -992,7 +1060,7 @@ public static unsafe partial class TextRig
     internal static void FillQuad(ref QuadVerts v, PortraitQuad q, float residual, float alpha)
     {
         float x0 = q.X, y0 = q.Y + residual, x1 = q.X + q.W, y1 = q.Y + q.H + residual;
-        float vTop = 1f, vBot = 1f - PortraitContentV;
+        float vTop = 1f, vBot = 1f - (q.Exact ? PortraitExactV : PortraitContentV);
         v[0] = Vtx(x0, y0, 0, vTop, alpha); v[1] = Vtx(x1, y0, 1, vTop, alpha); v[2] = Vtx(x1, y1, 1, vBot, alpha);
         v[3] = Vtx(x0, y0, 0, vTop, alpha); v[4] = Vtx(x1, y1, 1, vBot, alpha); v[5] = Vtx(x0, y1, 0, vBot, alpha);
     }

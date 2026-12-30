@@ -178,6 +178,9 @@ public abstract class Knob
     internal List<Knob>? Members;
     /// <summary>The driver whose choice sets this knob's default rung (<see cref="Knob{T}.Ladder"/>), or null.</summary>
     public Knob? Driver { get; private protected set; }
+    /// <summary>A driver that is a choice about the whole setup, not a quality preset. It moves switches on many pages, so a
+    /// page's Reset leaves it alone, and what follows it resets to its default, not to a preset.</summary>
+    internal bool WholeSetup;
     /// <summary>The driver picked choice <paramref name="i"/>: take that rung as the default, and set it.</summary>
     internal virtual void Rung(int i, bool persist = true) { }
     /// <summary>A rung of a quality preset's ladder: its value tracks the player's hardware, not a look.</summary>

@@ -141,7 +141,7 @@ public sealed unsafe partial class ChatService
         Edit.Clear();
         _completer.Reset();
         _typingTab = target.Active;
-        if (draft && ChatKnobs.Drafts.V) { Edit.Load(_typingTab.Draft); _typingTab.Draft = ""; }
+        if (draft && (ChatKnobs.Drafts.V || AlwaysShows(target))) { Edit.Load(_typingTab.Draft); _typingTab.Draft = ""; }
         if (EngineFn.SdlStartTextInput != null) EngineFn.SdlStartTextInput();
         KeyboardMode(true);
         Rebuild();
@@ -202,8 +202,13 @@ public sealed unsafe partial class ChatService
         Rebuild();
     }
 
-    /// <summary>True when a NUI window covers the box's centre, so the line would be typed unseen.</summary>
-    internal static bool Hidden(ChatWindow w) => HiddenAt(w, UiInputService.NuiCovers(w.X + w.W * 0.5f, w.Y + w.H * 0.5f));
+    /// <summary>True when a NUI window covers the centre of the box, or of an input line outside it, so the line would be
+    /// typed unseen.</summary>
+    internal static bool Hidden(ChatWindow w)
+    {
+        CxRect r = w.InputMode == InputMode.Typing || w.StripInside ? new CxRect(w.X, w.Y, w.W, w.H) : w.Strip;
+        return HiddenAt(w, UiInputService.NuiCovers(r.X + r.W * 0.5f, r.Y + r.H * 0.5f));
+    }
 
     /// <summary>Whether <paramref name="w"/>'s typed line would be unseen: a NUI window covers its centre and the
     /// window draws under NUI.</summary>
@@ -252,7 +257,7 @@ public sealed unsafe partial class ChatService
                     _log?.Info($"[chat] submit: ch={sendCh} fi={_layout!.FocusedIndex} tab={win.ActiveTab} pin=#{PlayerIdentity.LogTag(win.Active.PinnedName)} tell=#{PlayerIdentity.LogTag(tellTo.Name)}");
                     Send(sendCh, tellTo, rest);
                 }
-                win.AfterSubmit(sendCh, sent, ChatKnobs.IsSticky);
+                win.AfterSubmit(sendCh, sent, win.Stays);
             }
             if (text.Length > 0 && ChatKnobs.HistSave.V) HistoryFile.SaveAsync(_histPath, Edit.History, _log);
         }
@@ -277,7 +282,7 @@ public sealed unsafe partial class ChatService
     private static void RegisterCommands()
     {
         var r = CommandRegistry.Global;
-        r.Register("/newwin", "open a new chat window", _ => { CreateWindow(); return null; });
+        r.Register("/newwin", "open a new chat window", _ => { CreateWindow(); return null; }, static () => Enabled);
         r.Register("/closewin", "close the focused chat window", _ =>
         {
             if (_layout == null) return null;
@@ -288,7 +293,7 @@ public sealed unsafe partial class ChatService
                 _log?.Info($"[chat] /closewin: window {idx} closed");
             }
             return null;
-        });
+        }, static () => Enabled);
     }
 
     /// <summary>Insert finished UTF-8 codepoints (SDL_TEXTINPUT payload) at the caret.</summary>
@@ -320,7 +325,7 @@ public sealed unsafe partial class ChatService
     }
 
     /// <summary>The framework key delegate: route the key while chat owns the keyboard (typing or editing a settings
-    /// field), or on Esc for the gear panel on <paramref name="above"/>'s side of NUI so band order holds.</summary>
+    /// field), or on Esc for the gear panel or an open channel list on <paramref name="above"/>'s side of NUI so band order holds.</summary>
     private static bool OnChatKey(bool above, uint key, int mods)
     {
         if (Owns(IsTyping, _settings) && _layout != null && UnusableTypingReason(_layout.Focused) is string why)
@@ -329,6 +334,7 @@ public sealed unsafe partial class ChatService
             CloseActiveInput();
             return false;
         }
+        if (key == KeyEsc && !Owns(IsTyping, _settings) && CloseIdleList(above)) return true;
         if (!Owns(IsTyping, _settings) && SettingsAbove() != above) return false;
         if (!TakesKey(key, IsTyping, _settings)) return false;
         RouteKey(key, mods);

@@ -224,7 +224,7 @@ public sealed class FpsOverlayService : IExtenderService
         float pad = Pad * sc;
         float w = 0f;
         for (int i = 0; i < _s.TextLen; i++)
-            w += (atlas.TryGet(_s.Text[i], out Glyph g) ? g.Advance : atlas.AdvanceOf(new System.Text.Rune(_s.Text[i]))) * sc;
+            w += UiText.FigureCell(atlas, new System.Text.Rune(_s.Text[i]), out _) * sc;
         _s.BakedW = w + pad * 2f;
         _s.BakedH = atlas.LineHeight * sc + pad * 2f;
 
@@ -237,14 +237,15 @@ public sealed class FpsOverlayService : IExtenderService
             float pen = pad;
             for (int i = 0; i < _s.TextLen; i++)
             {
-                if (!atlas.TryGet(_s.Text[i], out Glyph gl)) { pen += atlas.AdvanceOf(new System.Text.Rune(_s.Text[i])) * sc; continue; }
-                float x0 = pen + gl.XOff * sc, y0 = baseline + gl.YOff * sc;
+                float cell = UiText.FigureCell(atlas, new System.Text.Rune(_s.Text[i]), out float inset);
+                if (!atlas.TryGet(_s.Text[i], out Glyph gl)) { pen += cell * sc; continue; }
+                float x0 = pen + (inset + gl.XOff) * sc, y0 = baseline + gl.YOff * sc;
                 float gw = gl.W * sc, gh = gl.H * sc;
                 if (gw > 0 && pass == 1) Quad(x0, y0, x0 + gw, y0 + gh, gl.U0, gl.V0, gl.U1, gl.V1, r, g2, b, 1f);
                 else if (gw > 0)
                     for (int h = 0; h < o.Length; h += 2)
                         Quad(x0 + o[h], y0 + o[h + 1], x0 + gw + o[h], y0 + gh + o[h + 1], gl.U0, gl.V0, gl.U1, gl.V1, 0f, 0f, 0f, 1f);
-                pen += gl.Advance * sc;
+                pen += cell * sc;
             }
         }
     }

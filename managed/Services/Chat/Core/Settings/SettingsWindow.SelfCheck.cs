@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using CX.Framework;
 using CX.Ui;
@@ -31,7 +32,7 @@ public sealed partial class SettingsWindow
         void PressRow(SettingsWindow sw, ChatWindow w, Row r) { Reveal(sw, r); sw.MouseDown(sw.Panel.List.X + 5, sw.Panel.RowTop(r) + 2, w); sw.MouseUp(); }
         void PressBox(SettingsWindow sw, ChatWindow w, Row r)
         { Reveal(sw, r); sw.Panel.BoxRect(r, sw.Panel.RowTop(r), out float x0, out float x1, out float y0, out float y1); sw.MouseDown((x0 + x1) / 2f, (y0 + y1) / 2f, w); sw.MouseUp(); }
-        void WheelToEnd(SettingsWindow sw) { for (int i = 0; i < 64; i++) sw.MouseWheel(-1); }
+        void WheelToEnd(SettingsWindow sw) { for (int i = 0; i < 256; i++) sw.MouseWheel(-1); }
         void PressCat(SettingsWindow sw, ChatWindow w, int c)
         { sw.MouseDown(sw.Panel.Cats.X + 5, sw.Panel.Cats.Y + 0.4f * sw.Panel.Em + c * (body.LineHeight + 1.2f * sw.Panel.Em) + 2, w); sw.MouseUp(); }
 
@@ -126,7 +127,7 @@ public sealed partial class SettingsWindow
         check.Expect(win.FontPx == 0 && s.FontChanged, "UI default sets 0");
         s.FontChanged = false;
         Row tf = Find(s, SetAct.Typeface);
-        check.Expect(tf.Choices == Typefaces && tf.Selected == 0 && win.Typeface == "", "typeface row: UI default at an unset window");
+        check.Expect(tf.Choices.AsSpan().SequenceEqual(Typefaces) && tf.Selected == 0 && win.Typeface == "", "typeface row: UI default at an unset window");
         PressBox(s, win, tf);
         s.MouseDown(s.Panel.Drop.X + 5, s.Panel.Drop.ItemTop(2) + 2, win); s.MouseUp();
         check.Expect(win.Typeface == "DejaVu Serif" && s.FontChanged && Find(s, SetAct.Typeface).Selected == 2, "a typeface pick writes the name and flags the shell");

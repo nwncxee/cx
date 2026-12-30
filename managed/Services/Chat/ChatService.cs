@@ -32,11 +32,6 @@ public sealed unsafe partial class ChatService : IExtenderService
     /// <summary>Chat owns the keyboard while the player types or a field of the gear panel <paramref name="settings"/> is edited.</summary>
     private static bool Owns(bool typing, SettingsWindow settings) => typing || settings.Editing;
 
-    /// <summary>The chat master, as it booted (<c>chat.enabled</c>, a Restart row -- ADR 0025). Off, the chatbox
-    /// installs nothing: no tap, render, input capture or suppression, so the stock chat window runs untouched
-    /// and HotkeyInputService observes the vanilla chat-focus hooks instead. The one pivot both services read.</summary>
-    public static bool Enabled => ChatKnobs.Enabled.Boot;
-
     public void Initialize(ExtenderLog log, HookService hooks)
     {
         _log = log;
@@ -78,23 +73,22 @@ public sealed unsafe partial class ChatService : IExtenderService
             WindowPickerApprovedExamples.SelfCheck(log);
             FocusLossApprovedExamples.SelfCheck(log);
             ChatScrollApprovedExamples.SelfCheck(log);
+            GameLookApprovedExamples.SelfCheck(log);
             VoiceMenuRegressions.SelfCheck(log);
             ChatSaveRegressions.SelfCheck(log);
             ChatStore.SelfCheck(log);
+            SwitchSelfCheck(log);
         });
-        if (!Enabled)   // chat.enabled=0 at boot: install nothing -> the stock chat window runs
-        {
-            log.Info("ChatService: chat.enabled=0 -- standing down, vanilla chat left intact (/chat enabled 1 + relaunch)");
-            return;
-        }
+        ChatKnobs.G.PanelStatus = static () => SwitchStatus(_switch.Ready, Enabled, ChatKnobs.Enabled.V, GameGate.AtMainMenu);
         if (!SymbolMap.Require(log, "ChatService", RequiredSymbols)) return;   // whole or nothing
         SelfCheckGuard.Run("ChatService.MessageCore", log, () =>
         {
             ColorRunParser.SelfCheck(log);
         });
-        InitRender(log, hooks);        // own SwapBuffers -> draw the window (bakes the atlas)
+        // Installed whether chat.enabled is on or not: hooks commit once, and the setting may change at the main menu.
+        InitRender(log, hooks);        // the framework Windows (their atlas is the frame host's)
         InitEditControl(log);          // commands, history, player resolver
-        InitRustHooks(hooks);          // all inbound tap, minor latch, suppression & opener hooks live in cx_host
+        InitSwitch(InitRustHooks(hooks, ChatKnobs.Enabled.V));   // tap, minor latch, suppression & opener hooks live in cx_host
         ChatKnobs.TellName.Changed = RelabelTells;
         ChatKnobs.StretchTop.Changed = RelayoutHeaders;
         _ = SymbolMap.Require(log, "Chat desktop notifications", SymbolMap.SdlGetKeyboardFocus);   // unresolved: never notifies
@@ -129,16 +123,15 @@ public sealed unsafe partial class ChatService : IExtenderService
     private const int LogEveryNth = 50;
 
     /// <summary>Install all Chat engine hooks (inbound tap, server-chat minor latch, vanilla suppression,
-    /// Windows inlined-Show fix-ups, and chat openers) in <c>cx_host::services::chat</c>.</summary>
-    private static void InitRustHooks(HookService hooks)
-    {
-        _ = RustHost.ChatInit(
-            hooks,
+    /// Windows inlined-Show fix-ups, and chat openers) in <c>cx_host::services::chat</c>, standing in for the stock chat
+    /// from the start when <paramref name="on"/>; false when they did not go in.</summary>
+    private static bool InitRustHooks(HookService hooks, bool on)
+        => RustHost.ChatInit(
+            hooks, on,
             (nuint)(delegate* unmanaged[Cdecl]<byte*, nuint, uint, uint, int, uint, int, byte*, nuint, void>)&OnRustIngest,
             (nuint)(delegate* unmanaged[Cdecl]<void>)&OnRustOpen,
             (nuint)(delegate* unmanaged[Cdecl]<byte*, nuint, uint, void>)&OnRustOpenTell,
             (nuint)(delegate* unmanaged[Cdecl]<byte*, nuint, void>)&OnRustOpenSetFocus);
-    }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static void OnRustIngest(byte* rawPtr, nuint rawLen, uint engineChannel, uint channel, int minor,
@@ -243,7 +236,7 @@ public sealed unsafe partial class ChatService : IExtenderService
         ChatWindow[] wins = layout.Windows;
         int n = System.Math.Min(layout.Count, wins.Length);
         for (int i = 0; i < n; i++) if (wins[i]?.Placing == true) return true;
-        return false;
+        return _gameChat.Bar.Placing;
     }
 
     /// <summary>The chat settings window (opened from the gear icon). Edits

@@ -47,6 +47,13 @@ public sealed class WindowConfig
     public byte? AnchorPoint;
     public float? AnchorX, AnchorY;
 
+    /// <summary>The game's own look, and how Main's input line shows.</summary>
+    public bool GameLook;
+    public InputMode InputMode;
+    /// <summary>The part of the game's chat the window stands in for, and the height in GUI px it was dragged to.</summary>
+    internal ChatPane? Pane;
+    public float PaneH;
+
     /// <summary>Persisted tabs: (label, channel mask as hex). Empty = use the hardcoded defaults.</summary>
     public readonly List<(string Label, uint Mask)> Tabs = new();
 
@@ -59,7 +66,7 @@ public sealed class WindowConfig
         var wc = new WindowConfig
         {
             X = win.X,
-            Y = win.Y,
+            Y = win.OpenH > 0f ? win.Y + win.H - win.OpenH : win.Y,
             W = win.SavedW > 0f ? win.SavedW : win.W,
             H = win.SavedH > 0f ? win.SavedH : win.H,
         };
@@ -78,6 +85,7 @@ public sealed class WindowConfig
         wc.TellsHere = win.TellsHere;
         wc.ClickThrough = win.ClickThrough;
         wc.AboveNui = win.AboveNui;
+        wc.GameLook = win.GameLook; wc.InputMode = win.InputMode; wc.Pane = win.Pane; wc.PaneH = win.PaneH;
         wc.Anchor = (int)win.AnchorMode;
         if (win.ResolvedAnchor <= RustHost.UiAnchorBottomRight)
         {
@@ -118,6 +126,8 @@ public sealed class WindowConfig
         if (TellsHere is bool th) win.TellsHere = th;
         win.ClickThrough = ClickThrough;
         win.AboveNui = AboveNui;
+        win.GameLook = GameLook; win.InputMode = InputMode;
+        win.Pane = GameLook ? Pane : null; win.PaneH = PaneH;
         if (Anchor is int am && am >= 0 && am <= (int)UiAnchorMode.BottomRight)
             win.AnchorMode = (UiAnchorMode)am;
         if (AnchorPoint is byte ap && ap <= RustHost.UiAnchorBottomRight)

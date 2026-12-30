@@ -19,7 +19,7 @@ Alloy is completely optional. You can switch it off and use the game's classic r
 
 CX faithfully keeps the stock interface working while adding quality-of-life improvements (such as smoother NUI scrolling and better text input), plus optional modern replacements you can scale and restyle individually:
 
-- Chatbox (including voice commands)
+- [Chatbox](chatbox.md) that starts as the game's own chat and adds tabs, filters, more windows and voice commands
 - Quickbar (multi-row layouts: stacked, side by side, or loose independent bars, each horizontal or vertical, with hover keybinding)
 - Conversation window
 - Inventory window (its search box also looks through every page of an open container)

@@ -48,6 +48,14 @@ internal static class ChatExamplesKit
                                     caret < 0 ? text.Length : caret, hover, counter: counter);
     }
 
+    /// <summary>The window's frame with an input line that always shows and nobody typing in it, holding <paramref name="text"/>.</summary>
+    internal static RenderFrame Idle(ChatWindow win, GlyphAtlas atlas, string text = "", ChatStore? store = null)
+    {
+        win.FooterVisible = true;
+        win.WrapCache = null;
+        return WindowRenderer.Build(win, new SettingsWindow(), store ?? new ChatStore(), atlas, true, text, -1, false, counter: false);
+    }
+
     /// <summary>The frame's quads, read through the batch's own vertex record.</summary>
     internal static List<Quad> Quads(RenderFrame f) => Quads(f.Verts.AsSpan(0, f.Count * VertexBatch.Floats));
 
@@ -142,6 +150,16 @@ internal static class ChatExamplesKit
         s.Panel.List.Offset = r.Top - 0.4f * s.Panel.Em;
         s.Panel.List.Clamp();
         s.MouseDown(s.Panel.List.X + 5, s.Panel.RowTop(r) + 2, w);
+        s.MouseUp();
+    }
+
+    /// <summary>Click a button row of the settings panel in its box.</summary>
+    internal static void PressButton(SettingsWindow s, ChatWindow w, KnobPanel.Row r)
+    {
+        s.Panel.List.Offset = r.Top - 0.4f * s.Panel.Em;
+        s.Panel.List.Clamp();
+        s.Panel.BoxRect(r, s.Panel.RowTop(r), out float x0, out float x1, out float y0, out float y1);
+        s.MouseDown((x0 + x1) / 2f, (y0 + y1) / 2f, w);
         s.MouseUp();
     }
 

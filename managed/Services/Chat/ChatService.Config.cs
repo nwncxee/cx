@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 using CX.Engine;
@@ -69,52 +70,25 @@ public sealed unsafe partial class ChatService
         return new GameStamp(hour, minute, second);
     }
 
-    /// <summary>Restore the per-window state from the <c>chat</c> group's Hidden bag (bound from <c>cx.cfg</c>
-    /// pre-main, so this runs at Initialize) and apply it to every window (rect/toggles/input side/send
-    /// channel/tabs). Creates additional windows from the config up to the cap.</summary>
-    private static void LoadConfig()
-    {
-        if (_layout == null) return;
-        ChatConfig config = ChatConfig.From(ChatKnobs.Windows.Pairs);
-        ApplyConfig(_layout, config);
-        if (config.RetiredColorKeys > 0)
-            _log?.Info($"[chat] {config.RetiredColorKeys} retired per-window colour key(s) in cx.cfg ignored "
-                     + "-- chat follows the shared look (ui.look / ui.palette); they leave the file on the next save");
-    }
-
-    /// <summary>The player's layout before anything is loaded into it: Main with a single All tab.</summary>
-    private static ChatLayout NewLayout()
-        => new(new ChatWindow(ChatWindow.DefaultX, ChatWindow.DefaultY, ChatWindow.DefaultW, ChatWindow.DefaultH,
-            [new Tab("All", 0xffffffff)])) { Persists = true };
+    /// <summary>The player's layout from the <c>chat</c> group's Hidden bag, which is bound from <c>cx.cfg</c> pre-main, so
+    /// this runs at Initialize.</summary>
+    private static ChatLayout LoadLayout() => LayoutOf(ChatKnobs.Windows.Pairs, split: false, persists: true);
 
     /// <summary>A pasted setup replaced <paramref name="parts"/>. With the chat windows among them, rebuild those from
-    /// the bag, first dropping any drag, typed line or open gear panel that points at the old ones.</summary>
+    /// the bag.</summary>
     private static void ReloadConfig(SetupParts parts)
     {
-        if (_layout is not { Persists: true } old) return;
+        if (_layout is not { Persists: true }) return;
         if ((parts & SetupParts.Chat) == 0) { DirtyAll(); Rebuild(); return; }
-        CloseActiveInput();
-        CancelPointer(old, out _);
-        _editPress = _editDrag = _anyTabDrag = false;
-        _hoverIndex = -1;
-        _settings.Reset();
-        _layout = Rebuilt(old, ChatConfig.From(ChatKnobs.Windows.Pairs));
-        SyncWindowFaces();
-        DirtyAll();
-        Rebuild();
+        Adopt(LayoutOf(ChatKnobs.Windows.Pairs, GameChatSplit(), persists: true));
     }
 
-    /// <summary>A new layout holding <paramref name="config"/>'s windows, with the open tells of <paramref name="old"/>
+    /// <summary>A new layout holding the windows of <paramref name="saved"/>, with the open tells of <paramref name="old"/>
     /// moved into its Main window and still tied to the server they came from.</summary>
-    internal static ChatLayout Rebuilt(ChatLayout old, ChatConfig config)
+    internal static ChatLayout Rebuilt(ChatLayout old, IReadOnlyList<KeyValuePair<string, string>> saved)
     {
-        ChatLayout fresh = NewLayout();
-        ApplyConfig(fresh, config);
-        foreach (ChatWindow win in old.Windows)
-            foreach (Tab tab in win.Tabs)
-                if (tab.Ephemeral) fresh.Main.AddTab(tab);
-        if (old.World is string world) fresh.EnterWorld(world);
-        fresh.WorldPending = old.WorldPending;
+        ChatLayout fresh = LayoutOf(saved, split: false, persists: true);
+        TakeOver(old, fresh);
         return fresh;
     }
 
@@ -146,13 +120,14 @@ public sealed unsafe partial class ChatService
             else
             {
                 // Only create additional windows for config entries with a real rect (skip gap-filled defaults).
-                if (wc.W < ChatWindow.MinW || wc.H < ChatWindow.MinH) continue;
+                float minH = wc.GameLook ? 1f : ChatWindow.MinH;   // a game-look window may be down to its bar
+                if (wc.W < ChatWindow.MinW || wc.H < minH) continue;
                 win = new ChatWindow(wc.X, wc.Y,
-                    System.Math.Max(wc.W, ChatWindow.MinW), System.Math.Max(wc.H, ChatWindow.MinH),
+                    wc.W, wc.H,
                     new[] { new Tab("All", 0xffffffff) });
                 if (layout.AddWindow(win) == null) break;
             }
-            if (wc.W >= ChatWindow.MinW && wc.H >= ChatWindow.MinH)
+            if (wc.W >= ChatWindow.MinW && wc.H >= (wc.GameLook ? 1f : ChatWindow.MinH))
             { win.X = wc.X; win.Y = wc.Y; win.W = wc.W; win.H = wc.H; win.SavedW = wc.W; win.SavedH = wc.H; }
             wc.ApplyTo(win);
             win.ClampToMin();
@@ -195,6 +170,6 @@ public sealed unsafe partial class ChatService
     private static void SaveConfig()
     {
         if (_layout is not { Persists: true }) return;
-        ChatKnobs.Windows.Replace(BuildConfig(_layout).Pairs());
+        ChatKnobs.Windows.Replace(SavedPairs(_layout));
     }
 }

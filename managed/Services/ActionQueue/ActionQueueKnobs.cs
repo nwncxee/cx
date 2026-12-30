@@ -1,5 +1,6 @@
 using CX.Framework;
 using CX.Ui;
+using CX.Services.Setup;
 
 namespace CX.Services.ActionQueue;
 
@@ -37,7 +38,7 @@ internal static class ActionQueueKnobs
         G = KnobGroup.Declare("actionqueue", "Interface", "Action Queue", master: "Enable CX action queue",
             masterHelp: "Replaces the action queue with a CX panel that names each action, its spell and target, how far away the target is, and how long similar actions took before.",
             masterDefault: false, order: 224, title: "Action queue");
-        Enabled = G.Master!;
+        Enabled = G.Master!.Ladder(SetupKnobs.Interface, false, false, true);
 
         G.Section("Display");
         Preview = HudPanelKnobs.Preview(G, "queue of actions", "actions.2da and the spell table");

@@ -29,15 +29,23 @@ internal static class UpperBodyLeanCheck
     internal static void Run(ExtenderLog log)
     {
         var check = new Checker(log, "UpperBody.Lean.SelfCheck");
-        check.Expect(Top(new Vector2(0f, 2f), 0f, 0.2f).Y > 0.02f, "walking forward up a slope tips the top forward");
-        check.Expect(Top(new Vector2(0f, 2f), 0f, -0.2f).Y < -0.02f, "walking forward down a slope tips the top back");
-        check.Expect(Top(new Vector2(0f, 2f), 3f, 0f).Y > 0.02f, "a forward start tips the top forward");
-        check.Expect(Top(new Vector2(0f, -2f), 0f, -0.2f).Y > 0.02f, "walking backwards down a slope tips the top forward, toward the hill");
-        check.Expect(Top(new Vector2(0f, -2f), 0f, 0.2f).Y < -0.02f, "walking backwards up a slope tips the top back, along the climb");
-        check.Expect(Top(new Vector2(0f, -2f), 3f, 0f).Y < -0.02f, "a backwards start tips the top back, along the travel");
-        check.Expect(Top(new Vector2(2f, 0f), 0f, 0.2f).X > 0.02f, "a sidestep right up a slope tips the top right");
-        check.Expect(Top(new Vector2(-2f, 0f), 3f, 0f).X < -0.02f, "a sidestep left from a start tips the top left");
-        Vector3 still = Top(Vector2.Zero, 3f, 0.2f);
-        check.Expect(System.MathF.Abs(still.X) < 1e-4f && System.MathF.Abs(still.Y) < 1e-4f, "a body with no travel to read leans nothing from a start or a slope");
+        bool was = AnimKnobs.Enabled.V;
+        try
+        {
+            AnimKnobs.Enabled.SetTransient(true);   // the lean is one of the animations, which ship off
+            check.Expect(Top(new Vector2(0f, 2f), 0f, 0.2f).Y > 0.02f, "walking forward up a slope tips the top forward");
+            check.Expect(Top(new Vector2(0f, 2f), 0f, -0.2f).Y < -0.02f, "walking forward down a slope tips the top back");
+            check.Expect(Top(new Vector2(0f, 2f), 3f, 0f).Y > 0.02f, "a forward start tips the top forward");
+            check.Expect(Top(new Vector2(0f, -2f), 0f, -0.2f).Y > 0.02f, "walking backwards down a slope tips the top forward, toward the hill");
+            check.Expect(Top(new Vector2(0f, -2f), 0f, 0.2f).Y < -0.02f, "walking backwards up a slope tips the top back, along the climb");
+            check.Expect(Top(new Vector2(0f, -2f), 3f, 0f).Y < -0.02f, "a backwards start tips the top back, along the travel");
+            check.Expect(Top(new Vector2(2f, 0f), 0f, 0.2f).X > 0.02f, "a sidestep right up a slope tips the top right");
+            check.Expect(Top(new Vector2(-2f, 0f), 3f, 0f).X < -0.02f, "a sidestep left from a start tips the top left");
+            Vector3 still = Top(Vector2.Zero, 3f, 0.2f);
+            check.Expect(System.MathF.Abs(still.X) < 1e-4f && System.MathF.Abs(still.Y) < 1e-4f, "a body with no travel to read leans nothing from a start or a slope");
+            AnimKnobs.Enabled.SetTransient(false);
+            check.Expect(Top(new Vector2(0f, 2f), 3f, 0.2f) == Vector3.UnitZ, "with the animations off nothing leans");
+        }
+        finally { AnimKnobs.Enabled.SetTransient(was); }
     }
 }

@@ -8,10 +8,11 @@ Declarations: `KnobGroup.Declare("<group>", ...)` for the group, and the factori
 row is always `<group>.enabled`. Group and knob names are collected tree-wide rather than per file, because a
 group's rows are often declared across its partials (the `weather` group is eight files).
 
-Three shapes are NOT knob keys and are skipped, or every one of them would read as a violation:
+Four shapes are NOT knob keys and are skipped, or every one of them would read as a violation:
   - a dotted token whose tail is a file extension (`hotkeys.cfg`, `ui.ttf`);
   - a key on a line that reaches `ServerPolicy.` or `Routed(` -- the server-policy and action-id namespaces,
     which share the shape and are not knobs;
+  - a key on a line that reaches `StockConfig.` -- the game's own settings.tml, which has a `ui` table too;
   - a key `Settings.RetiredKeys` lists: an older CX wrote it, cx.cfg drops it on read, and the self-checks that
     prove so have to name it. The list is read out of Settings.cs, never restated; an entry that names a
     `const string` of Settings.cs counts as that const's value.
@@ -26,7 +27,7 @@ LIT = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
 EXT = {'cfg', 'ttf', 'glsl', 'shd', 'cs', 'md', 'log', 'txt', 'tsv', 'json', 'ini', 'png', 'jpg', 'dds',
        'tga', 'mdl', 'lod', 'mtr', 'txi', 'bmf', 'set', 'are', '2da', 'tlk', 'so', 'dll', 'exe', 'zip',
        'wav', 'py', 'sh', 'html', 'xml', 'bin', 'sqlite', 'key', 'bif', 'hak'}
-OTHER_NS = ('ServerPolicy.', 'Routed(')
+OTHER_NS = ('ServerPolicy.', 'Routed(', 'StockConfig.')
 RETIRED = re.compile(r'RetiredKeys\s*=\s*\[([^\]]*)\]')
 
 

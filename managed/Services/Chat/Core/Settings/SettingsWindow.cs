@@ -13,6 +13,9 @@ namespace CX.Services.Chat.Core;
 /// </summary>
 public sealed partial class SettingsWindow
 {
+    /// <summary>A pick of the game's own layout for the whole chat.</summary>
+    public enum GamePick { None, Game, Split }
+
     public const string WindowCategory = "Window settings", AddTabCategory = "Add new tab...";
     /// <summary>The default typeface / text size entry: the window follows <c>ui.typeface</c> / <c>ui.font</c>.</summary>
     public const string FollowUi = "UI default";
@@ -107,6 +110,17 @@ public sealed partial class SettingsWindow
     /// <summary>True between the first press of "Close this window" and the confirming second; any other press disarms.</summary>
     public bool CloseArmed;
 
+    /// <summary>Set by the second press of a "Use the game's layout" button; the shell replaces every window with it.</summary>
+    public GamePick LayoutPicked;
+    /// <summary>The layout button a first press armed; any other press disarms it.</summary>
+    public GamePick LayoutArmed;
+    /// <summary>Set by "Put the input line back": the shell forgets where its bar was dragged.</summary>
+    public bool BarResetRequested;
+
+    /// <summary>The input line's choices, and the mode each stands for.</summary>
+    private static readonly string[] InputModeNames = { "Always, as the game's bar", "Always, under this window", "Only while typing" };
+    private static readonly InputMode[] InputModes = { InputMode.Bar, InputMode.Attached, InputMode.Typing };
+
     /// <summary>Index of the source window for a pending "Copy from" action, or -1. The shell reads + clears
     /// this after MouseDown to perform the actual copy (it owns the window list, which Layout doesn't).</summary>
     public int CopyRequested = -1;
@@ -152,14 +166,37 @@ public sealed partial class SettingsWindow
         Panel.Publish(rows);
     }
 
+    /// <summary>The top of every window's page: where Main's input line is, and the ways back to the game's own chat.</summary>
+    private void LayoutLook(List<Row> rows, ChatWindow win)
+    {
+        AddSection(rows, "Layout");
+        if (WindowIndex == 0)
+        {
+            AddDropdown(rows, SetAct.InputLine, "Input line", InputModeNames, System.Array.IndexOf(InputModes, win.InputMode),
+                        "Where you type. As the game's bar: a line of its own above the quickbar, which you can drag by its right end. Under this window: attached to it. Click the line, or press Enter, to type.");
+            if (win.InputMode == InputMode.Bar && ChatKnobs.InputPlacement.IsPlaced)
+                rows.Add(new Row { Ctl = KnobKind.Button, Act = SetAct.ResetInputBar, Text = "Put the input line back",
+                                   HelpText = "Moves the input line back to where the game has it, at its full width." });
+        }
+        AddToggle(rows, SetAct.GameLook, "Look like the game's chat", win.GameLook, 0,
+                  "The game's own frame, scrollbar and line spacing. Drag the bar on top to change the height, click it to fold the window. Tabs and the gear show above the bar while the pointer is on it.");
+        const string again = "Click again to replace your chat windows";
+        rows.Add(new Row { Ctl = KnobKind.Button, Act = SetAct.UseGameLayout, Text = LayoutArmed == GamePick.Game ? again : "Use the game's layout",
+                           HelpText = "One chat window where the game has it, with the game's look, font and input line. Replaces your present chat windows; press twice to confirm." });
+        rows.Add(new Row { Ctl = KnobKind.Button, Act = SetAct.UseGameSplit, Text = LayoutArmed == GamePick.Split ? again : "Use the game's layout, split",
+                           HelpText = "As the game shows it in multiplayer: talk on the left, combat and server messages on the right. Replaces your present chat windows; press twice to confirm." });
+    }
+
     private void LayoutWindow(List<Row> rows, ChatWindow win)
     {
+        LayoutLook(rows, win);
         AddSection(rows, "Window");
-        AddToggle(rows, SetAct.InputTop, "Input on top", win.InputOnTop, 0,
-                  "The typing bar sits at the top of the window, under the tabs, instead of along its bottom edge.");
+        if (!win.GameLook && win.InputMode != InputMode.Bar)
+            AddToggle(rows, SetAct.InputTop, "Input on top", win.InputOnTop, 0,
+                      "The typing bar sits at the top of the window, under the tabs, instead of along its bottom edge.");
         AddToggle(rows, SetAct.AutoHideHdr, "Auto-hide header", win.AutoHideHeader, 0,
                   "The tab bar hides until the pointer is over the window.");
-        AddToggle(rows, SetAct.AutoHideFrame, "Auto-hide outline", win.AutoHideFrame, 0,
+        if (!win.GameLook) AddToggle(rows, SetAct.AutoHideFrame, "Auto-hide outline", win.AutoHideFrame, 0,
                   "The frame and its shadow hide until the pointer is over the window.");
         AddToggle(rows, SetAct.LockWin, "Lock window", win.Locked, 0,
                   "No moving, corner resizing or tab dragging on this window. The grab bar on top, if on, still stretches it.");
@@ -184,7 +221,7 @@ public sealed partial class SettingsWindow
                     "Local: your clock. Game: the in-game world clock.");
 
         AddSection(rows, "Font");
-        AddDropdown(rows, SetAct.Typeface, "Typeface", Typefaces, TypefaceIndex(win.Typeface),
+        AddDropdown(rows, SetAct.Typeface, "Typeface", System.Array.ConvertAll(Typefaces, FontRegistry.LabelOf), TypefaceIndex(win.Typeface),
                     "The font this window draws its text with; UI default follows the Typeface setting under UI.");
         AddDropdown(rows, SetAct.FontWeight, "Default weight", TextStyle.WeightNames, Math.Max(0, Array.IndexOf(TextStyle.RowWeights, win.Weight)),
                     "How heavy this window's letters are, for text that asks for no weight of its own; as UI follows the Default weight under UI.");
@@ -212,9 +249,9 @@ public sealed partial class SettingsWindow
         AddSection(rows, "Background");
         AddSlider(rows, SetAct.SliderBgOpacity, "Opacity (%)", win.BgOpacity * 100f, 0f, 100f,
                   "How opaque this window's background is: 0 is transparent, 100 is solid. Applies to both Game art and Flat colour looks.");
-        AddDropdown(rows, SetAct.CycleBgMode, "Bg style", BgModeNames, (int)win.BgMode,
+        if (!win.GameLook) AddDropdown(rows, SetAct.CycleBgMode, "Bg style", BgModeNames, (int)win.BgMode,
                     "Solid, or a gradient across the look's two background colours: Linear along a direction, Radial from the centre, Conic around it. The native look draws the game's own window art instead.");
-        if (win.BgMode != BgMode.Solid)
+        if (win.BgMode != BgMode.Solid && !win.GameLook)
         {
             if (win.BgMode != BgMode.Radial)
                 AddSlider(rows, SetAct.SliderBgAngle, "Direction (°)", win.BgAngle, 0f, 360f,
@@ -379,7 +416,7 @@ public sealed partial class SettingsWindow
     private void OnWindowPicked(int i)
     {
         _win = _windows[i];
-        WindowIndex = i; WindowPicked = i; CloseArmed = false; _filterOpen = (-1, 0);
+        WindowIndex = i; WindowPicked = i; CloseArmed = false; LayoutArmed = GamePick.None; _filterOpen = (-1, 0);
         ShowWindow(i);
         Panel.Category = 0; Panel.Cats.Reset(); Panel.List.Reset();
         Layout(_win);
@@ -423,7 +460,8 @@ public sealed partial class SettingsWindow
         ChatWindow? win = _win;
         if (win == null) return;
         bool armed = CloseArmed;
-        CloseArmed = false;
+        GamePick layout = LayoutArmed;
+        CloseArmed = false; LayoutArmed = GamePick.None;
         if (row.Act == SetAct.None && row.Key == LogBrowserRowKey)
         {
             Reset();
@@ -435,6 +473,15 @@ public sealed partial class SettingsWindow
             case SetAct.CloseWindow:
                 if (armed) CloseWindowRequested = true; else CloseArmed = true;
                 break;
+            case SetAct.UseGameLayout or SetAct.UseGameSplit:
+            {
+                GamePick pick = row.Act == SetAct.UseGameSplit ? GamePick.Split : GamePick.Game;
+                if (layout == pick) LayoutPicked = pick; else LayoutArmed = pick;
+                break;
+            }
+            case SetAct.InputLine: win.InputMode = InputModes[System.Math.Clamp(row.Selected, 0, InputModes.Length - 1)]; FontChanged = true; break;
+            case SetAct.ResetInputBar: BarResetRequested = true; break;
+            case SetAct.GameLook: win.SetGameLook(!win.GameLook); FontChanged = true; break;
             case SetAct.ToggleBit: win.Toggles ^= row.Bit; break;
             case SetAct.InputTop: win.InputOnTop = !win.InputOnTop; break;
             case SetAct.AutoHideHdr: win.AutoHideHeader = !win.AutoHideHeader; break;
@@ -599,7 +646,7 @@ public sealed partial class SettingsWindow
     public bool MouseWheel(int dy) => Panel.MouseWheel(dy);
 
     /// <summary>Force-close at a session boundary, clearing any half-owned press, drag, or field edit.</summary>
-    public void Reset() { _filterOpen = (-1, 0); Panel.Close(); WindowPicked = -1; TellsHereChanged = false; AnchorChanged = false; FontChanged = false; CopyWindowRequested = false; CloseWindowRequested = false; CloseArmed = false; }
+    public void Reset() { _filterOpen = (-1, 0); Panel.Close(); WindowPicked = -1; TellsHereChanged = false; AnchorChanged = false; FontChanged = false; CopyWindowRequested = false; CloseWindowRequested = false; CloseArmed = false; LayoutPicked = LayoutArmed = GamePick.None; BarResetRequested = false; }
 
     private static float Clamp01(float v) => v < 0f ? 0f : v > 1f ? 1f : v;
 }

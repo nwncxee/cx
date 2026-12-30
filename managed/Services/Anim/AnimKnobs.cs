@@ -31,13 +31,26 @@ internal static class AnimKnobs
     /// <summary><c>anim.record</c>: writes each corrected body's leg-solve inputs to a recording file for the offline replay.</summary>
     internal static readonly Gated<bool> Record;
 
+    /// <summary>Hidden: set once <see cref="Migrate"/> has run, so animations the player turns off stay off.</summary>
+    internal static readonly Knob<bool> Migrated;
+
+    /// <summary>Once per cx.cfg: the animations used to be on by default, so a player who had them and never touched the
+    /// switch keeps them; a new install starts without.</summary>
+    internal static void Migrate(bool existed)
+    {
+        if (Migrated.V) return;
+        Migrated.Set(true);
+        if (existed && Settings.Raw(Enabled.Key) == null) Enabled.Set(true);
+    }
+
     static AnimKnobs()
     {
         G = KnobGroup.Declare("anim", "General", "General", master: "Procedural character animations",
             masterHelp: "Smooths movement transitions, plants feet on stairs and slopes, and adds natural leaning and "
                       + "hit reactions. Client-side only; off uses stock animations.",
-            header: "", order: 102, title: "Character animations");
+            masterDefault: false, header: "", order: 102, title: "Character animations");
         Enabled = G.Master!.AllowServer();
+        Migrated = G.Toggle("migrated", "migrated", false, Tier.Hidden);
         Distance = G.Slider("distance", "Detail distance", 10f, 80f, 5f, 30f, "m", tier: Tier.ChatOnly,
             help: "Characters farther than this from yours keep the engine's own animation: at that range the corrections cannot be seen, and a crowded area pays for every character in it. Cloaks stay in step at any distance.").AllowServer();
         G.Section("Feet");

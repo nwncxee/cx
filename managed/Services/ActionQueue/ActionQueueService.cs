@@ -433,10 +433,10 @@ public sealed class ActionQueueService : IExtenderService
     {
         if (n <= 0) return right;
         ReadOnlySpan<char> all = _s.Line.AsSpan(0, n);
-        float x = right - UiText.Measure(atlas, all);
+        float x = right - UiText.MeasureFigures(atlas, all);
         float pen = x;
-        if (tilde > 0) pen = UiText.DrawTyped(b, atlas, all[..tilde], pen, baseline, Accent2, float.MaxValue, a);
-        UiText.DrawTyped(b, atlas, all[tilde..], pen, baseline, warn ? Warn : tilde > 0 ? Accent2 : Tx2, float.MaxValue, a);
+        if (tilde > 0) pen = UiText.DrawFigures(b, atlas, all[..tilde], pen, baseline, Accent2, float.MaxValue, a);
+        UiText.DrawFigures(b, atlas, all[tilde..], pen, baseline, warn ? Warn : tilde > 0 ? Accent2 : Tx2, float.MaxValue, a);
         return x;
     }
 

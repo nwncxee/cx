@@ -212,6 +212,12 @@ pub fn dev_probed_driver(out: &mut TextOut<'_>) {
     }
 }
 
+/// The probed device's kind (3 discrete, 2 integrated, 1 virtual, 0 anything else) and its own memory in bytes, or
+/// `None` before any probe. Static.
+pub fn dev_probed_class() -> Option<(u8, u64)> {
+    probe::probed().map(|p| (p.kind, p.local_bytes))
+}
+
 /// The limits (any).
 pub fn dev_caps(dev: &Device) -> DeviceCaps {
     dev.shared().gpu.caps

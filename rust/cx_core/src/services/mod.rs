@@ -5,6 +5,8 @@ pub mod area_settings;
 pub mod autobuff;
 pub mod cards;
 pub mod chat;
+#[cfg(not(verus_keep_ghost))]
+pub mod chat_look;
 pub mod chat_voice;
 #[cfg(not(verus_keep_ghost))]
 pub mod chatlog;

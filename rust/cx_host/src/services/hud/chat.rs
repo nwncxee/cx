@@ -4,6 +4,9 @@
 //! Owns all 12/13 engine hooks (inbound tap, server-chat minor latch, vanilla suppression +
 //! Windows inlined-Show fix-ups, and chat prompt openers) plus thread-safe singletons for
 //! `TypingLatch`, `ChatAnimState`, and `TellEchoLedger`.
+//!
+//! Hooks go in once, at boot, so they are always installed: while the chatbox is off ([`active`]) every one of them
+//! hands its call to the engine, and the stock chat runs as if they were not there.
 
 use alloc::format;
 use alloc::vec::Vec;
@@ -12,7 +15,7 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
 
 use cx_core::services::chat::{
     CH_FLAG_CONSOLE, ChatAnimState, MAX_CONSOLE_REPLY_BYTES, NO_MINOR, TellEchoLedger, TypingLatch,
-    filed_channel, format_console_reply_bytes, prepare_console_cmd_bytes,
+    chat_active_next, filed_channel, format_console_reply_bytes, prepare_console_cmd_bytes,
 };
 
 #[cfg(target_os = "windows")]
@@ -30,6 +33,11 @@ const MAX_EXO_LEN: usize = 64 * 1024;
 /// Chain priority for `HandleServerToPlayerChat` (below nameplate latch; read-only).
 pub const SERVER_CHAT_PRIORITY: i32 = 10;
 
+/// Chain priority on `SetFocusChatPrompt`: outside the server hotkeys' typing observer, which must hear of the stock
+/// prompt taking the keyboard and never of the chatbox doing it.
+const OPEN_FOCUS_PRIORITY: i32 = 90;
+const _: () = assert!(OPEN_FOCUS_PRIORITY > crate::services::hotkeys::input::PROMPT_OBSERVER_PRIORITY);
+
 /// Managed callback invoked after `AppendToMsgBuffer` forwards to original.
 pub type IngestCb = unsafe extern "C" fn(
     raw_ptr: *const u8,
@@ -43,15 +51,17 @@ pub type IngestCb = unsafe extern "C" fn(
     portrait_len: usize,
 );
 
-/// Managed callback invoked by skip-original `SetFocusChatPrompt` and `ShowChatPrompt`.
+/// Managed callback invoked by `SetFocusChatPrompt` and `ShowChatPrompt` in the engine's place.
 pub type OpenCb = unsafe extern "C" fn();
 
-/// Managed callback invoked by skip-original `PrepChatPromptForTell` with the player (account) name; empty when unset.
+/// Managed callback invoked by `PrepChatPromptForTell` in the engine's place with the player (account) name; empty when unset.
 pub type OpenTellCb = unsafe extern "C" fn(name_ptr: *const u8, name_len: usize, player_id: u32);
 
-/// Managed callback invoked by skip-original `ChatPromptSetFocus`.
+/// Managed callback invoked by `ChatPromptSetFocus` in the engine's place.
 pub type OpenSetFocusCb = unsafe extern "C" fn(text_ptr: *const u8, text_len: usize);
 
+/// `(this, CExoString, channel, player, has_portrait, CResRef)`: `CGuiInGame::AppendToMsgBuffer` and
+/// `CGuiInGameChatWindow::AppendToChatBuffer` share it. The callee frees the string on Win64, the caller on SysV.
 #[cfg(target_os = "windows")]
 type AppendMsgWinFn = unsafe extern "C" fn(isize, isize, u32, u32, i32, *const u8);
 
@@ -75,6 +85,61 @@ static SERVER_CHAT_MINOR: AtomicI32 = AtomicI32::new(NO_MINOR);
 static PROMPT_CTOR_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 #[cfg(target_os = "windows")]
 static SPLIT_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+
+/// The hooks that stand in for the stock chat: whether they do, and what each forwards to while they do not.
+struct StockChatHooks {
+    installed: AtomicBool,
+    active: AtomicBool,
+    append: AtomicPtr<c_void>,
+    set_filter: AtomicPtr<c_void>,
+    window_show: AtomicPtr<c_void>,
+    prompt_show: AtomicPtr<c_void>,
+    show_prompt: AtomicPtr<c_void>,
+    prep_tell: AtomicPtr<c_void>,
+    prompt_focus: AtomicPtr<c_void>,
+    /// A chain cell, not a trampoline: [`OPEN_FOCUS_PRIORITY`].
+    open_focus: AtomicPtr<c_void>,
+}
+
+impl StockChatHooks {
+    const fn new() -> Self {
+        const NONE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+        Self {
+            installed: AtomicBool::new(false),
+            active: AtomicBool::new(false),
+            append: NONE,
+            set_filter: NONE,
+            window_show: NONE,
+            prompt_show: NONE,
+            show_prompt: NONE,
+            prep_tell: NONE,
+            prompt_focus: NONE,
+            open_focus: NONE,
+        }
+    }
+}
+
+static STOCK: StockChatHooks = StockChatHooks::new();
+
+/// Whether the CX chatbox is the chat now. Off, the stock chat window and prompt are.
+pub fn active() -> bool {
+    STOCK.active.load(Ordering::Acquire)
+}
+
+/// Follow `chat.enabled` (`wanted`) while the main menu is up, where the engine has no chat window or prompt; a change
+/// made in a running game waits. Returns `true` when the chat changed hands.
+pub fn follow(wanted: bool, at_main_menu: bool) -> bool {
+    let was = active();
+    let next = STOCK.installed.load(Ordering::Acquire) && chat_active_next(was, wanted, at_main_menu);
+    if next == was {
+        return false;
+    }
+    STOCK.active.store(next, Ordering::Release);
+    // What the other chat was in the middle of went with its module.
+    crate::services::hotkeys::input::typing_over();
+    super::voice_menu::reset();
+    true
+}
 
 static INGEST_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static LOG_INGEST_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
@@ -156,7 +221,7 @@ fn dispatch_ingest(
             )
         };
     }
-    if let Some(cb) = unsafe { read_trampoline::<IngestCb>(&INGEST_CB) } {
+    if active() && let Some(cb) = unsafe { read_trampoline::<IngestCb>(&INGEST_CB) } {
         unsafe {
             cb(
                 rptr,
@@ -221,24 +286,69 @@ unsafe extern "C" fn on_server_chat(self_ptr: isize, minor: u8) {
     SERVER_CHAT_MINOR.store(prev, Ordering::Release);
 }
 
-unsafe extern "C" fn on_suppressed(_self_ptr: isize) -> i64 {
-    0
+/// The original in `slot`, or `None` while the chatbox stands in for the stock chat.
+unsafe fn stock<T: Copy>(slot: &AtomicPtr<c_void>) -> Option<T> {
+    if active() { None } else { unsafe { read_trampoline::<T>(slot) } }
 }
 
-unsafe extern "C" fn on_suppressed_exo(_self_ptr: isize, exo: isize) -> i64 {
+/// Free a by-value `CExoString` argument we did not forward: its callee's to free on Win64, its caller's on SysV.
+unsafe fn drop_exo_arg(exo: isize) {
     #[cfg(target_os = "windows")]
-    {
-        if exo != 0 {
-            unsafe {
-                crate::platform::native::destroy_exo_string(core::ptr::with_exposed_provenance_mut(
-                    exo as usize,
-                ));
-            }
+    if exo != 0 {
+        unsafe {
+            crate::platform::native::destroy_exo_string(core::ptr::with_exposed_provenance_mut(exo as usize));
         }
     }
     #[cfg(not(target_os = "windows"))]
     let _ = exo;
-    0
+}
+
+#[cfg(target_os = "windows")]
+unsafe extern "C" fn on_chat_line_win(
+    self_ptr: isize,
+    text: isize,
+    channel: u32,
+    player_id: u32,
+    has_portrait: i32,
+    portrait: *const u8,
+) {
+    match unsafe { stock::<AppendMsgWinFn>(&STOCK.append) } {
+        Some(orig) => unsafe { orig(self_ptr, text, channel, player_id, has_portrait, portrait) },
+        None => unsafe { drop_exo_arg(text) },
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+unsafe extern "C" fn on_chat_line_sysv(
+    self_ptr: isize,
+    text: isize,
+    channel: u32,
+    player_id: u32,
+    has_portrait: i32,
+    portrait: CResRef24,
+) {
+    match unsafe { stock::<AppendMsgSysVFn>(&STOCK.append) } {
+        Some(orig) => unsafe { orig(self_ptr, text, channel, player_id, has_portrait, portrait) },
+        None => unsafe { drop_exo_arg(text) },
+    }
+}
+
+unsafe extern "C" fn on_set_filter(self_ptr: isize, mask: u32, messages: isize, count: u32) {
+    if let Some(orig) = unsafe { stock::<fns::ChatWindowSetFilterFn>(&STOCK.set_filter) } {
+        unsafe { orig(self_ptr, mask, messages, count) };
+    }
+}
+
+unsafe extern "C" fn on_window_show(self_ptr: isize) {
+    if let Some(orig) = unsafe { stock::<fns::ChatWindowShowFn>(&STOCK.window_show) } {
+        unsafe { orig(self_ptr) };
+    }
+}
+
+unsafe extern "C" fn on_prompt_show(self_ptr: isize) {
+    if let Some(orig) = unsafe { stock::<fns::ChatPromptShowFn>(&STOCK.prompt_show) } {
+        unsafe { orig(self_ptr) };
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -248,7 +358,7 @@ unsafe extern "C" fn on_prompt_ctor(self_ptr: isize) -> isize {
     } else {
         self_ptr
     };
-    if self_ptr != 0 {
+    if self_ptr != 0 && active() {
         let prompt = CGuiInGameChatPrompt::new(self_ptr);
         if unsafe { prompt.shown() } != 0 {
             if let Some(deact) = fns::gui_panel_deactivate() {
@@ -265,7 +375,7 @@ unsafe extern "C" fn on_split_screen(self_ptr: isize, arg: i32) {
     if let Some(orig) = unsafe { read_trampoline::<fns::ChatWindowDoSplitScreenFn>(&SPLIT_ORIG) } {
         unsafe { orig(self_ptr, arg) };
     }
-    if self_ptr == 0 {
+    if self_ptr == 0 || !active() {
         return;
     }
     let win = CGuiInGameChatWindow::new(self_ptr);
@@ -285,22 +395,39 @@ unsafe extern "C" fn on_split_screen(self_ptr: isize, arg: i32) {
     }
 }
 
-unsafe extern "C" fn on_open_focus(_self_ptr: isize) {
+unsafe extern "C" fn on_open_focus(self_ptr: isize) {
+    if !active() {
+        if let Some(next) = unsafe { read_slot::<fns::SetFocusChatPromptFn>(&STOCK.open_focus) } {
+            unsafe { next(self_ptr) };
+        }
+        return;
+    }
     if let Some(cb) = unsafe { read_trampoline::<OpenCb>(&OPEN_CB) } {
         unsafe { cb() };
     }
 }
 
-unsafe extern "C" fn on_open_show(_self_ptr: isize) {
+unsafe extern "C" fn on_open_show(self_ptr: isize) {
+    if let Some(orig) = unsafe { stock::<fns::ShowChatPromptFn>(&STOCK.show_prompt) } {
+        unsafe { orig(self_ptr) };
+        return;
+    }
+    if !active() {
+        return;
+    }
     if let Some(cb) = unsafe { read_trampoline::<OpenCb>(&OPEN_CB) } {
         unsafe { cb() };
     }
 }
 
-unsafe extern "C" fn on_open_tell(_self_ptr: isize, player: isize) {
+unsafe extern "C" fn on_open_tell(self_ptr: isize, player: isize) {
+    if let Some(orig) = unsafe { stock::<fns::PrepChatPromptForTellFn>(&STOCK.prep_tell) } {
+        unsafe { orig(self_ptr, player) };
+        return;
+    }
     // The engine does nothing for a null player, and for any other formats the PLAYER (account) name into its
     // `/tp` prefill, never the character name; an unset name prefills an empty one.
-    if player == 0 {
+    if player == 0 || !active() {
         return;
     }
     let plr = CNWCPlayer::new(player);
@@ -320,7 +447,11 @@ unsafe extern "C" fn on_open_tell(_self_ptr: isize, player: isize) {
     }
 }
 
-unsafe extern "C" fn on_open_set_focus(_self_ptr: isize, exo: isize) {
+unsafe extern "C" fn on_open_set_focus(self_ptr: isize, exo: isize) {
+    if let Some(orig) = unsafe { stock::<fns::ChatPromptSetFocusFn>(&STOCK.prompt_focus) } {
+        unsafe { orig(self_ptr, exo) };
+        return;
+    }
     let mut stack_buf = [0u8; 256];
     let mut copy_len = 0usize;
     if exo != 0 {
@@ -331,12 +462,9 @@ unsafe extern "C" fn on_open_set_focus(_self_ptr: isize, exo: isize) {
             unsafe { core::ptr::copy_nonoverlapping(buf, stack_buf.as_mut_ptr(), len) };
             copy_len = len;
         }
-        #[cfg(target_os = "windows")]
-        unsafe {
-            crate::platform::native::destroy_exo_string(core::ptr::with_exposed_provenance_mut(exo as usize));
-        }
+        unsafe { drop_exo_arg(exo) };
     }
-    if let Some(cb) = unsafe { read_trampoline::<OpenSetFocusCb>(&OPEN_SET_FOCUS_CB) } {
+    if active() && let Some(cb) = unsafe { read_trampoline::<OpenSetFocusCb>(&OPEN_SET_FOCUS_CB) } {
         let ptr = if copy_len == 0 {
             core::ptr::null()
         } else {
@@ -402,9 +530,11 @@ pub fn init_tap(ctx: &mut HostContext<'_>) -> bool {
     tap_ok
 }
 
-/// Install all Chat hooks (inbound tap, server-chat minor latch, vanilla suppression, and openers).
+/// Install all Chat hooks (inbound tap, server-chat minor latch, vanilla suppression, and openers), with the chatbox the
+/// chat from the start when `on`.
 pub fn init(
     ctx: &mut HostContext<'_>,
+    on: bool,
     ingest_cb: Option<IngestCb>,
     open_cb: Option<OpenCb>,
     open_tell_cb: Option<OpenTellCb>,
@@ -418,7 +548,14 @@ pub fn init(
     let tap_ok = init_tap(ctx);
 
     // 3. Vanilla chat suppression + Windows inlined-Show fix-ups.
-    let _ = unsafe { ctx.hooks.install_append_to_chat_buffer(on_suppressed_exo) };
+    #[cfg(target_os = "windows")]
+    let line_handler = on_chat_line_win as *const () as usize as isize;
+    #[cfg(not(target_os = "windows"))]
+    let line_handler = on_chat_line_sysv as *const () as usize as isize;
+    let _ = store_trampoline(
+        &STOCK.append,
+        ctx.hooks.install_sym(SymId::AppendToChatBuffer, line_handler),
+    );
     #[cfg(target_os = "windows")]
     {
         let _ = store_trampoline(
@@ -436,18 +573,26 @@ pub fn init(
             ),
         );
     }
-    let _ = unsafe { ctx.hooks.install_chat_window_set_filter(on_suppressed) };
-    let _ = unsafe { ctx.hooks.install_chat_window_show(on_suppressed) };
-    let _ = unsafe { ctx.hooks.install_chat_prompt_show(on_suppressed) };
-    ctx.log.info(
-        "ChatService: vanilla chat suppressed (text: AppendToChatBuffer+SetFilter; chrome: Window/Prompt Show)",
-    );
+    store_opt_fn(&STOCK.set_filter, unsafe { ctx.hooks.install_chat_window_set_filter(on_set_filter) });
+    store_opt_fn(&STOCK.window_show, unsafe { ctx.hooks.install_chat_window_show(on_window_show) });
+    store_opt_fn(&STOCK.prompt_show, unsafe { ctx.hooks.install_chat_prompt_show(on_prompt_show) });
 
-    // 4. Skip-original chat openers.
-    let _ = unsafe { ctx.hooks.install_set_focus_chat_prompt(on_open_focus) };
-    let _ = unsafe { ctx.hooks.install_show_chat_prompt(on_open_show) };
-    let _ = unsafe { ctx.hooks.install_prep_chat_prompt_for_tell(on_open_tell) };
-    let _ = unsafe { ctx.hooks.install_chat_prompt_set_focus(on_open_set_focus) };
+    // 4. Chat openers.
+    let next = unsafe { ctx.hooks.chain_set_focus_chat_prompt(on_open_focus, OPEN_FOCUS_PRIORITY) };
+    STOCK.open_focus.store(next.cast::<c_void>(), Ordering::Release);
+    store_opt_fn(&STOCK.show_prompt, unsafe { ctx.hooks.install_show_chat_prompt(on_open_show) });
+    store_opt_fn(&STOCK.prep_tell, unsafe { ctx.hooks.install_prep_chat_prompt_for_tell(on_open_tell) });
+    store_opt_fn(&STOCK.prompt_focus, unsafe { ctx.hooks.install_chat_prompt_set_focus(on_open_set_focus) });
+
+    // Without the tap the chatbox would stay empty, so the stock chat is the chat.
+    let on = on && tap_ok;
+    STOCK.active.store(on, Ordering::Release);
+    STOCK.installed.store(tap_ok, Ordering::Release);
+    ctx.log.info(if on {
+        "ChatService: the stock chat's hooks are in; the CX chatbox stands in for it"
+    } else {
+        "ChatService: the stock chat's hooks are in and pass through; the stock chat runs"
+    });
 
     // 5. Probe FuncInterp once for diagnostic visibility (resolved lazily on ## submit).
     if ctx.symbols.resolve(ctx.builds, SymId::FuncInterp) > 0 {
@@ -656,14 +801,145 @@ mod tests {
         assert_eq!(resref_len(&b), 16);
     }
 
+    static TEST_LOCK: SpinMutex<()> = SpinMutex::new(());
+
+    /// What the fake engine functions were called with, in order.
+    static CALLS: SpinMutex<Vec<(&'static str, Vec<isize>)>> = SpinMutex::new(Vec::new());
+
+    fn called(what: &'static str, args: &[isize]) {
+        CALLS.lock().push((what, args.to_vec()));
+    }
+
+    #[cfg(target_os = "windows")]
+    unsafe extern "C" fn engine_line(a: isize, b: isize, c: u32, d: u32, e: i32, f: *const u8) {
+        called("line", &[a, b, c as isize, d as isize, e as isize, f as isize]);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    unsafe extern "C" fn engine_line(a: isize, b: isize, c: u32, d: u32, e: i32, f: CResRef24) {
+        called("line", &[a, b, c as isize, d as isize, e as isize, f.a as isize, f.b as isize, f.c as isize]);
+    }
+
+    unsafe extern "C" fn engine_filter(a: isize, b: u32, c: isize, d: u32) {
+        called("filter", &[a, b as isize, c, d as isize]);
+    }
+
+    unsafe extern "C" fn engine_window_show(a: isize) {
+        called("window", &[a]);
+    }
+
+    unsafe extern "C" fn engine_prompt_show(a: isize) {
+        called("prompt", &[a]);
+    }
+
+    unsafe extern "C" fn engine_focus(a: isize) {
+        called("focus", &[a]);
+    }
+
+    unsafe extern "C" fn engine_show(a: isize) {
+        called("show", &[a]);
+    }
+
+    unsafe extern "C" fn engine_tell(a: isize, b: isize) {
+        called("tell", &[a, b]);
+    }
+
+    unsafe extern "C" fn engine_prompt_focus(a: isize, b: isize) {
+        called("prefill", &[a, b]);
+    }
+
+    unsafe extern "C" fn cx_open() {
+        called("cx", &[]);
+    }
+
+    /// Every hook of the stock chat once, as the engine calls them.
+    unsafe fn call_every_hook() {
+        unsafe {
+            #[cfg(target_os = "windows")]
+            on_chat_line_win(1, 0, 3, 4, 5, core::ptr::null());
+            #[cfg(not(target_os = "windows"))]
+            on_chat_line_sysv(1, 0, 3, 4, 5, CResRef24 { a: 6, b: 7, c: 8 });
+            on_set_filter(1, 0x74f, 3, 4);
+            on_window_show(10);
+            on_prompt_show(11);
+            on_open_focus(12);
+            on_open_show(13);
+            on_open_tell(14, 0);
+            on_open_set_focus(15, 0);
+        }
+    }
+
     #[test]
-    fn suppressed_handlers_return_zero_on_null() {
-        assert_eq!(unsafe { on_suppressed(0) }, 0);
-        assert_eq!(unsafe { on_suppressed_exo(0, 0) }, 0);
+    fn the_hooks_hand_every_call_on_while_the_chatbox_is_off_and_none_while_it_is_on() {
+        let _lock = TEST_LOCK.lock();
+        #[cfg(target_os = "windows")]
+        store_opt_fn::<AppendMsgWinFn>(&STOCK.append, Some(engine_line));
+        #[cfg(not(target_os = "windows"))]
+        store_opt_fn::<AppendMsgSysVFn>(&STOCK.append, Some(engine_line));
+        store_opt_fn::<fns::ChatWindowSetFilterFn>(&STOCK.set_filter, Some(engine_filter));
+        store_opt_fn::<fns::ChatWindowShowFn>(&STOCK.window_show, Some(engine_window_show));
+        store_opt_fn::<fns::ChatPromptShowFn>(&STOCK.prompt_show, Some(engine_prompt_show));
+        store_opt_fn::<fns::ShowChatPromptFn>(&STOCK.show_prompt, Some(engine_show));
+        store_opt_fn::<fns::PrepChatPromptForTellFn>(&STOCK.prep_tell, Some(engine_tell));
+        store_opt_fn::<fns::ChatPromptSetFocusFn>(&STOCK.prompt_focus, Some(engine_prompt_focus));
+        let mut cell = engine_focus as *const () as usize as isize;
+        STOCK.open_focus.store((&raw mut cell).cast::<c_void>(), Ordering::Release);
+        store_opt_fn::<OpenCb>(&OPEN_CB, Some(cx_open));
+        CALLS.lock().clear();
+
+        STOCK.active.store(false, Ordering::Release);
+        unsafe { call_every_hook() };
+        let off = core::mem::take(&mut *CALLS.lock());
+        STOCK.active.store(true, Ordering::Release);
+        unsafe { call_every_hook() };
+        let on = core::mem::take(&mut *CALLS.lock());
+
+        STOCK.active.store(false, Ordering::Release);
+        for slot in [
+            &STOCK.append, &STOCK.set_filter, &STOCK.window_show, &STOCK.prompt_show, &STOCK.show_prompt,
+            &STOCK.prep_tell, &STOCK.prompt_focus, &STOCK.open_focus, &OPEN_CB,
+        ] {
+            slot.store(core::ptr::null_mut(), Ordering::Release);
+        }
+
+        #[cfg(target_os = "windows")]
+        let line = vec![1, 0, 3, 4, 5, 0];
+        #[cfg(not(target_os = "windows"))]
+        let line = vec![1, 0, 3, 4, 5, 6, 7, 8];
+        assert_eq!(
+            off,
+            [
+                ("line", line),
+                ("filter", vec![1, 0x74f, 3, 4]),
+                ("window", vec![10]),
+                ("prompt", vec![11]),
+                ("focus", vec![12]),
+                ("show", vec![13]),
+                ("tell", vec![14, 0]),
+                ("prefill", vec![15, 0]),
+            ]
+        );
+        assert_eq!(on, [("cx", vec![]), ("cx", vec![])], "the two openers ask for the CX line, the engine hears nothing");
+    }
+
+    #[test]
+    fn the_chat_changes_hands_at_the_main_menu_and_only_once_the_hooks_are_in() {
+        let _lock = TEST_LOCK.lock();
+        STOCK.active.store(false, Ordering::Release);
+        STOCK.installed.store(false, Ordering::Release);
+        assert!(!follow(true, true) && !active(), "no hooks, no chatbox");
+        STOCK.installed.store(true, Ordering::Release);
+        assert!(!follow(true, false) && !active(), "a running game keeps the stock chat");
+        assert!(follow(true, true) && active());
+        assert!(!follow(true, true) && active(), "no second change");
+        assert!(!follow(false, false) && active(), "a running game keeps the chatbox");
+        assert!(follow(false, true) && !active());
+        STOCK.installed.store(false, Ordering::Release);
     }
 
     #[test]
     fn open_handlers_are_null_safe_without_callbacks() {
+        let _lock = TEST_LOCK.lock();
         store_opt_fn::<OpenCb>(&OPEN_CB, None);
         store_opt_fn::<OpenTellCb>(&OPEN_TELL_CB, None);
         store_opt_fn::<OpenSetFocusCb>(&OPEN_SET_FOCUS_CB, None);

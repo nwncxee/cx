@@ -207,7 +207,8 @@ fn contains_byte_key(list: &[Vec<u8>], key: &[u8]) -> bool {
     false
 }
 
-/// Expand `named` holds with remaining `persisted && !on_ladder` dials from each touched holdable group.
+/// Expand `named` holds with the other persisted dials of each touched holdable group, its master on. A dial on a ladder
+/// is a preset's to set and stays the player's; a master is held whatever it ladders on.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         r@.len() >= named@.len(),
@@ -244,7 +245,7 @@ pub fn expand_holds(named: &[HoldPair], extra_dials: &[GroupDial]) -> Vec<HoldPa
             verus_builtin::decreases(extra_dials.len() - j);
         });
         let d = &extra_dials[j];
-        if d.persisted && !d.on_ladder && !contains_hold_key(named, &d.key) && !contains_hold_key(&out, &d.key) {
+        if d.persisted && (d.is_master || !d.on_ladder) && !contains_hold_key(named, &d.key) && !contains_hold_key(&out, &d.key) {
             let val = if d.is_master {
                 let one = [b'1'];
                 clone_bytes(&one)
@@ -535,6 +536,7 @@ mod tests {
             GroupDial { key: b"cx-area-selfcheck.named".to_vec(), default_value: b"0.5".to_vec(), persisted: true, on_ladder: false, is_master: false },
             GroupDial { key: b"cx-area-selfcheck.preset".to_vec(), default_value: b"a".to_vec(), persisted: true, on_ladder: false, is_master: false },
             GroupDial { key: b"cx-area-selfcheck.rung".to_vec(), default_value: b"0.5".to_vec(), persisted: true, on_ladder: true, is_master: false },
+            GroupDial { key: b"cx-area-laddered.enabled".to_vec(), default_value: b"0".to_vec(), persisted: true, on_ladder: true, is_master: true },
         ];
         let expanded = expand_holds(&named, &dials);
         let exp_str: Vec<String> = expanded
@@ -543,7 +545,7 @@ mod tests {
             .collect();
         assert_eq!(
             exp_str.join(";"),
-            "cx-area-selfcheck.named=0.7;other.x=1;cx-area-selfcheck.enabled=1;cx-area-selfcheck.dial=0.25;cx-area-selfcheck.preset=a"
+            "cx-area-selfcheck.named=0.7;other.x=1;cx-area-selfcheck.enabled=1;cx-area-selfcheck.dial=0.25;cx-area-selfcheck.preset=a;cx-area-laddered.enabled=1"
         );
         let rel = diff_area_holds(&[b"a".to_vec(), b"b".to_vec()], &[b"b".to_vec(), b"c".to_vec()]);
         assert_eq!(rel, alloc::vec![b"a".to_vec()]);

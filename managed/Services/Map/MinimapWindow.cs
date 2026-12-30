@@ -570,7 +570,10 @@ internal sealed class MinimapWindow
         // Leave corner clearance only when the resize grabber occupies this end of the info pill
         bool showGrip = !ClockOnly && !MapKnobs.Lock.V && (_hoverReveal > 0.04f || _frame.Resizing);
         bool gripInPill = showGrip && (_gripTop == LabelAbove);
-        float rw = !ClockOnly && _pillRightText.Length > 0 ? UiText.Measure(small, _pillRightText) : 0f;
+        // A server's time zone tag may hold colour tokens, which only the coloured draw reads.
+        bool figures = !_pillRightText.Contains('<');
+        float rw = ClockOnly || _pillRightText.Length == 0 ? 0f
+                 : figures ? UiText.MeasureFigures(small, _pillRightText) : UiText.Measure(small, _pillRightText);
 
         string titleOverride = MapPolicy.TitleOverride;
         string name = !string.IsNullOrEmpty(titleOverride) ? titleOverride
@@ -583,7 +586,9 @@ internal sealed class MinimapWindow
         float nw = UiText.Measure(small, name);
 
         CxMinimapPillLayout layout = RustHost.MapMinimapPillLayout(px0, px1, s, gripInPill, _gripLeft, nw, rw);
-        if (layout.DrawRight != 0)
+        if (layout.DrawRight != 0 && figures)
+            UiText.DrawFigures(b, small, _pillRightText, layout.RightX, textBase, Tx2, layout.RightClipX, opacity);
+        else if (layout.DrawRight != 0)
             UiText.Draw(b, small, _pillRightText, layout.RightX, textBase, Tx2, layout.RightClipX, opacity);
         if (layout.DrawName != 0)
             UiText.Draw(b, small, name, layout.NameX, textBase, unavailable ? Tx2 : Tx, layout.NameClipX, opacity);

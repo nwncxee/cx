@@ -288,6 +288,18 @@ pub const fn chat_mode_of(channel_tag: i32) -> i32 {
     }
 }
 
+/// Whether the CX chatbox is the chat from now on. The stock chat window and prompt live from a module's load to its
+/// end, so the chat changes hands only at the main menu, where the engine has neither.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        at_main_menu ==> r == wanted,
+        !at_main_menu ==> r == active,
+))]
+pub const fn chat_active_next(active: bool, wanted: bool, at_main_menu: bool) -> bool {
+    if at_main_menu { wanted } else { active }
+}
+
 impl TypingLatch {
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub const fn new() -> Self {

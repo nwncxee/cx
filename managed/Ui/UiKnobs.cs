@@ -105,8 +105,8 @@ internal static class UiKnobs
         Font = G.Dropdown("font", "Text size", ladder, (int)Metrics.DesignFontPx, layout: true,
                           help: "Base text size for all CX windows and labels. Individual widgets can override this in their own settings.").AllowServer();
         FontRegistry.MigrateStored("ui.typeface", "ui.weight", "ui.style");
-        Typeface = FontRegistry.Lists(G.Dropdown("typeface", "Typeface", FontRegistry.Names, FontRegistry.DefaultName, layout: true, open: true,
-                              help: "Default font used across CX windows. Choose the built-in font, a system font, or one provided by the server. Type in the list to search.",
+        Typeface = FontRegistry.Lists(G.Dropdown("typeface", "Typeface", FontRegistry.Names, FontRegistry.DefaultName, FontRegistry.Labels, layout: true, open: true,
+                              help: "Font used across CX windows. \"default\" is the game's own font; older CX versions used DejaVu Sans. Type in the list to search the game's, your computer's and the server's fonts.",
                               changed: UiHostService.AskTypeface)).AllowServer();
         FontWeight = G.Dropdown("weight", "Default weight", TextStyle.Weights, FontRegistry.Regular, layout: true,
                             help: "Font thickness for normal text (400 is regular, 700 is bold). Falls back to the nearest weight the font supports.",
@@ -186,6 +186,7 @@ internal static class UiCategory
 {
     internal static void Declare()
     {
+        _ = CX.Services.Setup.SetupKnobs.G;   // the driver the masters below ladder on
         _ = CX.Services.Chat.Core.ChatKnobs.G; _ = CX.Services.Chat.Core.SnippetKnobs.G; _ = CX.Services.ChatLog.ChatLogKnobs.G; _ = CX.Services.Dialog.DialogKnobs.G; _ = CX.Services.Nameplate.NameplateKnobs.G;
         _ = CX.Services.CombatText.CombatTextKnobs.G; _ = CX.Services.Inventory.InventoryKnobs.G; _ = CX.Services.Spellbook.SpellbookKnobs.G; _ = CX.Services.Map.MapKnobs.G; _ = CX.Services.Quickbar.QuickbarKnobs.G;
         _ = CX.Services.Radial.RadialKnobs.G; _ = CX.Services.Perf.FpsKnobs.G; _ = CX.Services.Nui.NuiKnobs.G;

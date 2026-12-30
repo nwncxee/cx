@@ -1,5 +1,6 @@
 pub mod action_queue;
 pub mod chat;
+pub mod chat_look;
 pub mod chatlog;
 pub mod effects;
 pub mod examine;

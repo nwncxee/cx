@@ -41,7 +41,7 @@ Download the zip for your operating system from the [official CX releases page](
 
 ## Check that CX started
 
-When the game reaches the main menu, look for a line of CX credits in the **upper-left corner**. You can open the settings panel by clicking the **gear icon** in the lower-left corner of the main menu or by typing `/settings` in chat once in-game.
+When the game reaches the main menu, look for a line of CX credits in the **upper-left corner**. The first time, a window also asks [how much CX should change](first-launch.md). You can open the settings panel by clicking the **gear icon** in the lower-left corner of the main menu or by typing `/settings` in chat once in-game.
 
 If CX didn't load, check `cx.log` in your NWN `logs` folder (next to `nwn.ini`) and see the [troubleshooting and bug-report section](https://github.com/nwncxee/cx#reporting-a-problem) of the README.
 
@@ -56,4 +56,4 @@ Every official release ships `SHA256SUMS` and `SHA256SUMS.sig`, signed with the 
 
 Turning Alloy off does not uninstall CX — you keep the mod manager, audio, camera, and interface features, while the game falls back to its classic renderer. If a visual feature (like volumetric fog, Air, or custom NUI backgrounds) doesn't appear, check first whether Alloy is enabled.
 
-Next up: [Settings and First Tour](settings.md).
+Next up: [First Launch: Choosing a Setup](first-launch.md).

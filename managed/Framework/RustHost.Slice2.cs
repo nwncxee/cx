@@ -80,6 +80,12 @@ public static unsafe partial class RustHost
                hooks.RustHandle, FrameRegistry.Global.RustHandle,
                onQuitCb, crashThunkAddr, crashSetOrigCb, crashQuittingCb) != 0;
 
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_client_quit();
+
+    /// <summary>Quit the client after this frame, as the main menu's Exit button does. False where it cannot.</summary>
+    internal static bool ClientQuit() => cxrs_client_quit() != 0;
+
     internal static bool LoadBarInit(HookService hooks, bool rendererOn, nint holdHookedCb)
         => cxrs_load_bar_init(
                hooks.RustHandle, FrameRegistry.Global.RustHandle,

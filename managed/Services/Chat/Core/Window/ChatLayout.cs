@@ -25,6 +25,10 @@ public sealed class ChatLayout
     /// through the chat's input never saves it over the player's windows.</summary>
     public bool Persists { get; init; }
 
+    /// <summary>The windows are the game's own layout with nothing changed: nothing is saved for them, and they are split or
+    /// joined as the game's chat is.</summary>
+    internal volatile bool FollowsGame;
+
     /// <summary>The undeletable Main window (index 0). Always present; always &gt;=1 tab.</summary>
     public ChatWindow Main => _windows[0];
 

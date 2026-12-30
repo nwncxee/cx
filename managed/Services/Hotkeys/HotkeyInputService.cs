@@ -1,5 +1,4 @@
 using CX.Framework;
-using CX.Services.Chat;
 using CX.Ui;
 
 namespace CX.Services.Hotkeys;
@@ -14,7 +13,7 @@ public sealed class HotkeyInputService : IExtenderService
         if (!SymbolMap.Require(log, "HotkeyInputService", HotkeyProtocol.RequiredSymbols)) return;
 
         UiHost.AddChordConsumer(Chord);
-        RustHost.HotkeyInputInit(hooks, ChatService.Enabled);
+        RustHost.HotkeyInputInit(hooks);
     }
 
     internal static readonly IChordConsumer Chord = new Consumer();

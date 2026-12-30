@@ -127,7 +127,8 @@ if [ -n "$SHOWCASE" ]; then
     CFGS+=("nui.cardfile=Z:$SHOW_DIR/$SHOWCASE.policy")
     [ -z "$KEYS" ] && [ -f "$SHOW_DIR/$SHOWCASE.keys" ] && KEYS=$(sed "s|@SHOTS@|$SHOTS|g" "$SHOW_DIR/$SHOWCASE.keys" | tr -d '\n')
 fi
-{ for c in ${CFGS+"${CFGS[@]}"}; do echo "$c"; done; } > "$DOCS/cx.cfg"
+# The setup window has been answered, so it does not cover the main menu; --cfg setup.stage=1 brings it up.
+{ echo "setup.stage=2"; for c in ${CFGS+"${CFGS[@]}"}; do echo "$c"; done; } > "$DOCS/cx.cfg"
 
 echo "run-proton-live: out    $OUT"
 echo "run-proton-live: prefix $PFX (throwaway)"

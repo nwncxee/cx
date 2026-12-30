@@ -1,5 +1,6 @@
 using CX.Framework;
 using CX.Ui;
+using CX.Services.Setup;
 
 namespace CX.Services.Spellbook;
 
@@ -34,7 +35,7 @@ internal static class SpellbookKnobs
             master: "Enable CX spellbook & casting",
             masterHelp: "Replaces the stock spellbook with a searchable spellbook and memorization loadouts, plus optional Quickcast widget and Spell Radial.",
             masterDefault: false, masterChanged: SpellbookService.MasterChanged, order: 244, title: "Spellbook & casting");
-        Enabled = G.Master!.AllowServer();
+        Enabled = G.Master!.Ladder(SetupKnobs.Interface, false, false, true).AllowServer();
 
         G.Section("General");
         Size = G.Slider("size", "Window scale", 0.75f, 3f, 0.05f, 1f, "x",

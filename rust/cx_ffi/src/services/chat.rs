@@ -86,6 +86,7 @@ unsafe fn unpack_u16_list<'a>(
 pub unsafe extern "C" fn cxrs_chat_init(
     hooks: *mut HookManager,
     frames: *mut FrameHost,
+    on: u8,
     ingest_cb: usize,
     open_cb: usize,
     open_tell_cb: usize,
@@ -97,11 +98,23 @@ pub unsafe extern "C" fn cxrs_chat_init(
     let open_set_focus = unsafe { opt_fn::<OpenSetFocusCb>(open_set_focus_cb) };
     unsafe {
         with_ffi_host_ctx(hooks, frames, |ctx| {
-            chat::init(ctx, ingest, open, open_tell, open_set_focus)
+            chat::init(ctx, on != 0, ingest, open, open_tell, open_set_focus)
         })
     }
     .map(u8::from)
     .unwrap_or(0)
+}
+
+/// Whether the CX chatbox is the chat now.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_chat_active() -> u8 {
+    u8::from(chat::active())
+}
+
+/// Follow `chat.enabled` at the main menu; 1 when the chat changed hands.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_chat_follow(wanted: u8, at_main_menu: u8) -> u8 {
+    u8::from(chat::follow(wanted != 0, at_main_menu != 0))
 }
 
 #[unsafe(no_mangle)]
@@ -1396,7 +1409,7 @@ mod tests {
     #[test]
     fn null_handles_and_buffers_never_ub() {
         unsafe {
-            assert_eq!(cxrs_chat_init(ptr::null_mut(), ptr::null_mut(), 0, 0, 0, 0), 0);
+            assert_eq!(cxrs_chat_init(ptr::null_mut(), ptr::null_mut(), 1, 0, 0, 0, 0), 0);
             assert_eq!(cxrs_voice_menu_init(ptr::null_mut(), ptr::null_mut(), 0), 0);
             cxrs_chat_route_tell(0, 0, 1, -1, -1, 0, ptr::null_mut());
             cxrs_chat_parse_command_u16(ptr::null(), 0, ptr::null_mut());
