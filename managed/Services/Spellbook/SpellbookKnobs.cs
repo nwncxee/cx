@@ -9,7 +9,7 @@ internal static class SpellbookKnobs
 {
     internal static readonly KnobGroup G;
     internal static readonly Knob<bool> Enabled, AboveNui, Placed, Sounds, Anim;
-    internal static readonly Knob<bool> QuickcastEnabled, QuickcastReadyOnly, QuickcastCompact, QuickcastGrowBottom, QuickcastClickThrough, QuickcastLocked, QuickcastRightSelf, QcPlaced, QcOpen;
+    internal static readonly Knob<bool> QuickcastEnabled, QuickcastReadyOnly, QuickcastCompact, QuickcastGrowBottom, QuickcastAscending, QuickcastClickThrough, QuickcastLocked, QuickcastRightSelf, QcPlaced, QcOpen;
     internal static readonly Knob<bool> RadialEnabled;
     internal static readonly Knob<string> QuickcastKey, QuickcastContext, QuickcastAnchor, RadialKey, RadialContext, BuffKey;
     internal static readonly Knob<float> Size, Opacity, X, Y, QcX, QcY, QcW, QcH, QuickcastOpacity, RadialRadius;
@@ -62,6 +62,8 @@ internal static class SpellbookKnobs
         QuickcastGrowBottom = G.Toggle("qcgrowbottom", "Grow spells from bottom", false,
             help: "Anchors spells to the bottom of the Quickcast widget so they grow upward without changing spell level order.",
             changed: SpellbookService.Relayout).AllowServer();
+        QuickcastAscending = G.Toggle("qcascending", "Lowest spell level first", false,
+            help: "Lists spell levels from cantrips down to level 9 instead of from level 9 down to cantrips.").AllowServer();
         QuickcastClickThrough = G.Toggle("qcclickthrough", "Click-through non-spells", false,
             help: "Passes clicks, hover, and scroll through empty Quickcast space and headers so only spells (and active controls) capture the pointer.").AllowServer();
         QuickcastRightSelf = G.Toggle("qcrightself", "Right-click casts on self", false,

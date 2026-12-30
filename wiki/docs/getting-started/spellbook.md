@@ -40,7 +40,7 @@ The **Quickcast** widget is a floating HUD panel that lists your currently casta
 - **Chat command:** Type `/quickcast` (or `/qc`) in chat (requires `general.commands`).
 - **Right-click a spell** in Quickcast to cast, cast on self, examine, add it to a Spell Radial page or a buff sequence, or **Hide from Quickcast** (per-character exclusions are great for hiding spells you never cast in combat). With metamagic feats this hides only the version you clicked, so you can hide Haste and keep extended Haste. **Hide All Versions from Quickcast** hides the spell in every form. To bring a hidden spell back, show excluded spells from the window's right-click menu, then right-click the spell.
 - **Right-click to cast on yourself:** turn on **Right-click casts on self** (`spellbook.qcrightself`, also in the Quickcast window's right-click menu) and a right-click on a spell casts it on you at once, with no trip to your character. **Shift+right-click** opens the spell's menu instead. A hostile spell that cannot target its caster still opens the menu, and a spell with sub-spells asks which one first.
-- **Right-click the Quickcast window** to toggle **Lock Quickcast** (prevents accidental dragging or closing), switch between **Compact Icon Grid** and **List View**, show/hide expended or excluded spells, or adjust background opacity (`0%`–`100%`).
+- **Right-click the Quickcast window** to toggle **Lock Quickcast** (prevents accidental dragging or closing), switch between **Compact Icon Grid** and **List View**, list the lowest or the highest spell level first, show/hide expended or excluded spells, or adjust background opacity (`0%`–`100%`).
 
 ### Contextual target filtering
 
@@ -116,6 +116,7 @@ All settings live under **`/settings` → Interface → Spellbook** (and apply l
 | `spellbook.qccontext` | Contextual target filter | `Off` (`Off` / `Dim incompatible` / `Hide incompatible`) | Dims or hides Quickcast spells incompatible with your hovered or locked target. |
 | `spellbook.qcreadyonly` | Ready spells only | `on` | Hides spells with `0` remaining casts in Quickcast. |
 | `spellbook.qccompact` | Compact icon grid | `on` | Displays Quickcast as a dense icon grid instead of labelled rows. |
+| `spellbook.qcascending` | Lowest spell level first | `off` | Lists Quickcast spell levels from cantrips down to level 9 instead of from level 9 down to cantrips. |
 | `spellbook.qcrightself` | Right-click casts on self | `off` | Right-clicking a Quickcast spell casts it on yourself at once; Shift+right-click opens its menu. |
 | `spellbook.qclock` | Lock Quickcast window | `off` | Prevents accidentally dragging or closing Quickcast. |
 | `spellbook.qcopacity` | Background opacity | `0.90` (`0`–`1`) | Quickcast background opacity (`0` = transparent, `1` = opaque). |

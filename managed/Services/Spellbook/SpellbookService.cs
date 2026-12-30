@@ -1284,6 +1284,7 @@ public sealed partial class SpellbookService : IExtenderService
             new(locked ? "Unlock Quickcast" : "Lock Quickcast", tag: "lock"),
             new(compact ? "List View" : "Compact Icon Grid", tag: "compact"),
             new(growBottom ? "Grow Spells from Top" : "Grow Spells from Bottom", tag: "growbottom"),
+            new(SpellbookKnobs.QuickcastAscending.V ? "Highest Spell Level First" : "Lowest Spell Level First", tag: "ascending"),
             new(clickThrough ? "Disable Click-Through" : "Click-Through Non-Spells", tag: "clickthrough"),
             new(readyOnly ? "Show Expended Spells" : "Ready Spells Only", tag: "readyonly"),
             new(SpellbookKnobs.QuickcastRightSelf.V ? "Right-Click Opens Spell Menu" : "Right-Click Casts on Self", tag: "rightself"),
@@ -1314,6 +1315,7 @@ public sealed partial class SpellbookService : IExtenderService
                     case "lock": SpellbookKnobs.QuickcastLocked.Set(!SpellbookKnobs.QuickcastLocked.V); break;
                     case "compact": SpellbookKnobs.QuickcastCompact.Set(!SpellbookKnobs.QuickcastCompact.V); break;
                     case "growbottom": SpellbookKnobs.QuickcastGrowBottom.Set(!SpellbookKnobs.QuickcastGrowBottom.V); break;
+                    case "ascending": SpellbookKnobs.QuickcastAscending.Set(!SpellbookKnobs.QuickcastAscending.V); break;
                     case "clickthrough": SpellbookKnobs.QuickcastClickThrough.Set(!SpellbookKnobs.QuickcastClickThrough.V); break;
                     case "readyonly": SpellbookKnobs.QuickcastReadyOnly.Set(!SpellbookKnobs.QuickcastReadyOnly.V); break;
                     case "rightself": SpellbookKnobs.QuickcastRightSelf.Set(!SpellbookKnobs.QuickcastRightSelf.V); break;
