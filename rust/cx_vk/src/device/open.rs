@@ -36,7 +36,8 @@ pub struct QueueRef {
     pub family: u32,
 }
 
-/// The device's queues. Submitted to from the game thread only; `present` is the pacer's.
+/// The device's queues. Used from the game thread only, but for `graphics` and `present`, which
+/// [`crate::backend::Shared::graphics`] guards.
 #[derive(Clone, Copy, Debug)]
 pub struct Queues {
     /// Graphics, compute and present.
@@ -45,8 +46,8 @@ pub struct Queues {
     pub async_compute: Option<QueueRef>,
     /// A transfer-only queue for background uploads, or `None`.
     pub transfer: Option<QueueRef>,
-    /// Where frame generation's pairs are presented, or `None` where the family has no queue to spare: a present waits for
-    /// the work its queue was given before it, which on the graphics queue is the next frame's.
+    /// Where a chain made for frame generation's pairs is presented, or `None` where the family has no queue to spare: a
+    /// present waits for the work its queue was given before it, which on the graphics queue is the next frame's.
     pub present: Option<QueueRef>,
 }
 
@@ -610,7 +611,7 @@ fn build(
     let reflex = latency == LatencyKind::Reflex;
     let low_latency2 = (reflex && NV_REQUIRED.iter().all(|n| resolve(n).is_some()))
         .then(|| ash::nv::low_latency2::Device::new(instance, &device));
-    // the pacer's presents are its own business: Reflex times the game by the graphics queue alone
+    // the presents of a chain with pairs are not Reflex's to count: it times the game by the graphics queue alone
     if let (Some(nv), Some(q)) = (&low_latency2, present.filter(|_| resolve(c"vkQueueNotifyOutOfBandNV").is_some())) {
         let info = vk::OutOfBandQueueTypeInfoNV::default().queue_type(vk::OutOfBandQueueTypeNV::PRESENT);
         // SAFETY: a live queue of this device nothing uses yet; `info` lives across the call, which the driver resolved.

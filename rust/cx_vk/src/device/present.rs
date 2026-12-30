@@ -5,9 +5,10 @@
 //! by [`resize`]), which the present blits onto a window image. A frame frame generation is ready for always draws into
 //! the spare, so its present can show the frame made before it first (`execute::frame_gen`): it draws both window images
 //! and hands them to the pacer ([`crate::device::pacer`]), whose thread presents them. Every other frame is presented
-//! here, after what the pacer still holds. The surface is made from the [`NativeWindow`] the
-//! shim names on each present and made again when the window changes; [`release_window`] drops it (the window is
-//! going away). A chain that goes out of date is remade at the next acquire or present, never mid-frame.
+//! here, on the same queue ([`SwapState::queue`]), and takes its window image once the pacer holds none ([`after_pairs`]).
+//! The surface is made from the [`NativeWindow`] the shim names on each present and made again when the window changes;
+//! [`release_window`] drops it (the window is going away). A chain that goes out of date is remade at the next acquire or
+//! present, never mid-frame.
 //!
 //! A window that refuses a chain for a reason that may pass (minimised, out of date, a lost surface) is asked
 //! again once a frame for up to `SWAP_MAX_WAITS` frames while the window keeps its last frame; one that refuses
@@ -88,7 +89,7 @@ pub struct SwapState {
     pub(crate) spare_only: bool,
     /// The chain was made with the images pairs need ([`images_wanted`]).
     pub(crate) pairs: bool,
-    /// The queue pairs are presented on, where the device has one to spare that reaches this window.
+    /// The queue a chain made for pairs is presented on, where the device has one to spare that reaches this window.
     pair_queue: Option<QueueRef>,
     /// Presents since the last generated frame, up to [`PAIRLESS_MAX`]; a chain kept for pairs counts none.
     pub(crate) pairless: u32,
@@ -150,6 +151,13 @@ impl SwapState {
             modes_unread_said: false,
             tried_at: -1,
         }
+    }
+
+    /// The queue of every present of the live chain, the game thread's, the pacer's and the interlude's: the one for pairs
+    /// when the chain was made for them, else `graphics`. On Windows a chain presented from both was seen to stop giving
+    /// images back.
+    pub(crate) fn queue(&self, graphics: QueueRef) -> QueueRef {
+        self.pair_queue.filter(|_| self.pairs).unwrap_or(graphics)
     }
 
     /// Does the live chain still answer a frame of `w` x `h` in `mode`?
@@ -306,6 +314,7 @@ fn take_screen(sh: &Shared, b: &mut Backend) -> Outcome<ImageId> {
     if s.spare_only || clamp_i32(s.extent.width) != w || clamp_i32(s.extent.height) != h || !window_readable(b) {
         return Ok(b.dev.swap.spare);
     }
+    after_pairs(b);
     let Some(idx) = acquire(sh, b)? else { return Ok(b.dev.swap.spare) };
     let Some(&id) = b.dev.swap.ids.get(idx) else { return Ok(b.dev.swap.spare) };
     b.dev.swap.index = idx as i32;
@@ -316,6 +325,14 @@ fn take_screen(sh: &Shared, b: &mut Backend) -> Outcome<ImageId> {
 fn window_readable(b: &Backend) -> bool {
     let Some(first) = b.dev.swap.ids.first() else { return false };
     b.res.images.get(first.0).is_some_and(|i| ImageUse::from_bits_truncate(i.desc.usage).contains(ImageUse::COPY_SRC))
+}
+
+/// Waits until every pair is out. A frame shown on its own takes its window image after this, so that nothing is presented
+/// between that image's acquire and the submit that waits for it.
+fn after_pairs(b: &mut Backend) {
+    let since = monotonic_ticks();
+    pacer::settle(b);
+    slow::note_others(b, since);
 }
 
 /// The next window image into the next acquire semaphore, once the submit that last waited that semaphore has
@@ -632,6 +649,7 @@ fn show_screen(sh: &Shared, b: &mut Backend) -> Outcome<()> {
                 let _ = frame_gen::refuse_for_good(b, "the thread that shows its frames did not start".to_string());
             }
         }
+        after_pairs(b);
         match acquire_to_show(sh, b)? {
             Some(i) => i,
             None => return withheld(b),
@@ -642,9 +660,6 @@ fn show_screen(sh: &Shared, b: &mut Backend) -> Outcome<()> {
     let sent = submit_present(sh, b, idx, Show::Frame);
     latency::end_render_submit(sh, b);
     sent?;
-    let since = monotonic_ticks();
-    pacer::settle(b);
-    slow::note_others(b, since);
     let pid = latency::before_present(sh, b, false);
     let r = queue_present(sh, b, idx, pid);
     latency::after_present(sh, b, pid, r, false);
@@ -706,7 +721,7 @@ fn show_pair(sh: &Shared, b: &mut Backend, timed: bool) -> Outcome<()> {
     let made = made.filter(|_| b.dev.swap.swapchain == chain);
     let chain = b.dev.swap.swapchain;
     b.exec.frame_gen.shown += u64::from(made.is_some());
-    let queue = b.dev.swap.pair_queue.unwrap_or(sh.gpu.queues.graphics).queue;
+    let queue = b.dev.swap.queue(sh.gpu.queues.graphics).queue;
     let hand = |b: &Backend, real: Option<(Shown, u64)>| {
         if let Some((_, stamp)) = made.or(real) {
             pacer::hand(b, Pair { chain, queue, made: made.map(|m| m.0), real: real.map(|r| r.0), stamp });
@@ -1024,11 +1039,12 @@ fn queue_present(sh: &Shared, b: &mut Backend, idx: usize, present_id: u64) -> v
     let Some(sc) = sh.gpu.ext.swapchain.as_ref() else { return vk::Result::ERROR_EXTENSION_NOT_PRESENT };
     let s = &b.dev.swap;
     let Some(&ready) = s.present_sems.get(idx) else { return vk::Result::ERROR_OUT_OF_DATE_KHR };
+    let queue = s.queue(sh.gpu.queues.graphics).queue;
     let asked = monotonic_ticks();
     let _one = sh.graphics.lock();
     let since = monotonic_ticks();
     // SAFETY: the chain and its ready semaphore are live, and the lock makes this the queue's and the chain's only caller.
-    let r = unsafe { queue_image(sc, sh.gpu.queues.graphics.queue, s.swapchain, &Shown { image: idx as u32, ready, present_id }) };
+    let r = unsafe { queue_image(sc, queue, s.swapchain, &Shown { image: idx as u32, ready, present_id }) };
     slow::note_show(b, asked, since);
     r
 }
@@ -1324,8 +1340,9 @@ fn make_swapchain(
     let wanted = images_wanted(caps.min_image_count, s.pairs, mode != vk::PresentModeKHR::IMMEDIATE);
     let count = vk_swapchain_image_count(caps.min_image_count, caps.max_image_count, wanted);
     let old = s.swapchain;
-    let graphics = sh.gpu.queues.graphics.family;
-    let shared = s.pair_queue.filter(|q| s.pairs && q.family != graphics).map(|q| [graphics, q.family]);
+    let graphics = sh.gpu.queues.graphics;
+    let shown_by = s.queue(graphics).family;
+    let shared = (shown_by != graphics.family).then_some([graphics.family, shown_by]);
     let mut want_lat = latency::wants_swapchain_mode(b);
     let mut lat = vk::SwapchainLatencyCreateInfoNV::default().latency_mode_enable(true);
     let composite = if caps.supported_composite_alpha.contains(vk::CompositeAlphaFlagsKHR::OPAQUE) {
@@ -1749,6 +1766,19 @@ mod tests {
         assert!(!s.stale);
         note_pairless(&mut s, false, false);
         assert!(s.stale, "the setting is off");
+    }
+
+    #[test]
+    fn a_chain_for_pairs_is_presented_on_their_queue_and_any_other_on_the_graphics_one() {
+        let q = |raw, family| QueueRef { queue: <vk::Queue as vk::Handle>::from_raw(raw), family };
+        let (graphics, spare) = (q(1, 0), q(2, 2));
+        let mut s = SwapState::new();
+        s.pair_queue = Some(spare);
+        assert_eq!(s.queue(graphics).queue, graphics.queue, "not made for pairs");
+        s.pairs = true;
+        assert_eq!((s.queue(graphics).queue, s.queue(graphics).family), (spare.queue, spare.family));
+        s.pair_queue = None;
+        assert_eq!(s.queue(graphics).queue, graphics.queue, "no queue to spare");
     }
 
     #[test]

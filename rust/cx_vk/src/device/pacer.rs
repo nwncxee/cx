@@ -4,10 +4,11 @@
 //! frame later (`cx_core::graphics::vk::backend::pacing`). So the two are evenly spread whether or not the window waits
 //! for the blank.
 //!
-//! The pairs go out on a queue of their own where the device has one to spare ([`crate::device::open::Queues::present`]).
-//! The graphics queue and the swapchain take one caller at a time: every call on either holds [`Shared::graphics`], and
-//! whoever takes the chain, the surface or the device's work away first empties this queue ([`drain`]). It starts with
-//! the first pair and ends when the device closes.
+//! The pairs go out on a queue beside the graphics one where the device has one to spare
+//! ([`crate::device::open::Queues::present`]), as does every other frame of their chain ([`present::SwapState::queue`]).
+//! The queues and the swapchain take one caller at a time: every call on them holds [`Shared::graphics`], and whoever takes
+//! the chain, the surface or the device's work away first empties this queue ([`drain`]). It starts with the first pair and
+//! ends when the device closes.
 //!
 //! On Windows a present here may block until the game thread answers the window, so the game thread waits for this one only
 //! in ways that do (`cx_host::platform::window_wait`).

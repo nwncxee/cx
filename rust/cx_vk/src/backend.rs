@@ -33,7 +33,7 @@ const LOGGED_MISUSE: u32 = 16;
 /// The opened GPU: every handle and function table, immutable from open to teardown, so any thread may read
 /// it. Built by `device::open::open`; torn down by `device::open::destroy_gpu` after every slice's
 /// teardown. Queues are submitted to from the game thread only (Vulkan requires external queue sync); the graphics
-/// queue, which the pacer and the interlude use too, under [`Shared::graphics`].
+/// queue and the one for pairs, which the pacer and the interlude use too, under [`Shared::graphics`].
 pub struct Gpu {
     /// The instance-level entry, from the toolchain's loader.
     pub(crate) entry: ash::Entry,
@@ -63,8 +63,8 @@ pub struct Shared {
     pub(crate) crumb: device::fault::Crumb,
     /// Set once the device is lost (a submit, wait or present returned `ERROR_DEVICE_LOST`). Never cleared.
     pub(crate) lost: AtomicBool,
-    /// Held across every call on the graphics queue or the swapchain: the game thread, the pacer
-    /// (`device::pacer`) and the interlude (`device::interlude`) all make them.
+    /// Held across every call on the graphics queue, the queue pairs are presented on or the swapchain: the game thread,
+    /// the pacer (`device::pacer`) and the interlude (`device::interlude`) all make them.
     pub(crate) graphics: Arc<WindowMutex<()>>,
     /// What draws while the game thread is busy.
     pub(crate) interlude: Arc<device::interlude::Interlude>,
