@@ -34,6 +34,7 @@ public static unsafe partial class DbAnim
         SceneDb.Scenes.Free(scene);
         CompositionDepth(check);
         Reanchored(check);
+        LetGoByBehaviour(check);
     }
 
     // Given an effect attached to a node that lives on a creature's appended piece
@@ -91,6 +92,37 @@ public static unsafe partial class DbAnim
         Drop(body);
         SceneDb.Scenes.Free(scene);
         // The tree change and the composes leave marks and a cursor the next check's compose would read.
+        SceneDb.Objects.TakeDirty();
+        SceneDb.Parts.TakeDirty();
+        _dirtyUpTo = 0;
+    }
+
+    /// <summary>A behaviour that has solved places its object, and nothing else does until it is taken away. Oracle: the leaf of
+    /// <see cref="Chain"/>, two above its object.</summary>
+    private static void LetGoByBehaviour(Checker check)
+    {
+        DbId scene = SceneDb.Scenes.Alloc();
+        DbId body = Subject(Chain(), scene, out int first), rider = Subject(Chain(), scene, out _);
+        int i = rider.Index;
+        SceneDb.ObjPos[body.Index] = new Vector3(5f, -3f, 1f);
+        SceneDb.ObjPos[i] = new Vector3(9f, 9f, 9f);
+        SceneDb.ObjAttachTo[i] = body;
+        SceneDb.SetAttachPart(i, first + 2);
+        Moved(body.Index);
+        _behavior[i] = 1;   // one that is only compared with what comes after it
+        Mark(i, XformMark.Placing, true);
+        Moved(i);
+        ComposeObject(rider);
+        check.Expect(BehaviourPlacing(i) && NearV(Translation(SceneDb.ObjWorld[i]), new Vector3(9f, 9f, 9f)), "whom a behaviour places stays where that put it");
+        SetBehavior(rider, 0);
+        ComposeObject(rider);
+        check.Expect(!BehaviourPlacing(i) && NearV(Translation(SceneDb.ObjWorld[i]), new Vector3(5f, -3f, 3f)), "...and is on its part again once the behaviour is taken away");
+
+        SceneDb.ObjAttachTo[i] = default;
+        SceneDb.SetAttachPart(i, -1);
+        Drop(rider);
+        Drop(body);
+        SceneDb.Scenes.Free(scene);
         SceneDb.Objects.TakeDirty();
         SceneDb.Parts.TakeDirty();
         _dirtyUpTo = 0;
