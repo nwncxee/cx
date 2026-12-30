@@ -66,6 +66,8 @@ pub mod sends;
 pub mod stage;
 #[cfg(not(verus_keep_ghost))]
 pub mod stand_in;
+#[cfg(not(verus_keep_ghost))]
+pub mod transforms;
 pub mod uniform_grid;
 
 pub mod door_fade;
