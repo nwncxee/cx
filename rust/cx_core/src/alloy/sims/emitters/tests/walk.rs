@@ -16,7 +16,7 @@ use crate::alloy::db::record_table::RecordTable;
 use crate::alloy::sims::emitter_pool::STALE_FRAMES;
 use crate::alloy::sims::emitters::follow::{CHUNK_IN_SCENE, Deed, deed};
 use crate::alloy::sims::emitters::say::{Line, Say, line, verdict};
-use crate::alloy::sims::emitters::vec3::{V3, len};
+use crate::alloy::sims::emitters::vec3::{V3, len, rotate};
 use crate::alloy::sims::emitters::walk::{Seen, sleep};
 use crate::alloy::sims::emitters::world::index;
 use crate::alloy::sims::emitters::{Look, Particle, Sim, Tell, World, flag, halt, mode, request_bursts};
@@ -575,6 +575,58 @@ fn whoever_has_nothing_to_do_sleeps() {
     assert_eq!(s.walk(&ahead()).in_view, 7);
 }
 
+/// The engine may move an object and say nothing of its parts, and an animation a part and nothing of its object: each is heard by itself,
+/// also of one that sleeps, in view or behind the camera.
+#[test]
+fn a_sleeper_is_where_it_was_moved_to() {
+    let there = [0.0, -40.0, 0.0];
+    for by_animation in [false, true] {
+        let mut s = Scene::new();
+        let o = s.object([0.0; 3], Facts::default(), &[node(mode::FOUNTAIN, 0.0, 0)]);
+        let p = s.part(o);
+        let moves = |s: &mut Scene, at: V3| {
+            let mut m = [0.0; 16];
+            (m[0], m[5], m[10], m[15]) = (1.0, 1.0, 1.0, 1.0);
+            m[12..15].copy_from_slice(&at);
+            put!(s, part_world, p, m);
+            if by_animation {
+                s.parts.mark(p, 1, |_| false);
+            } else {
+                // SAFETY: as in `put`.
+                let was = unsafe { *s.w.composed.add(index(o)) };
+                put!(s, composed, index(o), was + 1);
+            }
+        };
+        let kinds = |s: &mut Scene| {
+            let seen = [(); 2].map(|()| s.walk(&ahead()).in_view);
+            (seen, s.kind(o))
+        };
+        assert_eq!(kinds(&mut s), ([1, 1], sleep::RATE0));
+        moves(&mut s, there);
+        assert_eq!(kinds(&mut s), ([0, 0], sleep::CULLED), "it went behind the camera, by an animation: {by_animation}");
+        moves(&mut s, [1.0, 0.0, 0.0]);
+        assert_eq!(kinds(&mut s), ([1, 1], sleep::RATE0), "and came back, by an animation: {by_animation}");
+    }
+}
+
+/// Mist is the ground mist's only as long as that is on, and the dust of steps its painter's only as long as there is one.
+#[test]
+fn what_nobody_else_draws_is_drawn_here() {
+    let n = node(mode::FOUNTAIN, 50.0, 0);
+    let cases = [(Facts::default(), Node { mist: 1, ..n }), (Facts { foot_dust: 1, ..Facts::default() }, n), (Facts::default(), n)];
+    for (k, (facts, n)) in cases.into_iter().enumerate().take(if cfg!(miri) { 1 } else { 3 }) {
+        // the air, the mist, the dust, and who takes the first and the second of the cases then
+        for (air, mist, dust, taken) in [(false, false, false, [false; 3]), (true, false, false, [false; 3]), (true, true, false, [true, false, false]), (false, true, false, [false; 3]), (false, false, true, [false, true, false])] {
+            let mut s = Scene::new();
+            let o = s.object([0.0; 3], facts, &[n]);
+            for _ in 0..3 {
+                s.walk(&Look { air, mist, dust, ..ahead() });
+            }
+            assert_eq!(s.living(o).is_empty(), taken[k], "case {k}, air {air}, mist {mist}, dust {dust}");
+        }
+    }
+}
+
 #[test]
 fn whoever_is_moved_without_a_rate_begins_anew_there() {
     let mut s = Scene::new();
@@ -633,6 +685,32 @@ fn an_emitter_reaches_as_far_as_what_it_throws() {
     s.ends(c, true);
     let next = s.object([0.0; 3], Facts::default(), &[Node { chunk: 1, pictured: 0, ..n }]);
     assert_eq!((s.part(next), reach(&s, next, 0.0)), (row, 2.0), "what the last of its row threw is not its own");
+}
+
+/// A particle is born by the turn of its emitter's part, which is told from where the axes of the part point, whichever way it is turned
+/// most.
+#[test]
+fn an_emitter_is_turned_as_its_part_is() {
+    let mut s = Scene::new();
+    let o = s.object([0.0; 3], Facts::default(), &[node(mode::FOUNTAIN, 1.0, 0)]);
+    for most in 0..4 {
+        for lean in [0.0, 0.2, -0.45] {
+            let mut q: [f32; 4] = [lean, lean * 0.7, -lean, lean * 0.3];
+            q[most] = 1.0;
+            let long = q.iter().map(|c| c * c).sum::<f32>().sqrt();
+            let q = q.map(|c| c / long);
+            let mut m = [0.0; 16];
+            m[15] = 1.0;
+            for (row, axis) in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].into_iter().enumerate() {
+                m[row * 4..row * 4 + 3].copy_from_slice(&rotate(q, axis).map(|c| c * 2.0));
+            }
+            put!(s, part_world, s.part(o), m);
+            let is = s.sim.ask_of::<Std>(&s.w, s.part(o), true, 0.0).expect("an emitter").0.world_rot;
+            // the opposite of all four numbers is the same turn
+            let same: f32 = (0..4).map(|k| is[k] * q[k]).sum();
+            assert!((same.abs() - 1.0).abs() < 1e-5, "{q:?} was read as {is:?}");
+        }
+    }
 }
 
 #[test]
@@ -695,6 +773,72 @@ fn what_is_thrown_is_in_the_scene_until_its_particle_dies() {
     let again = burst(&mut s);
     assert_eq!(again[0], [deed::BEGIN, deed::MOVE, deed::BEGIN, deed::MOVE]);
     assert_eq!(s.thrown, there);
+}
+
+/// One that ended unheard is found by the frame's look at one slot, and what it held goes back long before its slot is stale.
+#[test]
+fn whoever_ended_unheard_is_found() {
+    let mut s = Scene::new();
+    let throws = Node { chunk: 1, pictured: 0, ..node(mode::SINGLE, 1.0, 0) };
+    let all = [node(mode::FOUNTAIN, 50.0, 0), throws, node(mode::FOUNTAIN, 50.0, 0)].map(|n| s.object([0.0; 3], Facts::default(), &[n]));
+    s.walk(&ahead());
+    assert_eq!((s.texes.len(), s.thrown.len()), (2, 1));
+    for id in &all[..2] {
+        s.ends(*id, true);
+    }
+    let mut astray = 0;
+    for _ in 0..s.sim.pool.tab_n {
+        s.walk(&ahead());
+        astray += s.sim.tell.astray;
+    }
+    assert_eq!((astray, s.texes.len(), s.thrown.len()), (2, 1, 0));
+    assert_eq!(s.living(all[2]).len(), 4, "and who is still there goes on: 50 a second for 4 frames of 0.02 s");
+}
+
+/// C# threw between two calls, or an area is left: nothing of the walk that was under way is gone on with, and no list is longer for it.
+#[test]
+fn a_walk_that_is_left_is_not_gone_on_with() {
+    let mut s = Scene::new();
+    s.shard = Some(node(mode::FOUNTAIN, 50.0, 0));
+    let nodes = [Node { chunk: 1, pictured: 0, ..node(mode::SINGLE, 1.0, 0) }, node(mode::FOUNTAIN, 50.0, 0), node(mode::FOUNTAIN, 0.0, 0)];
+    for area in 0..if cfg!(miri) { 2 } else { 4 } {
+        let all = nodes.map(|n| s.object([0.0; 3], Facts::default(), &[n]));
+        for _ in 0..3 {
+            s.walk(&ahead());
+        }
+        let whole = s.walk(&ahead());
+        assert_eq!((whole.in_scene, whole.in_view), (4, 4), "area {area}: the shard too, and one that sleeps in view");
+        assert_eq!((s.kind(all[2]), s.sim.walk.sleepers()), (sleep::RATE0, 1), "area {area}");
+        // two more come, one that wants a texture and one that has something said of it, and the walk is left where it asks for the first
+        let late = [nodes[1], Node { blast_length: area as f32 + 1.0, ..nodes[2] }].map(|n| s.object([0.0; 3], Facts::default(), &[n]));
+        s.now += 1;
+        s.sim.heard();
+        s.sim.begin(s.now);
+        let mut f = Look { scene: s.here, ..ahead() };
+        assert_eq!(s.sim.walk::<Std>(&f, &s.w, Some(&mut s.air)), halt::DEEDS, "before the shard");
+        s.does();
+        f.frame.again = true;
+        s.sim.heard();
+        assert_eq!(s.sim.walk::<Std>(&f, &s.w, Some(&mut s.air)), halt::PICTURES);
+        let lies = |s: &Scene| [s.sim.walk.asks.len(), s.sim.walk.held.len(), s.sim.walk.pictures.len()];
+        assert!(lies(&s).iter().all(|&n| n > 0), "area {area}: {:?}", lies(&s));
+        if area % 2 == 0 {
+            // the next frame is a whole one
+            let next = s.walk(&ahead());
+            assert_eq!((next.in_scene, next.in_view, s.texes.len()), (6, 6, 3), "area {area}");
+        }
+        s.sim.reset_all();
+        s.hear();
+        assert_eq!(lies(&s), [0; 3], "area {area}");
+        assert_eq!((s.sim.walk.sleepers(), s.texes.len(), s.thrown.len()), (0, 0, 0), "area {area}");
+        assert_eq!(s.sim.walk::<Std>(&f, &s.w, Some(&mut s.air)), halt::DONE, "area {area}: there is nothing to go on with");
+        for id in late {
+            s.ends(id, false);
+        }
+        for id in all {
+            s.ends(id, false);
+        }
+    }
 }
 
 /// By object the first piece it owns, the next of its owner's, and its owner.
