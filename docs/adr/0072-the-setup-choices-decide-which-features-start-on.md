@@ -27,6 +27,8 @@ off got every feature a later release turned on.
   puts the chat back to two windows, and in the game's layout shows one quickbar row at 1x with the game's wide slots, or
   the setup would not be what its card says. The setup before it is saved and one button brings it back.
 - **Graphics and sound need no choice of their own.** Each hangs from one switch, `alloy.enabled` and `sound.enabled`.
+  The two recommended setups also switch on the graphics effects that ship off, such as volumetric fog and simulated
+  water. Those are written too, not rungs. A self-check fails for a new one that is not on that list.
 - **A new feature says where it belongs.** A self-check fails for a master that follows neither choice and is not listed with
   the reason why it may stay as it is.
 - **A setup window at the main menu makes the choices** on the first launch. A player who skips it gets the bug fixes alone. A

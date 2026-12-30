@@ -12,12 +12,14 @@ The first time you reach the main menu with CX, a window welcomes you and offers
 | **Fixes only** | The game's own | The game's own | The game's own |
 | **Better graphics, original interface** | The game's own | CX | CX |
 | **Original graphics, CX interface** | CX, placed like the game's | The game's own | The game's own |
-| **Recommended** | CX, placed like the game's | CX | CX |
-| **Recommended+** | CX, in CX's own places | CX | CX |
+| **Recommended** | CX, placed like the game's | CX, with the extra effects | CX |
+| **Recommended+** | CX, in CX's own places | CX, with the extra effects | CX |
 
 **Placed like the game's** means that things stay where you know them. The chat sits in its usual corner as two windows, as in multiplayer: talk on the left, combat and server messages on the right, with the line you type in always visible below them. Conversations, the inventory, the spellbook and the map open at the top left, the quickbar is one row at the bottom, and what affects you shows beside your portrait. All of them are CX's windows, and so are nameplates, examine windows and the right-click menu. The game's compass stays and there is no minimap. If you want one, turn on **Show persistent minimap** (`map.minimap`) under **Interface** > **Map**.
 
 **CX's own places** has the same windows somewhere else: they open in the middle of the screen, and your actions and effects show around your character. The game's compass is hidden, since the minimap sits in its corner and shows north too. You can turn it back on with **Show compass** (`quickbar.compass`) under **Interface** > **Map**. This layout also lets you drag the game's own panels.
+
+**The extra effects** are volumetric fog, simulated water, drifting mist and dust, puddles that mirror the scene, depth of field, and dark silhouettes for creatures you hear but can't see. They look good and take some of your graphics card's time. **Extra effects** under **Adjust** switches all of them at once, and each has its own switch under **Graphics** in the settings.
 
 A setup with CX's windows puts all of them in place, also ones you had moved, and replaces your chat windows with those two. CX saves the setup you had first.
 
@@ -33,7 +35,7 @@ A setup with CX's windows puts all of them in place, also ones you had moved, an
 
 ## Adjusting before you start
 
-**Adjust** opens a list with a switch for each CX window, where the windows are, the graphics quality, the window style (the game's own art or flat colours), the text size, the sound, the camera and the character animations. It starts from the setup you had picked. Nothing changes until you press **Use This**.
+**Adjust** opens a list with a switch for each CX window, where the windows are, the graphics quality, the extra effects, the window style (the game's own art or flat colours), the text size, the sound, the camera and the character animations. It starts from the setup you had picked. Nothing changes until you press **Use This**.
 
 CX looks at your graphics card and suggests a quality level. If the card can't run CX's renderer, the window says why, and the setups that need it can't be picked.
 

@@ -9,8 +9,9 @@ using CX.Ui;
 namespace CX.Services.Setup;
 
 /// <summary>A ready-made setup of the first page. The interface, the layout and the camera are rungs of
-/// <see cref="SetupKnobs.Interface"/>, <see cref="SetupKnobs.Layout"/> and <see cref="SetupKnobs.Camera"/>.</summary>
-internal sealed record SetupCard(string Title, string Text, int Interface, int Layout, int Camera, bool Graphics, bool Sound);
+/// <see cref="SetupKnobs.Interface"/>, <see cref="SetupKnobs.Layout"/> and <see cref="SetupKnobs.Camera"/>;
+/// <paramref name="Effects"/> turns the optional graphics effects on.</summary>
+internal sealed record SetupCard(string Title, string Text, int Interface, int Layout, int Camera, bool Graphics, bool Sound, bool Effects = false);
 
 /// <summary>One row of the second page: what it reads now, what a card makes of it, and how it is written.
 /// No <paramref name="Choices"/> makes it a switch.</summary>
@@ -34,14 +35,19 @@ internal static partial class SetupPages
         new("Fixes only", "Everything is disabled and you only get bug fixes (such as the Steam Workshop fix). Choose this if you want a blank slate and work through every settings knob yourself.", 0, 1, 0, false, false),
         new("Better graphics, original interface", "Enables Alloy, a modern graphics renderer that requires a dedicated GPU. Keeps the vanilla UI.", 0, 1, 1, true, true),
         new("Original graphics, CX interface", "Keeps the vanilla graphics while enabling highly configurable CX UI elements, featuring many quality of life improvements.", 2, 1, 0, false, false),
-        new("Recommended", "Enables Alloy, a modern graphics renderer that requires a dedicated GPU, as well as the recommended CX UI elements.", 2, 1, 1, true, true),
-        new("Recommended+", "As Recommended, but the CX UI is arranged differently than the vanilla UI.", 2, 0, 1, true, true),
+        new("Recommended", "Enables Alloy, a modern graphics renderer that requires a dedicated GPU, as well as the recommended CX UI elements.", 2, 1, 1, true, true, Effects: true),
+        new("Recommended+", "As Recommended, but the CX UI is arranged differently than the vanilla UI.", 2, 0, 1, true, true, Effects: true),
     ];
 
     internal const int Fixes = 0, Everything = 4;
 
     /// <summary>What is off under Fixes only and as the player has it under every other card.</summary>
     private static readonly string[] Extras = ["anim.enabled", "chatlog.enabled", "tabtarget.enabled", "fps.enabled", "ui.nativemove", "ui.stocktips"];
+
+    /// <summary>The graphics effects that are off until somebody asks for them. A card with <see cref="SetupCard.Effects"/>
+    /// turns them on and Fixes only off; the others leave them as the player has them. Written, not rungs, so a player
+    /// who never chose keeps them off. Frame generation is not one: it trades input lag for speed.</summary>
+    private static readonly string[] Effects = ["vfog.enabled", "water.fluid", "air.enabled", "light.ssrplanar", "dof.enabled", "silhouette.enabled"];
 
     /// <summary>The rung of <see cref="SetupKnobs.Interface"/> with every CX window on.</summary>
     private const int AllWindows = 2;
@@ -98,6 +104,8 @@ internal static partial class SetupPages
                 () => Math.Max(0, preset.ChoiceIndex),
                 c => quality >= 0 && c.Graphics ? quality : Math.Max(0, preset.ChoiceIndex),
                 i => preset.Set(preset.Values[i])) { Needs = renderer },
+            new("", "Extra effects", "Volumetric fog, simulated water, drifting mist and dust, mirrored puddles, depth of field, and silhouettes for creatures you only hear. Turn this off if the game runs slowly.", [],
+                Flag(Effects[0]), () => AllEffects() ? 1 : 0, c => c.Effects || (AllEffects() && !ReferenceEquals(c, Cards[Fixes])) ? 1 : 0, on => SetEffects(on != 0)) { Needs = renderer },
             Pick("Look", "Window style", "", UiKnobs.Look, ["Game art", "Flat colour"], [Theme.LookNative, Theme.LookFlat]),
             Pick("", "Text size", "", UiKnobs.Font, ["Small", "Normal", "Large", "Larger"], TextSizes),
             Switch("Sound and camera", "CX's sound", "3D sound, with echoes, and walls that muffle what's behind them.", sound, c => c.Sound),
@@ -127,6 +135,13 @@ internal static partial class SetupPages
         int now = LayoutIn(rows, draft);
         if (now < 0 || now == was) return;
         draft[Array.FindIndex(rows, static r => ReferenceEquals(r.Knob, MapKnobs.Minimap))].Value = (byte)(MapKnobs.Minimap.RungValue(now) ? 1 : 0);
+    }
+
+    private static bool AllEffects() => Array.TrueForAll(Effects, static key => Flag(key).V);
+
+    private static void SetEffects(bool on)
+    {
+        foreach (string key in Effects) Flag(key).Set(on);
     }
 
     private static Knob<bool> Flag(string key)
@@ -169,6 +184,7 @@ internal static partial class SetupPages
             Alloy.Renderer.Enabled.Set(card.Graphics);
             Flag("sound.enabled").Set(card.Sound);
             if (ReferenceEquals(card, Cards[Fixes])) foreach (string key in Extras) Flag(key).Set(false);
+            if (card.Effects || ReferenceEquals(card, Cards[Fixes])) SetEffects(card.Effects);
             if (ReferenceEquals(card, Cards[Everything])) UiKnobs.NativeMove.Set(true);
             // The card says where the windows are, so ones the player had moved go there too; the setup before it is saved.
             if (card.Interface == AllWindows) SetupLayout.PutWindowsBack();

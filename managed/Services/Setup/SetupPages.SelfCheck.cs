@@ -88,6 +88,23 @@ internal static partial class SetupPages
             foreach (string key in own) Flag(key).Set(false);
         }
 
+        // Both recommended cards turn every optional graphics effect on; Fixes only turns them off, the others keep the player's.
+        foreach (bool had in new[] { false, true })
+            for (int c = 0; c < Cards.Length; c++)
+            {
+                SetEffects(had);
+                Apply(Cards[c], rows, null, 1);
+                bool now = c >= 3 || (had && c != 0);
+                foreach (string key in Effects) check.Expect(Flag(key).V == now, $"{Cards[c].Title}: {key}, {(had ? "on" : "off")} before, is {now}");
+            }
+        RustSetupRow[] plain = Draft(rows, Cards[3]);
+        plain[At("Extra effects")].Value = 0;
+        Apply(Cards[3], rows, plain, 1);
+        foreach (string key in Effects) check.Expect(!Flag(key).V, $"Recommended without the extra effects: {key} is off");
+        foreach (Knob<bool> k in KnobGroup.All.Where(static g => g.Category == "Graphics").SelectMany(static g => g.Knobs).OfType<Knob<bool>>())
+            if (k.Tier == Tier.User && !k.Default && k.Key != "post.framegen")
+                check.Expect(Effects.Contains(k.Key), $"{k.Key} is an effect players have to find by themselves: list it in SetupPages.Effects, or here with frame generation");
+
         // A card with CX's windows says where they are: moved ones go there. One without leaves them alone.
         for (int c = 0; c < Cards.Length; c++)
         {
