@@ -6,7 +6,7 @@ use super::world::{World, index};
 use super::{Xforms, flag, mark};
 
 /// Frames one walk takes: each row is a jump out of the cache, and what is wrong stays wrong.
-pub const SHARES: usize = 4096;
+pub const SHARES: usize = if cfg!(miri) { 64 } else { 4096 };
 
 /// How far a matrix may be off, of its size: a small move of what lies still is not written.
 const OFF: f32 = 1e-3;
@@ -40,7 +40,7 @@ pub const NAMES: [&str; KINDS] = [
 #[derive(Default)]
 pub(super) struct Audit {
     turn: usize,
-    walk: usize,
+    pub(super) walk: usize,
     found: [i32; KINDS],
     pub(super) last: [i32; KINDS],
 }

@@ -494,11 +494,27 @@ fn what_the_audit_counts() {
     let mut frames = 0;
     s.x.audit_all(&w);
     s.x.audit.last = [0; 8];
+    let walk = s.x.audit.walk;
     while s.x.audit.last[0] == 0 {
         s.settle();
         frames += 1;
     }
-    assert_eq!(frames, super::super::audit::SHARES);
+    assert_eq!((frames, s.x.audit.walk), (super::super::audit::SHARES, walk + 1));
+
+    // another part each walk; a size nobody said; one that stands among the levels of another
+    let mut s = Stage::new(16, 64);
+    let (man, hat) = (s.make([1.0, 0.0, 0.0], 3, false), s.make([0.0; 3], 1, false));
+    s.x.set_levels(index(man), 3);
+    s.x.set_levels(index(hat), 2);
+    s.settle();
+    s.x.audit.walk = 0;
+    s.set(s.w.part_pos, s.part(man, 2), [0.0, 0.0, 7.0]);
+    let w = s.w;
+    assert_eq!([0; 4].map(|_| { s.x.audit_all(&w); s.x.audited(5).map(|a| a.1) }), [Some(0), Some(0), Some(1), Some(0)]);
+    s.set(w.obj_scale, index(hat), 2.0);
+    (s.x.lod_list[0], s.x.lod_list[1]) = (s.x.lod_list[1], s.x.lod_list[0]);
+    s.x.audit_all(&w);
+    assert_eq!([4, 7].map(|k| s.x.audited(k).map(|a| a.1)), [Some(1), Some(2)]);
 }
 
 /// Who stands as it was composed is not gone through again, and whatever is another wakes it.
