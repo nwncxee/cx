@@ -1,6 +1,8 @@
 using System;
 using CX.Engine;
 using CX.Framework;
+using CX.Services.Quickbar;
+using CX.Services.Setup;
 using CX.Ui;
 using static CX.Ui.PanelChrome;
 
@@ -176,6 +178,7 @@ internal sealed class MinimapWindow
         float totalH = TotalH;
         CxMinimapMargins m = OuterMargins(Size);
         float below = ClockOnly ? CompassClearH * Metrics.GameUiScale : MathF.Max(18f * s, m.Bottom + 8f * s);
+        if (!ClockOnly && SetupKnobs.LikeGame && QuickbarService.CompassShows) below = CompassClearH * Metrics.GameUiScale + m.Bottom;
 
         MapKnobs.MinimapPlacement.EnsureAnchored(vw, vh, Size, totalH);
         MapKnobs.MinimapPlacement.ResolvePosition(vw, vh, Size, totalH,

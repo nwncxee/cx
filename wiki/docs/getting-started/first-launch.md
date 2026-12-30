@@ -11,13 +11,15 @@ The first time you reach the main menu with CX, a window asks how much CX should
 | --- | --- | --- | --- |
 | **Just the fixes** | The game's own | The game's own | The game's own |
 | **Better graphics, original interface** | The game's own | CX | CX |
-| **CX windows, original graphics** | CX, familiar layout | The game's own | The game's own |
-| **Recommended** | CX, familiar layout | CX | CX |
-| **Everything** | CX, all of them | CX | CX |
+| **CX windows, original graphics** | CX, placed like the game's | The game's own | The game's own |
+| **Recommended** | CX, placed like the game's | CX | CX |
+| **Everything, CX's own layout** | CX, in CX's own places | CX | CX |
 
-**CX, familiar layout** means that things stay where you know them. The chat sits in its usual corner, in the game's own font, with the line you type in always visible. Nameplates, conversations, examine windows and the right-click menu are CX's, and your inventory, spellbook, map and quickbar stay the game's.
+**Placed like the game's** means that things stay where you know them. The chat sits in its usual corner, in the game's own font, with the line you type in always visible. The inventory, the spellbook and the map open at the top left, the quickbar is at the bottom, and what affects you shows beside your portrait. All of them are CX's windows, and so are nameplates, conversations, examine windows and the right-click menu. A minimap sits above the compass.
 
-**Everything** also replaces the inventory, the spellbook, the area map, the quickbar, the effects list and the action queue.
+**CX's own places** has the same windows somewhere else: they open in the middle of the screen, and your actions and effects show around your character. It also lets you drag the game's own panels.
+
+A setup with CX's windows puts all of them in place, also ones you had moved, and gives your chat the game's look. CX saves the setup you had first.
 
 **Just the fixes** still gives you what CX repairs in the game. You see no CX window, and a later version won't switch one on for you.
 
@@ -31,7 +33,7 @@ The first time you reach the main menu with CX, a window asks how much CX should
 
 ## Adjusting before you start
 
-**Adjust** opens a list with a switch for each CX window, the graphics quality, the window style (the game's own art or flat colours), the text size, the sound, the camera and the character animations. It starts from the setup you had picked. Nothing changes until you press **Use this**.
+**Adjust** opens a list with a switch for each CX window, where the windows are, the graphics quality, the window style (the game's own art or flat colours), the text size, the sound, the camera and the character animations. It starts from the setup you had picked. Nothing changes until you press **Use this**.
 
 CX looks at your graphics card and suggests a quality level. If the card can't run CX's renderer, the window says why, and the setups that need it can't be picked.
 
@@ -49,5 +51,7 @@ If you never changed your CX chat windows or your font, those two look different
 Turning CX's graphics on or off needs a restart of the game. The window tells you when that is so, and offers to close the game for you.
 
 To see the window again, open the settings with the **gear icon** in the lower-left corner of the main menu and press **Set up CX again** under **General**. CX saves the setup you had before you pick a new one, and **Bring back my earlier setup**, below it, restores that. Press it again to swap back.
+
+To change only where the windows are, open **Interface** > **Windows & HUD** in the settings and set **Window layout**. **Put all windows back**, below it, returns the ones you have moved.
 
 Next up: [Settings and First Tour](settings.md).

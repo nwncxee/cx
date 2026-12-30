@@ -3,13 +3,14 @@ using System.Collections.Generic;
 using System.Linq;
 using CX.Framework;
 using CX.Services.Anim;
+using CX.Services.Map;
 using CX.Ui;
 
 namespace CX.Services.Setup;
 
-/// <summary>A ready-made setup of the first page. The interface and the camera are rungs of
-/// <see cref="SetupKnobs.Interface"/> and <see cref="SetupKnobs.Camera"/>.</summary>
-internal sealed record SetupCard(string Title, string Text, int Interface, int Camera, bool Graphics, bool Sound);
+/// <summary>A ready-made setup of the first page. The interface, the layout and the camera are rungs of
+/// <see cref="SetupKnobs.Interface"/>, <see cref="SetupKnobs.Layout"/> and <see cref="SetupKnobs.Camera"/>.</summary>
+internal sealed record SetupCard(string Title, string Text, int Interface, int Layout, int Camera, bool Graphics, bool Sound);
 
 /// <summary>One row of the second page: what it reads now, what a card makes of it, and how it is written.
 /// No <paramref name="Choices"/> makes it a switch.</summary>
@@ -30,17 +31,20 @@ internal static partial class SetupPages
     /// <summary>The cards, in the order <c>cx_core::ui::setup</c> numbers them.</summary>
     internal static readonly SetupCard[] Cards =
     [
-        new("Just the fixes", "CX's bug fixes and nothing else. The game looks, sounds and plays as it always did.", 0, 0, false, false),
-        new("Better graphics, original interface", "New lighting, shadows and water, 3D sound and CX's camera. Every window stays the game's own.", 0, 1, true, true),
-        new("CX windows, original graphics", "CX's chat, nameplates, conversations and examine windows, laid out the way you know. The game looks as it always did.", 1, 0, false, false),
-        new("Recommended", "Better graphics, sound and camera, with CX's windows laid out the way you know. The inventory, spellbook, map and quickbar stay the game's own.", 1, 1, true, true),
-        new("Everything", "All of Recommended, and CX's own inventory, spellbook, map, quickbar, effects list and action queue.", 2, 1, true, true),
+        new("Just the fixes", "CX's bug fixes and nothing else. The game looks, sounds and plays as it always did.", 0, 1, 0, false, false),
+        new("Better graphics, original interface", "New lighting, shadows and water, 3D sound and CX's camera. Every window stays the game's own.", 0, 1, 1, true, true),
+        new("CX windows, original graphics", "All of CX's windows, placed where the game has its own. The world looks as it always did.", 2, 1, 0, false, false),
+        new("Recommended", "Better graphics, sound and camera, and all of CX's windows, placed where the game has its own.", 2, 1, 1, true, true),
+        new("Everything, CX's own layout", "All of Recommended, with windows that open mid-screen, your actions and effects beside your character, and game panels you can drag.", 2, 0, 1, true, true),
     ];
 
-    internal const int Fixes = 0;
+    internal const int Fixes = 0, Everything = 4;
 
     /// <summary>What is off under Just the fixes and as the player has it under every other card.</summary>
     private static readonly string[] Extras = ["anim.enabled", "chatlog.enabled", "tabtarget.enabled", "fps.enabled", "ui.nativemove", "ui.stocktips"];
+
+    /// <summary>The rung of <see cref="SetupKnobs.Interface"/> with every CX window on.</summary>
+    private const int AllWindows = 2;
 
     private static readonly string[] QualityNames = ["Low", "Medium", "High", "Ultra"];
     private static readonly int[] TextSizes = [15, 18, 22, 26];
@@ -52,6 +56,7 @@ internal static partial class SetupPages
         SetupPageRow plates = Window("Nameplates and chat bubbles", "Names, health bars and spoken lines over characters.", "nameplate.enabled");
         Knob<bool> bar = Flag("quickbar.enabled"), graphics = Alloy.Renderer.Enabled, sound = Flag("sound.enabled");
         Knob<string> preset = Alloy.Quality.Preset;
+        SetupPageRow map = Window("Area map", "", "map.enabled");
         SetupPageRow renderer = Switch("Graphics", "CX's graphics", "Lighting, shadows, water, reflections and weather. A change needs a restart of the game.",
                                        graphics, c => c.Graphics);
         return
@@ -74,10 +79,19 @@ internal static partial class SetupPages
             },
             Window("Inventory", "", "inventory.enabled"),
             Window("Spellbook", "", "spellbook.enabled"),
-            Window("Area map", "", "map.enabled"),
+            map,
+            Switch("", "Minimap", "The map of what is around you, on screen all the time.", MapKnobs.Minimap, _ => MapKnobs.Minimap.V) with { Needs = map },
             Window("Effects list", "What is active on you, with the time left.", "activeeffects.enabled"),
             Window("Action queue", "What your character does next.", "actionqueue.enabled"),
-            Switch("", "Move the game's own windows", "Drag the game's windows and panels where you want them.", UiKnobs.NativeMove, Extra(UiKnobs.NativeMove)),
+            new("", "Window layout", "Where CX's windows are until you move them. A change puts all of them back.", ["CX's own", "Like the game"], SetupKnobs.Layout,
+                () => Math.Max(0, SetupKnobs.Layout.ChoiceIndex), c => c.Layout,
+                i =>
+                {
+                    SetupKnobs.Layout.Set(SetupKnobs.Layout.Values[i]);
+                    SetupLayout.PutWindowsBack();
+                }),
+            Switch("", "Move the game's own windows", "Drag the game's windows and panels where you want them.", UiKnobs.NativeMove,
+                   c => ReferenceEquals(c, Cards[Everything]) || Extra(UiKnobs.NativeMove)(c)),
             renderer,
             new("", "Quality", quality >= 0 ? $"{QualityNames[quality]} suits your graphics card." : "", QualityNames, preset,
                 () => Math.Max(0, preset.ChoiceIndex),
@@ -127,10 +141,14 @@ internal static partial class SetupPages
         if (card != null)
         {
             SetupKnobs.Interface.Set(SetupKnobs.Interface.Values[card.Interface]);
+            SetupKnobs.Layout.Set(SetupKnobs.Layout.Values[card.Layout]);
             SetupKnobs.Camera.Set(SetupKnobs.Camera.Values[card.Camera]);
             Alloy.Renderer.Enabled.Set(card.Graphics);
             Flag("sound.enabled").Set(card.Sound);
             if (ReferenceEquals(card, Cards[Fixes])) foreach (string key in Extras) Flag(key).Set(false);
+            if (ReferenceEquals(card, Cards[Everything])) UiKnobs.NativeMove.Set(true);
+            // The card says where the windows are, so ones the player had moved go there too; the setup before it is saved.
+            if (card.Interface == AllWindows) SetupLayout.PutWindowsBack();
             if (draft == null && quality >= 0 && card.Graphics) Alloy.Quality.Preset.Set(Alloy.Quality.Preset.Values[quality]);
         }
         for (int i = 0; draft != null && i < draft.Length; i++)

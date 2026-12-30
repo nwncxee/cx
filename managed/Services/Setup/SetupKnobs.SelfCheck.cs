@@ -5,8 +5,8 @@ namespace CX.Services.Setup;
 
 internal static partial class SetupKnobs
 {
-    /// <summary>What each choice turns on, written out by hand: the key, then the game's own / familiar / everything.</summary>
-    private static readonly (string Key, bool Original, bool Familiar, bool Full)[] InterfaceTable =
+    /// <summary>What each choice turns on, written out by hand: the key, then the game's own / basic / everything.</summary>
+    private static readonly (string Key, bool Original, bool Basic, bool Full)[] InterfaceTable =
     [
         ("chat.enabled", false, true, true), ("snippets.enabled", false, true, true),
         ("nameplate.enabled", false, true, true), ("combattext.enabled", false, true, true), ("dialog.enabled", false, true, true),
@@ -32,17 +32,22 @@ internal static partial class SetupKnobs
     internal static void SelfCheck(ExtenderLog log)
     {
         var check = new Checker(log);
-        foreach ((string key, bool original, bool familiar, bool full) in InterfaceTable)
+        foreach ((string key, bool original, bool basic, bool full) in InterfaceTable)
         {
             bool onLadder = KnobGroup.Find(key) is Knob<bool> k && ReferenceEquals(k.Driver, Interface)
-                && k.RungValue(0) == original && k.RungValue(1) == familiar && k.RungValue(2) == full;
-            check.Expect(onLadder, $"{key} follows setup.interface: {original} / {familiar} / {full}");
+                && k.RungValue(0) == original && k.RungValue(1) == basic && k.RungValue(2) == full;
+            check.Expect(onLadder, $"{key} follows setup.interface: {original} / {basic} / {full}");
         }
         check.Expect(Interface.Members?.Count == InterfaceTable.Length, $"setup.interface moves the {InterfaceTable.Length} switches of the table and no other");
         foreach (string mode in new[] { "chase", "topdown", "driving" })
             check.Expect(KnobGroup.Find(mode + ".enabled") is Knob<bool> k && ReferenceEquals(k.Driver, Camera) && !k.RungValue(0) && k.RungValue(1),
                 $"{mode}.enabled follows setup.camera: off / on");
-        check.Expect(Interface.Default == "familiar" && Camera.Default == "cx", "a player who never chose gets the familiar layout and the CX camera");
+        check.Expect(Interface.Default == "basic" && Layout.Default == "cx" && Camera.Default == "cx",
+            "a player who never chose keeps what CX always shipped: the basic windows in CX's own layout, and the CX camera");
+
+        check.Expect(Layout.Members?.Count == 2 && Quickbar.QuickbarKnobs.CellWidth is { Driver: { } w } wide && ReferenceEquals(w, Layout) && wide.RungValue(0) == 1f && wide.RungValue(1) == 1.4f
+            && Effects.EffectsKnobs.Direction is { Driver: { } d } way && ReferenceEquals(d, Layout) && way.RungValue(0) == RustHost.HudDirRight && way.RungValue(1) == RustHost.HudDirLeft,
+            "like the game: the quickbar is as wide as the game's and effects grow away from the portrait");
 
         // A new feature has to say what it does for a player who asked for the game's own interface.
         foreach (KnobGroup g in KnobGroup.All)

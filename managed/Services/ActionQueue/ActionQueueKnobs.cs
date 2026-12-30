@@ -86,7 +86,7 @@ internal static class ActionQueueKnobs
             help: "Hides the engine's own action queue while the CX panel is drawing. It comes back within a second of the CX panel stopping.");
         Anchor = HudPanelKnobs.Anchor(G, ActionQueueService.Reanchor);
         G.Button("resetpos", "Reset position", ActionQueueService.ResetPosition,
-            help: "Puts the panel back in the middle of the screen, just above the centre, where it sits until you move it. The effects panel sits just below.");
+            help: "Puts the panel back where it sits until you move it: just above the middle of the screen, or at the top left when Window layout is Like the game.");
 
         G.Section("Learned timings");
         G.Button("forget", "Forget learned timings", ActionQueueService.ForgetLearned, confirm: true,

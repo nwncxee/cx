@@ -219,6 +219,19 @@ internal static class HudPanelDraw
                                above, chat.X, chat.Y, chat.W, bottom - chat.Y, out ax, out ay);
     }
 
+    /// <summary>The default anchor under a layout like the game's: where the game queues actions (the top left corner), or
+    /// where it shows effects (left of the portrait, growing away from it). The screen's edge moves a panel with a grip
+    /// down by the grip's height.</summary>
+    internal static void GameAnchor(int vw, float minX, float minY, float maxX, bool effects, out float ax, out float ay)
+    {
+        float gui = Metrics.GameUiScale;
+        ax = effects ? vw - PortraitPx * gui - maxX : EdgePx * gui - minX;
+        ay = EdgePx * gui - minY;
+    }
+
+    /// <summary>GUI px from the screen's edges to the game's first icon, and from the right edge to the portrait's left.</summary>
+    private const float EdgePx = 4f, PortraitPx = 83f;
+
     /// <summary>The room a panel's rows may fill next frame, relative to its anchor, for its layout's <c>room</c>
     /// (Rust <c>hud_panel::panel_room</c>): the screen less the panel's pad, head and foot, and short of the quickbar (each
     /// of its loose rows when they are loose, the nearest one on each side the limit) where it lies past the anchor across the panel's last x span (<paramref name="spanX0"/>..<paramref name="spanX1"/>,

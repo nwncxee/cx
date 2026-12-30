@@ -192,6 +192,16 @@ public sealed unsafe partial class ChatService
         _log?.Info($"[chat] the game's layout{(split ? ", split" : "")}");
     }
 
+    /// <summary>The setup's "Put all windows back": what a new player has, also while the game's chat is up or before CX's
+    /// takes its place.</summary>
+    internal static void PutBack()
+    {
+        ChatKnobs.InputPlacement.Reset();
+        ChatKnobs.VoicePlacement.Reset();
+        ChatKnobs.Windows.Replace([]);
+        ReloadConfig(SetupParts.Chat);
+    }
+
     /// <summary>A new window with <paramref name="tab"/>, a step from Main; stacked above a Main in the game's look, which is
     /// low and at the bottom of the screen, and in that look too.</summary>
     private static ChatWindow WindowNearMain(Tab tab)

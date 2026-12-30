@@ -12,9 +12,11 @@ While a CX panel is drawing, the game's own one is hidden. If the CX panel stops
 
 ## Where the panels sit
 
-Until you move them, both panels sit in the middle of the screen: the action queue just above the centre and the effects list just below it, so they never overlap. If a panel's default spot would cover the chat window's starting place (on a small screen such as 1280x720), it steps sideways just past the chat window. Drag the strip above a panel to move it; it snaps to screen edges and to other CX windows. **Reset position** in a panel's settings (or `/actionqueue resetpos`, `/activeeffects resetpos`) puts it back in the middle.
+With **Window layout** set to **Like the game** (**Interface** > **Windows & HUD**, and what the **Recommended** setup uses), the panels are where the game has its own until you move them: the action queue at the top left, the effects beside your portrait.
 
-Once moved, a panel keeps its distance to a screen point when the game window changes size, measured to the corner it grows from (where its first action or effect sits). **Anchor point** (Advanced) picks that point. On **Auto**, the default, it is the nearest corner, edge middle or the centre each time you drop the panel, so one dropped at the bottom right stays at the bottom right on a bigger screen and one in the middle stays in the middle. Picking a point pins the panel where it stands, measured from that point instead, even one you never moved. Left on **Auto**, a panel you never moved keeps its place in the middle on any screen.
+With **CX's own** layout, both panels sit in the middle of the screen until you move them: the action queue just above the centre and the effects list just below it, so they never overlap. If a panel's default spot would cover the chat window's starting place (on a small screen such as 1280x720), it steps sideways just past the chat window. Drag the strip above a panel to move it; it snaps to screen edges and to other CX windows. **Reset position** in a panel's settings (or `/actionqueue resetpos`, `/activeeffects resetpos`) puts it back there.
+
+Once moved, a panel keeps its distance to a screen point when the game window changes size, measured to the corner it grows from (where its first action or effect sits). **Anchor point** (Advanced) picks that point. On **Auto**, the default, it is the nearest corner, edge middle or the centre each time you drop the panel, so one dropped at the bottom right stays at the bottom right on a bigger screen and one in the middle stays in the middle. Picking a point pins the panel where it stands, measured from that point instead, even one you never moved. Left on **Auto**, a panel you never moved keeps its first place on any screen.
 
 ## Where the numbers come from
 

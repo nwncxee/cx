@@ -76,7 +76,7 @@ public sealed unsafe partial class ChatService
 
     /// <summary>A pasted setup replaced <paramref name="parts"/>. With the chat windows among them, rebuild those from
     /// the bag.</summary>
-    private static void ReloadConfig(SetupParts parts)
+    internal static void ReloadConfig(SetupParts parts)
     {
         if (_layout is not { Persists: true }) return;
         if ((parts & SetupParts.Chat) == 0) { DirtyAll(); Rebuild(); return; }

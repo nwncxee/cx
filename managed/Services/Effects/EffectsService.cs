@@ -2,6 +2,7 @@ using System;
 using System.Runtime.CompilerServices;
 using System.Text;
 using CX.Framework;
+using CX.Services.Setup;
 using CX.Ui;
 using static CX.Ui.PanelChrome;
 
@@ -213,9 +214,10 @@ public sealed class EffectsService : IExtenderService
     /// anchor, or the home band), so the panel caps what it shows instead of running off the screen.</summary>
     private static void FitRoom()
     {
-        bool held = _s.Frame is { Active: true }, home = !held && !EffectsKnobs.Placement.IsPlaced;
+        bool held = _s.Frame is { Active: true }, placed = EffectsKnobs.Placement.IsPlaced;
+        bool home = !held && !placed && !SetupKnobs.LikeGame;
         float ax = _s.Ax, ay = _s.Ay, sx0 = 0f, sx1 = 0f;
-        if (!held && !home)
+        if (!held && placed)
         {
             EffectsKnobs.Placement.EnsureAnchored(_s.Vw, _s.Vh, 0f, 0f);
             EffectsKnobs.Placement.ResolvePosition(_s.Vw, _s.Vh, 0f, 0f, 0f, 0f, out ax, out ay);
@@ -274,6 +276,7 @@ public sealed class EffectsService : IExtenderService
         {
             HudPanelDraw.CentreAnchor(vw, vh, minX, minY, maxX, maxY, NominalSpan(), (int)_s.Layout.Direction, pad, head,
                                       false, out float dx, out float dy, foot);
+            if (SetupKnobs.LikeGame) HudPanelDraw.GameAnchor(vw, minX, minY, maxX, effects: true, out dx, out dy);
             EffectsKnobs.Placement.EnsureAnchored(vw, vh, 0f, 0f);
             EffectsKnobs.Placement.ResolvePosition(vw, vh, 0f, 0f, dx, dy, out ax, out ay);
             ax = Window.ClampAxis(ax + minX - pad, w, vw) - minX + pad;

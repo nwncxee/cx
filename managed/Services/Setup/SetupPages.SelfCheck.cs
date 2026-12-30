@@ -1,7 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using CX.Framework;
 using CX.Services.Anim;
+using CX.Services.Chat;
+using CX.Services.Chat.Core;
+using CX.Services.Inventory;
+using CX.Services.Quickbar;
 
 namespace CX.Services.Setup;
 
@@ -15,17 +20,17 @@ internal static partial class SetupPages
         ("dialog.enabled", [false, false, true, true, true]),
         ("examine.enabled", [false, false, true, true, true]),
         ("radial.enabled", [false, false, true, true, true]),
-        ("quickbar.replace", [false, false, false, false, true]),
-        ("inventory.enabled", [false, false, false, false, true]),
-        ("spellbook.enabled", [false, false, false, false, true]),
-        ("map.enabled", [false, false, false, false, true]),
-        ("activeeffects.enabled", [false, false, false, false, true]),
-        ("actionqueue.enabled", [false, false, false, false, true]),
+        ("quickbar.replace", [false, false, true, true, true]),
+        ("inventory.enabled", [false, false, true, true, true]),
+        ("spellbook.enabled", [false, false, true, true, true]),
+        ("map.enabled", [false, false, true, true, true]),
+        ("activeeffects.enabled", [false, false, true, true, true]),
+        ("actionqueue.enabled", [false, false, true, true, true]),
         ("chase.enabled", [false, true, false, true, true]),
         ("alloy.enabled", [false, true, false, true, true]),
         ("sound.enabled", [false, true, false, true, true]),
         ("anim.enabled", [false, false, false, false, false]),
-        ("ui.nativemove", [false, false, false, false, false]),
+        ("ui.nativemove", [false, false, false, false, true]),
     ];
 
     [SelfCheckSuite(SuitePhase.AfterServices)]
@@ -34,6 +39,7 @@ internal static partial class SetupPages
         var check = new Checker(log, "SetupPages.SelfCheck");
         check.Expect(RustHost.SetupAbiMismatch() is null, $"the window's records are Rust's: {RustHost.SetupAbiMismatch()}");
         check.Expect(Cards.Length == RustHost.SetupCards, "as many cards as Rust lays out");
+        KeyValuePair<string, string>[] chat = [.. ChatKnobs.Windows.Pairs];
         (Knob Knob, object? Was)[] saved = KnobGroup.All.SelectMany(static g => g.Knobs).Select(static k => (k, k.CaptureState())).ToArray();
         try
         {
@@ -42,6 +48,8 @@ internal static partial class SetupPages
         finally
         {
             foreach ((Knob k, object? was) in saved) k.RestoreIfChanged(was);
+            ChatKnobs.Windows.Replace(chat);
+            ChatService.ReloadConfig(SetupParts.Chat);
         }
         log.Info(check.Ok ? "SetupPages.SelfCheck: passed" : "SetupPages.SelfCheck: FAILED");
     }
@@ -78,6 +86,22 @@ internal static partial class SetupPages
             foreach (string key in own) Flag(key).Set(false);
         }
 
+        // A card with CX's windows says where they are: moved ones go there. One without leaves them alone.
+        for (int c = 0; c < Cards.Length; c++)
+        {
+            bool puts = c >= 2;
+            foreach (Knob<bool> k in Placed()) k.Set(true);
+            InventoryKnobs.Placement.SavePosition(500f, 400f);
+            QuickbarKnobs.Orient.Set(QuickbarKnobs.OrientVertical);
+            ChatKnobs.Windows.Replace([new("w0.x", "300"), new("w0.y", "200")]);
+            Apply(Cards[c], rows, null, 1);
+            check.Expect(SetupKnobs.LikeGame == (c != 4), $"{Cards[c].Title}: the windows are {(c != 4 ? "where the game has its own" : "in CX's own layout")}");
+            foreach (Knob<bool> k in Placed()) check.Expect(k.V != puts, $"{Cards[c].Title}: {k.Key} is {(puts ? "back in its place" : "left where it was")}");
+            check.Expect(ChatKnobs.Windows.Pairs.Length == 0 == puts && QuickbarKnobs.Orient.IsDefault == puts,
+                         $"{Cards[c].Title}: the chat's windows and the quickbar's direction are {(puts ? "the game's again" : "kept")}");
+        }
+        SetupLayout.PutWindowsBack();
+
         // Animations used to be on by default: who had them keeps them, once; a new player starts without.
         AnimKnobs.Migrated.Set(false);
         AnimKnobs.Migrate(existed: false);
@@ -91,17 +115,21 @@ internal static partial class SetupPages
 
         // Adjust: the changes land over the card, and a row that is off writes nothing.
         RustSetupRow[] draft = Draft(rows, Cards[3]);
-        draft[At("Area map")].Value = 1;
-        draft[At("Quickbar")].Value = 1;
+        draft[At("Inventory")].Value = 0;
+        draft[At("Window layout")].Value = 0;
         draft[At("Nameplates and chat bubbles")].Value = 0;
         draft[At("Combat text")] = draft[At("Combat text")] with { Value = 0, Flags = RustHost.SetupRowOff };
         draft[At("Quality")].Value = 0;
-        Flag("quickbar.enabled").Set(false);
         Apply(Cards[3], rows, draft, 1);
-        check.Expect(Flag("map.enabled").V && Flag("quickbar.replace").V && Flag("quickbar.enabled").V && !Flag("nameplate.enabled").V && !Flag("inventory.enabled").V,
-                     "Recommended adjusted: the map and the quickbar on, the nameplates off, the inventory still the game's");
+        check.Expect(Flag("map.enabled").V && Flag("quickbar.replace").V && !Flag("nameplate.enabled").V && !Flag("inventory.enabled").V && !SetupKnobs.LikeGame,
+                     "Recommended adjusted: the nameplates off, the inventory the game's, the rest CX's in its own layout");
         check.Expect(Flag("combattext.enabled").V, "a row that is off keeps what the card set");
         check.Expect(Alloy.Quality.Preset.V == "low", "the picked quality wins over the suggested one");
+
+        draft = Draft(rows, Cards[1]);
+        draft[At("Quickbar")].Value = 1;
+        Apply(Cards[1], rows, draft, 1);
+        check.Expect(Flag("quickbar.replace").V && Flag("quickbar.enabled").V && !Flag("chat.enabled").V, "one CX window picked: the quickbar comes on with the switch over it, and nothing else");
 
         Flag("quickbar.enabled").Set(false);
         check.Expect(rows[At("Quickbar")].Now() == 0, "CX's quickbar does not show as on while the switch over it is off");
@@ -128,6 +156,11 @@ internal static partial class SetupPages
         bool Waits(bool noGraphics) => WaitsForRestart(rows, noGraphics).Contains("CX's graphics");
 
         int At(string label) => Array.FindIndex(rows, r => r.Label == label);
+
+        // Every window a player can move that is part of the game's screen; SetupLayout names the ones that are not.
+        static IEnumerable<Knob<bool>> Placed()
+            => KnobGroup.All.SelectMany(static g => g.Knobs).OfType<Knob<bool>>().Where(static k => k.Name.EndsWith("placed", StringComparison.Ordinal)
+                && k.Key is not ("ui.settingsplaced" or "fps.placed" or "chatlog.placed" or "workshop.placed"));
 
         static RustSetupRow[] Draft(SetupPageRow[] rows, SetupCard? card)
             => Array.ConvertAll(rows, r => new RustSetupRow { Choices = (byte)r.Choices.Length, Value = (byte)(card != null ? r.Under(card) : r.Now()) });

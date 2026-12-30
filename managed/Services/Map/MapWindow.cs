@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using CX.Engine;
 using CX.Framework;
+using CX.Services.Setup;
 using CX.Ui;
 using static CX.Ui.PanelChrome;
 
@@ -160,8 +161,9 @@ internal sealed class MapWindow
         {
             W = Math.Clamp(720f * s, MinW * s, MathF.Max(MinW * s, vw * 0.72f));
             H = Math.Clamp(540f * s, MinH * s, MathF.Max(MinH * s, vh * 0.72f));
-            X = MathF.Round((vw - W) * 0.5f);
-            Y = MathF.Round((vh - H) * 0.5f);
+            // The game opens its map 9, 65 GUI px from the top left corner.
+            X = SetupKnobs.LikeGame ? MathF.Round(9f * Metrics.GameUiScale) : MathF.Round((vw - W) * 0.5f);
+            Y = SetupKnobs.LikeGame ? MathF.Round(65f * Metrics.GameUiScale) : MathF.Round((vh - H) * 0.5f);
         }
     }
 

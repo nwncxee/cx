@@ -150,11 +150,14 @@ public sealed unsafe partial class QuickbarService : IExtenderService
         return true;
     }
 
+    /// <summary>The game's compass is on the screen: only the quickbar page's switch hides it.</summary>
+    internal static bool CompassShows => QuickbarKnobs.Compass.V || !QuickbarKnobs.Enabled.V;
+
     /// <summary>Apply compass visibility to the engine. Edge-triggered: only calls Hide/Show when the
     /// state changes (not every frame). Under an off master the row is inert: the stock compass shows.</summary>
     private static void ApplyCompass()
     {
-        bool want = QuickbarKnobs.Compass.V || !QuickbarKnobs.Enabled.V;
+        bool want = CompassShows;
         if (want == _compassApplied) return;
         CGuiInGame gui = LiveGuiInGame();
         if (gui.IsNull) return;

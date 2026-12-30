@@ -16,8 +16,12 @@ off got every feature a later release turned on.
 ## Decision
 
 - **Two saved choices drive the switches**, as the graphics preset does (ADR 0052). `setup.interface` is the game's own, the
-  familiar layout or everything, and each CX window's master ladders on it. `setup.camera` is the game's own or CX's, for the
-  camera modes. What we ship by default is the familiar layout and CX's camera.
+  basic windows or everything, and each CX window's master ladders on it. `setup.camera` is the game's own or CX's, for the
+  camera modes. What we ship by default is the basic windows and CX's camera, the mix CX had before the choice existed.
+- **A third says where the windows are.** `setup.layout` is CX's own or like the game's: the place a window has until the player
+  moves it. The setups for a new player use the game's places, so a window that CX replaces opens where the old one did.
+- **A setup that turns the windows on also puts them in place.** It forgets where the player had moved them and gives the chat
+  the game's look, or the setup would not be what its card says. The setup before it is saved and one button brings it back.
 - **Graphics and sound need no choice of their own.** Each hangs from one switch, `alloy.enabled` and `sound.enabled`.
 - **A new feature says where it belongs.** A self-check fails for a master that follows neither choice and is not listed with
   the reason why it may stay as it is.
