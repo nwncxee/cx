@@ -27,9 +27,16 @@ public sealed unsafe class PoseService : IExtenderService
 
     /// <summary>Animations whose name starts with one of these (NUL-separated) get no correction: sitting,
     /// lying, knockdown and getting up, death, kneeling emotes, mounting, flying in/out and the module-defined
-    /// customs. Every stock creature animation was listed to pick them.</summary>
+    /// customs. Every stock creature animation was listed to pick them. A name ending in <see cref="DeniedSuffix"/>
+    /// gets none either.</summary>
     private static ReadOnlySpan<byte> Denied =>
         "sit\0standup\0kd\0ckd\0dead\0cdead\0die\0gu\0cgu\0getlow\0getmid\0cgetmid\0kneel\0meditate\0worship\0mount\0custom\0appear\0cappear\0disappear\0cdisappear\0"u8;
+
+    /// <summary>A clip that swims, whatever it starts with: the feet hang in the water and stand on no floor.</summary>
+    private static ReadOnlySpan<byte> DeniedSuffix => "_swim"u8;
+
+    /// <summary>The engine's own room for an animation name.</summary>
+    private const int MaxName = 64;
 
     /// <summary>The parts the layer writes, found each frame by the body's <see cref="RigMap"/> names (equipment swaps
     /// rebuild parts). The stock names are carried by 257 of 663 stock a_/c_ models, every rest orientation identity, so
@@ -507,7 +514,12 @@ public sealed unsafe class PoseService : IExtenderService
             if (i == prefix.Length) return true;
             list = list[(end + 1)..];
         }
-        return false;
+        int length = 0;
+        while (length < MaxName && name[length] != 0) length++;
+        if (length < DeniedSuffix.Length) return false;
+        for (int i = 0; i < DeniedSuffix.Length; i++)
+            if (Lower(name[length - DeniedSuffix.Length + i]) != DeniedSuffix[i]) return false;
+        return true;
     }
 
     /// <summary>The creature animation ids that walk or run (the chase drivers' test, <see cref="ObjAnimation"/>).</summary>
@@ -613,9 +625,9 @@ public sealed unsafe class PoseService : IExtenderService
             check.Expect(BoneIndex(a, st) == 0 && BoneIndex(b, st) == 5 && BoneIndex(c, st) == -1 && BoneIndex(d, st) == 6
                          && BoneIndex(e, st) == 7 && BoneIndex(g, st) == 8,
                          "bone names match whole and case-insensitive");
-        fixed (byte* a = "sitdown\0"u8, b = "ckdbckps\0"u8, c = "pause1\0"u8, d = "cwalkf\0"u8, e = "gustandb\0"u8, f = "greeting\0"u8)
-            check.Expect(IsDenied(a) && IsDenied(b) && IsDenied(e) && !IsDenied(c) && !IsDenied(d) && !IsDenied(f),
-                         "sitting, knockdown and getting up are gated; standing, walking and greeting are not");
+        fixed (byte* a = "sitdown\0"u8, b = "ckdbckps\0"u8, c = "pause1\0"u8, d = "cwalkf\0"u8, e = "gustandb\0"u8, f = "greeting\0"u8, swims = "pause1_Swim\0"u8, bare = "swim\0"u8)
+            check.Expect(IsDenied(a) && IsDenied(b) && IsDenied(e) && IsDenied(swims) && !IsDenied(c) && !IsDenied(d) && !IsDenied(f) && !IsDenied(bare),
+                         "sitting, knockdown, getting up and swimming are gated; standing, walking and greeting are not");
 
         float x = 0f, v = 0f, peak = 0f;
         for (int i = 0; i < 120; i++) { Smooth(ref x, ref v, 0.3f, 1f / 60f, 0.12f); peak = MathF.Max(peak, x); }

@@ -42,7 +42,7 @@ internal static class AnimKnobs
             help: "Characters farther than this from yours keep the engine's own animation: at that range the corrections cannot be seen, and a crowded area pays for every character in it. Cloaks stay in step at any distance.").AllowServer();
         G.Section("Feet");
         FootIk = new(G.Toggle("footik", "Stand on uneven floors", true, tier: Tier.ChatOnly,
-            help: "Characters stand on the floor that is drawn -- raised platforms, rugs, decks, stairs and sloped tiles -- instead of the flat walkmesh under it: the body is raised or lowered and each leg bends to its own foothold. Sitting, lying, knockdown and death are left alone.").AllowServer(), false);
+            help: "Characters stand on the floor that is drawn -- raised platforms, rugs, decks, stairs and sloped tiles -- instead of the flat walkmesh under it: the body is raised or lowered and each leg bends to its own foothold. Sitting, lying, swimming, knockdown and death are left alone.").AllowServer(), false);
         Max = G.Slider("footik_max", "Largest step", 0.1f, 1.5f, 0.05f, 0.5f, "m", tier: Tier.ChatOnly,
             help: "How far above or below the walkmesh a floor may be and still count. A table the character walks past is higher than this and is ignored.").AllowServer();
         Tilt = G.Slider("footik_tilt", "Foot tilt", 0f, 45f, 5f, 30f, "°", tier: Tier.ChatOnly,
