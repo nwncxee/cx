@@ -90,6 +90,9 @@ internal static unsafe partial class LightmapBake
         public long PoolWaitFrame;
         /// <summary>The most pages there are, by count alone: a self-check's stand-in for the device; -1 = the device makes them.</summary>
         public int PagesForCheck = -1;
+        /// <summary>The rects that a frame of <see cref="Pack"/> goes through, by count alone: a self-check's stand-in for the clock;
+        /// 0 = <see cref="PackBudgetMs"/>.</summary>
+        public int PackForCheck;
         /// <summary>The light steps the shadow bracket queued cubes for: page, first light, static set, and each
         /// step's light index into the set.</summary>
         public readonly int[] QLight = new int[VkCubes];
