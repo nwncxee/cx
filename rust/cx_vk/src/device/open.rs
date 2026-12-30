@@ -75,6 +75,9 @@ pub struct ExtFns {
     pub anti_lag: Option<AntiLagFn>,
     /// `VK_EXT_graphics_pipeline_library` is enabled (it has no functions of its own).
     pub gpl: bool,
+    /// `VK_EXT_full_screen_exclusive` is enabled: every chain asks never to be given the screen to itself
+    /// (`alloy.sharescreen`; only the struct is used, none of its functions).
+    pub share_screen: bool,
 }
 
 // ---- extension names ----
@@ -89,12 +92,13 @@ const MESH_EXT: &CStr = c"VK_EXT_mesh_shader";
 const PRIORITY_EXT: &CStr = c"VK_EXT_memory_priority";
 const PRESENT_ID_EXT: &CStr = c"VK_KHR_present_id";
 const NV_LOW_LATENCY2_EXT: &CStr = c"VK_NV_low_latency2";
+const FULL_SCREEN_EXT: &CStr = c"VK_EXT_full_screen_exclusive";
 
 /// The entry points `ash::nv::low_latency2::Device` calls that pacing cannot do without.
 const NV_REQUIRED: [&CStr; 3] = [c"vkSetLatencySleepModeNV", c"vkLatencySleepNV", c"vkSetLatencyMarkerNV"];
 
 /// The device extensions enabled at most (swapchain, layer, budget, eds3, gpl + pipeline library, fault, mesh,
-/// priority, present id + low latency 2).
+/// priority, full-screen exclusive, present id + low latency 2).
 pub(crate) const MAX_DEVICE_EXTS: usize = 12;
 
 /// The creation line's markers and their lines.
@@ -102,6 +106,10 @@ const PRIORITY_ON: &str =
     "VkBackend: [vram] priority high=targets,shadows,arena low=textures -- the driver keeps what draws every frame in VRAM before the textures";
 const PRIORITY_ABSENT: &str =
     "VkBackend: [vram] priority absent -- the driver lacks VK_EXT_memory_priority, so it picks what leaves VRAM itself";
+
+/// Said on Windows when `alloy.sharescreen` is on and cannot be done.
+const SHARE_SCREEN_ABSENT: &str =
+    "VkBackend: [present] alloy.sharescreen=1 does nothing here -- the driver lacks VK_EXT_full_screen_exclusive, so it picks how the window is shown";
 
 /// What [`open`] decided to enable beyond the floor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,6 +121,7 @@ pub(crate) struct Enabled {
     pub(crate) device_fault: bool,
     pub(crate) mesh: bool,
     pub(crate) memory_priority: bool,
+    pub(crate) share_screen: bool,
     pub(crate) latency: LatencyKind,
 }
 
@@ -134,6 +143,9 @@ pub(crate) fn device_extensions(e: &Enabled) -> ArrayVec<&'static CStr, MAX_DEVI
     }
     if e.memory_priority {
         v.push(PRIORITY_EXT);
+    }
+    if e.share_screen {
+        v.push(FULL_SCREEN_EXT);
     }
     match e.latency {
         LatencyKind::Reflex => {
@@ -304,13 +316,18 @@ const fn b32(b: bool) -> vk::Bool32 {
     if b { vk::TRUE } else { vk::FALSE }
 }
 
+/// `alloy.sharescreen` counts: only Windows drivers can give a window the screen to itself.
+const fn wants_share(params: &OpenParams) -> bool {
+    cfg!(windows) && params.share_screen != 0
+}
+
 /// Opens the GPU: the instance ([`probe::open_instance`]), the physical device ([`probe::pick`]), the device with
 /// its queues and extension tables, and the VMA allocator with the VRAM cap's per-heap limits (`cx_core`
 /// `vk_compute_heap_limits`). Logs the `[queues]` and `[vram]` lines. Requires [`Toolchain::init`] with a loader,
 /// shaderc and VMA. On `Err`, everything it created is destroyed and `why` names the reason (the caller logs it).
 /// Game thread.
 pub(crate) fn open(params: &OpenParams, why: &mut LineBuf) -> Outcome<Gpu> {
-    let inst = probe::open_instance(why)?;
+    let inst = probe::open_instance(wants_share(params), why)?;
     let built = match Toolchain::get().and_then(|t| t.vma.as_ref()) {
         // `open_instance` refused already without VMA; this arm only keeps the borrow honest.
         None => {
@@ -400,6 +417,10 @@ fn build(
     let nv_ext = has(NV_LOW_LATENCY2_EXT);
     let present_id_ext = has(PRESENT_ID_EXT);
     let amd_ext = has(ANTI_LAG_NAME);
+    let share_screen = inst.surface_caps2 && has(FULL_SCREEN_EXT);
+    if wants_share(params) && !share_screen {
+        global_always(SHARE_SCREEN_ABSENT);
+    }
 
     // Ask the device's features of every offered extension at once; an extension struct joins the chain only
     // when its extension is offered.
@@ -483,6 +504,7 @@ fn build(
         device_fault: has_fault,
         mesh,
         memory_priority: mem_priority,
+        share_screen,
         latency,
     };
 
@@ -654,6 +676,7 @@ fn build(
         nv_timings,
         anti_lag,
         gpl: can_libraries,
+        share_screen,
     };
 
     // The allocator, with the VRAM cap's per-heap limits.
@@ -830,6 +853,7 @@ mod tests {
             device_fault: false,
             mesh: false,
             memory_priority: false,
+            share_screen: false,
             latency: LatencyKind::Off,
         }
     }
@@ -853,6 +877,7 @@ mod tests {
             device_fault: true,
             mesh: true,
             memory_priority: true,
+            share_screen: true,
             latency: LatencyKind::Reflex,
         };
         assert_eq!(
@@ -867,6 +892,7 @@ mod tests {
                 "VK_EXT_device_fault",
                 "VK_EXT_mesh_shader",
                 "VK_EXT_memory_priority",
+                "VK_EXT_full_screen_exclusive",
                 "VK_KHR_present_id",
                 "VK_NV_low_latency2",
             ]

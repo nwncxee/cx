@@ -62,6 +62,8 @@ internal static class Renderer
     internal static readonly Knob<bool> BorderFade;
     /// <summary>Reduce input-to-display latency via <c>VK_NV_low_latency2</c> or <c>VK_AMD_anti_lag</c> when the GPU driver offers it.</summary>
     internal static readonly Knob<bool> LowLatency;
+    /// <summary>Ask the driver never to give the window the screen to itself (<c>VK_EXT_full_screen_exclusive</c>, disallowed). Windows only.</summary>
+    internal static readonly Knob<bool> ShareScreen;
     /// <summary>The alpha-to-coverage layer's sample count (<see cref="CoverageLayer"/>), and whether it
     /// shapes the mask itself (per-primitive rotation, so stacked equal-alpha cards both show).</summary>
     internal static readonly Knob<int> A2c;
@@ -147,6 +149,9 @@ internal static class Renderer
         LowLatency = G.Toggle("lowlatency", "Low-latency pacing", true, Tier.User, Effect.Live,
                               help: "Keeps the CPU from queueing frames ahead of the GPU to lower input lag "
                                   + "(uses NVIDIA low-latency or AMD Anti-Lag when supported; has no effect on other GPUs).");
+        ShareScreen = G.Toggle("sharescreen", "Always share the screen", false, Tier.Advanced, Effect.Restart,
+                               help: "Try this if videos or other windows stutter while the game runs. Asks the graphics driver never to give "
+                                   + "the game the whole screen to itself. Windows only; requires a restart.");
 
         TexPreview = G.Toggle("texpreview", "Texture streaming previews", true, Tier.Advanced, Effect.Live,
                               help: "Show quick blurry previews while area textures finish loading. Off shows plain grey until ready.").AllowServer();

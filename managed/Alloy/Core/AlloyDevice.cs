@@ -33,7 +33,8 @@ internal static class AlloyDevice
                 lowLatency: Renderer.LowLatency.V,
                 dynBlend: Renderer.DynBlend.Boot,
                 gpl: Renderer.Gpl.Boot,
-                gpuDebug: Renderer.GpuDebug.Boot)) == null;
+                gpuDebug: Renderer.GpuDebug.Boot,
+                shareScreen: Renderer.ShareScreen.Boot)) == null;
             // the seam's image copies and the translation counters against fixtures, when self-checks or GPU debug are on
             if (SelfCheckGuard.Enabled || Renderer.GpuDebug.Boot)
             {
