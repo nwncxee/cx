@@ -33,4 +33,5 @@ pub mod spills;
 pub mod sky_engine;
 pub mod tex_workers;
 pub mod textures;
+pub mod transforms;
 pub mod wave_async;

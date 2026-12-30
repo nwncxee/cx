@@ -117,6 +117,11 @@ impl RecordTable {
         Some((row, *self.slots.dirty.get(row)?))
     }
 
+    /// All marks of row `i` since they were last taken.
+    pub fn dirty_at(&self, i: usize) -> u32 {
+        self.slots.dirty.get(i).copied().unwrap_or(0)
+    }
+
     /// Row `i`'s generation word, 0 past the end.
     pub fn gen_word(&self, i: usize) -> u32 {
         self.slots.slot_gen.get(i).copied().unwrap_or(0)

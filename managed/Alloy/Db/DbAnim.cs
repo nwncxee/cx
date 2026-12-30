@@ -29,7 +29,7 @@ internal enum ObjAnim : uint
     SkinDue = 1 << 6,
     /// <summary>A new object, tree or run has not been posed yet, so the view gate must not hold it at rest.</summary>
     PoseOwed = 1 << 7,
-    /// <summary>The intermediate pose-layer compose ran without <c>PlaceChildren</c>, so <c>FinishTail</c>
+    /// <summary>The intermediate pose-layer compose ran without what the object carries, so <c>FinishTail</c>
     /// still owes one child placement pass.</summary>
     ChildrenDue = 1 << 8,
 }
@@ -81,20 +81,16 @@ public static unsafe partial class DbAnim
 
     // ---- per-object state (index-aligned columns; the game thread is the only writer) ----
 
-    private static readonly ObjAnim[] _flags = new ObjAnim[SceneDb.MaxObjects];
+    // what the transform step keeps of an object too, its marks, its visual scale and its carriers, is in DbXform.Native.cs
     /// <summary>The add-in animation source searched ahead of the object's own model (<c>Gob+0x80</c>).</summary>
     private static readonly ModelDef?[] _addIn = new ModelDef?[SceneDb.MaxObjects];
     /// <summary>The animation-speed multiplier and its linear ramp (the engine's <c>Gob+0x400</c> lerp).</summary>
     private static readonly float[] _speed = new float[SceneDb.MaxObjects];
     private static readonly float[] _speedTo = new float[SceneDb.MaxObjects];
     private static readonly float[] _speedRate = new float[SceneDb.MaxObjects];
-    /// <summary>The visual-transform scale an ATTACHED child multiplies in (<c>Gob+0x1c0</c>).</summary>
-    private static readonly float[] _visScale = new float[SceneDb.MaxObjects];
+    /// <summary>Where <see cref="_visScale"/> is going, and how fast.</summary>
     private static readonly float[] _visScaleTo = new float[SceneDb.MaxObjects];
     private static readonly float[] _visScaleRate = new float[SceneDb.MaxObjects];
-    /// <summary>Carries a script visual transform (the compose folds the adjusted getters in), and one of its
-    /// lerps is still travelling (recompose every frame until it lands).</summary>
-    private static readonly bool[] _vt = new bool[SceneDb.MaxObjects], _vtLerp = new bool[SceneDb.MaxObjects];
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeInsertOutcome
     {
@@ -109,23 +105,11 @@ public static unsafe partial class DbAnim
         public int Block, FreedBlock;
     }
 
-    private const byte EnterOk = 0, EnterCycle = 1, EnterDeep = 2;
-
     [DllImport("cxrs")] private static extern IntPtr cxrs_anim_pool_new(int maxObjects, int maxBlocks, int maxRuns);
     [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_anim_pool_block_of(IntPtr p, int obj);
     [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_anim_pool_give_block(IntPtr p, int obj);
     [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_anim_pool_insert(IntPtr p, int obj, int k, NativeInsertOutcome* o);
     [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_anim_pool_remove(IntPtr p, int obj, int k, NativeRemoveOutcome* o);
-    [DllImport("cxrs")] private static extern IntPtr cxrs_attach_guard_new(int maxObjects, int maxDepth);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_attach_guard_enter(IntPtr g, int obj);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_attach_guard_leave(IntPtr g, int obj);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_attach_guard_in_snap(IntPtr g, int obj);
-    [DllImport("cxrs")] private static extern IntPtr cxrs_dirty_cursor_new(int maxObjects);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_dirty_cursor_begin_obj(IntPtr c, int takes);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_dirty_cursor_set_obj(IntPtr c, int upTo);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_dirty_cursor_begin_part(IntPtr c, int takes);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_dirty_cursor_set_part(IntPtr c, int upTo);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_dirty_cursor_set_part_clock(IntPtr c, int obj, long clock);
 
     private readonly struct BlockView { public int this[int i] => cxrs_anim_pool_block_of(_animPool, i); }
 
@@ -133,10 +117,9 @@ public static unsafe partial class DbAnim
     private static readonly IntPtr _animPool = cxrs_anim_pool_new(SceneDb.MaxObjects, MaxBlocks, MaxRuns);
     private static readonly BlockView _block = default;
     private static readonly byte[] _runN = new byte[SceneDb.MaxObjects];
-    /// <summary>The frame this object was last animated and last composed, so a second visit in one frame is
-    /// the engine's own double-step refusal and an on-demand compose is free.</summary>
+    /// <summary>The frame this object was last animated, so a second visit in one frame is
+    /// the engine's own double-step refusal.</summary>
     private static readonly int[] _animAt = new int[SceneDb.MaxObjects];
-    private static readonly int[] _composeAt = new int[SceneDb.MaxObjects];
 
     // ---- the run pool ----
 
@@ -335,7 +318,7 @@ public static unsafe partial class DbAnim
         // No _poseGen bump: Animate runs once per SCENE (~8 a frame), and a bump here recomposed every dirty
         // object at each one (24k part composes a frame for ~94 that stepped). A step marks Moved, which
         // Stale() honours under any generation. CX-188: nothing bumps it in a live frame any more -- Settle's
-        // once-a-frame bump was the same mistake one level up (see DbXform._poseGen).
+        // once-a-frame bump was the same mistake one level up (see XformHead.PoseGen).
         // Only the world scene resets the dirty-tail cursor in Animate; GUI panel animates advance from the tail
         // without re-walking the global dirty list 8x a frame (Settle resets the cursor at the frame boundary).
         int si = scene.Index;
@@ -385,7 +368,7 @@ public static unsafe partial class DbAnim
         if (world)
         {
             DbTable objs = SceneDb.Objects;
-            long dirtyNow = objs.DirtyMark, clockNow = objs.MarkClock, composes = _composeIdle.TotalComposes;
+            long dirtyNow = objs.DirtyMark, clockNow = objs.MarkClock, composes = TotalComposes;
             if (dirtyNow != _foldedAt || clockNow != _foldStamp.Clock || composes != _foldStamp.Composes)
             {
                 _foldedAt = dirtyNow;
@@ -412,15 +395,10 @@ public static unsafe partial class DbAnim
         // The WHOLE list, as Animate walks it: an object already on it, behind the cursor, that moved again is
         // not re-appended, so a tail walk would miss it. Skip reset + re-walk when neither objects nor part
         // pose/tree clocks moved since the last completed compose.
-        if (!ComposeIsSettled())
-        {
-            _dirtyUpTo = 0;
-            _partDirtyUpTo = 0;
-            ComposePending();
-        }
+        Heard(cxrs_xforms_settle(_xforms, GuiScaleNow()));
         FlushSkinDue();
         DbTable objs = SceneDb.Objects;
-        long objMark = objs.DirtyMark, objClock = objs.MarkClock, composes = _composeIdle.TotalComposes;
+        long objMark = objs.DirtyMark, objClock = objs.MarkClock, composes = TotalComposes;
         if (objMark != _foldedAt || objClock != _foldStamp.Clock || composes != _foldStamp.Composes)
         {
             _foldedAt = objMark;
@@ -569,17 +547,17 @@ public static unsafe partial class DbAnim
         {
             if (SceneDb.ObjAttachTo[i].IsNull)
             {
-                // Skip PlaceChildren on this intermediate compose so FinishTail runs PlaceChildren once.
-                // ComposeIndexCore transfers Moved to SkinDue whenever skinning is owed, including when an
+                // What it carries is owed by this intermediate compose, so that FinishTail places it once.
+                // The compose transfers Moved to SkinDue whenever skinning is owed, including when an
                 // animation event callback calls ComposeFor earlier in this step.
-                ComposeAsNoChildren(ComposeCause.Stepped, i);
+                Compose(i, ComposeCause.Stepped, How.Alone);
                 if (PoseAfter(obj, dt)) Moved(i);
             }
             else
             {
                 // Attached items only read local bone rotations and ObjWorld in PoseAfter, so skip the
                 // intermediate part-tree compose unless this object has never composed once.
-                if (_composeAt[i] == 0) ComposeAsNoChildren(ComposeCause.Stepped, i);
+                if (_rows[i].ComposedAt == 0) Compose(i, ComposeCause.Stepped, How.Alone);
                 if (PoseAfter(obj, dt)) Moved(i);
             }
         }
@@ -594,11 +572,15 @@ public static unsafe partial class DbAnim
     /// invalidating; <see cref="ObjAnim.Moved"/> is deliberately NOT one -- a moved object composes from the dirty list.
     /// </summary>
     private static bool Idle(int i)
-        => _runN[i] == 0 && _behavior[i] == 0 && !_lookAt[i].Active
-        && _speedRate[i] <= 0f && _visScaleRate[i] <= 0f && !_vtLerp[i]
-        && !_hasDangly[i]
-        && (!_hasSkin[i] || (Grafted(i) && (_flags[i] & (ObjAnim.Moved | ObjAnim.SkinDue | ObjAnim.PoseOwed)) == 0))
-        && !_stitch.Due[i];
+        => !HasWork(i) && !Marked(i, XformMark.Travels)
+        && (!_hasSkin[i] || (Grafted(i) && (_flags[i] & (ObjAnim.Moved | ObjAnim.SkinDue | ObjAnim.PoseOwed)) == 0));
+
+    /// <summary>A run, a behaviour, a look-at, a ramp, a dangly part or a stitch: what a step does something about whether the object moved or not.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool HasWork(int i)
+        => _runN[i] != 0 || _behavior[i] != 0 || _lookAt[i].Active
+        || !(_speedRate[i] <= 0f) || !(_visScaleRate[i] <= 0f)
+        || _hasDangly[i] || _stitch.Due[i];
 
     private static int _idle;
 
@@ -707,11 +689,11 @@ public static unsafe partial class DbAnim
             _visScaleRate[i] = r.Rate;
             if (r.Changed != 0)
             {
-                _anchor.VisScaleSeq++;
+                _head->Scales++;
                 Moved(i);
             }
         }
-        if (_vtLerp[i]) Moved(i);
+        if (Marked(i, XformMark.Travels)) Moved(i);
     }
 
     /// <summary>The tail of a step: the part walk (which is where the dangly solve hangs) and the compose, so a
@@ -735,17 +717,13 @@ public static unsafe partial class DbAnim
         if ((f & ObjAnim.Moved) != 0)
         {
             long tCompose = FrameZones.Now;
-            ComposeAs(ComposeCause.Stepped, i);
+            Compose(i, ComposeCause.Stepped);
             FrameZones.Add(FrameZones.Zone.AnimCompose, tCompose);
         }
         else
         {
             if ((f & ObjAnim.SkinDue) != 0) _skinOnly++;
-            if ((f & ObjAnim.ChildrenDue) != 0)
-            {
-                _flags[i] &= ~ObjAnim.ChildrenDue;
-                PlaceChildren(i);
-            }
+            if ((f & ObjAnim.ChildrenDue) != 0) Compose(i, ComposeCause.Stepped, How.Carried);
         }
         bool skinOwed = (f & (ObjAnim.Moved | ObjAnim.SkinDue)) != 0;
         if (!skinOwed && !stitchDue) return;
@@ -793,27 +771,16 @@ public static unsafe partial class DbAnim
         // EVERY per-object column, because this index may be a recycled one: a leftover LOD level makes the
         // feed refuse every part of the new object (an INVISIBLE object with no error anywhere), and a
         // leftover compose stamp or placement makes its first matrix a stale one.
+        cxrs_xforms_seat(_xforms, i);
         _flags[i] = ObjAnim.Animating | ObjAnim.Seated;
         _addIn[i] = null;
         _speed[i] = 1f; _speedTo[i] = 1f; _speedRate[i] = 0f;
-        _visScale[i] = 1f; _visScaleTo[i] = 1f; _visScaleRate[i] = 0f;
-        _vt[i] = false; _vtLerp[i] = false;
+        _visScaleTo[i] = 1f; _visScaleRate[i] = 0f;
         ClearQueue(i);
         _animAt[i] = 0;
-        _composeAt[i] = 0;
-        _partPoseComposed[i] = 0;
-        cxrs_dirty_cursor_set_part_clock(_dirtyCursor, i, -1);
         ClearBehavior(i);
-        _behaveRan[i] = false;
         _dispSaid[i] = 0;
-        _hasKids[i] = false;
         _attachParent[i] = default;
-        ForgetKids(i);
-        LodForget(i);
-        _lodNear[i] = 0f; _lodFar[i] = 0f;
-        _fromPos[i] = new Vector3(float.NaN);
-        _fromRot[i] = default;
-        _fromScale[i] = float.NaN;
         LookAtClear(i);
         ScanTree(i);
         Moved(i);
@@ -836,14 +803,13 @@ public static unsafe partial class DbAnim
         // A grafted piece is going, and its neighbour's boundary ring is unified with vertices that will not
         // exist: the composition it leaves behind is owed a new stitch.
         StitchDue(SceneDb.ObjAttachTo[i]);
-        LodForget(i);
         // The engine's own order: ~CAurBehaviorAttach calls Gob::RemoveAttachment @0x43f8f0, so a dying object
         // is off its parent's carry list before the slot can be re-tenanted.
-        ForgetKids(i);
+        cxrs_xforms_let_go(_xforms, i);
         ClearBehavior(i);
         _flags[i] = ObjAnim.None;
         _addIn[i] = null;
-        _partPoseComposed[i] = 0;
+        _rows[i].PartsAt = 0;
         ActiveRemove(i);
     }
 
@@ -853,13 +819,11 @@ public static unsafe partial class DbAnim
     {
         if (!SceneDb.Objects.Valid(obj)) return;
         int i = obj.Index;
-        ForgetKids(i);
+        cxrs_xforms_let_go(_xforms, i);
         ClearBehavior(i);
-        _flags[i] = ObjAnim.None;
-        _composeAt[i] = 0;
-        _partPoseComposed[i] = 0;
+        ref XformRow r = ref _rows[i];
+        (r.Flags, r.ComposedAt, r.PartsAt, r.Carried) = (ObjAnim.None, 0, 0, 0);
         _attachParent[i] = default;
-        _hasKids[i] = false;
         ActiveRemove(i);
     }
 
@@ -891,8 +855,7 @@ public static unsafe partial class DbAnim
         // each by the node name it was attached to, across the whole composition as its first attach did, or
         // a rider silently stops being placed and keeps the world matrix it last had.
         Reanchor(obj);
-        AnchorBumpParts(first, n);
-        AnchorForget(i);
+        cxrs_xforms_new_tree(_xforms, i, first, n);
         Moved(i);
         SceneDb.Objects.Mark(i, Dirty.Tree);
     }
@@ -910,7 +873,7 @@ public static unsafe partial class DbAnim
             int now = CX.Alloy.Seam.ObjectSlots.PartByName(parent, name);
             if (now == SceneDb.ObjAttachPart[c]) continue;
             SceneDb.ObjAttachPart[c] = now;
-            AnchorForget(c);
+            _rows[c].SnapTo = 0;
             _reanchored++;
             SceneDb.Objects.Mark(c, Dirty.Xform);
         }
@@ -938,7 +901,7 @@ public static unsafe partial class DbAnim
         _visScaleTo[i] = v.Target;
         _visScaleRate[i] = v.Rate;
         if (v.Immediate == 0) ActiveAdd(i);
-        else { _anchor.VisScaleSeq++; Moved(i); }
+        else { _head->Scales++; Moved(i); }
     }
 
     /// <summary>The scene's animate gate is seam-scene's own column (<see cref="SceneDb.SceneAnimOn"/>, set

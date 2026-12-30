@@ -113,11 +113,6 @@ public static partial class SceneDb
     public static readonly DbTable Parts = new(SceneTable.Parts, MaxParts);
     public static readonly DbTable Cameras = new(SceneTable.Cameras, MaxCameras);
 
-    /// <summary>Per-part monotonic stamp updated only on <c>Dirty.Anim | Dirty.Xform | Dirty.Tree</c> so
-    /// <c>Dirty.Deform</c>/<c>Dirty.Material</c> marks behind a dirty cursor do not force a recompose.</summary>
-    internal static readonly Lent<long> PartPoseClock = Parts.PoseClock;
-    internal static long PartPoseSeq => Parts.PoseSeq;
-
     /// <summary>What the tables retired and refused, for the <c>/alloy</c> line: empty while nothing has. A refusal changed nothing, so
     /// what it stands for is a caller that kept a handle, or an index, longer than its record.</summary>
     internal static string TableStats()
@@ -135,7 +130,9 @@ public static partial class SceneDb
         string cast = CasterTable.Audited();
         if (cast.Length != 0) all += " | casters:" + cast;
         string lit = LightRig.Audited();
-        return lit.Length == 0 ? all : all + " | lights:" + lit;
+        if (lit.Length != 0) all += " | lights:" + lit;
+        string stands = DbAnim.XformsAudited();
+        return stands.Length == 0 ? all : all + " | transforms:" + stands;
     }
 
     /// <summary><see cref="TableStats"/> without the audit's part.</summary>
@@ -161,7 +158,7 @@ public static partial class SceneDb
     // ---- objects (the CAurObject records) ----
     public static readonly Col<ObjKind> ObjKindOf = Bind<ObjKind>(nameof(ObjKindOf), MaxObjects);
     /// <summary>The model the object was created from (null for an empty/text object); its LOD siblings in <see cref="ObjLod"/>.</summary>
-    public static readonly ModelColumn ObjModel = new(MaxObjects, "ObjModelRow");
+    public static readonly ModelColumn ObjModel = new(MaxObjects, "ObjModelRow", objects: true);
     public static readonly Col<DbId> ObjScene = Bind<DbId>(nameof(ObjScene), MaxObjects);
     /// <summary>The last scene the object joined: what <c>CAurBehaviorCrossSceneAttach::SetScene(old,new)</c>
     /// @0x68c250 keeps at +0x70, so a control the game moved into a viewport scene goes back there.</summary>

@@ -475,8 +475,9 @@ public sealed unsafe partial class ObjectSlots
         if (p < 0) return 0;
         SceneDb.PartPos[p] = pos.V;
         SceneDb.PartRot[p] = rot.Q;
-        SceneDb.Touch(id, Dirty.Anim | Dirty.Xform);
-        DbAnim.PoseWritten(id);
+        DbId owner = SceneDb.PartObj[p];   // the name may be a grafted piece's
+        SceneDb.Touch(owner, Dirty.Anim | Dirty.Xform);
+        DbAnim.PoseWritten(owner);
         return 1;
     }
 

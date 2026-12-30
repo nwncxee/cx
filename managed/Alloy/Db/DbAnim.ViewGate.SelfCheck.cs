@@ -283,6 +283,14 @@ public static unsafe partial class DbAnim
         ViewLatch(Vector3.Zero, Vector3.UnitY, 45f, 1.8f, 0.1f, 200f, default, hasSun: false, 0f);
     }
 
+    private static void ViewLatch(Vector3 pos, Vector3 fwd, float fovy, float aspect, float near, float far, Vector3 sun, bool hasSun, float longestShadow)
+    {
+        XformLooks looks = Looks(pos, fwd, fovy, aspect, near, far, sun, hasSun, longestShadow);
+        cxrs_xforms_look(_xforms, &looks, null);
+    }
+
+    private static void ViewGatherLamps(Vector3 focus, float cubeDist) => ViewLook(null, focus, cubeDist);
+
     /// <summary>The game asking one object to step again, from inside the walk, gets that step. Oracle: the wave's 2 m/s.</summary>
     private static void ExternalAnimateSteps(Checker check, DbId world)
     {

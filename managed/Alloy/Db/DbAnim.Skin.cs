@@ -60,11 +60,7 @@ public static unsafe partial class DbAnim
             ObjAnim f = _flags[i];
             if ((f & ObjAnim.SkinDue) == 0) continue;
             _flags[i] &= ~ObjAnim.SkinDue;
-            if ((f & ObjAnim.ChildrenDue) != 0)
-            {
-                _flags[i] &= ~ObjAnim.ChildrenDue;
-                PlaceChildren(i);
-            }
+            if ((f & ObjAnim.ChildrenDue) != 0) Compose(i, way: How.Carried);
             DbId obj = SceneDb.Objects.IdAt(i);
             SkinObject(obj);
             SkinPieces(obj, 0);
@@ -276,7 +272,7 @@ public static unsafe partial class DbAnim
             int ci = c.Index;
             if (_hasSkin[ci])
             {
-                if (_composeAt[ci] != _poseGen || Stale(ci)) ComposeObject(c);
+                Compose(ci, way: How.IfStale);
                 _flags[ci] &= ~ObjAnim.SkinDue;
                 SkinObject(c);
             }

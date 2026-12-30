@@ -19,7 +19,7 @@ internal sealed class SceneSession : IDisposable
     private readonly List<Action> _back = [];
     private readonly Checker _check;
 
-    internal SceneSession(Checker check, ExtenderLog log)
+    internal SceneSession(Checker check, ExtenderLog log, Action<Dictionary<string, ModelDef>>? models = null)
     {
         _check = check;
         check.Expect(SceneDb.Objects.Live == 0 && SceneDb.Scenes.Live == 0,
@@ -51,7 +51,7 @@ internal sealed class SceneSession : IDisposable
         TileBuild.BorderWindow(false);
 
         var source = new Source();
-        SceneFeedScript.Models(source.Models);
+        (models ?? SceneFeedScript.Models)(source.Models);
         Hold(ModelCache.BudgetOverride, v => ModelCache.BudgetOverride = v, long.MaxValue);
         Hold(ModelCache.EvictingAfter, v => ModelCache.EvictingAfter = v, MeshArena.Forget);
         Hold(ModelCache.Evicting, v => ModelCache.Evicting = v, static m => { TileBuild.Forget(m); DrawRecipe.Forget(m); });
@@ -199,6 +199,30 @@ internal sealed unsafe class SceneSlotsByHand(SeamRegistry seam)
     internal int Amputate(DbId from, string node)
     {
         fixed (byte* n = Z(node)) return ((delegate* unmanaged<nint, nint, int>)GobAt(46))(Facade.ObjectShell(from), (nint)n);
+    }
+
+    /// <summary>A behaviour of the game's own put on an object, 0 to take it away.</summary>
+    internal void Behave(nint self, nint behaviour) => ((delegate* unmanaged<nint, nint, void>)GobAt(22))(self, behaviour);
+
+    internal bool Listen(nint self, string to, delegate* unmanaged<nint, nint, nint, void> heard)
+    {
+        fixed (byte* n = Z(to)) return ((delegate* unmanaged<nint, nint, nint, nint, nint>)GobAt(11))(self, (nint)heard, (nint)n, 0) != 0;
+    }
+
+    /// <summary>A part placed in the world, or in its parent with <paramref name="local"/>.</summary>
+    internal int PlacePart(nint self, string node, Vector3 at, Quaternion q, bool local)
+    {
+        fixed (byte* n = Z(node)) return ((delegate* unmanaged<nint, nint, EVec, EQuat, int>)GobAt(local ? 41 : 39))(self, (nint)n, EVec.From(at), EQuat.From(q));
+    }
+
+    internal bool PartAt(nint self, string node, out Vector3 at, out Quaternion q)
+    {
+        EVec v = default;
+        EQuat r = default;
+        int found;
+        fixed (byte* n = Z(node)) found = ((delegate* unmanaged<nint, nint, EVec*, EQuat*, int>)GobAt(40))(self, (nint)n, &v, &r);
+        (at, q) = (v.V, r.Q);
+        return found != 0;
     }
 
     internal bool Attach(DbId rider, DbId to, string node, int mode)

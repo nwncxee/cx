@@ -57,10 +57,10 @@ internal static unsafe partial class FacadeSelfCheck
             check.Expect(SceneDb.ObjScene[fx.Index].Value == sc.Value, "an effect on a part it found joins the target's scene");
             check.Expect(SceneDb.ObjAttachPart[fx.Index] == impact, "the effect rides the part named impact");
             Facade.SetXform(target, ts, new Vector3(10f, 0f, 0f), Quaternion.Identity);
-            DbAnim.SnapAttached(fx.Index);
+            DbAnim.ObjectWorld(fx);
             Vector3 first = SceneDb.ObjPos[fx.Index];
             Facade.SetXform(target, ts, new Vector3(20f, 0f, 0f), Quaternion.Identity);
-            DbAnim.SnapAttached(fx.Index);
+            DbAnim.ObjectWorld(fx);
             Vector3 second = SceneDb.ObjPos[fx.Index];
             check.Expect(first == new Vector3(10f, 0f, 2f) && second == new Vector3(20f, 0f, 2f),
                 $"the effect follows the impact part as the target moves ({first}, then {second})");

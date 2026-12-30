@@ -28,13 +28,13 @@ use cx_core::alloy::db::anim::{
     dangly_choose_path, dangly_fade_step, dangly_mean_wind, dangly_near_rest,
     dangly_part_box_touches, dangly_posed_check, dangly_reach, dangly_sphere_touches_aabb,
     dangly_wall_budget_check, dangly_wall_pose_held, dangly_wall_source_ok, dyn_morph_plan,
-    dyn_splitmix64, event_collect_window, event_depth_can_enter, lod_choose, lod_clamp_level,
+    dyn_splitmix64, event_collect_window, event_depth_can_enter,
     lod_levels_from_flags, lookat_angles, lookat_ease, lookat_fade_step, lookat_sanitize_limits,
     lookat_step_rot, rate_choose_band3, rate_choose_band4, rate_choose_crowd_scale,
     rate_choose_effective_band, rate_choose_rank_band, rate_compute_rank_cutoffs, rate_rests_dangly,
     rate_step_time, skin_build_slot_nodes, skin_map_node, skin_name_eq_ascii_ci, skin_name_is_root,
     skin_palette_tail_plan, skin_slot_count, skin_store_affine, stitch_cell_key_f32,
-    stitch_pack_bone_indices, stitch_pair_key, viewgate_sun_shadow_run, weave_matrix_near,
+    stitch_pack_bone_indices, stitch_pair_key, weave_matrix_near,
     weave_normal_changed, weave_reortho_tangent,
 };
 use cx_core::alloy::sims::{Mat4F, QuatXyzw, Vec3F, Vec4F};
@@ -834,34 +834,6 @@ pub unsafe extern "C" fn cxrs_p18_db_anim_dangly_part_box_touches(
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_db_anim_lod_levels(has_level1: u8, has_level2: u8) -> u8 {
     lod_levels_from_flags(has_level1 != 0, has_level2 != 0)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_anim_lod_clamp(want: i32, levels: u8, enabled: u8) -> u8 {
-    lod_clamp_level(want, levels, enabled != 0)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_anim_lod_choose(
-    d2: f32,
-    near: f32,
-    far: f32,
-    cur: i32,
-    enabled: u8,
-    scale_factor: f32,
-    hyst: f32,
-    has_alternate: u8,
-) -> i32 {
-    lod_choose(d2, near, far, cur, enabled != 0, scale_factor, hyst, has_alternate != 0)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_anim_viewgate_sun_run(
-    longest_shadow: f32,
-    radius: f32,
-    sun_z: f32,
-) -> f32 {
-    viewgate_sun_shadow_run(longest_shadow, radius, sun_z)
 }
 
 #[unsafe(no_mangle)]

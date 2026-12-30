@@ -61,6 +61,9 @@ internal static unsafe class AlloyCamera
     /// <summary>The world view's measured state -- what the Alloy frame takes its view and projection from.</summary>
     internal static ref readonly AlloyView WorldView => ref _worldView;
 
+    /// <summary>A world view as if one had been measured, for a check; answers the one that was.</summary>
+    internal static AlloyView WorldViewForCheck(in AlloyView v) { AlloyView was = _worldView; _worldView = v; return was; }
+
     /// <summary>Measure a view from the scene database's own camera record. The seam has already done this
     /// arithmetic to publish the frame, so it HANDS the answer over rather than letting the renderer re-derive
     /// it -- re-deriving is how the pass and the snapshot end up describing two different cameras one frame

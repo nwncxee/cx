@@ -553,7 +553,7 @@ public static partial class TileBuild
         DbFeed.InitObject(o);
         // ...and the animation runtime's per-object state, which is where the COMPOSE's staleness lives. A
         // recycled slot keeps the previous tenant's _from* snapshot and compose generation, so without this
-        // ComposeIndex early-returns on a brand-new object and its parts keep the OLD tenant's world
+        // the compose finds nothing to do on a brand-new object and its parts keep the OLD tenant's world
         // matrices -- which is a static whose hit box sits wherever the last object stood. It is why the
         // first area load worked (fresh slots) and every area after it did not.
         DbAnim.ObjectCreated(obj);

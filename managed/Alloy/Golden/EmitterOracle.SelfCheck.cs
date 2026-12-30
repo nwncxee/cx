@@ -15,6 +15,9 @@ internal static class EmitterOracle
     /// <summary>What the C library and the processor that recorded the table make of <see cref="Maths"/>.</summary>
     private const string Recorded = "f644b2a4";
 
+    /// <summary>Whether this machine works out the last bit as the one that recorded did.</summary>
+    internal static bool MathsAsRecorded(out string maths) => (maths = Maths()) == Recorded;
+
     /// <summary>A digest of the sines, cosines and powers a particle's launch and flight take, which are the C library's and not the
     /// same to the last bit in every one, and of a turn, whose products and sums <c>System.Numerics</c> fuses on a processor that can.</summary>
     private static string Maths()
@@ -44,7 +47,7 @@ internal static class EmitterOracle
         List<string> rows = RecipeOracle.EmitterRows(check, log, null), again = RecipeOracle.EmitterRows(check, log, null);
         int at = rows.Zip(again).TakeWhile(static r => r.First == r.Second).Count();
         check.Expect(rows.Count == again.Count && at == rows.Count, $"a second run records what the first did, not `{again.ElementAtOrDefault(at)}` for `{rows.ElementAtOrDefault(at)}`");
-        if (Maths() != Recorded) check.Skip($"the C library's sine, cosine and power, or how the processor rounds a turn, are not those the table was recorded with ({Maths()}), and a particle is said to its last bit");
+        if (!MathsAsRecorded(out string maths)) check.Skip($"the C library's sine, cosine and power, or how the processor rounds a turn, are not those the table was recorded with ({maths}), and a particle is said to its last bit");
         else TexOracle.Compare(check, rows, "golden/EmitterOracle", "emitter-oracle", said => RecipeOracle.EmitterRows(check, log, said));
         log.Info(check.Ok ? $"EmitterOracle.SelfCheck: passed ({rows.Count} rows)" : "EmitterOracle.SelfCheck: FAILED");
     }

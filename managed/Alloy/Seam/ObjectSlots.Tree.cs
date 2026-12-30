@@ -47,7 +47,7 @@ public sealed unsafe partial class ObjectSlots
         if (p < 0) { GateRefused(nm, on); return 0; }
         if (on == 0) _tree.GatesOff++; else _tree.GatesOn++;
         SceneDb.PartEnabled[p] = on != 0;
-        SceneDb.Touch(id, Dirty.Visible | Dirty.Tree);
+        SceneDb.Touch(SceneDb.PartObj[p], Dirty.Visible | Dirty.Tree);   // the name may be a grafted piece's
         return 1;
     }
 
@@ -90,6 +90,7 @@ public sealed unsafe partial class ObjectSlots
         InheritShift(child, id);
         // The engine force-enables the whole path to the graft, so a disabled ancestor cannot hide it.
         for (int p = at; p >= 0; p = SceneDb.PartParent[p]) SceneDb.PartEnabled[p] = true;
+        if (SceneDb.PartObj[at] != id) SceneDb.Touch(SceneDb.PartObj[at], Dirty.Visible | Dirty.Tree);
         // ...and sets the process flag, so the next Gob::ProcessGob re-gates the whole composition: the path
         // stays on because geometry now hangs below it, every other dummy subtree collapses again.
         PartGate.Reflow(id);
