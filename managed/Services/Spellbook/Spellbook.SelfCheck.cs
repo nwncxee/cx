@@ -2439,7 +2439,169 @@ internal static class SpellbookSelfCheck
             }
         }
 
+        CheckIsland(check, body, small);
+
         log.Info(check.Ok ? "Spellbook.SelfCheck: passed" : "Spellbook.SelfCheck: FAILED");
+    }
+
+    /// <summary>29. Quickcast's island: its size follows the spells while the corner it grows from holds still, on
+    /// every side; it stays on the screen; only what it shows takes the pointer; and a drag moves the corner.</summary>
+    private static void CheckIsland(Checker check, GlyphAtlas body, GlyphAtlas small)
+    {
+        var place = SpellbookKnobs.IslandPlacement;
+        bool compact = SpellbookKnobs.QuickcastCompact.V, locked = SpellbookKnobs.QuickcastLocked.V, island = SpellbookKnobs.QuickcastIsland.V;
+        bool through = SpellbookKnobs.QuickcastClickThrough.V, ascending = SpellbookKnobs.QuickcastAscending.V, placed = place.Placed.V;
+        int grow = SpellbookKnobs.IslandGrow.V, perLine = SpellbookKnobs.IslandPerLine.V;
+        string ctx = SpellbookKnobs.QuickcastContext.V, ap = place.AnchorPoint.V, mode = place.AnchorMode.V;
+        float px = place.X.V, py = place.Y.V, ox = place.OffX.V, oy = place.OffY.V;
+        try
+        {
+            SpellbookKnobs.QuickcastCompact.V = true;
+            SpellbookKnobs.QuickcastLocked.V = true;
+            SpellbookKnobs.QuickcastClickThrough.V = false;
+            SpellbookKnobs.QuickcastAscending.V = false;
+            SpellbookKnobs.QuickcastContext.V = SpellbookKnobs.ContextOff;
+            SpellbookKnobs.QuickcastIsland.V = true;
+            SpellbookKnobs.IslandGrow.V = RustHost.IslandGrowAuto;
+            SpellbookKnobs.IslandPerLine.V = 4;
+            place.AnchorMode.V = UiAnchor.ModeAuto;
+
+            uint castId = 0;
+            int menus = 0;
+            var qc = new QuickcastWindow { Open = true, OnCast = (e, _) => castId = e.SpellId, OnWindowContextMenu = (_, _) => menus++ };
+            qc.AttachFrame(new Window(0, 0, 0, 0));
+            var bg = new VertexBatch(body.SolidU, body.SolidV);
+            var fg = new VertexBatch(small.SolidU, small.SolidV);
+            var icons = new List<SpellIconQuad>();
+            var none = new HashSet<uint>();
+            SpellbookSnapshot Spells(params int[] perLevel)
+            {
+                var snap = new SpellbookSnapshot();
+                for (int lv = 0; lv < perLevel.Length; lv++)
+                    for (int k = 0; k < perLevel[lv]; k++)
+                    {
+                        uint id = (uint)(700 + lv * 100 + k);
+                        snap.ReadySpells.Add(new ReadySpellEntry(id, 0, 10, (byte)lv, 0, 0, false, 2,
+                            new SpellInfo { SpellId = id, Name = $"Spell L{lv}_{k}", Icon = "is_mmissile", Defined = true }));
+                    }
+                return snap;
+            }
+            void Draw(SpellbookSnapshot snap)
+            {
+                bg.Clear(); fg.Clear(); icons.Clear();
+                qc.Draw(snap, none, null, bg, fg, body, small, icons);
+            }
+            void At(float x, float y)
+            {
+                place.SavePosition(x, y, 0f, 0f, 1280, 720);
+                qc.Layout(1280, 720, 1f);
+            }
+            uint CastAt(float x, float y)
+            {
+                castId = 0;
+                qc.MouseButton(true, 1, x, y, 0);
+                qc.MouseButton(false, 1, x, y, 0);
+                return castId;
+            }
+            static bool Near(float a, float b) => MathF.Abs(a - b) < 1.01f;
+            SpellbookSnapshot few = Spells(0, 1), more = Spells(0, 3, 6);
+
+            // Each quarter of the screen: the corner holds still, the other sides move out, and an emptied list is gone.
+            bool grows = true;
+            foreach ((float cx, float cy) in new[] { (100f, 100f), (1100f, 100f), (100f, 600f), (1100f, 600f) })
+            {
+                At(cx, cy);
+                bool left = cx > 640f, up = cy > 360f;
+                Draw(few);
+                float w = qc.W, h = qc.H;
+                grows &= Near(left ? qc.X + w : qc.X, cx) && Near(up ? qc.Y + h : qc.Y, cy);
+                Draw(more);
+                // Four a line: level 2 takes two lines and level 1 one.
+                grows &= Near(qc.W, w + 3f * 38f) && Near(qc.H, h + 40f + 38f)
+                         && Near(left ? qc.X + qc.W : qc.X, cx) && Near(up ? qc.Y + qc.H : qc.Y, cy);
+                Draw(new SpellbookSnapshot());
+                grows &= qc.W == 0f && qc.H == 0f && !qc.HitTest(cx, cy);
+            }
+            check.Expect(grows, "the island grows and shrinks with its spells away from each quarter's corner, and an empty locked one takes no room");
+
+            // Growing right, a level's first icon is beside its label at the left; growing left, both are at the right.
+            At(100f, 100f);
+            Draw(more);
+            uint first = CastAt(qc.X + 10f + 26f + 17f, qc.Y + 10f + 17f), next = CastAt(qc.X + 10f + 26f + 38f + 17f, qc.Y + 10f + 17f);
+            At(1100f, 100f);
+            Draw(more);
+            uint firstL = CastAt(qc.X + qc.W - 10f - 26f - 17f, qc.Y + 10f + 17f), nextL = CastAt(qc.X + qc.W - 10f - 26f - 38f - 17f, qc.Y + 10f + 17f);
+            check.Expect((first, next, firstL, nextL) == (900u, 901u, 900u, 901u),
+                $"an island growing left runs its icons from the right (right={first},{next}, left={firstL},{nextL})");
+
+            // Level 2's second line holds two of four, so the place of a third is empty and the game's; a label is the island's.
+            At(100f, 100f);
+            Draw(more);
+            float emptyX = qc.X + 10f + 26f + 3f * 38f + 17f, emptyY = qc.Y + 10f + 38f + 17f, labelX = qc.X + 20f, labelY = qc.Y + 10f + 17f;
+            bool passes = !qc.HitTest(emptyX, emptyY) && qc.HitTest(labelX, labelY);
+            qc.MouseButton(true, 3, labelX, labelY, 0);
+            qc.MouseButton(false, 3, labelX, labelY, 0);
+            qc.MouseMove(labelX, labelY);
+            passes &= menus == 1 && !qc.MouseWheel(1f);
+            SpellbookKnobs.QuickcastClickThrough.V = true;
+            passes &= !qc.HitTest(labelX, labelY);
+            SpellbookKnobs.QuickcastClickThrough.V = false;
+            check.Expect(passes, $"an island's empty space and the wheel are the game's, and a level label opens the menu until click-through is on (menus={menus})");
+
+            // More than the screen holds: it fills the height and scrolls, wholly on the screen.
+            At(1100f, 300f);
+            Draw(Spells(40, 40, 40, 40, 40, 40, 40, 40, 40, 40));
+            check.Expect(qc.X >= 0f && qc.Y >= 0f && qc.X + qc.W <= 1280f && qc.Y + qc.H <= 720f && qc.H > 400f,
+                $"an island with too many spells stays on the screen (x={qc.X}, y={qc.Y}, w={qc.W}, h={qc.H})");
+
+            // The list view is as wide as its longest name.
+            SpellbookKnobs.QuickcastCompact.V = false;
+            At(100f, 100f);
+            Draw(few);
+            float shortW = qc.W;
+            SpellbookSnapshot named = Spells(0, 1);
+            named.ReadySpells.Add(new ReadySpellEntry(950, 0, 10, 1, 0, 0, false, 2,
+                new SpellInfo { SpellId = 950, Name = "A Spell With a Rather Long Name", Icon = "is_mmissile", Defined = true }));
+            Draw(named);
+            check.Expect(qc.W > shortW, $"the island's list view is as wide as its longest name (short={shortW}, long={qc.W})");
+            SpellbookKnobs.QuickcastCompact.V = true;
+
+            // Unlocked, an empty island still shows its strip; dragging it across the screen turns the island around.
+            SpellbookKnobs.QuickcastLocked.V = false;
+            At(100f, 100f);
+            Draw(new SpellbookSnapshot());
+            bool strip = qc.W > 0f && qc.HitTest(qc.X + 5f, qc.Y + 4f);
+            Draw(more);
+            float gx = qc.X + 30f, gy = qc.Y + 4f, dw = qc.W, dh = qc.H;
+            strip &= qc.MouseButton(true, 1, gx, gy, 0);
+            qc.MouseMove(gx + 900f, gy + 400f);
+            float movedX = qc.X, movedY = qc.Y;
+            Draw(more);
+            strip &= qc.MouseButton(false, 1, gx + 900f, gy + 400f, 0);
+            check.Expect(strip && Near(qc.X, movedX) && Near(qc.Y, movedY) && qc.X > 900f && Near(qc.CornerX, movedX + dw) && Near(qc.CornerY, movedY + dh),
+                $"the strip moves the island, which then grows from its far corner (x={qc.X}, y={qc.Y}, corner={qc.CornerX},{qc.CornerY})");
+
+            // Back to a window: its own place and size, untouched by the island's.
+            SpellbookKnobs.QuickcastIsland.V = false;
+            qc.Layout(1280, 720, 1f);
+            check.Expect(!qc.Island && qc.W >= 140f && qc.H >= 100f, $"leaving island mode brings the window back (w={qc.W}, h={qc.H})");
+        }
+        finally
+        {
+            SpellbookKnobs.QuickcastCompact.V = compact;
+            SpellbookKnobs.QuickcastLocked.V = locked;
+            SpellbookKnobs.QuickcastIsland.V = island;
+            SpellbookKnobs.QuickcastClickThrough.V = through;
+            SpellbookKnobs.QuickcastAscending.V = ascending;
+            SpellbookKnobs.QuickcastContext.V = ctx;
+            SpellbookKnobs.IslandGrow.V = grow;
+            SpellbookKnobs.IslandPerLine.V = perLine;
+            place.AnchorMode.V = mode;
+            place.AnchorPoint.V = ap;
+            place.X.V = px; place.Y.V = py;
+            place.OffX.V = ox; place.OffY.V = oy;
+            place.Placed.V = placed;
+        }
     }
 
     private static SpellbookSnapshot SnapWithCosts(byte ownedMetaMask, string charKey = "")
