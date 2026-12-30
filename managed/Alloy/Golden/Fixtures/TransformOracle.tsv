@@ -12314,3 +12314,61 @@ hits	a long session: everybody leaves, frame 1	0 boxes in 1 folds, 1 skipped; -
 answers	a long session: everybody leaves, frame 1	-
 said	a long session: everybody leaves, frame 1	-
 dirty	a long session: everybody leaves, frame 2	objects -; parts -, 2 takes, 0+0 marked again
+world	parts of pieces: before, frame 1	11 a1d73cc7: o1.0 0/4/0 r2.1213202 3c113fd7
+parts	parts of pieces: before, frame 1	11 d0bf902d: o1 13@1 0.5/4.5/1.5 4a7190b2
+placed	parts of pieces: before, frame 1	11 f96ad043: o1.0 0/4/0 0/0/0/1 x1 told
+hang	parts of pieces: before, frame 1	11 9e4fe0d5: o1 carries 10 9 8 6 3 5 2
+dirty	parts of pieces: before, frame 1	objects 11 4041875b: o1=151; parts 39 e6d5317a: p1=128, 0 takes, 128+0 marked again
+composed	parts of pieces: before, frame 1	in all 11 parts 39 by other 2 by dirtylist 8 by parent 1; 11 47716d65: o1x1; roots o1x11
+snapped	parts of pieces: before, frame 1	snaps 10 unchanged 7 on a graft 1
+stepped	parts of pieces: before, frame 1	stepped 1 of the world 1 world passes 1 skin only 1; -
+gate	parts of pieces: before, frame 1	planes dbeeb42e sun 0.6/0/-0.8 for 60, lamps -; out of it -; crowd 0 x1, ranks Infinity/Infinity/Infinity, player o0, eye 0/-20/6
+levels	parts of pieces: before, frame 1	0 swaps, held 0, settled 0, no camera 0, 0 wanted; -; 
+lists	parts of pieces: before, frame 1	active , skins owed 0, flags 11 a8ab9f24: o1=11+carries
+hits	parts of pieces: before, frame 1	11 boxes in 1 folds, 1 skipped; 11 fcfb5b6a: o1 r0.35355338 a19ecdf4
+answers	parts of pieces: before, frame 1	tfo_head grown 1, tfo_hand grown 1, o4 on hair yes, o4 on head_g yes, o5 on rhand yes, o6 on lhand yes, o7 on tip yes, o8 on wings yes, o9 on tail yes, o10 on impact yes, o11 on hair yes
+said	parts of pieces: before, frame 1	-
+world	parts of pieces: before, frame 2	-
+parts	parts of pieces: before, frame 2	-
+placed	parts of pieces: before, frame 2	-
+hang	parts of pieces: before, frame 2	-
+dirty	parts of pieces: before, frame 2	objects -; parts -, 2 takes, 0+39 marked again
+composed	parts of pieces: before, frame 2	-; -; roots -
+snapped	parts of pieces: before, frame 2	-
+stepped	parts of pieces: before, frame 2	world passes 1; -
+lists	parts of pieces: before, frame 2	active , skins owed 0, flags -
+hits	parts of pieces: before, frame 2	0 boxes in 1 folds, 1 skipped; -
+answers	parts of pieces: before, frame 2	-
+world	parts of pieces: head_g is put in its parent at 0/0/1	o4.0 0/4/2.875 r2.1213202 2a60db6d | o11.0 0/4/3.125 r2.1213202 1ee50111
+parts	parts of pieces: head_g is put in its parent at 0/0/1	o2 3@17 0/4/3.125 0deea880 | o4 2@25 0/4/2.875 f2d1a441 | o11 2@47 0/4/3.125 55691834
+placed	parts of pieces: head_g is put in its parent at 0/0/1	o4.0 0/4/2.875 0/0/0/1 x1 told | o11.0 0/4/3.125 0/0/0/1 x1 told
+dirty	parts of pieces: head_g is put in its parent at 0/0/1	objects o2=9 o11=1 o4=1; parts -, 1 takes, 1+0 marked again
+composed	parts of pieces: head_g is put in its parent at 0/0/1	in all 3 parts 7 by dirtylist 1 by child 2; o2x1 o4x1 o11x1; roots o1x3
+snapped	parts of pieces: head_g is put in its parent at 0/0/1	snaps 5 carried 2 unchanged 3 on a graft 2
+hits	parts of pieces: head_g is put in its parent at 0/0/1	3 boxes in 1 folds, 1 skipped; o2 r0.17677669 bca78f28 | o4 r0.17677669 bca78f28 | o11 r0.17677669 ee4d0a44
+answers	parts of pieces: head_g is put in its parent at 0/0/1	head_g 1
+world	parts of pieces: hair is put in its parent at 0/0/2	o11.0 0/4/4.875 r2.1213202 1a7539ec
+parts	parts of pieces: hair is put in its parent at 0/0/2	o2 3@17 0/4/4.875 13905ca6 | o11 2@47 0/4/4.875 900eb64c
+placed	parts of pieces: hair is put in its parent at 0/0/2	o11.0 0/4/4.875 0/0/0/1 x1 told
+dirty	parts of pieces: hair is put in its parent at 0/0/2	objects o2=9 o11=1; parts -, 2 takes, 1+0 marked again
+composed	parts of pieces: hair is put in its parent at 0/0/2	in all 2 parts 5 by dirtylist 1 by child 1; o2x1 o11x1; roots o1x2
+snapped	parts of pieces: hair is put in its parent at 0/0/2	snaps 3 carried 2 unchanged 3 on a graft 2
+hits	parts of pieces: hair is put in its parent at 0/0/2	2 boxes in 1 folds, 1 skipped; o11 r0.17677669 32b58c39
+answers	parts of pieces: hair is put in its parent at 0/0/2	hair 1
+world	parts of pieces: hair is put in the world at 0/4/5	o11.0 0/4/5 r2.1213202 14a2f5e1
+parts	parts of pieces: hair is put in the world at 0/4/5	o2 3@17 0/4/5 d91872ff | o11 2@47 0/4/5 956be511
+placed	parts of pieces: hair is put in the world at 0/4/5	o11.0 0/4/5 0/0/0/1 x1 told
+dirty	parts of pieces: hair is put in the world at 0/4/5	objects o2=9; parts -, 2 takes, 1+0 marked again
+snapped	parts of pieces: hair is put in the world at 0/4/5	snaps 2 carried 2 unchanged 2 on a graft 1
+hits	parts of pieces: hair is put in the world at 0/4/5	2 boxes in 1 folds, 1 skipped; o11 r0.17677669 fad0bc6e
+world	parts of pieces: and stays there, frame 1	-
+parts	parts of pieces: and stays there, frame 1	-
+placed	parts of pieces: and stays there, frame 1	-
+dirty	parts of pieces: and stays there, frame 1	objects -; parts -, 2 takes, 0+0 marked again
+composed	parts of pieces: and stays there, frame 1	-; -; roots -
+snapped	parts of pieces: and stays there, frame 1	-
+hits	parts of pieces: and stays there, frame 1	0 boxes in 1 folds, 1 skipped; -
+answers	parts of pieces: and stays there, frame 1	-
+dirty	parts of pieces: and stays there, frame 2	objects -; parts -, 1 takes, 0+0 marked again
+dirty	parts of pieces: everybody leaves, frame 1	objects 11 1af70ddc: o2=273; parts 39 ce97a1e4: p21=256, 1 takes, 32+0 marked again
+dirty	parts of pieces: everybody leaves, frame 2	objects -; parts -, 2 takes, 0+0 marked again

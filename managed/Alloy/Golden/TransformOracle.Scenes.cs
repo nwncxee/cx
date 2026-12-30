@@ -48,6 +48,7 @@ internal sealed unsafe partial class TransformScript
         Chapter("a crowd", Crowd);
         Chapter("two changes at once", Pairs);
         Chapter("a long session", LongSession);
+        Chapter("parts of pieces", OfPieces);
     }
 
     private void Standing()
@@ -688,6 +689,25 @@ internal sealed unsafe partial class TransformScript
         SceneDb.PartScale[PartOf(of[0], 1)] = 1f; SceneDb.TouchPart(PartOf(of[0], 1), Dirty.Xform); Frames("back", 2);
         SceneDb.TouchPart(PartOf(of[0], 2), Dirty.Material); Frame("a part's stuff alone"); SceneDb.TouchPart(PartOf(of[0], 2), Dirty.Anim); SceneDb.TouchPart(PartOf(of[0], 3), Dirty.Anim); Frame("two parts posed");
         _panels = true; SceneDb.TouchPart(PartOf(of[4], 1), Dirty.Tree); Frame("a part's tree, with a panel");
+    }
+
+    /// <summary>The man is told what becomes of a part that is his head's.</summary>
+    private void OfPieces()
+    {
+        List<DbId> of = Outfit("tfo_man", new Vector3(0, 4, 0), plays: false);
+        (DbId man, DbId head, DbId helm) = (of[0], of[1], Make("tfo_helm"));
+        Rides(helm, man, "hair");
+        Frames("before", 2);
+        void Puts(string node, Vector3 at, bool local)
+        {
+            Say($"{node} {_call.PlacePart(Shell(man), node, at, Quaternion.Identity, local)}");
+            Frame($"{node} is put {(local ? "in its parent" : "in the world")} at {V(at)}");
+            _check.Expect(Vector3.Distance(SceneDb.ObjWorld[helm.Index].Translation, SceneDb.PartWorld[PartOf(head, 2)].Translation) < 1e-5f, $"the helm goes where {node} takes the hair");
+        }
+        Puts("head_g", new Vector3(0, 0, 1), true);
+        _check.Expect(Vector3.Distance(SceneDb.PartWorld[PartOf(head, 1)].Translation, SceneDb.ObjWorld[head.Index].Translation + Vector3.UnitZ) < 1e-5f, "a part of his head is where he was told to put it");
+        Puts("hair", new Vector3(0, 0, 2), true); Puts("hair", new Vector3(0, 4, 5), false);
+        Frames("and stays there", 2);
     }
 
     private void Crowd()
