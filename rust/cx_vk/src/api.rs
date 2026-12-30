@@ -1137,6 +1137,11 @@ pub fn fx_frame_gen_shown(dev: &Device) -> Outcome<u64> {
     dev.game("fx_frame_gen_shown", |_, b| Ok(b.exec.frame_gen.shown))
 }
 
+/// Frames generated so far from the depth and motion FSR dilated (game).
+pub fn fx_frame_gen_shared(dev: &Device) -> Outcome<u64> {
+    dev.game("fx_frame_gen_shared", |_, b| Ok(b.exec.frame_gen.shared))
+}
+
 /// What a DoF (`which` false) or FSR (`which` true) context stands at (game; the resize self-checks' oracle):
 /// contexts made ready this device's life, whether one is current, whether a refusal holds, and the size it was
 /// made for (DoF: `[w, h, 0, 0]`; FSR: `[max w, max h, display w, display h]`).
@@ -1205,4 +1210,9 @@ pub fn chk_move_back(dev: &Device, id: ImageId) -> Outcome<bool> {
 /// The tracked layout of an image for the residency check.
 pub fn chk_layout(dev: &Device, id: ImageId) -> Outcome<i32> {
     dev.game("chk_layout", |_, b| Ok(residency::layout_for_check(b, id)))
+}
+
+/// The frame a present would generate, with no window to show it, for the frame generation check.
+pub fn chk_generate(dev: &Device) -> Outcome<ImageId> {
+    dev.game("chk_generate", present::generate_unseen)
 }

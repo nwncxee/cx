@@ -39,6 +39,10 @@ public sealed unsafe partial class AlloyRenderer
         /// or when G-buffer binds <see cref="NoSoftGbuf"/>.</summary>
         public bool SunActive, SunGbufActive, NoSoftGbufActive;
         public bool SunGbufFailed, NoSoftGbufFailed;
+        /// <summary>What lies on this frame's surfaces (<see cref="VkSurfaces"/>), how many batches a cut could draw, and how many it
+        /// did.</summary>
+        public Surfaces Surfaces;
+        public int Cuttable, Cut;
         /// <summary>The light record index of the static light in each cube slot, -1 for none: the mover debt's <c>uSlotLight</c>.</summary>
         public readonly float[] SlotLight = new float[CasterPass.MaxCubes];
         /// <summary>The light records this frame, the counters the dispatches add to, and <see cref="DeferredBlock"/>.</summary>
@@ -87,6 +91,7 @@ public sealed unsafe partial class AlloyRenderer
         d.SunActive = false;
         d.SunGbufActive = false;
         d.NoSoftGbufActive = false;
+        d.Surfaces = Surfaces.Any;
         d.SunGbufFailed = false;
         d.NoSoftGbufFailed = false;
     }

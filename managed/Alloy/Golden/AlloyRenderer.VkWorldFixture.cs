@@ -24,7 +24,7 @@ public sealed unsafe partial class AlloyRenderer
     internal const int WorldFixtureSide = 64;
 
     /// <summary>Words a pixel's lanes read back as (<see cref="WorldFixtureTexel"/>).</summary>
-    private const int WorldFixtureLanes = 11;
+    private const int WorldFixtureLanes = 12;
 
     /// <summary>The fixture's batches and draws.</summary>
     internal const int WorldFixtureGroups = 5, WorldFixtureDrawN = 6;
@@ -65,11 +65,11 @@ public sealed unsafe partial class AlloyRenderer
         new(4, 7f, 9.5f, 0f),
     ];
 
-    /// <summary>One pixel's lanes as the readback dispatch writes them: G0's four words, G1's four, G2's two, then
-    /// the vis-ID.</summary>
+    /// <summary>One pixel's lanes as the readback dispatch writes them: G0's four words, G1's four, G2's two, the vis-ID, then
+    /// G3's standing water as a float's bits (0 on a frame that keeps none).</summary>
     [StructLayout(LayoutKind.Sequential)]
     internal readonly record struct WorldFixtureTexel(uint G0X, uint G0Y, uint G0Z, uint G0W, uint G1X, uint G1Y, uint G1Z,
-                                                      uint G1W, uint G2X, uint G2Y, uint Id);
+                                                      uint G1W, uint G2X, uint G2Y, uint Id, uint Water);
 
     /// <summary>What one recording of the fixture wrote: the scene depth, the HDR target, each pixel's lanes
     /// (<see cref="WorldFixtureLanes"/> words), the draws the passes counted, and which batches the prepass drew.</summary>
@@ -98,12 +98,18 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>Row <paramref name="y"/> of <see cref="Depth"/>, top first.</summary>
         public ReadOnlySpan<float> DepthRow(int y) => Depth.AsSpan(y * WorldFixtureSide, WorldFixtureSide);
         public readonly bool[] Prepassed = new bool[WorldFixtureGroups];
+        /// <summary>What the frame itself took its surfaces for (<see cref="VkSurfaces"/>), how many batches a cut could draw, and how many
+        /// it did.</summary>
+        public Surfaces Decided;
+        public int Cuttable, Cut;
+        /// <summary>The first recording of the same shot.</summary>
+        public WorldFixtureFrame? First;
     }
 
-    /// <summary>The fixture recorded once per entry of <paramref name="indirect"/>, each twice so the second sees
-    /// built pipelines, the second kept. Null (with <paramref name="why"/>) when a step was refused. Every table, knob and slot the
+    /// <summary>The fixture recorded for each of <paramref name="shots"/>, at least twice so the last sees built pipelines, the last
+    /// kept. Null (with <paramref name="why"/>) when a step was refused. Every table, knob and slot the
     /// fixture touches is back when it returns.</summary>
-    internal static WorldFixtureFrame?[]? VkWorldFixture(VkBackend vk, ExtenderLog log, ReadOnlySpan<bool> indirect, out string why,
+    internal static WorldFixtureFrame?[]? VkWorldFixture(VkBackend vk, ExtenderLog log, ReadOnlySpan<WorldFixtureShot> shots, out string why,
                                                          bool mask = false)
     {
         why = "";
@@ -206,25 +212,29 @@ public sealed unsafe partial class AlloyRenderer
             var block = new CullBlock { DrawN = draws, CompactBelow = groups - 1, SortEnd = groups };
 
             VkColourState s = _vkc;
-            VkDeferredState def = _vkdef;
             s.GbufWritten = true; s.G3Written = false; s.MoverDebt = false;
-            def.SunActive = def.SunGbufActive = def.NoSoftGbufActive = false;
             _mvN = 0;
             foreach (int d in WorldFixtureMovers)
                 _mvDraw[_mvN++] = new MoverDraw { Draw = d, Test = WorldFixturePlan[d].Group == WorldFixtureCutout ? CompareOp.Equal : WorldDepth.NearerOrEqual };
             _mvDangly = false;
             _passFrustumOk = false;
-            var frames = new WorldFixtureFrame?[indirect.Length];
-            for (int m = 0; m < indirect.Length; m++)
+            var frames = new WorldFixtureFrame?[shots.Length];
+            // every shot once ahead of any waiting, so the workers have all there is to build from the start
+            for (int at = 0; at < 2 * shots.Length; at++)
             {
-                bool ind = indirect[m];
-                for (int pass = 0; pass < 2; pass++)
+                int m = at % shots.Length;
+                WorldFixtureShot shot = shots[m];
+                using var pins = new UniformPins();
+                why = WorldFixtureDress(vk, s, shot, img, pins, log);
+                if (why.Length > 0) return null;
+                for (int pass = 0; pass == 0 || at >= shots.Length && WorldFixtureWaits(shot, frames[m]!, pass); pass++)
                 {
-                    var f = new WorldFixtureFrame();
+                    WorldFixtureNextFrame();
+                    var f = new WorldFixtureFrame { First = frames[m]?.First ?? frames[m] };
                     var io = new WorldFixtureIo(lanes, rb, lanePipe, decal, decalPipe, vel, velRb, recipe, maskImg, occlImg, maskRb);
-                    bool ok = ind ? CullPassVk.WithFixtureLists(cmd, cnt, slot, in block, () => WorldFixtureRecordFrame(vk, f, true, io, log))
-                                  : WorldFixtureRecordFrame(vk, f, false, io, log);
-                    if (!ok) { why = $"recording {(ind ? "indirect" : "direct")} was refused"; return null; }
+                    bool ok = shot.Indirect ? CullPassVk.WithFixtureLists(cmd, cnt, slot, in block, () => WorldFixtureRecordFrame(vk, f, shot, io, log))
+                                            : WorldFixtureRecordFrame(vk, f, shot, io, log);
+                    if (!ok) { why = $"recording {shot} was refused"; return null; }
                     frames[m] = f;
                 }
             }
@@ -264,13 +274,14 @@ public sealed unsafe partial class AlloyRenderer
     /// cleared velocity target, then the targets read back
     /// into <paramref name="f"/>. The decal pass runs after the G-buffer pass (a frame runs it before), so the G-buffer
     /// folds no layer and reads as it does without one.</summary>
-    private static bool WorldFixtureRecordFrame(VkBackend vk, WorldFixtureFrame f, bool indirect, in WorldFixtureIo io, ExtenderLog log)
+    private static bool WorldFixtureRecordFrame(VkBackend vk, WorldFixtureFrame f, WorldFixtureShot shot, in WorldFixtureIo io, ExtenderLog log)
     {
+        bool indirect = shot.Indirect;
         BufferId lanes = io.Lanes, rb = io.Rb;
         PipelineId lanePipe = io.LanePipe;
         const int side = WorldFixtureSide;
         VkColourState s = _vkc;
-        var cl = new CommandList("golden world frame", 1 << 18, log);
+        var cl = new CommandList("golden world frame", 5 << 18, log);
         if (!VkFixtureFrame(vk, cl)) return false;
         s.Drawn = s.Skipped = 0;
         s.Snapshot.BeginFrame();
@@ -280,11 +291,16 @@ public sealed unsafe partial class AlloyRenderer
         int* viewport = stackalloc int[4] { 0, 0, side, side };
         bool ids = VkIdBegin(vk, side, side, log);
         _vkDecals.LiveAt = -1;
+        if (shot.Pool && !WorldFixturePool(vk, cl, s, log)) return false;
         if (!VkPrepass(cl, s, vp, viewport, 0.5f, 100f, indirect, CullPassVk.PhasePrepass)) return false;
         VkCopyDepth(cl, s);
-        if (!VkGbufPass(vk, cl, s, vp, viewport, 0.5f, 100f, indirect, VkTargets.ColourDry, gbuf: true, wantG3: false, refl: false,
+        f.Decided = VkSurfaces();
+        VkCutBegin(shot.On);
+        s.G3Written = shot.Puddles;
+        if (!VkGbufPass(vk, cl, s, vp, viewport, 0.5f, 100f, indirect, WorldFixtureTargets(shot), gbuf: true, wantG3: shot.Puddles, refl: false,
                         keep: true, out _))
             return false;
+        (f.Cuttable, f.Cut) = (_vkdef.Cuttable, _vkdef.Cut);
         long drawn = s.Drawn, skipped = s.Skipped;
         // the opaque pair as ground decals, each on its own prepassed surface where it is the nearest
         _batch[0].Decal = true;
@@ -323,11 +339,12 @@ public sealed unsafe partial class AlloyRenderer
         cl.CopyImageToBuffer(new CopyToBufferCmd(s.Depth, new ImageRegion(0, 0, 0, 0), side, side, rb, 0));
         cl.CopyImageToBuffer(new CopyToBufferCmd(s.Hdr, new ImageRegion(0, 0, 0, 0), side, side, rb, px * sizeof(float)));
         ImageId idImg = ids ? _vkIds.Tex : s.TexU2D;
-        ReadOnlySpan<ImageId> read = [s.G0, s.G1, s.G2, idImg];
+        ImageId water = shot.Puddles ? s.G3 : s.Tex2D;
+        ReadOnlySpan<ImageId> read = [s.G0, s.G1, s.G2, idImg, water];
         cl.ReadImages(read);
         cl.SetPipeline(lanePipe);
         cl.BindSet(0, new BindSet(default, [new BufferBinding(SsboSlots.GoldenOut, lanes)],
-                                  [new ImageBinding(0, s.G0), new ImageBinding(1, s.G1), new ImageBinding(2, s.G2), new ImageBinding(3, idImg)],
+                                  [new ImageBinding(0, s.G0), new ImageBinding(1, s.G1), new ImageBinding(2, s.G2), new ImageBinding(3, idImg), new ImageBinding(4, water)],
                                   default));
         cl.Dispatch(side / 8, side / 8);
         if (!io.MaskRb.IsNull && !WorldFixtureMask(vk, cl, s, in vp, viewport, in io)) return false;
@@ -428,7 +445,7 @@ public sealed unsafe partial class AlloyRenderer
         _batch[g].A2c = g == WorldFixtureA2c;
         _gPrepassed[g] = false;
         _batch[g].NoCull = g == 1;
-        _batch[g].Decal = false;
+        _batch[g].Decal = _batch[g].Stained = false;
         _batch[g].Src = Issue.AuroraSrcAlpha;
         _batch[g].Dst = Issue.AuroraOneMinusSrcAlpha;
         _batch[g].Wash = g == WorldFixtureOpaqueEnd ? WashSplit : (byte)0;
@@ -450,6 +467,7 @@ public sealed unsafe partial class AlloyRenderer
             AmbR = 0.2f, AmbG = 0.2f, AmbB = 0.2f, DifR = k, DifG = 1f - k, DifB = 0.5f,
             FeatY = -1f, FeatZ = -1f, FeatW = DrawRecordBlock.EncodeFeatW(false, false),
         };
+        MtrParams.ResetExt(ref _dData[i].Ext);
         _dTexH[i] = default;
         if (g >= WorldFixtureCutout) _dTexH[i][0] = tex;
     }
@@ -511,6 +529,7 @@ public sealed unsafe partial class AlloyRenderer
         layout(binding = 1) uniform usampler2D uG1;
         layout(binding = 2) uniform usampler2D uG2;
         layout(binding = 3) uniform usampler2D uIds;
+        layout(binding = 4) uniform sampler2D uWater;
         layout(std430, binding = {{SsboSlots.GoldenOut}}) writeonly buffer CxGoldenOut { uint uOut[]; };
         void main()
         {
@@ -522,6 +541,7 @@ public sealed unsafe partial class AlloyRenderer
             uOut[o + 4u] = b.x; uOut[o + 5u] = b.y; uOut[o + 6u] = b.z; uOut[o + 7u] = b.w;
             uOut[o + 8u] = c.x; uOut[o + 9u] = c.y;
             uOut[o + 10u] = texelFetch(uIds, p, 0).x;
+            uOut[o + 11u] = floatBitsToUint(texelFetch(uWater, p, 0).x);
         }
         """;
 
@@ -554,6 +574,7 @@ public sealed unsafe partial class AlloyRenderer
         private bool _mvDangly, _frustumOk;
         private int _opaqueEnd, _blendEnd, _waterEnd, _addEnd, _a2cStart, _cutoutStart, _drawN, _recOwnCap;
         private bool _gbuf, _g3, _moverDebt, _sun, _sunGbuf, _noSoft;
+        private Surfaces _surfaces;
 
         public void Take()
         {
@@ -566,6 +587,7 @@ public sealed unsafe partial class AlloyRenderer
             VkColourState s = _vkc;
             _gbuf = s.GbufWritten; _g3 = s.G3Written; _moverDebt = s.MoverDebt;
             _sun = _vkdef.SunActive; _sunGbuf = _vkdef.SunGbufActive; _noSoft = _vkdef.NoSoftGbufActive;
+            _surfaces = _vkdef.Surfaces;
         }
 
         public void Restore()
@@ -579,6 +601,7 @@ public sealed unsafe partial class AlloyRenderer
             VkColourState s = _vkc;
             s.GbufWritten = _gbuf; s.G3Written = _g3; s.MoverDebt = _moverDebt;
             _vkdef.SunActive = _sun; _vkdef.SunGbufActive = _sunGbuf; _vkdef.NoSoftGbufActive = _noSoft;
+            _vkdef.Surfaces = _surfaces;
         }
     }
 }

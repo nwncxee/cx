@@ -15,6 +15,7 @@ use cx_core::alloy::pass::deferred::{
     MAX_CUBES, SLOTS, STATS_WORDS, WALK_WORD, WAVE_NOTE, debt_owed, full_light_record, needs_surface_records,
     slot_lights, tiles, wave_note_due,
 };
+use cx_core::alloy::shader::surfaces::{Frame, Surfaces};
 use cx_vk::Device;
 use cx_vk::api::buf_read_mapped;
 use cx_vk::execute::encode::Bindings;
@@ -243,6 +244,13 @@ pub extern "C" fn cxrs_alloy_deferred_needs_records(lights: i32, debt: u8, film:
     u8::from(needs_surface_records(lights, debt != 0, film != 0, vol != 0, sun != 0))
 }
 
+/// What the G-buffer pass may take the frame's surfaces for (`cx_core::alloy::shader::surfaces`): `Surfaces`, off the four
+/// parts of `uWeather` and whether the decal layer has pages of fluid in it.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_alloy_surfaces(wet: f32, snow: f32, puddles: f32, view: f32, spills: u8) -> u8 {
+    Surfaces::on(&Frame { weather: [wet, snow, puddles, view], spills: spills != 0 }) as u8
+}
+
 /// 1 when the walk writes the full light record rather than its 1x1 stand-in.
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_alloy_deferred_full_record(reader: u8, ext_walk: u8, ext_film: u8, w: i32, h: i32) -> u8 {
@@ -378,6 +386,10 @@ mod tests {
         assert_eq!(cxrs_alloy_deferred_tiles(1, 0, 3), 2);
         assert_eq!(cxrs_alloy_deferred_needs_records(0, 0, 0, 0, 1), 1);
         assert_eq!(cxrs_alloy_deferred_full_record(0, 0, 0, 1, 1), 1);
+        let on = |[wet, snow, puddles, view]: [f32; 4], spills| cxrs_alloy_surfaces(wet, snow, puddles, view, spills);
+        let one = |at| core::array::from_fn(|i| if i == at { 0.5 } else { 0.0 });
+        assert_eq!([on([0.0; 4], 0), on(one(0), 0), on(one(1), 0), on(one(2), 0)], [1, 2, 3, 2]);
+        assert_eq!([on(one(3), 0), on([0.0; 4], 1)], [0, 0], "a view, a pool");
         let rig = [0.0, 0.0, 0.0, 5.0, 1.0, 1.0, 1.0, 258.0];
         let dyn_page = [0.0, 0.0, 1.0];
         let owed = |cubes, mode| unsafe { cxrs_alloy_deferred_debt_owed(rig.as_ptr(), 8, cubes, dyn_page.as_ptr(), 3, mode, 1) };

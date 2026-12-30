@@ -1196,6 +1196,13 @@ public static unsafe partial class DbAnim
             { new ControllerTrack { Type = Ctl.LightRadius, Columns = 1, Times = new[] { 0f }, Values = new[] { 2f } } };
         SceneDb.PartModel[lp] = settled;
         check.Expect(!LitMoving(lp), "a single-key track settles: the light is bakeable");
+        ModelDef twice = Chain();
+        twice.Nodes[2].Kind = NodeKind.Light;
+        twice.Nodes[2].Light = new LightDef();
+        twice.Nodes[2].Controllers = new[]
+            { new ControllerTrack { Type = Ctl.LightRadius, Columns = 1, Times = new[] { 0f, 2f }, Values = new[] { 14.2f, 14.2f } } };
+        SceneDb.PartModel[lp] = twice;
+        check.Expect(!LitMoving(lp), "...and so does a value written twice");
         SceneDb.PartModel[lp] = m;
         check.Expect(LitMoving(lp), "...and the multi-key node still reads as motion (the memo is per node)");
 
@@ -1206,6 +1213,36 @@ public static unsafe partial class DbAnim
         Pose(obj, m.Anims[0], ps, 0.5f);
         check.Expect(NearV(LitColour3(lp, Vector3.One), new Vector3(0.5f, 0f, 0.5f)),
                      "the first blend starts from the node's rest key, not from zero");
+
+        // A lamp whose animation writes its light at every key and changes nothing gives the same light at every moment, to
+        // the bit: through the blend of two keys, and through the curve of three.
+        var still = new Vector3(0.7f, 0.35f, 0.1f);
+        var hold = new AnimDef
+        {
+            Name = "hold", Length = 2f, AnimRoot = "root",
+            Nodes = new[]
+            {
+                new AnimNode { Name = "root", Parent = -1 }, new AnimNode { Name = "mid", Parent = 0 },
+                new AnimNode
+                {
+                    Name = "leaf", Parent = 1,
+                    Controllers = new[]
+                    {
+                        new ControllerTrack { Type = Ctl.LightColor, Columns = 3, Times = new[] { 0f, 0.9f, 2f },
+                                              Values = new[] { still.X, still.Y, still.Z, still.X, still.Y, still.Z, still.X, still.Y, still.Z } },
+                        new ControllerTrack { Type = Ctl.LightRadius, Columns = 1, Times = new[] { 0f, 2f }, Values = new[] { 14.2f, 14.2f } },
+                    },
+                },
+            },
+        };
+        SceneDb.PartLitAnim[lp] = 0;
+        bool same = true;
+        for (int k = 1; k < 60; k++)
+        {
+            Sample(obj, hold, k / 30f);
+            same &= LitColour3(lp, Vector3.One) == still && LitRadius1(lp, 1f) == 14.2f;
+        }
+        check.Expect(same && (SceneDb.PartLitAnim[lp] & LitKeyed) == 0, "a lamp whose keys are all equal is the same light at every moment, and nothing keeps it out of the bake");
         Drop(obj);
         SceneDb.Scenes.Free(scene);
     }

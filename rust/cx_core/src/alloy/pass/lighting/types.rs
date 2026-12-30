@@ -198,6 +198,13 @@ pub const LM_HOLD_RELEASE_DISABLED: u8 = 5;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const LM_HOLD_RELEASE_SILENT_CAP: u8 = 6;
 
+/// Of an area's surfaces, one in this many may lack its baked light, or lose it, without the area changing as a whole.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const LM_SHOW_FEW: i64 = 20;
+/// How long an area whose baseline is in waits for the detailed light round the player.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const LM_SHOW_DETAIL_MS: i64 = 30_000;
+
 pub const LM_HOLD_CAP_SECONDS: f32 = 45.0;
 pub const LM_IDLE_SECONDS: f32 = 2.0;
 pub const LM_SILENT_CAP_SECONDS: f32 = 3.0;
@@ -440,6 +447,20 @@ pub struct LmHoldEvalOut {
     pub _pad1: u8,
 }
 
+/// How far an area's change from real-time to baked light has come (`LightmapBake.Show`).
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
+pub struct LmShow {
+    /// When the area's baseline was last not in yet: milliseconds on the caller's clock, and the frame.
+    pub busy_ms: i64,
+    pub busy_frame: i32,
+    /// The area draws with its baked light.
+    pub open: u8,
+    pub _pad0: u8,
+    pub _pad1: u8,
+    pub _pad2: u8,
+}
+
 /// Partition/sort counts returned by `AlloyLights.OrderLights`.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
@@ -625,6 +646,9 @@ verus! {
 
     #[verifier::external_type_specification]
     pub struct ExLmHoldEvalOut(LmHoldEvalOut);
+
+    #[verifier::external_type_specification]
+    pub struct ExLmShow(LmShow);
 
     #[verifier::external_type_specification]
     pub struct ExLightOrderOut(LightOrderOut);

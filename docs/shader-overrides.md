@@ -220,6 +220,31 @@ entry can carry. `ShaderSource.SelfCheck` refuses a longer name.
   `CxDisplayOverlays` and `CxDisplayContent` and must not call `CxDisplayHook`: Alloy's overlay stage defines
   those now.
 
+### The lit stage on dry, rainy and snowy frames
+
+`cx_ownlit_fs` has the code for everything that can lie on a surface, and a GPU gives a program the registers of its
+longest path whether a pixel takes it or not. So the lit programs that fill the G-buffer (`CX_DEFERRED`) are also built
+without the code a frame has no use for. They are built from the text in use, be it the extender's, yours or a server's
+own shader pair, with these defines behind `#version`:
+
+| Define | Set on frames that are | What is 0 whenever such a program draws |
+| --- | --- | --- |
+| `CX_NO_RAIN` | dry, snowy | `uWeather.x` (how wet), `uWeather.z` (puddles) and `uWeather.w` (the `/weather viz` view) |
+| `CX_NO_SNOW` | dry, rainy | `uWeather.y` (snow) and `uWeather.w` |
+| `CX_NO_STAINS` | dry, rainy, snowy | Spilled fluid (`uDecal` is under 5), and the water and blood on a draw (`uDraw[].ext2.y` is the material's own, 0 to 15) |
+
+- **An override needs no change.** What it reads of these is 0 on the frames such a program draws, so its code for them
+  changes no pixel there. That goes for a copy from before the defines too: it is right, and only as slow as it was.
+- **To be as fast as the shipped stage**, keep the `#ifndef CX_NO_STAINS` blocks of `cx_wx_litsplice` and `cx_spill_lit`,
+  and the lines under `uWeather` in `cx_wx_lib` that turn the parts it has none of into a plain 0. Code of your own that
+  `uWeather` gates goes away with them.
+- **Change nothing else under these defines.** The programs take turns in the middle of play, when the ground has dried or
+  a barrel leaks, and what differs between them shows as a jump.
+- The whole program draws a frame with rain on lying snow, with spilled fluid or with a `/weather viz` view, and whoever is
+  wet from a swim or carries a bloody weapon.
+- A program that does not build with the defines costs a log line (`NOT RUN (logged above) -- the whole program draws`)
+  and nothing else.
+
 ### The silhouette look
 
 A player who switches *Silhouettes for creatures out of sight* on (it is off by default) sees a creature their

@@ -7,6 +7,7 @@ using CX.Framework;
 using CX.Alloy;
 using CX.Graphics;
 using CX.Graphics.Rhi;
+using CX.Rhi;
 
 namespace CX.Alloy;
 
@@ -21,6 +22,16 @@ public sealed unsafe partial class CasterPass
         bool was = _invalidate;
         _invalidate = on;
         return was;
+    }
+
+    /// <summary>Runs <paramref name="run"/> with the lightmap bake's cubes on <paramref name="vk"/> as a flush left them that found
+    /// <paramref name="unmade"/> pipelines of its casters still to be made.</summary>
+    internal static void WithBakeCubesForCheck(VkBackend vk, int unmade, Action run)
+    {
+        CasterVkState was = _vk;
+        _vk = new CasterVkState { Dev = vk, Bake = new ImageId(1), DepthWaits = (1 << unmade) - 1 };
+        try { run(); }
+        finally { _vk = was; }
     }
 
     // Given shadow maps baked without a content pair's layered twin, which is on its way

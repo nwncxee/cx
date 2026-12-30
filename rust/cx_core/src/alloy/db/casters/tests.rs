@@ -910,6 +910,32 @@ fn a_texture_on_its_way_is_watched() {
     assert_eq!(w.batches(), [(solid(Fmt::Static), 0, vec![0]), (masked(cuts::CUTOUT), 0, vec![2]), (masked(cuts::GRADED), 0, vec![1])]);
 }
 
+/// A page of baked light keeps the shadows it is made with, so it asks before.
+#[test]
+fn one_that_stands_waits_for_its_first_image() {
+    let mut w = World::new();
+    w.order = vec![0, 1];
+    w.cls[1] = CUTOUT;
+    w.texture(1, 5, COV_UNKNOWN, 0, 0);
+    w.textures.state[5].set(STATE_LOADING);
+    (w.frame(), w.next(&[]));
+    assert!(!w.list.uncut(), "a preview is an image");
+    w.textures.name[5].set(0);
+    assert!(w.list.uncut());
+    w.textures.state[5].set(STATE_FAILED);
+    assert!(!w.list.uncut(), "none comes for one that failed");
+    w.textures.state[5].set(STATE_LOADING);
+    w.textures.slot_gen[5].set(2);
+    assert!(!w.list.uncut(), "the texture is another's");
+    w.textures.slot_gen[5].set(1);
+    w.moves(1);
+    w.next(&[1]);
+    assert!(w.who()[1] == [1] && !w.list.uncut(), "who moves is in no page");
+    (w.casts[1], w.moved_at[1]) = (0, -9);
+    w.next(&[1]);
+    assert!(w.list.rows[1].off != 0 && !w.list.uncut(), "nor who casts nothing any more");
+}
+
 /// A card that says it is seen through draws nothing before its picture is there. Beside it one that does not say so, one whose
 /// picture failed, which stock draws white, and one that reflects by its alpha.
 #[test]

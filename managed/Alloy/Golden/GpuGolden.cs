@@ -109,6 +109,7 @@ internal static partial class GpuGolden
         FsrResolveApprovedSelfCheck(vk, check, log);
         FsrSkyRegressionSelfCheck(vk, check, log);
         FsrGlowSelfCheck(vk, check, log);
+        FrameGenSelfCheck(vk, check, log);
         CoplanarSelfCheck(vk, check, log);
         StillFrameSelfCheck(vk, check, log);
         StillFrameApprovedSelfCheck(vk, check, log);
@@ -128,6 +129,7 @@ internal static partial class GpuGolden
         SsrRecordSelfCheck(vk, check, log);
         ProbeFilterSelfCheck(vk, check, log);
         WorldPassSelfCheck(vk, check, log);
+        SurfaceCutsSelfCheck(vk, check, log);
         GrassPassSelfCheck(vk, check, log);
         ParticlePassSelfCheck(vk, check, log);
         BeamPassSelfCheck(vk, check, log);
@@ -177,6 +179,7 @@ internal static partial class GpuGolden
         ReflShadeSelfCheck(vk, check, log);
         ShadowPlaneSelfCheck(vk, check, log);
         NearMoverSelfCheck(vk, check, log);
+        MoverDebtSelfCheck(vk, check, log);
         AmbientClassApprovedSelfCheck(vk, check, log);
         SofteningApprovedSelfCheck(vk, check, log);
         TranslucenceApprovedSelfCheck(vk, check, log);

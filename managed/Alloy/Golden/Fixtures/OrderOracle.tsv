@@ -13,7 +13,7 @@
 #             it dissolves, x when the stage would not have it
 # left out    the seats that are not drawn, by why not, as the tables alone say it; and those drawn that need not be
 # batches     each batch: its class, unlit, the vertex format, the program, the textures where they cut (t1, t2, .. as the scene meets them),
-#             the blend pair, the wash, dis(solving), two(-sided), a2c, decal, fluid; then its seats in their order
+#             the blend pair, the wash, dis(solving), two(-sided), a2c, decal, stained, fluid; then its seats in their order
 # ends        where each class of batches ends, the order-free ones among them, the box of what is solid, from where on the draws' sources
 #             differ from the pass before, and how many moved
 # counts      what the pass counted: who was in view and who was not and why, who was asked for the keyhole, and what cut the batches
@@ -30,6 +30,8 @@
 #
 # A rule changed on purpose changes the rows it moves in its own commit, with the reason here. A change to where the order lives never
 # does: a row that moves with it is a fault. To take the new rows, copy `actual.tsv` of the folder the failure names under this head.
+#
+# Changed since: a batch says that one of its draws is wet or bloody (stained), as BatchOracle.tsv says.
 answers	what a part is: eighteen meshes on six kinds of object, one in a panel, frame 1	wrote 87: seated 87 released 0 rewritten 0, static parts 79
 order	what a part is: eighteen meshes on six kinds of object, one in a panel, frame 1	87: (87 9387b08e 12 65 .. 78), runs 0-0 0-75 75-81 81-82 82-87, movers (34 c0785cef 12 82 .. 78), skinned -, 82 lit
 visible	what a part is: eighteen meshes on six kinds of object, one in a panel, frame 1	built from the order: - | (75 da0e0bd9 12 65 .. 45) | 22 39 24 41 23 40 | 51 | 8 25 42 61 78
@@ -652,9 +654,11 @@ answers	each way a part changes: of another tree, frame 3	wrote 0: seated 0 rele
 answers	each way a part changes: of another tree no more, frame 1	wrote 3: seated 0 released 0 rewritten 3, static parts 2
 answers	each way a part changes: of another tree no more, frame 2	wrote 0: seated 0 released 0 rewritten 0
 answers	each way a part changes: wet, frame 1	wrote 0: seated 0 released 0 rewritten 0
+batches	each way a part changes: wet, frame 1	o v0 f0 0/1 stained: 0 2 4 | b v0 f0 0/1 wash 2 stained: 3 5 | b v0 f0 0/1 wash 3 stained: 1
 answers	each way a part changes: wet, frame 2	wrote 0: seated 0 released 0 rewritten 0
 answers	each way a part changes: wet, frame 3	wrote 0: seated 0 released 0 rewritten 0
 answers	each way a part changes: wet no more, frame 1	wrote 0: seated 0 released 0 rewritten 0
+batches	each way a part changes: wet no more, frame 1	o v0 f0 0/1: 0 2 4 | b v0 f0 0/1 wash 2: 3 5 | b v0 f0 0/1 wash 3: 1
 answers	each way a part changes: wet no more, frame 2	wrote 0: seated 0 released 0 rewritten 0
 answers	each way a part changes: bobs, frame 1	wrote 0: seated 0 released 0 rewritten 0
 ends	each way a part changes: bobs, frame 1	3 batches of 6: cut-outs from 1, to coverage from 1, blended from 1, decals to 1, order-free 1-3, water from 3, glows from 3; spread 20 0 0 0.70710677; the sources stand; 6 moved
@@ -764,8 +768,8 @@ left out	many ways at once: a dozen, frame 3	drawn though out of view 6 7 26 28;
 batches	many ways at once: a dozen, frame 3	o v0 f0 0/1: 2 4 6 8 14 16 22 24 | o v0 f0 0/1: 0 10 12 18 20 26 28 | b v0 f0 0/1 wash 2: 3 5 7 9 15 17 23 25 | b v0 f0 0/1 wash 3: 1 11 13 19 21
 ends	many ways at once: a dozen, frame 3	4 batches of 28: cut-outs from 2, to coverage from 2, blended from 2, decals to 2, order-free 2-4, water from 4, glows from 4; spread 66 4 1 0.70710677; sources from 28; 0 moved
 counts	many ways at once: a dozen, frame 3	in view 5, out 2, keyhole asked 12, of gobs 20
-digest	many ways at once: cached	69680e8f
-digest	many ways at once: by distance	ba3a5b9e
+digest	many ways at once: cached	c19e7f4b
+digest	many ways at once: by distance	1b1f944c
 digest	many ways at once: in view alone	74658235
 digest	many ways at once: in view, by distance	8bae7178
 digest	many ways at once: every seat	601daa00
@@ -3283,66 +3287,66 @@ digest	a long session: frame 3	108a6d72
 digest	a long session: frame 4	dda11e54
 digest	a long session: frame 5	b4987cc9
 digest	a long session: frame 6	05f8199c
-digest	a long session: frame 7	82508833
+digest	a long session: frame 7	3dedc7d2
 digest	a long session: frame 8	7aa663bc
-digest	a long session: frame 9	b54ef800
-digest	a long session: frame 10	3f17c240
-digest	a long session: frame 11	9e22e940
-digest	a long session: frame 12	446f713d
-digest	a long session: frame 13	9adc79cb
-digest	a long session: frame 14	a26bc7b0
+digest	a long session: frame 9	29d54633
+digest	a long session: frame 10	a80bd8d0
+digest	a long session: frame 11	6a6e5c36
+digest	a long session: frame 12	b0083790
+digest	a long session: frame 13	27eb3abc
+digest	a long session: frame 14	b174cfa0
 digest	a long session: frame 15	93be67b3
 digest	a long session: frame 16	27c8a29c
 digest	a long session: frame 17	191fd432
-digest	a long session: frame 18	19d0e042
-digest	a long session: frame 19	33977453
-digest	a long session: frame 20	04958f37
+digest	a long session: frame 18	ab27e9f3
+digest	a long session: frame 19	dff46af1
+digest	a long session: frame 20	336c8671
 digest	a long session: frame 21	db602f4c
 digest	a long session: frame 22	dce10737
-digest	a long session: frame 23	f45b46a2
+digest	a long session: frame 23	622fb4f3
 digest	a long session: frame 24	fdd51a0a
 answers	a long session: frame 25	wrote 1: seated 0 released 0 rewritten 1
 route	a long session: frame 25	replayed: (38 efb4deb7 o4 o7 .. a44@0.25)
 left out	a long session: frame 25	not explored 36; of another level 1
-batches	a long session: frame 25	o v0 f0 0/1: 34 | o v0 f0 0/1: 4 7 9 10 11 16 32 55 | o v1 f0 0/1: 53 | c v0 f0 0/1 wash 1: 12 13 0 | b v0 f0 0/1 wash 1 decal: 5 | b v0 f0 0/1: 40 43 45 46 47 52 48 49 37 | b v0 f0 0/1 wash 2: 3 2 6 14 15 35 | b v0 f0 0/1 wash 3: 50 | b v0 f0 0/1 wash 4: 39 33 38 41 42 51 | b v1 f0 0/1 wash 4: 54 | a unlit v0 f0 t1 0/2: 8 44
+batches	a long session: frame 25	o v0 f0 0/1: 34 | o v0 f0 0/1 stained: 4 7 9 10 11 16 32 55 | o v1 f0 0/1 stained: 53 | c v0 f0 0/1 wash 1 stained: 12 13 0 | b v0 f0 0/1 wash 1 decal stained: 5 | b v0 f0 0/1: 40 43 45 46 47 52 48 49 37 | b v0 f0 0/1 wash 2 stained: 3 2 6 14 15 35 | b v0 f0 0/1 wash 3: 50 | b v0 f0 0/1 wash 4: 39 33 38 41 42 51 | b v1 f0 0/1 wash 4 stained: 54 | a unlit v0 f0 t1 0/2: 8 44
 ends	a long session: frame 25	11 batches of 39: cut-outs from 3, to coverage from 4, blended from 4, decals to 5, order-free 5-10, water from 10, glows from 10; spread 25 21.95 3.5 1.6970563; sources from 15; 0 moved
 counts	a long session: frame 25	in view 17, level 1, unexplored 1, fade 9, keyhole asked 36, not lit 2, of gobs 21, cut vao 1, blended cut vao 1, blended cut blend 4, blended cut decal 1
 seats told	a long session: frame 25	fades +36; kept out 32:waits/0? 35:waits/0
-digest	a long session: frame 26	293a9041
+digest	a long session: frame 26	e14aed9b
 digest	a long session: frame 27	e55f962e
-digest	a long session: frame 28	5659a296
-digest	a long session: frame 29	862da561
-digest	a long session: frame 30	ec007427
+digest	a long session: frame 28	3edd4b28
+digest	a long session: frame 29	4009205a
+digest	a long session: frame 30	1b40b578
 digest	a long session: frame 31	f5e54554
 digest	a long session: frame 32	2a4014c4
-digest	a long session: frame 33	3f8edb9c
-digest	a long session: frame 34	29823b07
+digest	a long session: frame 33	8f31ad7e
+digest	a long session: frame 34	27fff5a0
 digest	a long session: frame 35	e0f0b6aa
-digest	a long session: frame 36	266664eb
-digest	a long session: frame 37	5e4a61aa
+digest	a long session: frame 36	2aecbdaa
+digest	a long session: frame 37	69cd5112
 digest	a long session: frame 38	f2a3dca9
 digest	a long session: frame 39	f6f1deb0
 digest	a long session: frame 40	f95ee83d
 digest	a long session: frame 41	88d3c592
-digest	a long session: frame 42	bd8fe093
-digest	a long session: frame 43	7e105f95
-digest	a long session: frame 44	cdc82ad9
+digest	a long session: frame 42	3a88836c
+digest	a long session: frame 43	9462a962
+digest	a long session: frame 44	f606d9eb
 digest	a long session: frame 45	5614dc38
-digest	a long session: frame 46	7dc019ef
-digest	a long session: frame 47	f3fb4ec3
+digest	a long session: frame 46	df0f9feb
+digest	a long session: frame 47	15673e62
 digest	a long session: frame 48	385f2552
-digest	a long session: frame 49	72cf0616
+digest	a long session: frame 49	51505436
 answers	a long session: frame 50	wrote 29: seated 0 released 0 rewritten 29, static parts 14
 order	a long session: frame 50	79: (79 4ba92647 4 22 .. 75), runs 0-26 26-37 37-71 71-73 73-79, movers (46 1f79cd36 22 40 .. 66), skinned 53 54, 73 lit
 visible	a long session: frame 50	built from the order: (26 d94c61d2 4 22 .. 53) | 48 58 49 59 25 37 68 12 13 0 70 | (34 5eff927b 5 30 .. 54) | 69 71 | 8 17 28 44 66 75
 route	a long session: frame 50	kept anew: (77 4b9e9227 o79 o4 .. a75)
 left out	a long session: frame 50	not explored 36; of another level 1
-batches	a long session: frame 50	o v0 f0 0/1: 79 | o v0 f0 0/1: 4 22 7 9 10 11 16 18 19 26 32 55 56 57 62 | o v1 f0 0/1: 53 | c v0 f0 0/1: 58 59 25 | c v0 f0 0/1 wash 1: 12 13 0 70 | b v0 f0 0/1 wash 1 decal: 73 5 30 | b v0 f0 0/1 wash 2: 76 | b v0 f0 0/1: 40 43 45 46 47 52 77 48 49 37 68 | b v0 f0 0/1 wash 2: 27 3 2 6 14 15 29 31 72 74 78 80 | b v0 f0 0/1 wash 3: 50 60 | b v0 f0 0/1 wash 4: 67 23 39 20 21 24 33 38 41 42 51 61 65 | b v1 f0 0/1 wash 4: 54 | b v0 f0 0/1 wash 4 dis: 63 64 | w v0 f0 t1 0/1 dis: 69 | w v0 f0 t1 0/1: 71 | a unlit v0 f0 t1 0/2: 8 17 28 44 66 75
+batches	a long session: frame 50	o v0 f0 0/1: 79 | o v0 f0 0/1 stained: 4 22 7 9 10 11 16 18 19 26 32 55 56 57 62 | o v1 f0 0/1 stained: 53 | c v0 f0 0/1 stained: 58 59 25 | c v0 f0 0/1 wash 1 stained: 12 13 0 70 | b v0 f0 0/1 wash 1 decal stained: 73 5 30 | b v0 f0 0/1 wash 2: 76 | b v0 f0 0/1 stained: 40 43 45 46 47 52 77 48 49 37 68 | b v0 f0 0/1 wash 2 stained: 27 3 2 6 14 15 29 31 72 74 78 80 | b v0 f0 0/1 wash 3 stained: 50 60 | b v0 f0 0/1 wash 4 stained: 67 23 39 20 21 24 33 38 41 42 51 61 65 | b v1 f0 0/1 wash 4 stained: 54 | b v0 f0 0/1 wash 4 dis: 63 64 | w v0 f0 t1 0/1 dis stained: 69 | w v0 f0 t1 0/1 stained: 71 | a unlit v0 f0 t1 0/2: 8 17 28 44 66 75
 ends	a long session: frame 50	16 batches of 77: cut-outs from 3, to coverage from 5, blended from 5, decals to 6, order-free 6-13, water from 13, glows from 15; spread 34 39 3.5 1.6970563; sources from 0; 0 moved
 counts	a long session: frame 50	in view 41, for a texture 1, level 1, unexplored 1, fade 11, keyhole asked 71, not lit 6, of gobs 52, cut vao 1, cut blend 1, blended cut vao 2, blended cut dissolve 1, blended cut blend 3
 digest	a long session: frame 51	f8c2d770
-digest	a long session: frame 52	d6d6243a
-digest	a long session: frame 53	e96d526e
+digest	a long session: frame 52	c7398d4e
+digest	a long session: frame 53	1eeef268
 digest	a long session: frame 54	cdae2f7c
 digest	a long session: frame 55	27c8a29c
 digest	a long session: frame 56	27c8a29c
@@ -3353,15 +3357,15 @@ digest	a long session: frame 60	27c8a29c
 digest	a long session: frame 61	27c8a29c
 digest	a long session: frame 62	27c8a29c
 digest	a long session: frame 63	27c8a29c
-digest	a long session: frame 64	4529d43b
-digest	a long session: frame 65	da5b5fed
+digest	a long session: frame 64	9e00a466
+digest	a long session: frame 65	8b3a8876
 digest	a long session: frame 66	3990c671
-digest	a long session: frame 67	6c9c2707
+digest	a long session: frame 67	8996747a
 digest	a long session: frame 68	e78c5549
-digest	a long session: frame 69	900823aa
+digest	a long session: frame 69	d42fd668
 digest	a long session: frame 70	0a59550a
 digest	a long session: frame 71	27c8a29c
-digest	a long session: frame 72	8b08649b
+digest	a long session: frame 72	6945d5cb
 digest	a long session: frame 73	13f4cf6b
 digest	a long session: frame 74	27c8a29c
 answers	a long session: frame 75	wrote 0: seated 0 released 0 rewritten 0
@@ -3369,127 +3373,127 @@ digest	a long session: frame 76	27c8a29c
 digest	a long session: frame 77	27c8a29c
 digest	a long session: frame 78	27c8a29c
 digest	a long session: frame 79	27c8a29c
-digest	a long session: frame 80	5cc0f8be
+digest	a long session: frame 80	2950ebce
 digest	a long session: frame 81	13f4cf6b
-digest	a long session: frame 82	99a20b7d
+digest	a long session: frame 82	b57d9a30
 digest	a long session: frame 83	819a108a
-digest	a long session: frame 84	e3c8643d
+digest	a long session: frame 84	5c883d9f
 digest	a long session: frame 85	819a108a
 digest	a long session: frame 86	27c8a29c
 digest	a long session: frame 87	27c8a29c
 digest	a long session: frame 88	27c8a29c
 digest	a long session: frame 89	27c8a29c
 digest	a long session: frame 90	27c8a29c
-digest	a long session: frame 91	ab6baaa6
+digest	a long session: frame 91	fa5029a4
 digest	a long session: frame 92	d424be9e
 digest	a long session: frame 93	27c8a29c
 digest	a long session: frame 94	27c8a29c
 digest	a long session: frame 95	27c8a29c
 digest	a long session: frame 96	27c8a29c
-digest	a long session: frame 97	aa3c6dd8
+digest	a long session: frame 97	2db93d24
 digest	a long session: frame 98	2290c866
 digest	a long session: frame 99	27c8a29c
 answers	a long session: frame 100	wrote 0: seated 0 released 0 rewritten 0
-digest	a long session: frame 101	c9451072
-digest	a long session: frame 102	06892209
-digest	a long session: frame 103	a8b688e3
+digest	a long session: frame 101	652f0ed2
+digest	a long session: frame 102	24add53a
+digest	a long session: frame 103	6ab62bd9
 digest	a long session: frame 104	e374f631
-digest	a long session: frame 105	fbfb65f0
-digest	a long session: frame 106	516d1d9d
-digest	a long session: frame 107	d3f3fb8a
-digest	a long session: frame 108	c941ab73
-digest	a long session: frame 109	abdc3e2a
-digest	a long session: frame 110	bcf96642
-digest	a long session: frame 111	5441f9b3
-digest	a long session: frame 112	b886f121
-digest	a long session: frame 113	22e134a8
-digest	a long session: frame 114	f23baa01
-digest	a long session: frame 115	84888ad6
-digest	a long session: frame 116	1af3fa7f
-digest	a long session: frame 117	c815c547
-digest	a long session: frame 118	1e95a910
-digest	a long session: frame 119	8ad4a7cd
-digest	a long session: frame 120	d8425e3e
-digest	a long session: frame 121	d435e783
-digest	a long session: frame 122	c7bf1df4
-digest	a long session: frame 123	4016543f
-digest	a long session: frame 124	63f8ab53
+digest	a long session: frame 105	a0d97142
+digest	a long session: frame 106	44fc77c6
+digest	a long session: frame 107	d5e8b954
+digest	a long session: frame 108	6d1bc82a
+digest	a long session: frame 109	2a21a9b7
+digest	a long session: frame 110	a0793b37
+digest	a long session: frame 111	9de62ce8
+digest	a long session: frame 112	d4c1892d
+digest	a long session: frame 113	ff1fda16
+digest	a long session: frame 114	dc77cfef
+digest	a long session: frame 115	a71a2d37
+digest	a long session: frame 116	98ac3c58
+digest	a long session: frame 117	462e8ce9
+digest	a long session: frame 118	c66925e6
+digest	a long session: frame 119	c8f17db9
+digest	a long session: frame 120	79348863
+digest	a long session: frame 121	23fe475b
+digest	a long session: frame 122	a67b1911
+digest	a long session: frame 123	95159cd0
+digest	a long session: frame 124	66766686
 answers	a long session: frame 125	wrote 1: seated 0 released 0 rewritten 1
 route	a long session: frame 125	replayed: (120 57454d19 o40 o96 .. a141)
 ends	a long session: frame 125	27 batches of 139: cut-outs from 3, to coverage from 8, blended from 8, decals to 9, order-free 0-0, water from 24, glows from 26; spread 44 49 4 2.828427; the sources stand; 0 moved
 counts	a long session: frame 125	in view 34, level 2, unexplored 1, fade 18, keyhole asked 109, not lit 11, of gobs 106, cut vao 3, cut dissolve 1, cut blend 2, blended cut blend 15, blended cut decal 1
-digest	a long session: frame 126	0af6c8e0
-digest	a long session: frame 127	81e3cfea
-digest	a long session: frame 128	ac95f021
-digest	a long session: frame 129	f4f8e12a
+digest	a long session: frame 126	bc4e10ea
+digest	a long session: frame 127	8bfb027c
+digest	a long session: frame 128	008fe8d9
+digest	a long session: frame 129	7998155e
 digest	a long session: frame 130	073d8371
 digest	a long session: frame 131	85b6649f
-digest	a long session: frame 132	caa09475
-digest	a long session: frame 133	407fddab
-digest	a long session: frame 134	bbaa94f0
-digest	a long session: frame 135	304d17f3
-digest	a long session: frame 136	7a6d180a
+digest	a long session: frame 132	b0f232fe
+digest	a long session: frame 133	91340fd9
+digest	a long session: frame 134	90b6d91e
+digest	a long session: frame 135	9156b191
+digest	a long session: frame 136	d1fd44b8
 digest	a long session: frame 137	fb999ebe
-digest	a long session: frame 138	29599b4b
+digest	a long session: frame 138	f2d1d44a
 digest	a long session: frame 139	aca1e8b7
-digest	a long session: frame 140	0c436d83
-digest	a long session: frame 141	729eae19
-digest	a long session: frame 142	8d14dc92
-digest	a long session: frame 143	bc01dde6
-digest	a long session: frame 144	728011e0
+digest	a long session: frame 140	bf419f3e
+digest	a long session: frame 141	76353f06
+digest	a long session: frame 142	b3d6cbbc
+digest	a long session: frame 143	d4307542
+digest	a long session: frame 144	45cad714
 digest	a long session: frame 145	28b41c9a
 digest	a long session: frame 146	f7b3986f
-digest	a long session: frame 147	903265ba
-digest	a long session: frame 148	6b45efaa
-digest	a long session: frame 149	0fc81e81
+digest	a long session: frame 147	b360a56e
+digest	a long session: frame 148	7dc9ae07
+digest	a long session: frame 149	f62cf526
 answers	a long session: frame 150	wrote 0: seated 0 released 0 rewritten 0
 visible	a long session: frame 150	(53 ecb36d88 4 22 .. 161) | (66 7afc0c7b 48 58 .. 160) | (27 caa1256f 5 30 .. 122) | 69 165 | 8 17 28 44 66 83 100 117 127 140 141 153 162
-batches	a long session: frame 150	o v0 f0 0/1: 4 72 7 9 10 11 16 82 84 85 86 91 113 | o v0 f0 0/1: (26 f8a6f867 40 96 .. 161) | c v0 f0 0/1 wash 1: 12 87 13 88 0 54 164 112 144 | c v0 f0 0/1: (29 ff9d98f8 48 104 .. 134) | c v0 f0 0/1 wash 1: 157 158 146 2 14 15 53 74 80 89 90 147 159 160 | c v0 f0 0/1 dis: 63 64 | b v0 f0 0/1 wash 1 decal: 75 5 78 70 137 30 150 | b v0 f0 0/1 wash 2: 139 142 163 3 73 148 6 71 76 77 136 151 | b v0 f0 0/1: 22 18 19 26 55 56 57 62 81 145 58 59 25 68 20 21 24 60 61 114 | b v0 f0 0/1 wash 1: 31 138 | b v0 f0 0/1 wash 2: 27 29 | b v0 f0 0/1 wash 4: 67 118 23 39 95 122 | w v0 f0 t1 0/1 dis: 69 | w v0 f0 t1 0/1: 165 | a unlit v0 f0 t1 0/2: 8 17 28 44 66 83 100 117 127 140 141 153 162
+batches	a long session: frame 150	o v0 f0 0/1: 4 72 7 9 10 11 16 82 84 85 86 91 113 | o v0 f0 0/1 stained: (26 f8a6f867 40 96 .. 161) | c v0 f0 0/1 wash 1: 12 87 13 88 0 54 164 112 144 | c v0 f0 0/1 stained: (29 ff9d98f8 48 104 .. 134) | c v0 f0 0/1 wash 1 stained: 157 158 146 2 14 15 53 74 80 89 90 147 159 160 | c v0 f0 0/1 dis: 63 64 | b v0 f0 0/1 wash 1 decal stained: 75 5 78 70 137 30 150 | b v0 f0 0/1 wash 2: 139 142 163 3 73 148 6 71 76 77 136 151 | b v0 f0 0/1 stained: 22 18 19 26 55 56 57 62 81 145 58 59 25 68 20 21 24 60 61 114 | b v0 f0 0/1 wash 1 stained: 31 138 | b v0 f0 0/1 wash 2 stained: 27 29 | b v0 f0 0/1 wash 4 stained: 67 118 23 39 95 122 | w v0 f0 t1 0/1 dis stained: 69 | w v0 f0 t1 0/1: 165 | a unlit v0 f0 t1 0/2: 8 17 28 44 66 83 100 117 127 140 141 153 162
 seats told	a long session: frame 150	kept out (28 3482f862 2:waits/0 14:waits/0 .. 161:out/2)
 digest	a long session: frame 151	f4488727
 digest	a long session: frame 152	27c8a29c
-digest	a long session: frame 153	880f858d
+digest	a long session: frame 153	3f4f19df
 digest	a long session: frame 154	3f7ffa28
-digest	a long session: frame 155	277a102c
+digest	a long session: frame 155	6924c118
 digest	a long session: frame 156	f4488727
-digest	a long session: frame 157	880f858d
-digest	a long session: frame 158	c8256968
-digest	a long session: frame 159	b901762f
-digest	a long session: frame 160	4001680e
-digest	a long session: frame 161	fc226d64
-digest	a long session: frame 162	114284aa
-digest	a long session: frame 163	33853c8b
+digest	a long session: frame 157	3f4f19df
+digest	a long session: frame 158	d2f893e0
+digest	a long session: frame 159	1771e469
+digest	a long session: frame 160	34815582
+digest	a long session: frame 161	4bcad1c0
+digest	a long session: frame 162	367a2185
+digest	a long session: frame 163	fd931178
 digest	a long session: frame 164	4b5ac234
-digest	a long session: frame 165	5e428d7c
-digest	a long session: frame 166	f571ca07
-digest	a long session: frame 167	704ec98b
-digest	a long session: frame 168	f571ca07
-digest	a long session: frame 169	820f9de9
-digest	a long session: frame 170	d7c076a1
+digest	a long session: frame 165	2207900e
+digest	a long session: frame 166	73f6bf11
+digest	a long session: frame 167	75e07898
+digest	a long session: frame 168	73f6bf11
+digest	a long session: frame 169	74acad07
+digest	a long session: frame 170	de6084d5
 digest	a long session: frame 171	82f45eda
 digest	a long session: frame 172	f7c99e9f
-digest	a long session: frame 173	89940544
-digest	a long session: frame 174	9b83f45d
+digest	a long session: frame 173	daf106db
+digest	a long session: frame 174	74c80f2b
 answers	a long session: frame 175	wrote 0: seated 0 released 0 rewritten 0
 visible	a long session: frame 175	built from the order: (53 ecb36d88 4 22 .. 161) | (67 6a758b01 48 58 .. 160) | (30 7d551e81 5 30 .. 122) | 69 165 | 8 17 28 44 66 83 100 117 127 140 141 143 153 162
 route	a long session: frame 175	whole: (160 5d529954 o4 o40 .. a162)
 left out	a long session: frame 175	drawn though out of view 29 30 31; drawn though seen through 81; not explored 36; of another level 1 32 92; out of view 27 28
-batches	a long session: frame 175	o v0 f0 0/1: (39 61f198d9 4 40 .. 161) | c v0 f0 0/1: (29 ff9d98f8 48 104 .. 134) | c v0 f0 0/1 wash 1: 12 87 157 13 88 158 0 54 146 164 2 14 15 53 74 80 89 90 111 112 144 147 159 160 | c v0 f0 0/1 dis: 63 64 | b v0 f0 0/1 wash 1 decal: 75 5 78 70 110 30 137 150 | b v0 f0 0/1: 22 18 19 26 55 56 57 62 81 145 58 59 25 68 20 21 24 60 61 114 | b v0 f0 0/1 wash 1: 31 138 | b v0 f0 0/1 wash 2: 35 139 142 163 3 73 148 6 29 71 76 77 109 136 151 | b v0 f0 0/1 wash 4: 67 118 23 39 95 122 | w v0 f0 t1 0/1 dis: 69 | w v0 f0 t1 0/1: 165 | a unlit v0 f0 t1 0/2: 8 17 44 66 83 100 117 127 140 141 143 153 162
+batches	a long session: frame 175	o v0 f0 0/1 stained: (39 61f198d9 4 40 .. 161) | c v0 f0 0/1 stained: (29 ff9d98f8 48 104 .. 134) | c v0 f0 0/1 wash 1 stained: 12 87 157 13 88 158 0 54 146 164 2 14 15 53 74 80 89 90 111 112 144 147 159 160 | c v0 f0 0/1 dis: 63 64 | b v0 f0 0/1 wash 1 decal stained: 75 5 78 70 110 30 137 150 | b v0 f0 0/1 stained: 22 18 19 26 55 56 57 62 81 145 58 59 25 68 20 21 24 60 61 114 | b v0 f0 0/1 wash 1 stained: 31 138 | b v0 f0 0/1 wash 2 stained: 35 139 142 163 3 73 148 6 29 71 76 77 109 136 151 | b v0 f0 0/1 wash 4 stained: 67 118 23 39 95 122 | w v0 f0 t1 0/1 dis stained: 69 | w v0 f0 t1 0/1: 165 | a unlit v0 f0 t1 0/2: 8 17 44 66 83 100 117 127 140 141 143 153 162
 ends	a long session: frame 175	12 batches of 160: cut-outs from 1, to coverage from 4, blended from 4, decals to 5, order-free 5-9, water from 9, glows from 11; spread 40.5 45.95 4 2.828427; sources from 0; 0 moved
 counts	a long session: frame 175	in view 161, out 2, for a texture 3, level 3, unexplored 1, fade 22, keyhole asked 147, not lit 13, of gobs 110, cut dissolve 1, cut blend 2, blended cut blend 4, blended cut decal 1
-digest	a long session: frame 176	487a9b50
-digest	a long session: frame 177	60074e45
+digest	a long session: frame 176	339e9c46
+digest	a long session: frame 177	22ede122
 digest	a long session: frame 178	27c8a29c
-digest	a long session: frame 179	f571ca07
+digest	a long session: frame 179	73f6bf11
 digest	a long session: frame 180	b9ca1a70
 digest	a long session: frame 181	27c8a29c
 digest	a long session: frame 182	27c8a29c
-digest	a long session: frame 183	704ec98b
-digest	a long session: frame 184	f571ca07
-digest	a long session: frame 185	704ec98b
-digest	a long session: frame 186	f571ca07
-digest	a long session: frame 187	704ec98b
-digest	a long session: frame 188	f571ca07
+digest	a long session: frame 183	75e07898
+digest	a long session: frame 184	73f6bf11
+digest	a long session: frame 185	75e07898
+digest	a long session: frame 186	73f6bf11
+digest	a long session: frame 187	75e07898
+digest	a long session: frame 188	73f6bf11
 digest	a long session: frame 189	b9ca1a70
 digest	a long session: frame 190	8bd4f49b
 digest	a long session: frame 191	27c8a29c
@@ -3497,68 +3501,68 @@ digest	a long session: frame 192	27c8a29c
 digest	a long session: frame 193	1405db22
 digest	a long session: frame 194	b9ca1a70
 digest	a long session: frame 195	27c8a29c
-digest	a long session: frame 196	704ec98b
-digest	a long session: frame 197	f571ca07
-digest	a long session: frame 198	704ec98b
-digest	a long session: frame 199	f571ca07
+digest	a long session: frame 196	75e07898
+digest	a long session: frame 197	73f6bf11
+digest	a long session: frame 198	75e07898
+digest	a long session: frame 199	73f6bf11
 answers	a long session: frame 200	wrote 0: seated 0 released 0 rewritten 0
 route	a long session: frame 200	replayed: (120 8c1f674d o40 o96 .. a162)
 ends	a long session: frame 200	14 batches of 157: cut-outs from 2, to coverage from 6, blended from 6, decals to 7, order-free 7-11, water from 11, glows from 13; spread 40.5 45.95 4 2.828427; the sources stand; 0 moved
 counts	a long session: frame 200	in view 124, out 5, level 3, unexplored 1, fade 21, keyhole asked 107, not lit 13, of gobs 110, cut dissolve 1, cut blend 2, blended cut blend 2
-digest	a long session: frame 201	9901c695
-digest	a long session: frame 202	ba39cbdf
-digest	a long session: frame 203	694d2100
-digest	a long session: frame 204	57a3de1e
-digest	a long session: frame 205	1df137e4
-digest	a long session: frame 206	4e2ab6f6
-digest	a long session: frame 207	0e7849f7
+digest	a long session: frame 201	55eb8429
+digest	a long session: frame 202	01735fd5
+digest	a long session: frame 203	a823678e
+digest	a long session: frame 204	2d312520
+digest	a long session: frame 205	948a1874
+digest	a long session: frame 206	a423ddfb
+digest	a long session: frame 207	ac4ba41e
 digest	a long session: frame 208	f5481df9
-digest	a long session: frame 209	0fe11371
-digest	a long session: frame 210	e851423f
+digest	a long session: frame 209	8748a33b
+digest	a long session: frame 210	449a7255
 digest	a long session: frame 211	27c8a29c
-digest	a long session: frame 212	c8255594
-digest	a long session: frame 213	e6c58140
-digest	a long session: frame 214	183ef532
+digest	a long session: frame 212	0cadf100
+digest	a long session: frame 213	f53c64b9
+digest	a long session: frame 214	0fdb4900
 digest	a long session: frame 215	b7dee899
-digest	a long session: frame 216	13e1919b
+digest	a long session: frame 216	0c601823
 digest	a long session: frame 217	27c8a29c
-digest	a long session: frame 218	59cf6ce2
-digest	a long session: frame 219	e4c584d1
-digest	a long session: frame 220	7a0a408c
-digest	a long session: frame 221	a4a8241a
-digest	a long session: frame 222	8f6f35d0
+digest	a long session: frame 218	e9b14d68
+digest	a long session: frame 219	82828a5b
+digest	a long session: frame 220	b308c8bd
+digest	a long session: frame 221	b1f437a6
+digest	a long session: frame 222	8510c37f
 digest	a long session: frame 223	41ca48b5
-digest	a long session: frame 224	53744745
+digest	a long session: frame 224	745dc620
 answers	a long session: frame 225	wrote 6: seated 0 released 0 rewritten 6, static parts 1
 visible	a long session: frame 225	(54 0943d04a 4 40 .. 185) | 48 104 131 49 105 132 37 93 120 12 87 157 180 13 88 158 181 0 54 146 164 169 | (75 c427fa01 5 30 .. 167) | 165 | 8 28 44 61 66 83 100 117 127 140 141 143 153 176
 route	a long session: frame 225	kept anew: (145 16e45762 o4 o7 .. a176)
-batches	a long session: frame 225	o v0 f0 0/1: 4 7 9 10 11 16 82 85 | o v0 f0 0/1: (25 e9ba30d3 40 123 .. 184) | o v0 f0 0/1 dis: 72 84 86 91 | c v0 f0 0/1 wash 1: 12 13 88 0 54 164 | c v0 f0 0/1: 48 131 49 132 37 120 | c v0 f0 0/1 wash 1: 157 180 158 181 146 169 | c v0 f0 0/1 wash 1 dis: 87 | b v0 f0 0/1 wash 1 decal: 75 173 68 5 78 70 110 150 | b v0 f0 0/1 wash 2: 35 60 139 142 3 148 6 62 69 71 76 77 109 111 144 151 | b v0 f0 0/1 wash 2 dis: 73 | b v0 f0 0/1: 81 113 145 168 | b v0 f0 0/1 wash 2: 171 2 14 15 53 74 80 89 112 147 159 160 170 174 182 183 186 | b v0 f0 0/1 wash 3: 50 106 133 | b v0 f0 0/1 wash 4: 67 118 39 95 122 34 38 41 42 51 65 94 97 98 107 114 115 116 121 124 125 134 | b v0 f0 0/1 dis: 55 | b v0 f0 0/1 wash 2 dis: 90 | b v0 f0 0/1 wash 4 dis: 63 64 | w v0 f0 t1 0/1 dis fluid: 165 | a unlit v0 f0 t1 0/2: 8 44 61 66 83 100 117 127 140 141 143 153 176
+batches	a long session: frame 225	o v0 f0 0/1: 4 7 9 10 11 16 82 85 | o v0 f0 0/1 stained: (25 e9ba30d3 40 123 .. 184) | o v0 f0 0/1 dis: 72 84 86 91 | c v0 f0 0/1 wash 1: 12 13 88 0 54 164 | c v0 f0 0/1 stained: 48 131 49 132 37 120 | c v0 f0 0/1 wash 1 stained: 157 180 158 181 146 169 | c v0 f0 0/1 wash 1 dis: 87 | b v0 f0 0/1 wash 1 decal stained: 75 173 68 5 78 70 110 150 | b v0 f0 0/1 wash 2: 35 60 139 142 3 148 6 62 69 71 76 77 109 111 144 151 | b v0 f0 0/1 wash 2 dis: 73 | b v0 f0 0/1 stained: 81 113 145 168 | b v0 f0 0/1 wash 2 stained: 171 2 14 15 53 74 80 89 112 147 159 160 170 174 182 183 186 | b v0 f0 0/1 wash 3 stained: 50 106 133 | b v0 f0 0/1 wash 4 stained: 67 118 39 95 122 34 38 41 42 51 65 94 97 98 107 114 115 116 121 124 125 134 | b v0 f0 0/1 dis: 55 | b v0 f0 0/1 wash 2 dis: 90 | b v0 f0 0/1 wash 4 dis: 63 64 | w v0 f0 t1 0/1 dis fluid: 165 | a unlit v0 f0 t1 0/2: 8 44 61 66 83 100 117 127 140 141 143 153 176
 ends	a long session: frame 225	19 batches of 145: cut-outs from 3, to coverage from 7, blended from 7, decals to 8, order-free 8-17, water from 17, glows from 18; spread 39.7 53.65 3.5 1.6970563; sources from 0; 0 moved
 counts	a long session: frame 225	in view 159, out 7, level 2, unexplored 2, fade 5, keyhole asked 132, not lit 13, of gobs 86, cut blend 1, blended cut dissolve 2, blended cut blend 6
 seats told	a long session: frame 225	casts -31; fades +31; kept out (25 19b6d562 2:waits/0 14:waits/0 .. 161:out/2)
 digest	a long session: frame 226	2fee60fc
-digest	a long session: frame 227	e2598b70
+digest	a long session: frame 227	135c168e
 digest	a long session: frame 228	c3976cdc
 digest	a long session: frame 229	233d0687
-digest	a long session: frame 230	ae03bf33
-digest	a long session: frame 231	08c4db10
-digest	a long session: frame 232	3c1f6095
-digest	a long session: frame 233	a47b65cd
-digest	a long session: frame 234	f964362f
-digest	a long session: frame 235	ca99dc4d
-digest	a long session: frame 236	89913d08
-digest	a long session: frame 237	2df16d95
-digest	a long session: frame 238	227c1695
-digest	a long session: frame 239	916bbe72
-digest	a long session: frame 240	589c33c4
-digest	a long session: frame 241	2ace16ea
-digest	a long session: frame 242	0d21993c
-digest	a long session: frame 243	13dc1d5c
+digest	a long session: frame 230	10ce936e
+digest	a long session: frame 231	116d1672
+digest	a long session: frame 232	fd5ff710
+digest	a long session: frame 233	0b9d5d90
+digest	a long session: frame 234	88d5d6a4
+digest	a long session: frame 235	19ebffac
+digest	a long session: frame 236	01574352
+digest	a long session: frame 237	6f32aa60
+digest	a long session: frame 238	73adc9bf
+digest	a long session: frame 239	f3df9794
+digest	a long session: frame 240	662eeb59
+digest	a long session: frame 241	d3f10b0f
+digest	a long session: frame 242	eea6ead0
+digest	a long session: frame 243	8b7d662c
 digest	a long session: frame 244	d8e460d0
-digest	a long session: frame 245	c132c58b
-digest	a long session: frame 246	afeae0a6
-digest	a long session: frame 247	059f6bea
-digest	a long session: frame 248	0e4aa85e
+digest	a long session: frame 245	d5c62500
+digest	a long session: frame 246	8cc9f74b
+digest	a long session: frame 247	be09542c
+digest	a long session: frame 248	50e5f53a
 digest	a long session: frame 249	12d38900
 answers	a long session: frame 250	wrote 0: seated 0 released 0 rewritten 0
 visible	a long session: frame 250	(60 4200b1a2 4 40 .. 186) | 48 104 131 49 105 132 37 93 120 12 87 115 157 13 88 114 158 0 54 146 175 | (78 ce7a7a34 5 33 .. 183) | - | 8 17 44 59 61 66 83 100 127 141 143 144 153 168
@@ -3570,20 +3574,20 @@ digest	a long session: frame 251	27c8a29c
 digest	a long session: frame 252	27c8a29c
 digest	a long session: frame 253	27c8a29c
 digest	a long session: frame 254	27c8a29c
-digest	a long session: frame 255	219245c0
+digest	a long session: frame 255	e52123cc
 digest	a long session: frame 256	bcc9fd9f
-digest	a long session: frame 257	61db088d
+digest	a long session: frame 257	4204d97c
 digest	a long session: frame 258	63d98a0a
 digest	a long session: frame 259	27c8a29c
 digest	a long session: frame 260	27c8a29c
-digest	a long session: frame 261	bd1a894e
+digest	a long session: frame 261	832a8fac
 digest	a long session: frame 262	f8da67fb
 digest	a long session: frame 263	27c8a29c
 digest	a long session: frame 264	27c8a29c
 digest	a long session: frame 265	27c8a29c
-digest	a long session: frame 266	8946b232
-digest	a long session: frame 267	7b350137
-digest	a long session: frame 268	ed23ba9c
+digest	a long session: frame 266	a21a0a53
+digest	a long session: frame 267	9094672e
+digest	a long session: frame 268	5bc2a5fc
 digest	a long session: frame 269	a762f7b3
 digest	a long session: frame 270	27c8a29c
 digest	a long session: frame 271	27c8a29c
@@ -3592,116 +3596,116 @@ digest	a long session: frame 273	27c8a29c
 digest	a long session: frame 274	27c8a29c
 answers	a long session: frame 275	wrote 0: seated 0 released 0 rewritten 0
 digest	a long session: frame 276	27c8a29c
-digest	a long session: frame 277	b659207b
-digest	a long session: frame 278	ed23ba9c
-digest	a long session: frame 279	1decb24e
-digest	a long session: frame 280	a23a678c
-digest	a long session: frame 281	f7601c4e
+digest	a long session: frame 277	5fb9edc6
+digest	a long session: frame 278	5bc2a5fc
+digest	a long session: frame 279	27aae00b
+digest	a long session: frame 280	be08d061
+digest	a long session: frame 281	0249da52
 digest	a long session: frame 282	72e250e4
-digest	a long session: frame 283	8f9db917
-digest	a long session: frame 284	023e1554
-digest	a long session: frame 285	1bad5dec
-digest	a long session: frame 286	0ea575a8
-digest	a long session: frame 287	32d7e75f
+digest	a long session: frame 283	6fb7c721
+digest	a long session: frame 284	4a037248
+digest	a long session: frame 285	82a0f1cb
+digest	a long session: frame 286	138910cf
+digest	a long session: frame 287	844a9435
 digest	a long session: frame 288	4c287866
 digest	a long session: frame 289	27c8a29c
-digest	a long session: frame 290	27949ae0
+digest	a long session: frame 290	53bca9d7
 digest	a long session: frame 291	27c8a29c
-digest	a long session: frame 292	253ec1ac
+digest	a long session: frame 292	96d14544
 digest	a long session: frame 293	d4009f1e
 digest	a long session: frame 294	27c8a29c
 digest	a long session: frame 295	27c8a29c
 digest	a long session: frame 296	27c8a29c
-digest	a long session: frame 297	27949ae0
-digest	a long session: frame 298	253ec1ac
+digest	a long session: frame 297	53bca9d7
+digest	a long session: frame 298	96d14544
 digest	a long session: frame 299	d4009f1e
 answers	a long session: frame 300	wrote 0: seated 0 released 0 rewritten 0
-digest	a long session: frame 301	cd253c0f
-digest	a long session: frame 302	1c8bbac9
-digest	a long session: frame 303	cdbbb4e1
-digest	a long session: frame 304	2bb66857
-digest	a long session: frame 305	2dde82a9
-digest	a long session: frame 306	8d46172e
-digest	a long session: frame 307	9ab59bf7
-digest	a long session: frame 308	769bca43
-digest	a long session: frame 309	db601636
-digest	a long session: frame 310	56dead89
-digest	a long session: frame 311	5cd1c90f
-digest	a long session: frame 312	1a93436f
-digest	a long session: frame 313	426cfaa3
+digest	a long session: frame 301	9975cd28
+digest	a long session: frame 302	32268feb
+digest	a long session: frame 303	d7bf9050
+digest	a long session: frame 304	ecaa7220
+digest	a long session: frame 305	93d5f893
+digest	a long session: frame 306	a6c4637d
+digest	a long session: frame 307	d5055ae2
+digest	a long session: frame 308	2a2ebebf
+digest	a long session: frame 309	ed362edb
+digest	a long session: frame 310	fdb98360
+digest	a long session: frame 311	444b251e
+digest	a long session: frame 312	8779da3c
+digest	a long session: frame 313	88dc3a92
 digest	a long session: frame 314	ed58bfd7
-digest	a long session: frame 315	048eebe5
-digest	a long session: frame 316	e68efe67
-digest	a long session: frame 317	f05a8888
-digest	a long session: frame 318	623366d0
-digest	a long session: frame 319	f77c5ea2
-digest	a long session: frame 320	0a653f49
-digest	a long session: frame 321	d75fb10b
-digest	a long session: frame 322	b8ce5715
-digest	a long session: frame 323	c08cf85c
-digest	a long session: frame 324	ab33cad9
+digest	a long session: frame 315	33b0e8c2
+digest	a long session: frame 316	5b8017fc
+digest	a long session: frame 317	8831dc1e
+digest	a long session: frame 318	542bcfa7
+digest	a long session: frame 319	0046c6cb
+digest	a long session: frame 320	2e3e3f4f
+digest	a long session: frame 321	3d0f3ef6
+digest	a long session: frame 322	1b524a66
+digest	a long session: frame 323	d80f7331
+digest	a long session: frame 324	226666a2
 answers	a long session: frame 325	wrote 4: seated 0 released 3 rewritten 1
 order	a long session: frame 325	205: (205 6cdb14f9 4 40 .. 216), runs 0-75 75-160 160-188 188-191 191-205, movers (97 0a3ffc25 40 69 .. 195), skinned 34 81 178 179 183 184, 191 lit
 visible	a long session: frame 325	built from the grid: (75 424db51a 4 40 .. 184) | (85 84fe7d6e 48 104 .. 223) | (28 e47c1d5a 5 33 .. 122) | 75 141 188 | 8 17 44 59 66 83 100 127 143 144 153 168 195 216
 route	a long session: frame 325	whole: (172 f661b037 o69 o149 .. a216@0)
 left out	a long session: frame 325	not explored 36; of another level 1 55 92; seen through (29 57c93588 79 80 .. 224)
-batches	a long session: frame 325	o v0 f0 0/1: (25 fbe85627 69 149 .. 206) | o v1 f0 0/1: 34 184 | o v0 f0 0/1 dis: 72 123 84 86 91 126 128 135 182 | c v0 f0 0/1: 131 199 200 61 76 120 142 18 56 57 62 70 71 74 121 124 133 192 193 201 202 207 | c v1 f0 0/1: 81 178 183 | c v0 f0 0/1 wash 1: 157 88 158 54 146 189 53 89 147 159 160 180 185 205 | c v0 f0 0/1 dis: 132 64 65 125 134 | c v0 f0 0/1 wash 1 dis: 87 90 | b v0 f0 0/1 wash 1 decal: 5 78 33 110 171 213 150 | b v0 f0 0/1: (30 e9c50654 4 40 .. 140) | b v0 f0 0/1 wash 1: 12 115 13 114 0 175 2 14 15 111 112 164 165 174 | b v0 f0 0/1 wash 2: 35 58 3 148 173 211 6 32 77 109 151 170 214 | b v0 f0 0/1 wash 4: 19 27 67 39 68 95 | b v1 f0 0/1: 179 | b v0 f0 0/1 wash 2 dis: 73 | b v0 f0 0/1 wash 4 dis: 122 | w v0 f0 t1 0/1 fluid: 75 141 188 | a unlit v0 f0 t1 0/2: 8 17 44 59 66 83 100 127 143 144 153 168 195 216
+batches	a long session: frame 325	o v0 f0 0/1: (25 fbe85627 69 149 .. 206) | o v1 f0 0/1: 34 184 | o v0 f0 0/1 dis: 72 123 84 86 91 126 128 135 182 | c v0 f0 0/1: 131 199 200 61 76 120 142 18 56 57 62 70 71 74 121 124 133 192 193 201 202 207 | c v1 f0 0/1: 81 178 183 | c v0 f0 0/1 wash 1: 157 88 158 54 146 189 53 89 147 159 160 180 185 205 | c v0 f0 0/1 dis: 132 64 65 125 134 | c v0 f0 0/1 wash 1 dis: 87 90 | b v0 f0 0/1 wash 1 decal stained: 5 78 33 110 171 213 150 | b v0 f0 0/1 stained: (30 e9c50654 4 40 .. 140) | b v0 f0 0/1 wash 1 stained: 12 115 13 114 0 175 2 14 15 111 112 164 165 174 | b v0 f0 0/1 wash 2 stained: 35 58 3 148 173 211 6 32 77 109 151 170 214 | b v0 f0 0/1 wash 4 stained: 19 27 67 39 68 95 | b v1 f0 0/1: 179 | b v0 f0 0/1 wash 2 dis: 73 | b v0 f0 0/1 wash 4 dis: 122 | w v0 f0 t1 0/1 fluid: 75 141 188 | a unlit v0 f0 t1 0/2: 8 17 44 59 66 83 100 127 143 144 153 168 195 216
 ends	a long session: frame 325	18 batches of 172: cut-outs from 3, to coverage from 8, blended from 8, decals to 9, order-free 9-16, water from 16, glows from 17; spread 59 47.5 4 2.828427; sources from 0; 0 moved
 counts	a long session: frame 325	in view 199, level 3, unexplored 1, fade 45, keyhole asked 158, not lit 14, of gobs 130, cut vao 4, cut dissolve 2, cut blend 3, blended cut vao 2, blended cut dissolve 1, blended cut blend 7, blended cut decal 1, indexed 205
 seats told	a long session: frame 325	casts -30 -31 -140 -186; fades +140; kept out 34:due/0? 70:due/0? 74:due/0? 78:due/0? 79:due/1 110:due/0? 146:out/2 147:out/2 149:out/2 152:out/2 154:out/2 155:out/2 156:out/2 157:out/2 158:out/2 159:out/2 160:out/2 161:out/2
-digest	a long session: frame 326	c91aa36f
-digest	a long session: frame 327	559af4c1
-digest	a long session: frame 328	efdcb72f
-digest	a long session: frame 329	4507fcc8
-digest	a long session: frame 330	c90b0fa5
-digest	a long session: frame 331	628dd278
-digest	a long session: frame 332	399a9687
-digest	a long session: frame 333	4dfb2c44
-digest	a long session: frame 334	3eadbb7f
-digest	a long session: frame 335	447f33db
-digest	a long session: frame 336	a096f03f
-digest	a long session: frame 337	148f29e9
-digest	a long session: frame 338	e3e3736b
-digest	a long session: frame 339	7b290802
-digest	a long session: frame 340	08d6a7bd
-digest	a long session: frame 341	ae46bb00
-digest	a long session: frame 342	ef738565
-digest	a long session: frame 343	dadeb1c2
-digest	a long session: frame 344	1cd86bc7
-digest	a long session: frame 345	7706d961
+digest	a long session: frame 326	8ad16ca4
+digest	a long session: frame 327	a9225ef2
+digest	a long session: frame 328	5f9a156b
+digest	a long session: frame 329	3357b40c
+digest	a long session: frame 330	17703952
+digest	a long session: frame 331	176531e8
+digest	a long session: frame 332	d42615fe
+digest	a long session: frame 333	c6c368a1
+digest	a long session: frame 334	79ca2772
+digest	a long session: frame 335	94deb104
+digest	a long session: frame 336	1bb40831
+digest	a long session: frame 337	1db0eff8
+digest	a long session: frame 338	febbf323
+digest	a long session: frame 339	d2a4ab7e
+digest	a long session: frame 340	a2764f92
+digest	a long session: frame 341	af34e901
+digest	a long session: frame 342	7ba52db5
+digest	a long session: frame 343	5896bb25
+digest	a long session: frame 344	5be12e4b
+digest	a long session: frame 345	949b3c2d
 digest	a long session: frame 346	54c58ec2
 digest	a long session: frame 347	27c8a29c
-digest	a long session: frame 348	8ddd38d6
-digest	a long session: frame 349	ec8de211
+digest	a long session: frame 348	d4c03d0a
+digest	a long session: frame 349	5b287f8f
 answers	a long session: frame 350	wrote 8: seated 0 released 0 rewritten 8, static parts 4
 visible	a long session: frame 350	(81 3c64ec94 12 24 .. 229) | (88 2afe5922 48 104 .. 223) | (30 05faca85 11 33 .. 122) | 75 111 141 188 | 8 17 20 44 59 66 83 100 127 153 168 205 216 232
 route	a long session: frame 350	kept anew: (167 97a07bfc o140 o1 .. a232)
 left out	a long session: frame 350	drawn though in a box out of view 1; drawn though seen through 57; not explored 16 36; of another level 35 55 63 92; out of view 0 2 3 4 5 6 7 8 9 10 11 12 13 14 15; seen through (29 57c93588 79 80 .. 224)
-batches	a long session: frame 350	(25 07ac7eb0 o v0 f0 0/1: 140 1 27 30 31 82 85 109 136 145 184 204 231 | o v1 f0 0/1: 229 .. a unlit v0 f0 t1 0/2: 17 20 44 59 66 83 100 127 153 168 205 216 232)
+batches	a long session: frame 350	(25 ccd69d99 o v0 f0 0/1: 140 1 27 30 31 82 85 109 136 145 184 204 231 | o v1 f0 0/1: 229 .. a unlit v0 f0 t1 0/2: 17 20 44 59 66 83 100 127 153 168 205 216 232)
 ends	a long session: frame 350	25 batches of 167: cut-outs from 5, to coverage from 12, blended from 12, decals to 13, order-free 13-22, water from 22, glows from 24; spread 52 44 4 2.828427; sources from 0; 0 moved
 counts	a long session: frame 350	in view 192, out 16, level 4, unexplored 1, fade 31, keyhole asked 154, not lit 13, of gobs 141, cut vao 4, cut blend 2, blended cut vao 2, blended cut dissolve 2, blended cut blend 5
 seats told	a long session: frame 350	casts -35 -63; kept out 74:due/0? 78:due/0? 79:due/1 146:out/2 147:out/2 149:out/2 152:out/2 154:out/2 155:out/2 156:out/2 157:out/2 158:out/2 159:out/2 160:out/2 161:out/2
 digest	a long session: frame 351	d498ab17
 digest	a long session: frame 352	27c8a29c
 digest	a long session: frame 353	27c8a29c
-digest	a long session: frame 354	12bad291
-digest	a long session: frame 355	0335cf8e
+digest	a long session: frame 354	651fe49e
+digest	a long session: frame 355	69781db9
 digest	a long session: frame 356	ed77dd03
 digest	a long session: frame 357	27c8a29c
-digest	a long session: frame 358	86859fff
+digest	a long session: frame 358	32de1d22
 digest	a long session: frame 359	fb5ebc38
-digest	a long session: frame 360	91119530
+digest	a long session: frame 360	49685103
 digest	a long session: frame 361	27c8a29c
-digest	a long session: frame 362	9423d9f4
-digest	a long session: frame 363	e6630c79
+digest	a long session: frame 362	23f746c3
+digest	a long session: frame 363	5464653c
 digest	a long session: frame 364	9873dcc2
 digest	a long session: frame 365	27c8a29c
 digest	a long session: frame 366	27c8a29c
 digest	a long session: frame 367	27c8a29c
-digest	a long session: frame 368	bda985d6
-digest	a long session: frame 369	f0e3e094
-digest	a long session: frame 370	f5a897c6
-digest	a long session: frame 371	b9d82a7b
+digest	a long session: frame 368	f93ca61f
+digest	a long session: frame 369	341bc92d
+digest	a long session: frame 370	2c4c8534
+digest	a long session: frame 371	ed057c58
 digest	a long session: frame 372	70bb0107
 digest	a long session: frame 373	27c8a29c
 digest	a long session: frame 374	27c8a29c
@@ -3709,107 +3713,107 @@ answers	a long session: frame 375	wrote 2: seated 0 released 0 rewritten 2
 visible	a long session: frame 375	built from the grid: (81 3c64ec94 12 24 .. 229) | (88 2afe5922 48 104 .. 223) | (30 05faca85 11 33 .. 122) | 75 111 141 188 | 8 17 20 44 59 66 83 100 127 153 168 205 216 232
 route	a long session: frame 375	whole: (173 0c662586 o24 o123 .. a232)
 left out	a long session: frame 375	drawn though in a box out of view 1; drawn though seen through 57; not explored 16 36; of another level 35 55 63 92; out of view 8 9 10 11 12 13 14 15; seen through (30 785d599d 76 79 .. 224)
-batches	a long session: frame 375	(45 219fdfe8 o v0 f0 0/1: (39 3e8be1bb 24 123 .. 231) | o v1 f0 0/1: 229 .. a unlit v0 f0 t1 0/2: 17 20 44 59 66 83 100 127 153 168 205 216 232)
+batches	a long session: frame 375	(45 b8bf4261 o v0 f0 0/1 stained: (39 3e8be1bb 24 123 .. 231) | o v1 f0 0/1: 229 .. a unlit v0 f0 t1 0/2: 17 20 44 59 66 83 100 127 153 168 205 216 232)
 ends	a long session: frame 375	45 batches of 173: cut-outs from 3, to coverage from 8, blended from 8, decals to 9, order-free 0-0, water from 42, glows from 44; spread 60.5 40.5 4 2.828427; sources from 0; 0 moved
 counts	a long session: frame 375	in view 199, out 9, level 4, unexplored 1, fade 31, keyhole asked 160, not lit 13, of gobs 147, cut vao 4, cut dissolve 2, cut blend 3, blended cut vao 2, blended cut dissolve 14, blended cut blend 23, blended cut decal 1, indexed 217
 seats told	a long session: frame 375	casts -76; kept out 74:due/0? 78:due/0? 79:due/1 146:out/2 147:out/2 149:out/2 152:out/2 154:out/2 155:out/2 156:out/2 157:out/2 158:out/2 159:out/2 160:out/2 161:out/2
-digest	a long session: frame 376	b083a39e
-digest	a long session: frame 377	d8a022c6
+digest	a long session: frame 376	325af648
+digest	a long session: frame 377	da0b704b
 digest	a long session: frame 378	fad8088e
 digest	a long session: frame 379	27c8a29c
 digest	a long session: frame 380	27c8a29c
-digest	a long session: frame 381	5635d151
-digest	a long session: frame 382	e627779d
-digest	a long session: frame 383	f19bc1ba
-digest	a long session: frame 384	c1f08e83
+digest	a long session: frame 381	5ffa3021
+digest	a long session: frame 382	e47873f6
+digest	a long session: frame 383	431c621a
+digest	a long session: frame 384	59055352
 digest	a long session: frame 385	1235ca22
 digest	a long session: frame 386	27c8a29c
 digest	a long session: frame 387	27c8a29c
 digest	a long session: frame 388	27c8a29c
-digest	a long session: frame 389	03afb552
-digest	a long session: frame 390	c1f08e83
-digest	a long session: frame 391	03afb552
-digest	a long session: frame 392	c1f08e83
-digest	a long session: frame 393	ab0bd35b
-digest	a long session: frame 394	05c4083a
+digest	a long session: frame 389	5aa1538b
+digest	a long session: frame 390	59055352
+digest	a long session: frame 391	5aa1538b
+digest	a long session: frame 392	59055352
+digest	a long session: frame 393	f3a4b888
+digest	a long session: frame 394	6be7cfcc
 digest	a long session: frame 395	1235ca22
 digest	a long session: frame 396	27c8a29c
-digest	a long session: frame 397	a53395ef
-digest	a long session: frame 398	4c503310
-digest	a long session: frame 399	f7568787
+digest	a long session: frame 397	5c6f8dcd
+digest	a long session: frame 398	f4f80623
+digest	a long session: frame 399	70ad303b
 answers	a long session: frame 400	wrote 0: seated 0 released 0 rewritten 0
 visible	a long session: frame 400	(81 3c64ec94 12 24 .. 229) | (88 2afe5922 48 104 .. 223) | (30 05faca85 11 33 .. 122) | 75 111 141 188 | 8 17 20 44 59 66 83 100 127 153 168 205 216 232
 route	a long session: frame 400	kept anew: (166 28848042 o140 o1 .. a232)
-batches	a long session: frame 400	(48 6d37b1d3 o v0 f0 0/1: 140 1 27 30 31 82 85 109 136 145 184 204 231 | o v1 f0 0/1: 229 .. a unlit v0 f0 t1 0/2: 17 20 44 59 66 83 100 127 153 168 205 216 232)
+batches	a long session: frame 400	(48 be706615 o v0 f0 0/1: 140 1 27 30 31 82 85 109 136 145 184 204 231 | o v1 f0 0/1: 229 .. a unlit v0 f0 t1 0/2: 17 20 44 59 66 83 100 127 153 168 205 216 232)
 ends	a long session: frame 400	48 batches of 166: cut-outs from 5, to coverage from 12, blended from 12, decals to 13, order-free 0-0, water from 45, glows from 47; spread 44.5 40.5 4 2.828427; sources from 0; 0 moved
 counts	a long session: frame 400	in view 192, out 16, level 4, unexplored 1, fade 31, keyhole asked 153, not lit 13, of gobs 140, cut vao 4, cut blend 2, blended cut vao 2, blended cut dissolve 14, blended cut blend 23, blended cut decal 1
 digest	a long session: frame 401	a36e42b7
 digest	a long session: frame 402	27c8a29c
-digest	a long session: frame 403	a0255635
-digest	a long session: frame 404	5f9aed26
-digest	a long session: frame 405	8a7372ae
-digest	a long session: frame 406	ffd3f487
-digest	a long session: frame 407	75e0dd1c
-digest	a long session: frame 408	2948d3da
-digest	a long session: frame 409	a07fc1ba
-digest	a long session: frame 410	a7d2b933
-digest	a long session: frame 411	5651e276
-digest	a long session: frame 412	32323f0d
-digest	a long session: frame 413	2c3a0850
-digest	a long session: frame 414	2df29390
-digest	a long session: frame 415	0482a6bc
-digest	a long session: frame 416	2b654d64
-digest	a long session: frame 417	8fc54eb9
-digest	a long session: frame 418	98d04f01
-digest	a long session: frame 419	83eea367
+digest	a long session: frame 403	5c786c23
+digest	a long session: frame 404	d510618e
+digest	a long session: frame 405	64e2b034
+digest	a long session: frame 406	76ad1c60
+digest	a long session: frame 407	ce8b9d9a
+digest	a long session: frame 408	d5ed7d8b
+digest	a long session: frame 409	f4b8fb74
+digest	a long session: frame 410	11ed1db3
+digest	a long session: frame 411	fc5eec4b
+digest	a long session: frame 412	ad06300a
+digest	a long session: frame 413	7998ed75
+digest	a long session: frame 414	c562bd8f
+digest	a long session: frame 415	9fd0dc43
+digest	a long session: frame 416	e836b8db
+digest	a long session: frame 417	542b963c
+digest	a long session: frame 418	7c475a1c
+digest	a long session: frame 419	6a26bead
 digest	a long session: frame 420	7bd9e9d1
-digest	a long session: frame 421	1affec20
-digest	a long session: frame 422	8f4bd7f9
-digest	a long session: frame 423	8a30b688
+digest	a long session: frame 421	0907c6f8
+digest	a long session: frame 422	886a1874
+digest	a long session: frame 423	3f52c13b
 digest	a long session: frame 424	1659c8de
 answers	a long session: frame 425	wrote 0: seated 0 released 0 rewritten 0
 order	a long session: frame 425	229: (229 7fa07461 12 24 .. 216), runs 0-85 85-178 178-208 208-215 215-229, movers (95 9951d583 24 40 .. 127), skinned 35 61 62 143 178 179 194 195 229 230, 215 lit
 visible	a long session: frame 425	built from the order: (79 8aa41b8c 24 40 .. 229) | (84 93c39e53 48 104 .. 223) | (27 ffb639af 33 78 .. 122) | 75 111 141 188 198 | 17 20 44 59 66 69 83 100 127 153 168 205 216
 route	a long session: frame 425	kept anew: (165 44d0d5c3 o12 o140 .. a168@0.25)
-batches	a long session: frame 425	(44 7f1deb4a o v0 f0 0/1: 12 140 1 5 6 7 9 27 30 31 109 136 145 184 204 | o v0 f0 0/1: (27 ed76074b 24 123 .. 228) .. a unlit v0 f0 t1 0/2: 20 66 83 100 127 168)
+batches	a long session: frame 425	(44 107801ea o v0 f0 0/1: 12 140 1 5 6 7 9 27 30 31 109 136 145 184 204 | o v0 f0 0/1 stained: (27 ed76074b 24 123 .. 228) .. a unlit v0 f0 t1 0/2: 20 66 83 100 127 168)
 ends	a long session: frame 425	44 batches of 165: cut-outs from 4, to coverage from 10, blended from 10, decals to 11, order-free 0-0, water from 40, glows from 43; spread 60.5 47 4.5 2.828427; sources from 0; 0 moved
 counts	a long session: frame 425	in view 39, out 24, level 4, unexplored 2, fade 35, keyhole asked 159, not lit 6, of gobs 144, cut vao 4, cut dissolve 2, cut blend 3, blended cut vao 3, blended cut dissolve 12, blended cut blend 17, blended cut decal 1
 seats told	a long session: frame 425	casts -34 -190 -233; kept out (26 d58f5e9f 0:waits/0 2:waits/0 .. 200:waits/0)
-digest	a long session: frame 426	f8ce1994
-digest	a long session: frame 427	57c95cb1
-digest	a long session: frame 428	8a824daa
-digest	a long session: frame 429	45b08713
-digest	a long session: frame 430	350a6d72
-digest	a long session: frame 431	6c7e0928
-digest	a long session: frame 432	680768f6
-digest	a long session: frame 433	c6d2c940
-digest	a long session: frame 434	2f65e497
-digest	a long session: frame 435	7d4556ff
+digest	a long session: frame 426	c2f7e3c8
+digest	a long session: frame 427	5237bf62
+digest	a long session: frame 428	93bafec6
+digest	a long session: frame 429	a26cfbca
+digest	a long session: frame 430	95e33201
+digest	a long session: frame 431	c6daae6f
+digest	a long session: frame 432	68478846
+digest	a long session: frame 433	4a19aaa6
+digest	a long session: frame 434	5d6926ca
+digest	a long session: frame 435	5176a0ee
 digest	a long session: frame 436	470fd8ec
-digest	a long session: frame 437	891cad27
-digest	a long session: frame 438	c4d348c8
+digest	a long session: frame 437	3d5daf6d
+digest	a long session: frame 438	c7a2e731
 digest	a long session: frame 439	0e360390
-digest	a long session: frame 440	b067d215
-digest	a long session: frame 441	ee0f9a2d
-digest	a long session: frame 442	ba391a0a
-digest	a long session: frame 443	5e27143a
-digest	a long session: frame 444	f02f536a
+digest	a long session: frame 440	a8a6fc00
+digest	a long session: frame 441	22ca4de5
+digest	a long session: frame 442	321c08c6
+digest	a long session: frame 443	de1ab3ee
+digest	a long session: frame 444	999b966f
 digest	a long session: frame 445	2712b61a
-digest	a long session: frame 446	72a42dff
+digest	a long session: frame 446	3cf59fce
 digest	a long session: frame 447	235acf39
-digest	a long session: frame 448	919dce0d
-digest	a long session: frame 449	889dc7fb
+digest	a long session: frame 448	8e74b414
+digest	a long session: frame 449	52cfeacc
 answers	a long session: frame 450	wrote 2: seated 0 released 0 rewritten 2, static parts 3
 route	a long session: frame 450	replayed: (210 419b0531 o24 o123 .. a297)
 left out	a long session: frame 450	drawn though out of view 197; drawn though seen through 179; not explored 16 36 111 162; of another level 35 55 92; seen through 93 96 99 101 102 103 104 105 108 199 208 209 212 215 217 218 219 220 221 224
-batches	a long session: frame 450	(28 3ad68c8b o v0 f0 0/1: (30 583ae32d 12 140 .. 270) | o v1 f0 0/1: 233 251 .. a unlit v0 f0 t1 0/2: 8 20 44 59 66 69 83 100 127 153 168 205 216 240 262 280 297)
+batches	a long session: frame 450	(28 af303360 o v0 f0 0/1: (30 583ae32d 12 140 .. 270) | o v1 f0 0/1: 233 251 .. a unlit v0 f0 t1 0/2: 8 20 44 59 66 69 83 100 127 153 168 205 216 240 262 280 297)
 ends	a long session: frame 450	28 batches of 272: cut-outs from 5, to coverage from 10, blended from 10, decals to 11, order-free 11-24, water from 24, glows from 27; spread 59 59 4 1.6970563; sources from 124; 0 moved
 counts	a long session: frame 450	in view 118, level 3, unexplored 4, fade 26, keyhole asked 193, not lit 17, of gobs 203, cut vao 3, cut dissolve 2, cut blend 3, blended cut vao 2, blended cut dissolve 1, blended cut blend 11
 seats told	a long session: frame 450	casts -199; kept out (34 854dbe2a 0:waits/0 2:waits/0 .. 269:waits/0)
 digest	a long session: frame 451	bf79034f
 digest	a long session: frame 452	27c8a29c
-digest	a long session: frame 453	03aae2a8
-digest	a long session: frame 454	9475a0ac
+digest	a long session: frame 453	441eafc1
+digest	a long session: frame 454	0ee45dd9
 digest	a long session: frame 455	a2f978c9
 digest	a long session: frame 456	27c8a29c
 digest	a long session: frame 457	27c8a29c
@@ -3817,24 +3821,24 @@ digest	a long session: frame 458	27c8a29c
 digest	a long session: frame 459	27c8a29c
 digest	a long session: frame 460	27c8a29c
 digest	a long session: frame 461	27c8a29c
-digest	a long session: frame 462	dfca15f9
-digest	a long session: frame 463	ebee2056
+digest	a long session: frame 462	86ad133d
+digest	a long session: frame 463	170fcb3c
 digest	a long session: frame 464	95916328
-digest	a long session: frame 465	382b71ec
+digest	a long session: frame 465	49a119c3
 digest	a long session: frame 466	95916328
-digest	a long session: frame 467	435288cd
+digest	a long session: frame 467	5fdae5b5
 digest	a long session: frame 468	95916328
 digest	a long session: frame 469	27c8a29c
 digest	a long session: frame 470	27c8a29c
 digest	a long session: frame 471	27c8a29c
 digest	a long session: frame 472	27c8a29c
-digest	a long session: frame 473	382b71ec
+digest	a long session: frame 473	49a119c3
 digest	a long session: frame 474	95916328
 answers	a long session: frame 475	wrote 0: seated 0 released 0 rewritten 0
 digest	a long session: frame 476	27c8a29c
 digest	a long session: frame 477	27c8a29c
 digest	a long session: frame 478	27c8a29c
-digest	a long session: frame 479	691de42a
+digest	a long session: frame 479	5ab5a2cc
 digest	a long session: frame 480	52f1252d
 digest	a long session: frame 481	27c8a29c
 digest	a long session: frame 482	27c8a29c
@@ -3857,119 +3861,119 @@ digest	a long session: frame 498	27c8a29c
 digest	a long session: frame 499	27c8a29c
 answers	a long session: frame 500	wrote 0: seated 0 released 0 rewritten 0
 digest	a long session: frame 501	d5e8a5d5
-digest	a long session: frame 502	c7fe19f9
-digest	a long session: frame 503	672ae424
-digest	a long session: frame 504	b8e68bb6
-digest	a long session: frame 505	d04667be
-digest	a long session: frame 506	3d9106fe
+digest	a long session: frame 502	dcbd0b59
+digest	a long session: frame 503	a6f21735
+digest	a long session: frame 504	64a45d00
+digest	a long session: frame 505	70b8f83e
+digest	a long session: frame 506	0bd2f4f6
 digest	a long session: frame 507	a687b989
-digest	a long session: frame 508	dd3beaa4
-digest	a long session: frame 509	3f5f803a
-digest	a long session: frame 510	a9310444
+digest	a long session: frame 508	e0dd8ae7
+digest	a long session: frame 509	7254e31f
+digest	a long session: frame 510	99dde572
 digest	a long session: frame 511	a9c22099
-digest	a long session: frame 512	14b29503
-digest	a long session: frame 513	b0df7f61
-digest	a long session: frame 514	4818bc3f
+digest	a long session: frame 512	185552f7
+digest	a long session: frame 513	9b9e024e
+digest	a long session: frame 514	ace1e8be
 digest	a long session: frame 515	3c9fc7b9
-digest	a long session: frame 516	c7ee098a
-digest	a long session: frame 517	17fbb3e7
-digest	a long session: frame 518	a8f5581c
-digest	a long session: frame 519	026c7237
-digest	a long session: frame 520	88fd394e
+digest	a long session: frame 516	c78b02e8
+digest	a long session: frame 517	3b536aad
+digest	a long session: frame 518	ffefa0cd
+digest	a long session: frame 519	b1b06dfb
+digest	a long session: frame 520	5a4fc908
 digest	a long session: frame 521	bcc2dc7a
-digest	a long session: frame 522	6e13c754
+digest	a long session: frame 522	cfe651ba
 digest	a long session: frame 523	21dd6e7f
-digest	a long session: frame 524	c8866e66
+digest	a long session: frame 524	e59e70a4
 answers	a long session: frame 525	wrote 1: seated 0 released 0 rewritten 1
 visible	a long session: frame 525	(102 807bc4b6 12 24 .. 251) | (97 2a66b7e2 48 104 .. 269) | (28 b910087c 11 33 .. 292) | 134 141 188 196 198 202 250 | 8 20 44 59 83 100 153 168 205 216 262 297
 route	a long session: frame 525	replayed: (175 00d9ee90 o24 o149 .. a297)
-batches	a long session: frame 525	(29 9447ad17 o v0 f0 0/1: (25 7c3fc4aa 12 140 .. 288) | o v1 f0 0/1: 64 67 251 .. a unlit v0 f0 t1 0/2: 8 20 44 59 83 100 153 168 205 216 262 297)
+batches	a long session: frame 525	(29 1d5df679 o v0 f0 0/1: (25 7c3fc4aa 12 140 .. 288) | o v1 f0 0/1: 64 67 251 .. a unlit v0 f0 t1 0/2: 8 20 44 59 83 100 153 168 205 216 262 297)
 ends	a long session: frame 525	29 batches of 221: cut-outs from 4, to coverage from 11, blended from 11, decals to 14, order-free 14-25, water from 25, glows from 28; spread 59 59.5 4.5 2.828427; sources from 116; 0 moved
 counts	a long session: frame 525	in view 43, level 3, unexplored 4, fade 55, keyhole asked 163, not lit 12, of gobs 159, cut vao 4, cut dissolve 2, cut blend 4, blended cut vao 2, blended cut dissolve 3, blended cut blend 8
 seats told	a long session: frame 525	casts -142; fades +142; kept out (44 29e47350 0:waits/0 2:waits/0 .. 269:waits/0)
-digest	a long session: frame 526	c18001e5
-digest	a long session: frame 527	9657c4ee
-digest	a long session: frame 528	84faad36
-digest	a long session: frame 529	b335fbc1
-digest	a long session: frame 530	2f25b0ac
-digest	a long session: frame 531	11a3b630
+digest	a long session: frame 526	03c64f86
+digest	a long session: frame 527	b659b9cd
+digest	a long session: frame 528	065864f1
+digest	a long session: frame 529	2e0e2255
+digest	a long session: frame 530	7283f986
+digest	a long session: frame 531	950ae100
 digest	a long session: frame 532	f8676a46
-digest	a long session: frame 533	53ab7013
+digest	a long session: frame 533	abc74bce
 digest	a long session: frame 534	53fdc28e
-digest	a long session: frame 535	06a7e7ab
-digest	a long session: frame 536	2d5d931d
-digest	a long session: frame 537	e3f72ffd
-digest	a long session: frame 538	d1554d0b
-digest	a long session: frame 539	c4276f85
-digest	a long session: frame 540	ed24685b
+digest	a long session: frame 535	d48361db
+digest	a long session: frame 536	49e2985c
+digest	a long session: frame 537	848db288
+digest	a long session: frame 538	d86d815c
+digest	a long session: frame 539	f3d93084
+digest	a long session: frame 540	f1e3dbc9
 digest	a long session: frame 541	b48a00ca
 digest	a long session: frame 542	87759309
 digest	a long session: frame 543	0a71f8fb
-digest	a long session: frame 544	0ef50a83
-digest	a long session: frame 545	8d44547f
-digest	a long session: frame 546	d8014567
-digest	a long session: frame 547	dca0c81e
-digest	a long session: frame 548	bf5f38da
-digest	a long session: frame 549	8abcdb8c
+digest	a long session: frame 544	7ece6d42
+digest	a long session: frame 545	148c6ff8
+digest	a long session: frame 546	9b16ccfe
+digest	a long session: frame 547	4c18b92c
+digest	a long session: frame 548	ae0166d4
+digest	a long session: frame 549	66ce96f0
 answers	a long session: frame 550	wrote 0: seated 0 released 0 rewritten 0
 visible	a long session: frame 550	(102 c129f528 12 24 .. 251) | (108 0ca97f35 48 104 .. 269) | (37 bbdf7c35 11 33 .. 292) | 141 196 198 202 250 | 8 20 44 59 66 79 83 100 120 129 153 168 205 216 248 262 297
 route	a long session: frame 550	replayed: (199 35a28805 o24 o133 .. a297@0.75)
 left out	a long session: frame 550	drawn though out of view 65 67 188 197 232; drawn though seen through 68 179; not explored 16 162; of another level 35 36 55 64 92 251; out of view 66 119 120 189; seen through 93 94 96 97 98 99 101 102 103 104 105 106 107 108 109 143 199 203
-batches	a long session: frame 550	(27 8b99d238 o v0 f0 0/1: 12 140 258 1 5 6 7 9 19 27 30 31 136 145 184 204 261 263 264 265 270 288 | o v0 f0 0/1: (26 6cd7774d 24 133 .. 253) .. a unlit v0 f0 t1 0/2: 8 20 44 59 79 83 100 129 153 168 205 216 248 262 297)
+batches	a long session: frame 550	(27 5216b6e0 o v0 f0 0/1: 12 140 258 1 5 6 7 9 19 27 30 31 136 145 184 204 261 263 264 265 270 288 | o v0 f0 0/1 stained: (26 6cd7774d 24 133 .. 253) .. a unlit v0 f0 t1 0/2: 8 20 44 59 79 83 100 129 153 168 205 216 248 262 297)
 ends	a long session: frame 550	27 batches of 239: cut-outs from 3, to coverage from 9, blended from 9, decals to 12, order-free 12-22, water from 22, glows from 26; spread 59 59.5 4.5 2.828427; sources from 190; 0 moved
 counts	a long session: frame 550	in view 48, out 4, level 6, unexplored 2, fade 67, keyhole asked 184, not lit 15, of gobs 180, cut vao 2, cut dissolve 2, cut blend 3, blended cut vao 2, blended cut dissolve 3, blended cut blend 7
 seats told	a long session: frame 550	kept out (50 8863dae1 0:waits/0 2:waits/0 .. 269:waits/0)
 digest	a long session: frame 551	52f84625
 digest	a long session: frame 552	27c8a29c
-digest	a long session: frame 553	10d82cb0
-digest	a long session: frame 554	af20b90b
+digest	a long session: frame 553	2189b5e0
+digest	a long session: frame 554	08b0e2f5
 digest	a long session: frame 555	ae466b7c
 digest	a long session: frame 556	a96e176d
 digest	a long session: frame 557	27c8a29c
 digest	a long session: frame 558	e65d5990
 digest	a long session: frame 559	27c8a29c
-digest	a long session: frame 560	32f199fb
-digest	a long session: frame 561	1117b9ec
-digest	a long session: frame 562	b8549f3b
-digest	a long session: frame 563	a286fc7e
+digest	a long session: frame 560	b5a7b948
+digest	a long session: frame 561	4fd6245c
+digest	a long session: frame 562	4e34544a
+digest	a long session: frame 563	309980b6
 digest	a long session: frame 564	63d1bb65
-digest	a long session: frame 565	4fd3c681
+digest	a long session: frame 565	57306b1a
 digest	a long session: frame 566	9f546097
 digest	a long session: frame 567	27c8a29c
 digest	a long session: frame 568	189f9c16
-digest	a long session: frame 569	7ab610ae
-digest	a long session: frame 570	b84f7fbb
+digest	a long session: frame 569	90667527
+digest	a long session: frame 570	8c8dd7a9
 digest	a long session: frame 571	73c36488
 digest	a long session: frame 572	27c8a29c
 digest	a long session: frame 573	4941b503
-digest	a long session: frame 574	27441998
+digest	a long session: frame 574	50b137b0
 answers	a long session: frame 575	wrote 0: seated 0 released 0 rewritten 0
 route	a long session: frame 575	replayed: (165 137fd486 o24 o149 .. a302)
 left out	a long session: frame 575	drawn though in a box out of view 1; drawn though out of view 34 65 67 188 197 232; drawn though seen through 68 179; not explored 16 162; of another level 35 36 55 64 92 251; out of view 66 119 120 189 196; seen through 93 94 96 97 98 99 101 102 103 104 105 106 107 108 109 143 199 203
-batches	a long session: frame 575	(29 8931a862 o v0 f0 0/1: 12 140 258 1 5 6 7 9 19 27 30 31 136 145 184 204 261 263 264 265 270 287 288 | o v0 f0 0/1: 24 149 21 29 82 85 123 134 152 154 155 156 161 167 177 191 193 206 228 253 .. a unlit v0 f0 t1 0/2: 8 20 44 59 79 83 100 153 168 205 216 248 262 302)
+batches	a long session: frame 575	(29 4c03eb8f o v0 f0 0/1: 12 140 258 1 5 6 7 9 19 27 30 31 136 145 184 204 261 263 264 265 270 287 288 | o v0 f0 0/1 stained: 24 149 21 29 82 85 123 134 152 154 155 156 161 167 177 191 193 206 228 253 .. a unlit v0 f0 t1 0/2: 8 20 44 59 79 83 100 153 168 205 216 248 262 302)
 ends	a long session: frame 575	29 batches of 214: cut-outs from 4, to coverage from 11, blended from 11, decals to 14, order-free 14-24, water from 24, glows from 28; spread 59 59.5 4.5 2.828427; sources from 122; 0 moved
 counts	a long session: frame 575	in view 45, out 5, level 6, unexplored 2, fade 52, keyhole asked 151, not lit 14, of gobs 154, cut vao 5, cut dissolve 2, cut blend 4, blended cut vao 2, blended cut dissolve 3, blended cut blend 7
 digest	a long session: frame 576	0323ddc8
 digest	a long session: frame 577	27c8a29c
 digest	a long session: frame 578	27c8a29c
-digest	a long session: frame 579	a2e9da51
+digest	a long session: frame 579	18168fb4
 digest	a long session: frame 580	a204f5ed
 digest	a long session: frame 581	27c8a29c
-digest	a long session: frame 582	744b94d0
+digest	a long session: frame 582	2d0f10a9
 digest	a long session: frame 583	bc320f96
 digest	a long session: frame 584	27c8a29c
 digest	a long session: frame 585	27c8a29c
-digest	a long session: frame 586	547ac2a2
-digest	a long session: frame 587	8d9d80d0
-digest	a long session: frame 588	f06a50df
-digest	a long session: frame 589	cdeef37f
-digest	a long session: frame 590	3f51e03e
+digest	a long session: frame 586	d2555ecb
+digest	a long session: frame 587	72bc529b
+digest	a long session: frame 588	d087554c
+digest	a long session: frame 589	f4d84791
+digest	a long session: frame 590	b9ef0326
 digest	a long session: frame 591	ff38f44b
-digest	a long session: frame 592	168e14ea
-digest	a long session: frame 593	7f65a2c5
-digest	a long session: frame 594	ffd26d9a
-digest	a long session: frame 595	9f3e4962
-digest	a long session: frame 596	37bd4f16
+digest	a long session: frame 592	52cd9318
+digest	a long session: frame 593	911cc2a3
+digest	a long session: frame 594	516f9eaa
+digest	a long session: frame 595	1e30aa84
+digest	a long session: frame 596	99358b64
 digest	a long session: frame 597	c187aa36
 digest	a long session: frame 598	27c8a29c
 digest	a long session: frame 599	f970f3e7
@@ -3977,103 +3981,103 @@ answers	a long session: frame 600	wrote 0: seated 0 released 0 rewritten 0
 visible	a long session: frame 600	built from the grid: (90 9a745c57 12 24 .. 251) | (92 a3da9715 48 104 .. 305) | (35 f087b7d4 11 33 .. 95) | 141 196 202 250 | 8 20 44 59 79 83 100 120 153 168 205 216 248 262 302
 route	a long session: frame 600	whole: (201 6390da84 o12 o140 .. a302)
 left out	a long session: frame 600	drawn though in a box out of view 1 161 202; drawn though out of view (57 3567e89d 0 2 .. 253); drawn though seen through 68 179; not explored 16 162; of another level 35 36 55 64 92 251; out of view 8 10 11 39 44 66 119 120 150 151 153 181 189 196 198 229 230 231; seen through 93 94 96 97 98 99 101 102 103 104 105 106 107 108 109 143 199 203
-batches	a long session: frame 600	(26 b82b781e o v0 f0 0/1: 12 140 258 1 5 6 7 9 19 27 30 31 136 145 184 204 261 263 264 265 270 287 288 | o v0 f0 0/1: 24 149 21 29 82 85 123 134 152 154 155 156 161 167 177 191 193 206 228 253 .. a unlit v0 f0 t1 0/2: 20 59 79 83 100 168 205 216 248 262 302)
+batches	a long session: frame 600	(26 8e9fa823 o v0 f0 0/1: 12 140 258 1 5 6 7 9 19 27 30 31 136 145 184 204 261 263 264 265 270 287 288 | o v0 f0 0/1 stained: 24 149 21 29 82 85 123 134 152 154 155 156 161 167 177 191 193 206 228 253 .. a unlit v0 f0 t1 0/2: 20 59 79 83 100 168 205 216 248 262 302)
 ends	a long session: frame 600	26 batches of 201: cut-outs from 4, to coverage from 11, blended from 11, decals to 13, order-free 13-23, water from 23, glows from 25; spread 59 59.5 4.5 2.828427; sources from 0; 0 moved
 counts	a long session: frame 600	in view 67, out 16, level 6, unexplored 2, fade 48, keyhole asked 190, not lit 11, of gobs 147, cut vao 5, cut dissolve 2, cut blend 4, blended cut vao 2, blended cut dissolve 2, blended cut blend 7, trimmed 9, indexed 236
 seats told	a long session: frame 600	kept out (55 67cf8875 0:waits/0 2:waits/0 .. 305:waits/0)
-digest	a long session: frame 601	cbd343cc
-digest	a long session: frame 602	2318f138
+digest	a long session: frame 601	7c487ac1
+digest	a long session: frame 602	312e7535
 digest	a long session: frame 603	f4209c6e
-digest	a long session: frame 604	53fe3826
-digest	a long session: frame 605	81d7afb9
-digest	a long session: frame 606	9868677c
+digest	a long session: frame 604	7fc81ff3
+digest	a long session: frame 605	550c3d0b
+digest	a long session: frame 606	e19605e8
 digest	a long session: frame 607	7531d942
 digest	a long session: frame 608	98f41877
-digest	a long session: frame 609	16b64293
-digest	a long session: frame 610	5d9f2805
-digest	a long session: frame 611	c53b6029
-digest	a long session: frame 612	117acb2d
-digest	a long session: frame 613	6f1aa3a4
-digest	a long session: frame 614	c2a2977b
-digest	a long session: frame 615	d6619150
-digest	a long session: frame 616	45b51152
-digest	a long session: frame 617	e316ab54
-digest	a long session: frame 618	763f40aa
-digest	a long session: frame 619	3db284fa
-digest	a long session: frame 620	e6cd1038
-digest	a long session: frame 621	ac5971d6
-digest	a long session: frame 622	057ff769
-digest	a long session: frame 623	a10e2d17
+digest	a long session: frame 609	785334e6
+digest	a long session: frame 610	a5c55142
+digest	a long session: frame 611	3ceb8b8c
+digest	a long session: frame 612	70a56be5
+digest	a long session: frame 613	2e3cd2a8
+digest	a long session: frame 614	6afe2111
+digest	a long session: frame 615	16cfbf51
+digest	a long session: frame 616	6624bfe1
+digest	a long session: frame 617	b64b0b1b
+digest	a long session: frame 618	e92fa242
+digest	a long session: frame 619	1056b7c2
+digest	a long session: frame 620	77d0811c
+digest	a long session: frame 621	c1a172d5
+digest	a long session: frame 622	2ebeb3a6
+digest	a long session: frame 623	f1314a0a
 digest	a long session: frame 624	2342ff77
 answers	a long session: frame 625	wrote 0: seated 0 released 0 rewritten 0
 route	a long session: frame 625	kept anew: (205 3f2bbf2d o12 o129 .. a286)
 left out	a long session: frame 625	drawn though in a box out of view 1 297; drawn though out of view (37 8cc9704c 0 2 .. 302); drawn though seen through 68 179; not explored 16 162; of another level 35 55 64 92 251; out of view 8 11 65 66 119 120 130 131 189 196 198 229 230 231; seen through 93 94 96 97 98 99 101 102 103 104 105 106 107 108 199
-batches	a long session: frame 625	(27 cca55a27 o v0 f0 0/1: (30 5ec6fd27 12 129 .. 301) | o v1 f0 0/1: 202 .. a unlit v0 f0 t1 0/2: 20 59 79 83 100 133 153 168 205 216 262 286)
+batches	a long session: frame 625	(27 182f2d5c o v0 f0 0/1: (30 5ec6fd27 12 129 .. 301) | o v1 f0 0/1: 202 .. a unlit v0 f0 t1 0/2: 20 59 79 83 100 133 153 168 205 216 262 286)
 ends	a long session: frame 625	27 batches of 205: cut-outs from 5, to coverage from 11, blended from 11, decals to 14, order-free 14-24, water from 24, glows from 26; spread 60.5 59 4.5 2.828427; sources from 0; 0 moved
 counts	a long session: frame 625	in view 84, out 12, level 5, unexplored 2, fade 54, keyhole asked 193, not lit 12, of gobs 144, cut vao 5, cut dissolve 2, cut blend 3, blended cut vao 2, blended cut dissolve 3, blended cut blend 7
 seats told	a long session: frame 625	kept out (55 5bc36088 0:waits/0 2:waits/0 .. 299:waits/0)
-digest	a long session: frame 626	81c32346
-digest	a long session: frame 627	0107b8a3
+digest	a long session: frame 626	0bc0f143
+digest	a long session: frame 627	1316a7aa
 digest	a long session: frame 628	51561283
-digest	a long session: frame 629	083fbc35
-digest	a long session: frame 630	8b289e1f
-digest	a long session: frame 631	2719c277
-digest	a long session: frame 632	3f5686e2
-digest	a long session: frame 633	1ab2981e
-digest	a long session: frame 634	fd53b182
-digest	a long session: frame 635	1f163669
-digest	a long session: frame 636	1f19b893
-digest	a long session: frame 637	4a32b45d
-digest	a long session: frame 638	411a7379
-digest	a long session: frame 639	4cb8d900
-digest	a long session: frame 640	eae157fd
-digest	a long session: frame 641	41d85692
-digest	a long session: frame 642	226ab836
-digest	a long session: frame 643	33b24583
-digest	a long session: frame 644	8a1c931f
-digest	a long session: frame 645	37fd538b
-digest	a long session: frame 646	5603a325
+digest	a long session: frame 629	cab69556
+digest	a long session: frame 630	05ae276e
+digest	a long session: frame 631	10d5d012
+digest	a long session: frame 632	3c088feb
+digest	a long session: frame 633	e4dd771c
+digest	a long session: frame 634	ae6d29ea
+digest	a long session: frame 635	d197876d
+digest	a long session: frame 636	1ae36393
+digest	a long session: frame 637	640ef682
+digest	a long session: frame 638	2efa838a
+digest	a long session: frame 639	b8333972
+digest	a long session: frame 640	c21f798f
+digest	a long session: frame 641	245e92c0
+digest	a long session: frame 642	a66bd3b2
+digest	a long session: frame 643	04478280
+digest	a long session: frame 644	da0d770d
+digest	a long session: frame 645	4906ee99
+digest	a long session: frame 646	f8d86d6b
 digest	a long session: frame 647	e2a64331
-digest	a long session: frame 648	f10ac912
-digest	a long session: frame 649	e4f194c2
+digest	a long session: frame 648	ad60bd72
+digest	a long session: frame 649	8b5e3926
 answers	a long session: frame 650	wrote 3: seated 0 released 0 rewritten 3, static parts 4
 route	a long session: frame 650	replayed: (165 8be09502 o44 o185 .. a286)
 left out	a long session: frame 650	drawn though in a box out of view 1 297; drawn though out of view (49 004b8639 0 2 .. 300); drawn though seen through 68 179; not explored 16 162; of another level 35 55 64 92 251; out of view 8 11 65 66 67 119 120 130 131 133 189; seen through (26 2803aad1 53 54 .. 108)
-batches	a long session: frame 650	(30 9ffbf7d8 o v0 f0 0/1: (31 2b5f40dc 12 129 .. 297) | o v0 f0 0/1: 44 185 37 38 39 41 48 49 58 110 111 123 134 191 195 206 248 253 293 .. a unlit v0 f0 t1 0/2: 20 40 75 79 83 100 153 168 205 216 262 286)
+batches	a long session: frame 650	(30 2fbd3ac2 o v0 f0 0/1: (31 2b5f40dc 12 129 .. 297) | o v0 f0 0/1: 44 185 37 38 39 41 48 49 58 110 111 123 134 191 195 206 248 253 293 .. a unlit v0 f0 t1 0/2: 20 40 75 79 83 100 153 168 205 216 262 286)
 ends	a long session: frame 650	30 batches of 223: cut-outs from 4, to coverage from 11, blended from 11, decals to 15, order-free 15-26, water from 26, glows from 29; spread 60.5 59 4 2.828427; sources from 155; 0 moved
 counts	a long session: frame 650	in view 37, out 11, level 5, unexplored 2, fade 71, keyhole asked 153, not lit 12, of gobs 143, cut vao 7, cut dissolve 2, cut blend 4, blended cut vao 3, blended cut dissolve 4, blended cut blend 8
 seats told	a long session: frame 650	casts +199; kept out (54 21c26849 0:waits/0 2:waits/0 .. 299:waits/0)
-digest	a long session: frame 651	a1b5ba59
+digest	a long session: frame 651	053337df
 digest	a long session: frame 652	96036e76
 digest	a long session: frame 653	27c8a29c
-digest	a long session: frame 654	e44987cd
+digest	a long session: frame 654	83365708
 digest	a long session: frame 655	3623ea63
 digest	a long session: frame 656	27c8a29c
 digest	a long session: frame 657	de2f39fc
 digest	a long session: frame 658	27c8a29c
-digest	a long session: frame 659	a37342b4
-digest	a long session: frame 660	1efd935f
+digest	a long session: frame 659	a675ac02
+digest	a long session: frame 660	118fe94d
 digest	a long session: frame 661	3623ea63
 digest	a long session: frame 662	27c8a29c
 digest	a long session: frame 663	27c8a29c
 digest	a long session: frame 664	27c8a29c
-digest	a long session: frame 665	607d2728
+digest	a long session: frame 665	aa24e8e8
 digest	a long session: frame 666	96036e76
-digest	a long session: frame 667	1779abbc
+digest	a long session: frame 667	4d4661a2
 digest	a long session: frame 668	96036e76
 digest	a long session: frame 669	27c8a29c
 digest	a long session: frame 670	27c8a29c
 digest	a long session: frame 671	27c8a29c
 digest	a long session: frame 672	27c8a29c
-digest	a long session: frame 673	01b1dd51
+digest	a long session: frame 673	9a1af203
 digest	a long session: frame 674	96036e76
 answers	a long session: frame 675	wrote 0: seated 0 released 0 rewritten 0
 route	a long session: frame 675	replayed: (146 f358c566 o185 o49 .. a286)
 left out	a long session: frame 675	drawn though in a box out of view 1 297; drawn though out of view (44 2c4b220a 0 2 .. 300); drawn though seen through 68 179; not explored 16 162; of another level 35 55 64 92 251; out of view 8 11 65 66 67 119 120 130 131 133 189; seen through (26 2803aad1 53 54 .. 108)
-batches	a long session: frame 675	(30 e179c173 o v0 f0 0/1: (37 d38d62ef 12 44 .. 297) | o v0 f0 0/1: 185 49 58 110 111 123 134 141 191 195 206 248 253 .. a unlit v0 f0 t1 0/2: 20 40 75 79 83 100 153 168 205 216 262 286)
+batches	a long session: frame 675	(30 7c6da33b o v0 f0 0/1: (37 d38d62ef 12 44 .. 297) | o v0 f0 0/1: 185 49 58 110 111 123 134 141 191 195 206 248 253 .. a unlit v0 f0 t1 0/2: 20 40 75 79 83 100 153 168 205 216 262 286)
 ends	a long session: frame 675	30 batches of 223: cut-outs from 4, to coverage from 11, blended from 11, decals to 15, order-free 15-26, water from 26, glows from 29; spread 60.5 59 4 2.828427; sources from 119; 0 moved
-digest	a long session: frame 676	a4f3a908
-digest	a long session: frame 677	03d0d2f7
+digest	a long session: frame 676	ab25b71e
+digest	a long session: frame 677	1af9aad6
 digest	a long session: frame 678	c1abd110
 digest	a long session: frame 679	27c8a29c
 digest	a long session: frame 680	27c8a29c
@@ -4088,13 +4092,13 @@ digest	a long session: frame 688	27c8a29c
 digest	a long session: frame 689	27c8a29c
 digest	a long session: frame 690	b1ceb98e
 digest	a long session: frame 691	27c8a29c
-digest	a long session: frame 692	54087376
+digest	a long session: frame 692	1cbc35bd
 digest	a long session: frame 693	35cbbfd9
 digest	a long session: frame 694	036327b5
-digest	a long session: frame 695	e54d2ccf
+digest	a long session: frame 695	ee927d16
 digest	a long session: frame 696	c1abd110
-digest	a long session: frame 697	d514b82c
-digest	a long session: frame 698	da62f64a
+digest	a long session: frame 697	02aa0596
+digest	a long session: frame 698	576a1ed7
 digest	a long session: frame 699	e3957c98
 answers	a long session: frame 700	wrote 0: seated 0 released 0 rewritten 0
 answers	a long session: everything gone	wrote 0: seated 0 released 0 rewritten 0

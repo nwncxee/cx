@@ -17,15 +17,15 @@ internal static unsafe partial class LightmapBake
     }
 
     /// <summary>Lamps are made, destroyed, made anew in the row of the last, moved and recoloured, until an area has spent most of what it may.
-    /// Two walks later the set is what stands there, only the surfaces next to what changed are keyed anew, and what did not change cost no
-    /// re-close, nor one that went what an area may spend on lamps that change. Oracle: the model's own list.</summary>
+    /// Two walks later the set is what stands there (late in an area, but for the places a lamp has gone from), only the surfaces next to what changed
+    /// are keyed anew, and what did not change cost no re-close, nor one that went what an area may spend on lamps that change. Oracle: the model's own list.</summary>
     [SelfCheckSuite(SuitePhase.BeforeServices)]
     internal static void ChurnSelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "LightmapBake.ChurnSelfCheck");
         using var bake = new LightsForCheck(static _ => { });
         LightsForCheck.Charted = true;
-        int closes = 0, taken = 0;
+        int closes = 0, taken = 0, live = 0;
         for (int seed = 0; seed < ChurnSeeds && check.Ok; seed++)
         {
             var dice = new Random(seed);
@@ -33,24 +33,34 @@ internal static unsafe partial class LightmapBake
             var free = new Stack<int>(Enumerable.Range(1, ChurnRows).Reverse());
             int[] turns = new int[ChurnRows + 1];
             var budged = new HashSet<IntPtr>();
+            // the spots of the area a lamp has gone from, and which lamps went
+            var left = new HashSet<int>();
+            var gone = new HashSet<IntPtr>();
             LightsForCheck.Loaded = false;
             for (int area = 0; area < 4 && check.Ok; area++)
             {
                 _edgePending = true;
                 LightsForCheck.Loaded = true;
+                left.Clear();
+                gone.Clear();
                 Frames(3);
                 Same($"seed {seed}, area {area}, loaded");
                 // the lamps that go are let go of 64 times in an area, and every other change 8 times
                 for (int n = 0; n < 200 && _drift.RemovalCloses < MaxRemovalCloses - 2 && _drift.Closes < MaxDriftCloses - 1 && check.Ok; n++)
                 {
                     ulong[] keys = Keys();
-                    List<ChurnLamp> was = [.. lamps];
+                    List<ChurnLamp> was = [.. lamps.Where(Baked)];
                     (int, int) spent = (_drift.Closes, _drift.RemovalCloses);
                     string did = Event();
+                    // one that goes as a tile changes is not missed: the set is open then
+                    foreach (ChurnLamp l in was)
+                        if (did != "made elsewhere" && !lamps.Exists(o => o.Spot == l.Spot && (o.Id == l.Id || o.Colour == l.Colour)) && gone.Add(l.Id)) left.Add(l.Spot);
                     Frames(3);
                     string when = $"seed {seed}, area {area}, change {n} ({did})";
                     Same(when);
-                    ChurnLamp[] other = [.. was.Where(l => !lamps.Exists(o => o.Spot == l.Spot && o.Colour == l.Colour)), .. lamps.Where(l => !was.Exists(o => o.Spot == l.Spot && o.Colour == l.Colour))];
+                    List<ChurnLamp> stand = [.. lamps.Where(Baked)];
+                    live += lamps.Count - stand.Count;
+                    ChurnLamp[] other = [.. was.Where(l => !stand.Exists(o => o.Spot == l.Spot && o.Colour == l.Colour)), .. stand.Where(l => !was.Exists(o => o.Spot == l.Spot && o.Colour == l.Colour))];
                     ulong[] now = Keys();
                     for (int s = 0; s < now.Length; s++)
                         if (keys[s] != now[s] != Array.Exists(other, l => (l.At - Surface(s)).Length() <= ChurnReach + 1f)) { check.Expect(false, $"{when}: surface {s} is keyed {(keys[s] != now[s] ? "anew" : "as before")}"); break; }
@@ -85,12 +95,13 @@ internal static unsafe partial class LightmapBake
                     }
                     case 8 when k >= 0: { ChurnLamp l = lamps[k]; Gone(k); lamps.Add(Made(l.Spot, l.Colour)); return "anew"; }
                     case 9 when k >= 0: { ChurnLamp l = lamps[k]; Gone(k); lamps.Add(Made(l.Spot, Colour())); return "anew in another colour"; }
-                    case 10 when k >= 0 && !taken && dice.Next(4) == 0: budged.Add(lamps[k].Id); lamps[k] = lamps[k] with { Spot = spot }; return "moved";
+                    case 10 when k >= 0 && !taken && Baked(lamps[k]) && dice.Next(4) == 0: budged.Add(lamps[k].Id); lamps[k] = lamps[k] with { Spot = spot }; return "moved";
                     case 11 when k >= 0 && dice.Next(4) == 0: lamps[k] = lamps[k] with { Colour = Colour() }; return "recoloured";
                     default: return "nothing";
                 }
             }
 
+            bool Baked(ChurnLamp l) => _drift.RemovalCloses < SwitchedCloses || !left.Contains(l.Spot);
             Vector3 Colour() => new(0.25f * dice.Next(1, 5), 0.25f * dice.Next(1, 5), 1f);
             ChurnLamp Made(int spot, Vector3 colour) { int row = free.Pop(); return new ChurnLamp(row, ++turns[row], spot, colour); }
             void Gone(int k) { free.Push(lamps[k].Row); lamps.RemoveAt(k); }
@@ -107,19 +118,23 @@ internal static unsafe partial class LightmapBake
 
             void Same(string when)
             {
-                string want = string.Join(", ", lamps.OrderBy(static l => l.Spot).Select(static l => $"{l.At} {l.Colour}"));
+                string want = string.Join(", ", lamps.Where(Baked).OrderBy(static l => l.Spot).Select(static l => $"{l.At} {l.Colour}"));
                 string have = string.Join(", ", Enumerable.Range(0, _setN).Select(static i => (At: new Vector3(_setPosR[i].X, _setPosR[i].Y, _setPosR[i].Z), Colour: _setCol[i]))
                                                           .OrderBy(static l => l.At.Y).ThenBy(static l => l.At.X).Select(static l => $"{l.At} {l.Colour}"));
                 check.Expect(have == want, $"{when}: the bake has {have}, and there stand {want}");
                 BeginWalkDb(1, 0);
                 foreach (ChurnLamp l in lamps)
-                    if (!RecordDb(l.Id, l.At, ChurnReach, l.Colour, false, true, out int at) || at < 0 || new Vector3(_setPosR[at].X, _setPosR[at].Y, _setPosR[at].Z) != l.At)
+                {
+                    bool baked = RecordDb(l.Id, l.At, ChurnReach, l.Colour, false, true, out int at);
+                    if (baked != Baked(l)) check.Expect(false, $"{when}: the lamp in row {l.Row} at {l.At} is {(baked ? "baked" : "lit live")}");
+                    else if (baked && (at < 0 || new Vector3(_setPosR[at].X, _setPosR[at].Y, _setPosR[at].Z) != l.At))
                         check.Expect(false, $"{when}: the lamp in row {l.Row} at {l.At} is not entry {at} of the set");
+                }
                 EndWalk();
                 check.Expect(!NeedsWalk(1), $"{when}: the set still asks for a walk");
             }
         }
-        check.Expect(closes > 100 && taken > 10, $"the sessions re-close the set, and give a lamp's row and place to its like ({closes}, {taken})");
+        check.Expect(closes > 100 && taken > 10 && live > 100, $"the sessions re-close the set, give a lamp's row and place to its like, and go on till a lamp is lit live ({closes}, {taken}, {live})");
         log.Info(check.Ok ? $"LightmapBake.ChurnSelfCheck: passed ({closes} re-closes)" : "LightmapBake.ChurnSelfCheck: FAILED");
 
         static Vector3 Surface(int s) => new(8f * (s % 16) + 3f, 8f * (s / 16) + 3f, 0f);

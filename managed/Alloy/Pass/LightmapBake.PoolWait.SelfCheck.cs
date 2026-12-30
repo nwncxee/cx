@@ -38,7 +38,7 @@ internal static unsafe partial class LightmapBake
         log.Info(check.Ok ? "LightmapBake.PoolWaitSelfCheck: passed" : "LightmapBake.PoolWaitSelfCheck: FAILED");
     }
 
-    /// <summary>A pool of one page that waits for a second: a rect landed on the first, one queued on the second.</summary>
+    /// <summary>A pool of one page that waits for a second: a rect of the baseline landed on the first, one queued on the second.</summary>
     private static void Waiting(Checker check, VkBackend vk)
     {
         Revoke();
@@ -51,9 +51,8 @@ internal static unsafe partial class LightmapBake
         for (int page = 0; page < 2; page++)
         {
             int ri = NewRect();
-            _rects[ri] = new Rect { Key = (ulong)page + 1, Slot = -1, W = WaitSide, H = WaitSide, S = 1f };
-            check.Expect(Place(ref _rects[ri]) && _rects[ri].Page == page, $"precondition: rect {page} was packed on page {_rects[ri].Page}");
-            _placedArea += Area(_rects[ri]);
+            _rects[ri] = new Rect { Key = (ulong)page + 1, Slot = page, W = WaitSide, H = WaitSide, S = 1f, Tier = Baseline, Page = -1 };
+            check.Expect(Place(ri, Ask.Base) && _rects[ri].Page == page, $"precondition: rect {page} was packed on page {_rects[ri].Page}");
             if (page == 0) { _rects[ri].State = RState.Landed; _landed = 1; } else { Queue(ri); _pending++; }
         }
     }
@@ -82,28 +81,22 @@ internal static unsafe partial class LightmapBake
 
     // Given the same area
     // When its plan is built, and built again once the pool has grown and the last rect landed
-    // Then the first holds the landed rect alone and leaves its neighbour's page free, and the second holds both
+    // Then the first holds the landed rect alone, and the second holds both
     private static void PlanWithoutTheWaiting(Checker check)
     {
-        const long cell = 4004L * 4004;
         AreaWrite(true);
         LightmapAreaPlan? plan = _areaPlanOut;
         check.Expect(plan != null, "no plan was built while a rect waits");
         if (plan == null) return;
-        check.Expect(plan.Layers == 1 && plan.Rects.Length == 1 && plan.Rects[0].Key == 1 && plan.PlacedArea == cell,
-                     $"the plan written during the wait has {plan.Rects.Length} rects on {plan.Layers} pages and {plan.PlacedArea} texels placed, not the landed one's {cell} on 1");
+        check.Expect(plan.Layers == 1 && plan.Rects.Length == 1 && plan.Rects[0].Key == 1,
+                     $"the plan written during the wait has {plan.Rects.Length} rects on {plan.Layers} pages, not the landed one on 1");
         check.Expect(PagesUsed == 2 && !AreaWriteReady, $"building it changed the live packing ({PagesUsed} pages, not 2), or it is to be written every frame");
-        NativePacker live = SnapshotPacker();
-        var next = new Rect { W = WaitSide, H = WaitSide };
-        bool placed = TryRestorePacker(plan.PageClass, plan.ShelfX, plan.ShelfY, plan.ShelfH, plan.PackPage, plan.FinePage) && Place(ref next);
-        check.Expect(placed && next.Page == 1, $"the next visit packs the rect it lacks on page {next.Page}, not on the free page 1");
-        RestorePacker(live);
         _areaPlanOut = null;
         (_vkb.PoolWaits, _vkb.Layers) = (false, 2);
         _pending = 0; Land(1, false);
         check.Expect(AreaWriteReady, "the plan written short is not written again once the pool has grown");
         AreaWrite(true);
-        check.Expect(_areaPlanOut is { Layers: 2, Rects.Length: 2, PlacedArea: 2 * cell }, "the plan written after the wait does not hold both rects");
+        check.Expect(_areaPlanOut is { Layers: 2, Rects.Length: 2 }, "the plan written after the wait does not hold both rects");
         _areaPlanOut = null;
     }
 

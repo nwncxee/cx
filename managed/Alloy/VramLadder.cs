@@ -154,7 +154,7 @@ internal static class VramLadder
     /// <summary>Pages the lightmap pool takes now for a <c>lightmap.vram</c> of <paramref name="vramMib"/>.</summary>
     internal static int PoolPages(int vramMib)
     {
-        int full = LightmapBake.PoolPages(vramMib, AlloyRenderer.VramTotalMib, AlloyRenderer.VramFreeMib);
+        int full = LightmapBake.PoolPages(vramMib, AlloyRenderer.VramTotalMib, AlloyRenderer.VramFreeMib, AlloyRenderer.VramBakeMib);
         return VramLadderNative.cxrs_vram_ladder_cap_pages(_s.Rs, full);
     }
 }

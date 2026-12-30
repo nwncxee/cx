@@ -3,7 +3,7 @@
 //! shim still fills their loose blocks and binds their images, so it reads what a program declares ([`with`]); the pipelines
 //! are made by whoever draws, and one refused there sends the program on to its next text ([`next`]).
 //!
-//! **Thread:** the game's. **Locks:** none is held while a text is resolved or compiled.
+//! **Thread:** the game's, but for the job of a [`cut`]. **Locks:** none is held while a text is resolved or compiled.
 
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -24,6 +24,9 @@ use super::slots::{self, Offered};
 use super::source::{self as chain, HostLog, Lent, with_chain};
 use crate::PASS_PROGRAMS;
 use crate::device::PassDevice;
+
+pub mod cut;
+use cut::Whole;
 
 /// A program held here: its place in the low word, its serial in the high one, so a handle that outlived its program or its
 /// device finds nothing. 0 is none.
@@ -141,6 +144,7 @@ struct Text {
     prints: Prints,
     geom: String,
     vk: GlslProgramOut,
+    whole: Option<Whole>,
 }
 
 impl Text {
@@ -149,7 +153,8 @@ impl Text {
             Ok(t) => (program::translate(key, &t, device), t),
             Err(why) => (GlslProgramOut { error: Some(why.into()), ..Default::default() }, ResolvedText::default()),
         };
-        Self { prints: Prints { gl: gl_print(&gl), vk: vk_print(&vk) }, geom: gl.geom, vk }
+        let prints = Prints { gl: gl_print(&gl), vk: vk_print(&vk) };
+        Self { prints, geom: gl.geom.clone(), vk, whole: Whole::of(key, gl) }
     }
 }
 
@@ -188,6 +193,8 @@ pub struct Made {
     declares: GlslProgramOut,
     layout: Layout,
     writes: u32,
+    /// What its cuts are made from, for one that has any.
+    pub(super) whole: Option<Whole>,
 }
 
 /// [`View::writes`]: the reflection record.
@@ -226,7 +233,7 @@ impl Made {
         let layout = laid_out(&t.vk.loose, modules);
         let writes = writes(&t.vk);
         let declares = GlslProgramOut { loose: t.vk.loose, opaques: t.vk.opaques, ..Default::default() };
-        Self { label: label.into(), prints: t.prints, embedded, declares, layout, writes }
+        Self { label: label.into(), prints: t.prints, embedded, declares, layout, writes, whole: t.whole }
     }
 }
 
@@ -378,6 +385,7 @@ struct Held {
     key: Option<Key>,
     shaders: Shaders,
     made: Made,
+    cuts: cut::Cuts,
 }
 
 /// Every program on one device.
@@ -417,7 +425,7 @@ impl GraphicsState {
             self.device = device;
         }
         self.serial = self.serial.wrapping_add(1).max(1);
-        let one = Some(Held { serial: self.serial, key, shaders, made });
+        let one = Some(Held { serial: self.serial, key, shaders, made, cuts: Default::default() });
         let at = self.held.iter().position(Option::is_none).unwrap_or(self.held.len());
         if at == self.held.len() {
             self.held.push(one);
@@ -600,7 +608,7 @@ pub fn of_program(dev: &impl PassDevice, label: &str, vk: GlslProgramOut, with: 
     if !chain::on_game_thread() {
         return Got::default();
     }
-    let text = Text { prints: alone(&vk), geom: String::new(), vk };
+    let text = Text { prints: alone(&vk), geom: String::new(), vk, whole: None };
     let s = Spec { by: "AlloyRenderer", label: label.into(), fall: Fall::Never };
     run(Some(dev), None, |take| {
         (offer(&s, text, false, with, take, &mut HostLog).map_or(End::Nothing, End::Made), Vec::new())
@@ -608,8 +616,8 @@ pub fn of_program(dev: &impl PassDevice, label: &str, vk: GlslProgramOut, with: 
     .0
 }
 
-/// Compiles content program `label`, translated as `t`, `deferred` one that fills the G-buffer and so may write the
-/// reflection record. Any thread; [`adopt`] makes the program of it.
+/// Compiles program `label`, a content pair's or a cut, translated as `t`; `deferred` one fills the G-buffer and so may write
+/// the reflection record. Any thread; [`adopt`] makes the program of it.
 pub fn compile(
     label: &str,
     t: GlslProgramOut,
@@ -617,7 +625,7 @@ pub fn compile(
     with: &dyn Compiler,
 ) -> Result<(Made, Vec<Module>), String> {
     let modules = stages(&t, "", label, with).map_err(|e| refusal("AlloyRenderer", label, &e))?;
-    let text = Text { prints: alone(&t), geom: String::new(), vk: t };
+    let text = Text { prints: alone(&t), geom: String::new(), vk: t, whole: None };
     let mut made = Made::of(label, text, &modules, false);
     if !deferred {
         made.writes &= !WRITES_REFLECTION;

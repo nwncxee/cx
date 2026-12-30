@@ -2,6 +2,7 @@
 // Its depth is measured to the material's own relief under this very texel, so it stands in the joints and crevices, and
 // what it ran off keeps a skin. Light goes through it to the stone and back: a thin film tints the stone, a deep one hides
 // it and goes dark. Over that lies the clear coat that standing rain has, with its reflections.
+#ifndef CX_NO_STAINS
             if (d.ext2.y < 0.0)
             {
                 CxBladeBlood(-int(d.ext2.y), d.model, vWorld, physical, albedo, spec, SpecularColor, metal, rough, wxFilm, wxFilmRough, cxFresnel);
@@ -53,4 +54,5 @@
                     N = normalize(N - clamp(spG * 0.002, vec3(-0.35), vec3(0.35)) * spOn);
                 }
             }
+#endif
 #endif

@@ -49,8 +49,9 @@ internal static class FrameGen
         return now > before ? Math.Min(1f, (now - before) / (float)frames) : 0f;
     }
 
-    /// <summary>The <c>[alloy]</c> stats term: generated frames shown so far.</summary>
-    internal static string Stats(VkBackend vk) => On ? $", {vk.GeneratedFrames} generated frames" : "";
+    /// <summary>The <c>[alloy]</c> stats term: generated frames shown so far, and how many were made with FSR's depth and
+    /// motion.</summary>
+    internal static string Stats(VkBackend vk) => On ? $", {vk.GeneratedFrames} generated frames ({vk.SharedFrames} with FSR's motion)" : "";
 
     /// <summary>Does the full-window world view at <paramref name="dw"/> x <paramref name="dh"/> generate a frame? Asked
     /// before the frame takes its screen: a ready one draws into the spare screen.</summary>

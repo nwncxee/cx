@@ -84,6 +84,14 @@ fn pose_controller_holds_inverse_dispatch_and_sampling() {
     assert_eq!(anim_sample_vec3(&times, &pos_vals, 3, false, 0.0), Vec3F { x: 0.0, y: 0.0, z: 0.0 });
     assert_eq!(anim_sample_vec3(&times, &pos_vals, 3, false, 0.5), Vec3F { x: 1.0, y: 0.0, z: 0.0 });
     assert_eq!(anim_sample_vec3(&times, &pos_vals, 3, false, 7.0), Vec3F { x: 4.0, y: 0.0, z: 0.0 });
+    // A value written at both ends of an animation is that value all the way, to the bit.
+    let (span, still) = ([0.0f32, 3.3], [0.7f32, 0.35, 0.1]);
+    let twice = [still, still].concat();
+    for step in 0..100 {
+        let t = step as f32 * 0.033;
+        assert_eq!(anim_sample_float(&span, &[14.2, 14.2], 1, false, t), 14.2);
+        assert_eq!(anim_sample_vec3(&span, &twice, 3, false, t), Vec3F { x: still[0], y: still[1], z: still[2] });
+    }
     // Degenerate zero quaternion key falls back to identity instead of NaN.
     let bad_q = [0.0f32; 8];
     let q = anim_sample_quat(&[0.0, 1.0], &bad_q, 4, false, 0.5);

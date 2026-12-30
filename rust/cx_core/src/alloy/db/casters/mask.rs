@@ -70,6 +70,16 @@ impl Casters {
         })
     }
 
+    /// Does one that stands still wait for the first image of its texture? Until that is there it casts solid, or nothing.
+    pub fn uncut(&self) -> bool {
+        // SAFETY: `over`'s caller vouches for it.
+        let t = unsafe { &*self.of.textures };
+        self.rows[..self.count()].iter().filter(|r| r.off == 0 && r.moves == 0).any(|r| {
+            let (id, i) = (r.texture as u32, slot_of(r.texture as u32));
+            id != 0 && t.names(id) && t.state[i].get() == STATE_LOADING && t.name[i].get() == 0
+        })
+    }
+
     /// Does `part`, of class `cls` in `slot`, draw nothing yet because its diffuse loads ([`stand_in`])? Then it casts nothing either.
     pub(super) fn unseen(&self, p: &Pass, slot: usize, part: usize, cls: u8) -> bool {
         // SAFETY: `over`'s caller vouches for it.

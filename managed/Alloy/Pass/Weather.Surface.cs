@@ -171,13 +171,20 @@ internal static unsafe partial class Weather
         public Vector4 Bounds;
     }
 
+    /// <summary>The lit stage's <c>uWeather</c>: how wet, how much snow, how full of puddles, and which <c>/weather viz</c> view. The
+    /// same all frame, which <see cref="AlloyRenderer.VkSurfaces"/> goes by.</summary>
+    internal static Vector4 SurfaceTerms(bool capturing)
+    {
+        TickSurface(AlloyRenderer.FrameSeq);
+        return capturing || _off || !Enabled.V ? default : new Vector4(_wet * WetStrength.V, _snow * SnowStrength.V, _puddle, Viz.V);
+    }
+
     /// <summary>What a lit stage reads of the weather: the amounts, the look, and the cover view (zero matrix = no map, which
     /// the stage reads as fully exposed).</summary>
     internal static void LitTerms(ref RustAlloyLitTerms t, bool capturing, ref TrackLatch tracks)
     {
-        TickSurface(AlloyRenderer.FrameSeq);
+        t.Weather = SurfaceTerms(capturing);
         bool on = !capturing && !_off && Enabled.V;
-        t.Weather = new Vector4(on ? _wet * WetStrength.V : 0f, on ? _snow * SnowStrength.V : 0f, on ? _puddle : 0f, on ? Viz.V : 0f);
         float radius = MathF.Max(CoverRange.V, 1f);
         // w = the water film's roughness in the engine's alpha units; the knob is perceptual
         t.WeatherLook = new Vector4(WetDark.V, SnowAlbedo.V, PuddleEdge.V, FilmRough.V * FilmRough.V);

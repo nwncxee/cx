@@ -49,6 +49,7 @@ internal static class AirDustMarch
         CryptTurn(check);
         QuayTurn(check);
         GrazingBudget(check);
+        ShortWay(check);
         log.Info(check.Ok ? "AirDustMarch.SelfCheck: passed" : "AirDustMarch.SelfCheck: FAILED");
         return check.Ok;
     }
@@ -162,6 +163,34 @@ internal static class AirDustMarch
             $"64 m stepped grazing ray refines near steps only ({roughFar.AtCalls} evals in 45..80, {roughFar.ShadowTaps} sun taps <= 21, {roughFar.LampWalks} lamp walks <= 12)");
     }
 
+    // Given a thin layer of night mist with a lamp over it
+    // When the eye looks down through it from any side
+    // Then the march takes a few steps, and lays the light that a march of many lays.
+    private static void ShortWay(Checker check)
+    {
+        Enter(WetMeadow, Ground(40f, TileSize, (_, _) => 0f, (_, _) => MistFixture.Water), 0f, true);
+        Go(Gather, Vector2.Zero);
+        int gen = int.MinValue;
+        GroundMist.Pack(ref gen, Sent);
+        Field own = new(Sent), fine = new(Sent, steps: 128);
+        Point[] lamp = [new Point(new Vector3(1f, 0.5f, 1.5f), 6f, new Vector3(1f, 0.6f, 0.2f))];
+        float keepOff = 0f, lightOff = 0f, most = 0f;
+        int walks = 0;
+        for (int n = 0; n < Headings; n++)
+        {
+            float a = MathF.Tau * n / Headings;
+            var floor = new Vector3(0.3f * n - 2f, 0.2f * n, 0f);
+            var eye = floor + new Vector3(3f * MathF.Cos(a), 3f * MathF.Sin(a), TurnEye);
+            (float keep, Vector3 added, MarchStats took) = own.MarchMeasured(eye, floor, NightLight, lamp, pair: ShippedPair);
+            (float want, Vector3 light) = fine.March(eye, floor, NightLight, lamp, pair: ShippedPair);
+            (keepOff, lightOff) = (MathF.Max(keepOff, MathF.Abs(keep - want)), MathF.Max(lightOff, MathF.Abs(added.X - light.X)));
+            (most, walks) = (MathF.Max(most, light.X), Math.Max(walks, took.LampWalks));
+        }
+        check.Expect(walks > 0 && walks <= own.Steps / 2, $"a short way down through thin air walks the lamps {walks} times (want half of {own.Steps} at most)");
+        check.Expect(most > 0f && keepOff <= 0.002f && lightOff <= 0.01f * most,
+            $"...and is within {keepOff:F5} of what the eye keeps and {lightOff:F6} of {most:F5} added by a march of {fine.Steps} steps (want 0.002 and 1%)");
+    }
+
     /// <summary>The shipped stage's text.</summary>
     internal static string Stage => ShaderSource.Get(AirScene.ShdCs + ".glsl");
 
@@ -187,11 +216,13 @@ internal static class AirDustMarch
         private readonly byte[] _bytes;
         internal readonly Vector4 Head, Slab, Wind;
         internal readonly float Sigma, Albedo, MistAlbedo, LampWide, LampHalo, LampFade, LampFar, TauKnee, TauMax, DustAmbKnee, DustAmbMax, DustLitKnee, DustLitMax, LitKnee, LitMax, Step, Drop, Wall, Far, SplitFar, Fade, Ragged, Low, Broad, Fine, BroadShare, Lump, Vary, SunShare, SunRatio, AmbFloor, ShLift, LampShLift, ShStep, ShFar, PhaseG, BackG, BackW;
-        internal readonly int Steps, NearSubMax, SubMax, SplitMax, ShMax;
+        internal readonly int Steps, Fewest, NearSubMax, SubMax, SplitMax, ShMax;
+        internal readonly float Finest;
 
         /// <summary>The field in <paramref name="bytes"/>, its patches thickened by <paramref name="lumps"/> of the
-        /// stage's own: 0 lays the air even, to look at the floor it lies on alone.</summary>
-        internal Field(byte[] bytes, float lumps = 1f)
+        /// stage's own: 0 lays the air even, to look at the floor it lies on alone. With <paramref name="steps"/> it is marched in
+        /// that many however short the way, for a march to hold the stage's own against.</summary>
+        internal Field(byte[] bytes, float lumps = 1f, int steps = 0)
         {
             _bytes = bytes;
             Head = MemoryMarshal.Read<Vector4>(bytes);
@@ -235,7 +266,9 @@ internal static class AirDustMarch
             PhaseG = Const("CX_AIR_PHASE_G");
             BackG = Const("CX_AIR_BACK_G");
             BackW = Const("CX_AIR_BACK_W");
-            Steps = (int)Const("CX_AIR_STEPS");
+            Steps = steps > 0 ? steps : (int)Const("CX_AIR_STEPS");
+            Fewest = steps > 0 ? steps : (int)Const("CX_AIR_FEWEST");
+            Finest = Const("CX_AIR_FINEST");
             NearSubMax = (int)Const("CX_AIR_NEAR_SUB_MAX");
             SubMax = (int)Const("CX_AIR_SUB_MAX");
             SplitMax = (int)Const("CX_AIR_SPLIT_MAX");
@@ -243,7 +276,7 @@ internal static class AirDustMarch
         }
 
         /// <summary>Does the stage declare every number the march takes?</summary>
-        internal bool Declared => !float.IsNaN(Sigma + Albedo + MistAlbedo + LampWide + LampHalo + LampFade + LampFar + TauKnee + TauMax + DustAmbKnee + DustAmbMax + DustLitKnee + DustLitMax + LitKnee + LitMax + Step + Drop + Wall + Far + SplitFar + Fade + Ragged + Low + Broad + Fine + BroadShare + Lump + Vary + SunShare + SunRatio + AmbFloor + ShLift + LampShLift + ShStep + ShFar + PhaseG + BackG + BackW + Const("CX_AIR_STEPS") + Const("CX_AIR_NEAR_SUB_MAX") + Const("CX_AIR_SUB_MAX") + Const("CX_AIR_SPLIT_MAX") + Const("CX_AIR_SH_MAX"));
+        internal bool Declared => !float.IsNaN(Sigma + Albedo + MistAlbedo + LampWide + LampHalo + LampFade + LampFar + TauKnee + TauMax + DustAmbKnee + DustAmbMax + DustLitKnee + DustLitMax + LitKnee + LitMax + Step + Drop + Wall + Far + SplitFar + Fade + Ragged + Low + Broad + Fine + BroadShare + Lump + Vary + SunShare + SunRatio + AmbFloor + ShLift + LampShLift + ShStep + ShFar + PhaseG + BackG + BackW + Const("CX_AIR_STEPS") + Const("CX_AIR_FEWEST") + Finest + Const("CX_AIR_NEAR_SUB_MAX") + Const("CX_AIR_SUB_MAX") + Const("CX_AIR_SPLIT_MAX") + Const("CX_AIR_SH_MAX"));
 
         private static float SmoothStep(float e0, float e1, float x)
         {
@@ -589,14 +622,15 @@ internal static class AirDustMarch
             }
             else if (eye.Z < Slab.X || eye.Z > Slab.Y) return (1f, Vector3.Zero, default);
             if (t1 <= t0) return (1f, Vector3.Zero, default);
-            float dl = (t1 - t0) / Steps;
+            int steps = Math.Clamp((int)MathF.Ceiling((t1 - t0) / Finest), Fewest, Steps);
+            float dl = (t1 - t0) / steps;
             bool pitDown = !sky && dir.Z < -0.85f;
             int nearSub = Math.Clamp((int)MathF.Ceiling(dl), 1, NearSubMax);
             int farSub = Math.Clamp((int)MathF.Ceiling(dl), 1, SubMax);
             Span<float> rd = stackalloc float[Steps], rm = stackalloc float[Steps], midT = stackalloc float[Steps];
             Span<float> floorAt = stackalloc float[Steps], stepT0 = stackalloc float[Steps], stepT1 = stackalloc float[Steps], tallAt = stackalloc float[Steps];
             int first = -1, last = -1;
-            for (int k = 0; k < Steps; k++)
+            for (int k = 0; k < steps; k++)
             {
                 float sd = 0f, sm = 0f, stepFloor = 0f, stepT = 0f, stepW = 0f, stepTall = 0f, tLo = 1e9f, tHi = -1e9f, tBase = t0 + dl * k;
                 bool nearStep = tBase < SplitFar;

@@ -200,6 +200,13 @@ internal sealed unsafe partial class VkBackend
     /// <summary>Generated frames queued for the window so far.</summary>
     internal ulong GeneratedFrames => cxrs_vk_fx_frame_gen_shown(_dev);
 
+    /// <summary>Frames generated so far from the depth and motion FSR dilated; the others took a pass of their own.</summary>
+    internal ulong SharedFrames => cxrs_vk_fx_frame_gen_shared(_dev);
+
+    /// <summary>The frame a present would generate of the one last submitted, with no window to show it on, for the goldens.
+    /// Null when none was prepared or the device refused (logged). The next present ends the frame.</summary>
+    internal ImageId GenerateUnseen() => OnThread("GenerateUnseen") ? new ImageId(cxrs_vk_chk_generate(_dev)) : default;
+
     /// <summary>Why a device reporting these features cannot run FidelityFX DoF, or null. AMD's blur asks the
     /// subgroup's lanes to vote and to agree on a maximum, and its depth is read through a filtering sampler.</summary>
     internal static string? DofRefusalOf(bool waves, bool linearDepth)

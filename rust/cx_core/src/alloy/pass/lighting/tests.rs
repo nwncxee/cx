@@ -418,6 +418,62 @@ fn lightmap_hold_band_slice_and_union_fixes() {
     assert_eq!(lm_dominant_phase(&[]), 0);
 }
 
+/// Steps an area's change once a frame of 16 ms, from `from` to `to`: the frame it opened on, if it did.
+fn show(s: &mut LmShow, from: i32, to: i32, landed: i32, coming: i32, detail_in: bool) -> Option<i32> {
+    const SWEEP: i32 = 160;
+    (from..to).find(|f| {
+        *s = lm_show_step(*s, landed, coming, detail_in, *f, *f as i64 * 16, SWEEP);
+        s.open != 0
+    })
+}
+
+/// A crowded outdoor area's first visit: 13,142 rects on one page, which land in two halves and a rest.
+#[test]
+fn an_area_changes_to_baked_light_as_a_whole() {
+    let mut s = LmShow::default();
+    assert_eq!(show(&mut s, 0, 1000, 0, 0, true), None, "nothing has landed");
+    assert_eq!(show(&mut s, 1000, 1200, 6578, 6564, true), None, "half an area is in");
+    // Past the last frame that lacked more than one in twenty, a whole sweep has to find nothing else.
+    assert_eq!(show(&mut s, 1200, 2000, 12_959, 183, true), Some(1199 + 160));
+    assert_eq!(show(&mut s, 2000, 2001, 0, 13_142, false), Some(2000), "a late arrival does not take the light back");
+}
+
+#[test]
+fn the_change_to_baked_light_waits_for_the_detail_but_not_for_ever() {
+    let mut s = LmShow { busy_ms: 0, busy_frame: 0, ..Default::default() };
+    // The detail is in after 300 frames.
+    assert_eq!(show(&mut s, 1, 300, 8000, 0, false), None);
+    assert_eq!(show(&mut s, 300, 400, 8000, 0, true), Some(300));
+    // The detail never settles: thirty seconds of 16 ms frames.
+    s = LmShow::default();
+    assert_eq!(show(&mut s, 1, 5000, 8000, 0, false), Some(1875));
+    // A second batch of surfaces turns up in the middle of the sweep, and the wait starts over.
+    s = LmShow::default();
+    assert_eq!(show(&mut s, 1, 100, 500, 0, true), None);
+    assert_eq!(show(&mut s, 100, 101, 500, 7500, true), None);
+    assert_eq!(show(&mut s, 101, 1000, 8000, 0, true), Some(260));
+    // Whatever the clocks hold, nothing overflows.
+    let far = LmShow { busy_ms: i64::MIN, busy_frame: i32::MIN, ..Default::default() };
+    assert_eq!(lm_show_step(far, i32::MAX, 1, false, i32::MAX, i64::MAX, i32::MAX).open, 1);
+    assert_eq!(lm_show_step(far, i32::MAX, i32::MAX, true, 0, 0, 0).open, 0);
+}
+
+#[test]
+fn a_twentieth_of_the_surfaces_may_change_on_their_own() {
+    assert_eq!([(0, 0), (1, 0), (1, 19), (1, 20), (657, 13_142), (658, 13_142)].map(|(some, all)| lm_few(some, all)), [true, false, false, true, true, false]);
+    assert!(!lm_few(i32::MAX, i32::MAX) && lm_few(i32::MIN, 0));
+}
+
+#[test]
+fn the_baseline_packs_first_and_the_detail_from_the_player_outward() {
+    // The third tier is the baseline, wherever it lies.
+    assert_eq!((lm_pack_ring(0.0, 2, 2), lm_pack_ring(500.0, 3, 2)), (-1, -1));
+    // A single tier is a baseline too.
+    assert_eq!(lm_pack_ring(5.0, 0, 0), -1);
+    assert_eq!([0.0, 9.9, 10.1, 39.0, 79.0].map(|d| lm_pack_ring(d, 0, 2)), [0, 0, 1, 3, 7]);
+    assert_eq!((lm_pack_ring(f32::NAN, 1, 2), lm_pack_ring(f32::INFINITY, 0, 2)), (i32::MAX, i32::MAX));
+}
+
 // ===========================================================================
 // 3. AlloyLights Tests
 // ===========================================================================

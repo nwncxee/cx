@@ -86,6 +86,15 @@ internal static class SlotPrograms
         return at;
     }
 
+    /// <summary>How far program <paramref name="whole"/> cut for surfaces <paramref name="on"/> is (<see cref="RustHost.ProgCut"/>).</summary>
+    internal static ContentPoll Cut(VkBackend vk, ulong whole, Surfaces on, out ulong handle, out string why)
+    {
+        VulkanToolchain.Prepare();
+        ContentPoll at = RustHost.ProgCut(vk.Handle, whole, on, VulkanToolchain.ScalarBlocks, out handle, out why);
+        VulkanToolchain.DrainCacheDamage();
+        return at;
+    }
+
     /// <summary>A server's sky (<see cref="RustHost.SkyBuild"/>).</summary>
     internal static (ProgGot Got, ContentStage.Param[] Params)? Sky(VkBackend vk, in PairNames names, string images)
     {

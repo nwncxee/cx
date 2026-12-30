@@ -194,6 +194,7 @@ internal static unsafe class VkNative
     [DllImport(Lib)] internal static extern byte cxrs_vk_fx_dof_ready(IntPtr dev, int w, int h, byte* buf, nuint cap, nuint* outLen);
     [DllImport(Lib)] internal static extern byte cxrs_vk_fx_frame_gen_ready(IntPtr dev, int maxW, int maxH, int displayW, int displayH, byte* buf, nuint cap, nuint* outLen);
     [DllImport(Lib)] internal static extern ulong cxrs_vk_fx_frame_gen_shown(IntPtr dev);
+    [DllImport(Lib)] internal static extern ulong cxrs_vk_fx_frame_gen_shared(IntPtr dev);
     [DllImport(Lib)] internal static extern byte cxrs_vk_fx_state(IntPtr dev, byte fsr, uint* outMade, byte* outCtx, byte* outRefused, int* outSize);
     [DllImport(Lib)] internal static extern byte cxrs_vk_fx_forget(IntPtr dev);
     [DllImport(Lib)] internal static extern byte cxrs_vk_fx_dof_refusal_of(byte waves, byte linearDepth, byte* buf, nuint cap, nuint* outLen);
@@ -201,6 +202,7 @@ internal static unsafe class VkNative
     [DllImport(Lib)] internal static extern byte cxrs_vk_chk_tally_device(IntPtr dev, byte* buf, nuint cap, nuint* outLen, byte* outPassed);
     [DllImport(Lib)] internal static extern byte cxrs_vk_chk_move_back(IntPtr dev, uint id, byte* outMoved);
     [DllImport(Lib)] internal static extern byte cxrs_vk_chk_layout(IntPtr dev, uint id, int* outLayout);
+    [DllImport(Lib)] internal static extern uint cxrs_vk_chk_generate(IntPtr dev);
 
     // The barrier tracker the read-only storage check drives directly (rust/cx_ffi/src/graphics/vk_state.rs).
     [DllImport(Lib)] internal static extern IntPtr cxrs_vk_barriers_new(ulong meshStages);

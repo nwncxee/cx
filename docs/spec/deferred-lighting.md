@@ -207,6 +207,13 @@ A content override of `cx_ownlit_fs` that does not call `CxGbufWrite` cannot be 
 the compiled text, and `light.deferred` stands down for the session with one loud log line naming the
 override. It is never silently half-deferred.
 
+The twin is also built for frames with less on their surfaces (`cx_core::alloy::shader::surfaces`): dry ones, rain without
+snow and snow without rain, each without the code for the rest and for spilled fluid, blood and the wet of a swim. The
+registers are the reason again. Rust names the cut a frame may draw with, and only while every term it lacks is exactly 0; a
+batch in which somebody is wet or bloody takes the whole twin. A cut is compiled off the frame the first time one could draw
+with it, and the whole twin draws until it is there. A GPU golden (`SurfaceCutsSelfCheck`) draws one scene with both and lets
+no pixel differ, and `check-shaders.py` (`check_cuts`) fails when the stage reads weather or fluid that no define covers.
+
 ## Lane semantics
 
 The compute pass must reproduce, at every pixel the twin covered, exactly the change the forward loop's

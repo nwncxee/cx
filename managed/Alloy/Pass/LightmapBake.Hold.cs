@@ -60,6 +60,8 @@ internal static unsafe partial class LightmapBake
         public bool AreaCame;
         /// <summary>The world frames painted as of the last present (<see cref="PostChain.ResolveSeq"/>).</summary>
         public int Painted;
+        /// <summary>A frame has shown the area with the player in it since the load, as the load's wait saw it.</summary>
+        public bool Placed;
         /// <summary>What the load's wait said at the last present, and that it raised this hold.</summary>
         public LoadProgress.Waits Wait;
         public bool WaitRaised;
@@ -183,7 +185,7 @@ internal static unsafe partial class LightmapBake
     private static void AreaLoadedSent(bool canHold, bool canWait = false)
     {
         if (LoadProgress.WaitOwed) WaitOver("another area is loaded");
-        _hold.Aside = null;
+        _hold.Aside = null; _hold.Placed = false;
         OnAreaLoaded();
         StampsReset();
         TakeAreaKey();
@@ -246,15 +248,15 @@ internal static unsafe partial class LightmapBake
     /// of newcomer props that chart and bake seamlessly in play. A <c>LoadArea</c> the engine refused closes no set
     /// at all, and that is the whole of the wait too. Nor is a rect waited for whose page the pool has no room for. A lit set with no rect minted is a world the sweep has not seen
     /// yet, not a drained one.</summary>
-    private static bool BaselineIn
-        => _loadRefused
-        || BaselineReady(
-            (_closed || _areaAdopted) && !_edgePending
-            && (SetHash == 0
-                || (_areaAdopted && _areaSetOk && AreaUploadsIn && _areaBase > 0 && _areaClaimed * 2 >= _areaBase)
-                || (_rectN > 0 && AreaUploadsIn && MeshChart.InFlight == 0 && AllBaked
-                    && ClaimsIn && Drained(_frame, _quietFrom, QuietFrames, QuietSince, QuietSeconds))),
-            TexturesIn);
+    private static bool BaselineIn => _loadRefused || BaselineReady(BakeIn, TexturesIn);
+
+    /// <summary>The bake's half of <see cref="BaselineIn"/>.</summary>
+    private static bool BakeIn
+        => (_closed || _areaAdopted) && !_edgePending
+           && (SetHash == 0
+               || (_areaAdopted && _areaSetOk && AreaUploadsIn && _areaBase > 0 && _areaClaimed * 2 >= _areaBase)
+               || (_rectN > 0 && AreaUploadsIn && MeshChart.InFlight == 0 && AllBaked
+                   && ClaimsIn && Drained(_frame, _quietFrom, QuietFrames, QuietSince, QuietSeconds)));
 
     /// <summary>Wall clock since the last arrival; 0 until one happens under this hold.</summary>
     private static float QuietSince => (Stopwatch.GetTimestamp() - _quietT) / (float)Stopwatch.Frequency;
@@ -413,6 +415,7 @@ internal static unsafe partial class LightmapBake
         if (RustHost.UiCutsceneMode()) { WaitOver("a cutscene is on"); return; }
         bool placed = PostChain.ResolveSeq != _hold.Painted && !LoadScreen.Waiting;
         _hold.Painted = PostChain.ResolveSeq;
+        _hold.Placed |= placed;
         // the game's own load screen is one of its modal panels, and is still there while it fades out
         if (placed && Native.ModalPanels() > (LoadScreen.PanelUp ? 1 : 0)) { Lift("a dialog of the game's is open"); return; }
         bool swap = AreaSwap.Covering;

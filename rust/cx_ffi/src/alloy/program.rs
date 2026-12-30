@@ -12,13 +12,15 @@
 use alloc::string::String;
 
 use cx_alloy::programs::build::Shaderc;
-use cx_alloy::programs::graphics::{self, Ask, Form, Got};
+use cx_alloy::programs::graphics::{self, Ask, Form, Got, cut};
 use cx_alloy::programs::source::{self as chain, HostLog, with_chain, with_chain_if_here};
-use cx_core::alloy::shader::program::{self, DeviceOpts, Id, Key, Opts, ResolvedText, Variant};
+use cx_core::alloy::shader::program::{self, DeviceOpts, Id, Key, Opts, ResolvedText};
+use cx_core::alloy::shader::surfaces::Surfaces;
 use cx_core::alloy::shader::units::Units;
 use cx_core::graphics::vk::glsl::GlslProgramOut;
 use cx_vk::Device;
 
+use super::content_pairs::{POLL_UNASKED, PollOut, answer};
 use super::pass::{bytes_in, dev_in, out_ok};
 use super::shader::{Text, text_in};
 use crate::graphics::vk_glsl::{P16GlslBuf, pack_program, pack_units, unpack_units, vec_to_buf};
@@ -95,7 +97,7 @@ pub unsafe extern "C" fn cxrs_prog_get(
         return;
     }
     unsafe { out.write(ProgGot::default()) };
-    let Some(key) = key(id, variant).filter(|k| k.id != Id::ContentLit) else { return };
+    let Some(key) = Key::of(id, variant).filter(|k| k.id != Id::ContentLit) else { return };
     let ask = Ask { embedded: flags & GET_EMBEDDED != 0, no_fallback: flags & GET_NO_FALLBACK != 0 };
     let got = graphics::get(unsafe { dev_in(dev) }, key, ask, held, device(flags), &Shaderc);
     unsafe { out.write(got.into()) };
@@ -149,6 +151,22 @@ pub unsafe extern "C" fn cxrs_prog_build(
     unsafe { out.write(got.into()) };
 }
 
+/// Asks for program `handle` cut for frames of surfaces `on` (`Surfaces`), `flags` how it was translated
+/// ([`GET_SCALAR_BLOCKS`]); a worker then compiles it. `POLL_*`, and the program, given once, or why there is none into
+/// `*out`. **Thread:** game.
+///
+/// # Safety
+/// `dev` as [`dev_in`]; `out` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_prog_cut(dev: *const Device, handle: u64, on: u32, flags: u32, out: *mut PollOut) -> u32 {
+    if !out_ok(out) {
+        return POLL_UNASKED;
+    }
+    unsafe { out.write(PollOut::default()) };
+    let (Some(dev), Some(on)) = (unsafe { dev_in(dev) }, Surfaces::of(on)) else { return POLL_UNASKED };
+    answer(cut::poll(dev, handle, on, device(flags)), unsafe { &mut *out })
+}
+
 /// Frees program `handle` and its modules; the pipelines made of them are the caller's. 1; 0 for one that is not held.
 /// **Thread:** game.
 ///
@@ -199,10 +217,6 @@ pub unsafe extern "C" fn cxrs_prog_declares(dev: *const Device, handle: u64, out
     1
 }
 
-fn key(id: u32, variant: u32) -> Option<Key> {
-    Some(Key { id: Id::of(id)?, variant: Variant::of(variant)? })
-}
-
 /// Program `id`'s stages in form `variant`, as GL would compile them, packed into `*out` as a translated program is (a
 /// mesh program's in its task and mesh fields, the lightmap bake's geometry stage in the compute one). `TEXT_*` bits;
 /// without [`TEXT_OK`] the packed error says why there is no text, and nothing is written for a bad argument.
@@ -216,7 +230,7 @@ pub unsafe extern "C" fn cxrs_prog_text(id: u32, variant: u32, flags: u32, out: 
         return 0;
     }
     unsafe { out.write(P16GlslBuf::default()) };
-    let Some(key) = key(id, variant) else { return 0 };
+    let Some(key) = Key::of(id, variant) else { return 0 };
     let (embedded, quiet) = (flags & TEXT_EMBEDDED != 0, flags & TEXT_QUIET != 0);
     let sizes = chain::sizes();
     let opts = Opts { embedded, quiet, sizes: &sizes };
@@ -255,7 +269,7 @@ pub unsafe extern "C" fn cxrs_prog_translate(
     }
     unsafe { out.write(P16GlslBuf::default()) };
     let [Some(task), Some(vs), Some(fs)] = unsafe { *texts }.map(|t| unsafe { text_in(t.ptr, t.len) }) else { return 0 };
-    let Some(key) = key(id, variant) else { return 0 };
+    let Some(key) = Key::of(id, variant) else { return 0 };
     let text = ResolvedText { task: task.into(), vs: vs.into(), fs: fs.into(), ..ResolvedText::default() };
     let done = program::translate(key, &text, DeviceOpts { scalar_blocks: scalar_blocks != 0 });
     unsafe { out.write(vec_to_buf(pack_program(&done))) };
@@ -327,6 +341,9 @@ mod tests {
             cxrs_prog_build(none, &[NONE; 3], core::ptr::null(), 0, 0, &mut got);
             assert_eq!((got.handle, got.says), (0, 0));
             assert_eq!(cxrs_prog_free(none, 1), 0);
+            let mut cut = PollOut { handle: 9, ..PollOut::default() };
+            assert_eq!((cxrs_prog_cut(none, 1, 1, 0, &mut cut), cut.handle), (POLL_UNASKED, 0));
+            assert_eq!(cxrs_prog_cut(none, 1, 1, 0, core::ptr::null_mut()), POLL_UNASKED);
             assert_eq!(cxrs_prog_declares(none, 1, &mut lay), 0);
             assert_eq!(cxrs_prog_declares(none, 1, core::ptr::null_mut()), 0);
         }
@@ -340,6 +357,7 @@ mod tests {
             assert_eq!(cxrs_prog_text(0, 0xff, TEXT_EMBEDDED, null), 0);
             assert_eq!(cxrs_prog_text(9999, 0xff, TEXT_EMBEDDED, &mut out), 0);
             assert_eq!(cxrs_prog_text(0, 1, TEXT_EMBEDDED, &mut out), 0);
+            assert_eq!(cxrs_prog_text(0, 0x1ff, TEXT_EMBEDDED, &mut out), 0);
             assert_eq!(cxrs_prog_translate(0, 0xff, 0, &[NONE, BAD, NONE], &mut out), 0);
             assert_eq!(cxrs_prog_translate(9999, 0xff, 0, &[NONE, NONE, NONE], &mut out), 0);
             assert_eq!(cxrs_prog_translate(0, 0xff, 0, &[NONE, NONE, NONE], null), 0);

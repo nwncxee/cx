@@ -1909,6 +1909,13 @@ pub unsafe extern "C" fn cxrs_vk_fx_frame_gen_shown(dev: *const Device) -> u64 {
     api::fx_frame_gen_shown(d).unwrap_or(0)
 }
 
+/// Frames generated so far from the depth and motion FSR dilated, which spares frame generation a pass. **Thread:** game.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_vk_fx_frame_gen_shared(dev: *const Device) -> u64 {
+    let d = dev_or!(dev, 0);
+    api::fx_frame_gen_shared(d).unwrap_or(0)
+}
+
 /// The upscaler's (`fsr` 1) or depth of field's (0) context state: contexts made so far to `out_made`, 1 to
 /// `out_ctx` while one is held, 1 to `out_refused` once it was refused for good, and the size it was made for to
 /// `out_size` (4 ints: FSR render w, h, display w, h; DoF w, h, 0, 0). A self-check oracle. **Thread:** game.
@@ -2009,6 +2016,14 @@ pub unsafe extern "C" fn cxrs_vk_chk_layout(dev: *const Device, id: u32, out_lay
         return BAD;
     }
     unsafe { give(out_layout, api::chk_layout(d, ImageId(id))) }
+}
+
+/// The frame a present would generate from the prepared one, with no window to show it: its image, or 0 when refused. The
+/// present after it ends the frame. **Thread:** game.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_vk_chk_generate(dev: *const Device) -> u32 {
+    let d = dev_or!(dev, 0);
+    api::chk_generate(d).map_or(0, |id| id.0)
 }
 
 #[cfg(test)]

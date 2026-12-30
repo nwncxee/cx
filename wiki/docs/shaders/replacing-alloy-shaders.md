@@ -18,6 +18,7 @@ Every stage of Alloy's built-in Vulkan pipeline — lit shading, water, grass, s
 - **Don't touch `$CAP$` tokens:** Alloy fills those placeholders in at compile time so your shader stays valid if internal buffer capacities change.
 - **Keep `//@cx-lib` and `//@cx-end` markers** around included libraries so any library-level override still splices cleanly into your stage.
 - **Re-dump after every CX release:** Run `/alloy shaderdump` after updating CX and diff the fresh dump against your override to catch layout or uniform changes immediately.
+- **Keep the `#ifndef CX_NO_…` blocks:** Alloy also compiles the lit stage without its rain, snow and spill code, for frames that have none of it. Your shader needs no change for that, since the values such code reads are 0 on those frames, but the blocks are what makes it faster. Never change the look under these defines: Alloy switches between the versions during play.
 - **Automatic safety fallback:** If an override fails to compile to SPIR-V or breaks one of Alloy's renderer contracts (per-draw data layout, alpha cutouts, skinning, or color space), Alloy discards it, falls back to the built-in stage, and logs the exact contract failure in `cx.log`.
 
 ## Outlines in `cx_toon_fs`

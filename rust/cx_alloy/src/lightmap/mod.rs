@@ -462,7 +462,7 @@ impl LightmapState {
                     PAGE_C,
                     PAGE_C,
                     target,
-                    ImageUse::SAMPLED.union(ImageUse::STORAGE).union(ImageUse::COLOR_TARGET).union(copy),
+                    ImageUse::SAMPLED.union(ImageUse::STORAGE).union(ImageUse::COLOR_TARGET).union(copy).union(ImageUse::NO_SPILL),
                 ),
                 "vk lightmap mover shares",
             ),

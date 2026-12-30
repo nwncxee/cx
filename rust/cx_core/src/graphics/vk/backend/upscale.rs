@@ -165,6 +165,35 @@ pub fn vk_fsr_clamp_params(
     }
 }
 
+/// Do the depth and motion FSR dilated from `fsr` (`None`: from nothing known) serve frame
+/// generation in place of a pass of its own over `own`? Only when FSR read the same images at the
+/// same size and scale in this very recording, and nothing has been drawn into either since.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r <==> (fsr matches Some(f) && f.recording == own.recording
+            && f.render_w == own.render_w && f.render_h == own.render_h
+            && f.mv_scale_x == own.mv_scale_x && f.mv_scale_y == own.mv_scale_y
+            && f.depth == own.depth && f.depth_writes == own.depth_writes
+            && f.motion == own.motion && f.motion_writes == own.motion_writes),
+))]
+pub const fn vk_fsr_dilated_serves(fsr: Option<DilateInputs>, own: DilateInputs) -> bool {
+    match fsr {
+        Some(f) => {
+            f.recording == own.recording
+                && f.render_w == own.render_w
+                && f.render_h == own.render_h
+                && f.mv_scale_x == own.mv_scale_x
+                && f.mv_scale_y == own.mv_scale_y
+                && f.depth == own.depth
+                && f.depth_writes == own.depth_writes
+                && f.motion == own.motion
+                && f.motion_writes == own.motion_writes
+        }
+        None => false,
+    }
+}
+
 /// Validate FidelityFX DoF CoC, focus band, and depth decode bounds (`VkBackend.Dof`).
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external)]

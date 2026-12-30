@@ -9,6 +9,7 @@ use super::overrides::{Lookup, Source};
 use super::pairs::{Names, NoProgram, Pair, Read, Sky, Variant, images, read, sky, sky_translate, translate};
 use super::program::DeviceOpts;
 use super::splice::Gates;
+use super::surfaces::Surfaces;
 use super::tokens::Sizes;
 
 type Lines = Vec<(bool, String)>;
@@ -123,7 +124,7 @@ fn a_pair_read_with_no_host_keeps_the_stubs() {
 fn each_variant_compiles_under_its_own_defines() {
     let (vs, fs) = ("#version 460 core\nvoid main() { gl_Position = vec4(0.0); }\n",
                     "#version 460 core\n#define CX_SUN_SOFT 1\nout vec4 o;\nvoid main() { o = vec4(gl_FragCoord.z); }\n");
-    let of = |v| translate(vs, fs, v, "", DeviceOpts::default()).expect("it has no images");
+    let of = |v| translate(vs, fs, v, Surfaces::Any, "", DeviceOpts::default()).expect("it has no images");
     let defines = |t: &str| {
         t.lines().filter_map(|l| l.strip_prefix("#define CX_")).map(String::from).collect::<Vec<_>>()
     };
@@ -149,14 +150,26 @@ fn each_variant_compiles_under_its_own_defines() {
 }
 
 #[test]
+fn a_twin_that_fills_the_g_buffer_is_cut_and_no_other() {
+    let (vs, fs) = ("#version 460 core\nvoid main() { gl_Position = vec4(0.0); }\n", "#version 460 core\nvoid main() { }\n");
+    for v in Variant::ALL {
+        for on in Surfaces::CUTS {
+            let t = translate(vs, fs, v, on, "", DeviceOpts::default()).expect("it has no images");
+            let cut = t.fs.contains("#define CX_NO_STAINS 1\n");
+            assert_eq!((cut, v.takes(on)), (matches!(v, Variant::Deferred | Variant::DeferredNoSun), cut), "{v:?} {on:?}");
+        }
+    }
+}
+
+#[test]
 fn a_native_stages_images_take_units_past_the_worlds() {
     let list = images("0cxA\n3cxB\n\n");
     assert_eq!(list.iter().map(|i| (i.name, i.history, i.volume)).collect::<Vec<_>>(), [("cxA", false, false), ("cxB", true, true)]);
     let vs = "#version 460 core\nvoid main() { gl_Position = vec4(0.0); }\n";
     let fs = "#version 460 core\nuniform sampler2D cxA;\nout vec4 o;\nvoid main() { o = texture(cxA, vec2(0.0)); }\n";
-    let t = translate(vs, fs, Variant::Forward, "0cxA\n", DeviceOpts::default()).unwrap();
+    let t = translate(vs, fs, Variant::Forward, Surfaces::Any, "0cxA\n", DeviceOpts::default()).unwrap();
     assert!(t.opaques.iter().any(|o| o.name == "cxA" && o.binding == 36));
-    let wrong = translate(vs, fs, Variant::Forward, "2cxA\n", DeviceOpts::default());
+    let wrong = translate(vs, fs, Variant::Forward, Surfaces::Any, "2cxA\n", DeviceOpts::default());
     assert_eq!(wrong.err(), Some(NoProgram("`cxA` is declared 2D but its cx_image is 3d".into())));
 }
 

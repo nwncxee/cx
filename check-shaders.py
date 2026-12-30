@@ -33,6 +33,7 @@ spirv-val and spirv-opt/spirv-dis (Arch: `spirv-tools`), and skip themselves wit
 they are absent.
 """
 import atexit
+import collections
 import concurrent.futures
 import os
 import re
@@ -722,8 +723,32 @@ def nosun(src):
     return src.replace("#define CX_SUN_SOFT 1", "// CX-49: the soft sun filter is OFF -- too few fragment texture units for its raw cascade views")
 
 
+# The lit programs that fill the G-buffer, cut for what lies on a frame's surfaces (rust/cx_core/src/alloy/shader/surfaces.rs):
+# the defines of each cut, and which cuts a program has (`Id::takes`).
+def _rust_shader(file, pattern):
+    found = re.findall(pattern, open(os.path.join(ROOT, "rust/cx_core/src/alloy/shader", file)).read())
+    if not found:
+        sys.exit(f"rust/cx_core/src/alloy/shader/{file}: nothing matches {pattern}, which the offline compile takes the cuts from")
+    return found
+
+
+CUTS = {on.lower(): re.findall(r"#define (\w+) 1", defines)
+        for on, defines in _rust_shader("surfaces.rs", r'Self::(\w+) => "((?:#define \w+ 1\\n)+)"')}
+CUT_TWINS = {"LitDeferred": "clustered lit (deferred twin)", "LitDeferredNoSun": "clustered lit (deferred twin, deferred sun)",
+             "LitDeferredNoSoft": "clustered lit (no soft sun, deferred twin)"}
+CUT_OF = [(CUT_TWINS[p], on.lower()) for ons, ps in _rust_shader("program.rs", r"((?:Surfaces::\w+[ |]*)+)=> matches!\(self, ([^)]*)\)")
+          for p in re.findall(r"Self::(\w+)", ps) for on in re.findall(r"Surfaces::(\w+)", ons)]
+
+
+def cut(src, on):
+    """Surfaces::cut: the stage under the defines that say what frames of surfaces `on` have none of."""
+    for d in reversed(CUTS[on]):
+        src = define(src, f"{d} 1")
+    return src
+
+
 def programs(g):
-    return {
+    progs = {
         "fullbright": (g["cx_own_vs"], g["cx_own_fs"]),
         "fullbright (reflecting)": (define(g["cx_own_vs"], "CX_UNLIT_ENV 1"), define(g["cx_own_fs"], "CX_UNLIT_ENV 1\nuniform sampler2D uFlowTex;")),
         "depth prepass": (g["cx_depth_v"], g["cx_depth_f"]),
@@ -883,6 +908,8 @@ def programs(g):
         "theme transition": (g["cx_fullscreen_v"], g["cx_theme_f"]),
         "area change": (g["cx_fullscreen_v"], g["cx_areaswap_f"]),
     }
+    progs.update({f"{twin}, {on}": (progs[twin][0], cut(progs[twin][1], on)) for twin, on in CUT_OF})
+    return progs
 
 
 # Stage count -> the file extensions glslangValidator infers each stage from.
@@ -915,6 +942,107 @@ def check_early_z(progs):
             print(f"early-z: {name}: {'ok' if ok else 'FAILED'} ({'side effects: ' + ', '.join(got) if got else 'no side effects'})")
             bad |= not ok
         return bad
+
+
+# What a cut's defines promise of a frame that draws with it (`Surfaces::on`, and `stained` for the draw's own word), as
+# what the stage makes of it: the parts of uWeather that are 0, and what the gates of the stains come to.
+CUT_WEATHER = {"CX_NO_RAIN": "xzw", "CX_NO_SNOW": "yw"}
+CUT_GATES = {"CX_NO_STAINS": (("uDecal >= 5", "false"), ("d.ext2.y < 0.0", "false"), ("(int(d.ext2.y) >> 4) & 63", "0"))}
+# What is read of the record's word beside its water and blood: the material's own bits.
+CUT_WORD = ("int(d.ext2.y) & 1)", "(abs(int(d.ext2.y)) >> 1) & 7")
+# What these libraries declare and a cut still reads. `dry` is what every frame there is pays for.
+CUT_LIBS = ("cx_wx_lib.glsl", "cx_spill_relief.glsl", "cx_spill_sunk.glsl", "cx_spill_blade.glsl", "cx_fluidblk.glsl")
+CUT_READS = {"dry": "uFlCounts uFlFallCtrl uFlOrigin uTrackBounds uWxRun uWxTrack"}
+CUT_READS["rain"] = CUT_READS["dry"] + (" uCoverLayer uCoverVp uSnowLook uWeather uWeatherLook uWxCache uWxEdge uWxMap uWxMapP uWxMapXf"
+                                        " uWxNoise uWxRipple uWxShelter")
+CUT_READS["snow"] = CUT_READS["rain"] + " uCoverEsm uCoverEsmP uSnowLight uSnowPom"
+
+
+def optimised(src, tmp, name):
+    """Fragment stage `src` with all that is dead in it gone: the names it reads, and how many it has of each instruction."""
+    d = os.path.join(tmp, re.sub(r"[^A-Za-z0-9_.()-]", "_", name))
+    os.makedirs(d, exist_ok=True)
+    for tok, val in TOKENS.items():
+        src = src.replace(tok, val)
+    open(os.path.join(d, "stage.frag"), "w").write(vk_text(src))
+    for cmd in (["glslangValidator"] + VK_FLAGS + ["stage.frag"], ["spirv-opt", "-O", "frag.spv", "-o", "frag.spv"],
+                ["spirv-dis", "--no-header", "frag.spv"]):
+        r = subprocess.run(cmd, cwd=d, capture_output=True, text=True)
+        if r.returncode:
+            return None, (r.stdout + r.stderr).strip()
+    dis = r.stdout
+    member = {(t, i): n for t, i, n in re.findall(r'OpMemberName %(\S+) (\d+) "([^"]+)"', dis)}
+    number = dict(re.findall(r"%(\S+) = OpConstant %u?int (\d+)", dis))
+    points = dict(re.findall(r"%(\S+) = OpTypePointer \w+ %(\S+)", dis))
+    outside = {v: points[t] for v, t, where in re.findall(r"%(\S+) = OpVariable %(\S+) (\w+)", dis) if where not in ("Function", "Private")}
+    body = dis[dis.index(" OpFunction "):]
+    reads = {member.get((outside[v], number.get(at)), v)
+             for v, at in re.findall(r"= Op(?:Load|AccessChain|ImageTexelPointer) %\S+ %(\S+)(?: %(\S+))?", body) if v in outside}
+    return reads, collections.Counter(re.findall(r"\b(Op[A-Z]\w+)", body) + re.findall(r"= OpExtInst %\S+ %\S+ (\w+)", body))
+
+
+def check_cuts(progs):
+    """A cut (`Surfaces::cut`) has to be the whole stage for the frames that draw with it, and no more than they need.
+
+    Its defines take code out; what makes that right is the decision in Rust, which names a cut only while the terms behind it are
+    nothing. So the whole stage, without the defines and with those facts written into it instead, has to come to the same
+    reads and the same instructions. Code put behind a define that no fact makes nothing is in the one and not in the other, and would
+    be a surface that changes with the weather.
+
+    And what a cut still reads of the weather, the spills and the fluid water is written down: one name more, or one more
+    read of the word in the draw's record, is a term that frames without it pay for on every pixel. Cover it in surfaces.rs, or
+    add it here."""
+    missing = [t for t in ("glslangValidator", "spirv-opt", "spirv-dis") if shutil.which(t) is None]
+    if missing:
+        print(f"cuts: SKIPPED -- no {', '.join(missing)} (Arch: spirv-tools)")
+        return 0
+    libs = "".join(expand_includes(f) for f in CUT_LIBS)
+    declared = set(re.findall(r"^\s*(?:layout\([^)]*\)\s*)?uniform\s+\w+\s+(\w+)", libs, re.M))
+    declared |= {n for block in re.findall(r"^layout\([^)]*\)\s*uniform\s+\w+\s*\{(.*?)\};", libs, re.M | re.S)
+                 for n in re.findall(r"^\s*\w+\s+(\w+)[^;]*;", block, re.M)}
+
+    def one(at, tmp):
+        twin, on = at
+        whole, short, bad = progs[twin][1], progs[f"{twin}, {on}"][1], []
+        gone = {c for d in CUTS[on] for c in CUT_WEATHER.get(d, "")}
+        pins = ", ".join("0.0" if c in gone else f"uWeather.{c}" for c in "xyzw")
+        facts = (("uniform vec4 uWeather;", f"uniform vec4 uWeather;\n#define uWeather vec4({pins})"), *(g for d in CUTS[on] for g in CUT_GATES.get(d, ())))
+        known = whole
+        for text, comes_to in facts:
+            if text not in known:
+                bad.append(f"the stage does not say `{text}` any more: write down here what gates that term, and what it comes to")
+            known = known.replace(text, comes_to)
+        name = re.sub(r"\W+", "_", f"{twin} {on}")
+        (reads, ops), (want, want_ops), (_, all_ops) = (optimised(s, tmp, f"{name}_{k}") for k, s in enumerate((short, known, whole)))
+        for r, why in ((reads, ops), (want, want_ops)):
+            if r is None:
+                return None, [f"it does not compile: {why}"]
+        if want - reads:
+            bad.append(f"it lacks {', '.join(sorted(want - reads))}, which a frame that draws with it may have")
+        if ops != want_ops:
+            lacks = ", ".join(f"{k} {want_ops[k]} -> {ops[k]}" for k in sorted(set(ops) | set(want_ops)) if ops[k] != want_ops[k])
+            bad.append(f"it is not the whole stage with its terms at nothing: {lacks}")
+        worn, allowed = reads & declared, set(CUT_READS[on].split())
+        if worn != allowed:
+            bad.append("of the weather and the fluids it " + " and ".join(
+                f"{says} {', '.join(sorted(n))}" for says, n in (("reads", worn - allowed), ("no longer reads", allowed - worn)) if n))
+        p = os.path.join(tmp, name + ".frag")
+        open(p, "w").write(short)
+        word = subprocess.run(["glslangValidator", "-E", p], capture_output=True, text=True).stdout
+        for bits in CUT_WORD:
+            word = word.replace(bits, "", 1)
+        for line in (l.strip() for l in word.split("\n") if re.search(r"\bext2\s*\.\s*y\b", l)):
+            bad.append(f"it still reads the wet and bloody word: {line}")
+        return (sum(ops.values()), sum(all_ops.values())), bad
+
+    failed = 0
+    with tempfile.TemporaryDirectory() as tmp, concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+        for (twin, on), (size, bad) in zip(CUT_OF, pool.map(lambda at: one(at, tmp), CUT_OF)):
+            print(f"cut: {twin}, {on}: " + (f"ok ({size[0]} of {size[1]} instructions)" if not bad else "FAILED"))
+            for why in bad:
+                print(f"  {why}")
+            failed |= bool(bad)
+    return failed
 
 
 def check_program(name, stages, tmp, validate):
@@ -1090,8 +1218,9 @@ def pair_programs(name, vtext, ftext, fres, vres):
     out = {name: (vb, fb)}
     if fres is None or not fres.forward_only():
         out[f"{name} (deferred twin)"] = (vb, with_define(with_define(fb, "CX_GBUF_OUT 1"), "CX_DEFERRED 1"))
-        out[f"{name} (deferred twin, deferred sun)"] = (vb, with_define(with_define(with_define(nosun(fb), "CX_GBUF_OUT 1"),
-                                                                              "CX_DEFERRED 1"), "CX_DEFERRED_SUN 1"))
+        twin = with_define(with_define(with_define(nosun(fb), "CX_GBUF_OUT 1"), "CX_DEFERRED 1"), "CX_DEFERRED_SUN 1")
+        out[f"{name} (deferred twin, deferred sun)"] = (vb, twin)
+        out[f"{name} (deferred twin, deferred sun, dry)"] = (vb, cut(twin, "dry"))
         out[f"{name} (decal writer)"] = (vb, with_define(fb, "CX_DECAL_WRITE 1"))
     if (fres is not None and fres.cuts) or vres is not None:
         depth = with_define(fb, "CX_DEPTH_ONLY 1")
@@ -1889,6 +2018,7 @@ def main():
     bad |= check_native_grammar()
     bad |= check_ssbo(progs)
     bad |= check_early_z(progs)
+    bad |= check_cuts(progs)
     bad |= check_material(g)
     bad |= audit(g)
     return bad

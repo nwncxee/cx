@@ -29,7 +29,7 @@ public static unsafe partial class DbAnim
     private const int CtlSelfIllum = Ctl.SelfIllumColor, CtlAlpha = Ctl.Alpha;
 
     /// <summary><see cref="SceneDb.PartLitAnim"/>'s three column bits, and <see cref="LitKeyed"/>: a light track
-    /// with more than one key has driven the part, so its value never settles -- the bake's
+    /// that changes has driven the part, so its value never settles -- the bake's
     /// <see cref="CX.Alloy.LightmapBake.AnimationDrives"/> test.</summary>
     internal const byte LitColour = 1, LitRadius = 2, LitMul = 4, LitKeyed = 8;
 
@@ -57,8 +57,8 @@ public static unsafe partial class DbAnim
         => (uint)p < (uint)SceneDb.MaxParts && (SceneDb.PartLitAnim[p] & LitMul) != 0
             ? SceneDb.PartLitMul[p] : rest;
 
-    /// <summary>Does light part <paramref name="p"/> keep moving: a multi-key colour, radius or multiplier track
-    /// on its model node, or on an animation that has posed it. A single-key track settles and is not motion. The
+    /// <summary>Does light part <paramref name="p"/> keep moving: a colour, radius or multiplier track that changes,
+    /// on its model node or on an animation that has posed it. A track of one key, or of equal ones, is not motion. The
     /// model-node half is <see cref="NodeDef.LitKeyed"/>, memoised on the node, because this is asked per light per
     /// <c>DbLights.Walk</c> and again per <c>Halos.EnrollDb</c> -- O(lights in the area), every frame.</summary>
     public static bool LitMoving(int p)
@@ -397,9 +397,9 @@ public static unsafe partial class DbAnim
                     case Ctl.LightColor:
                     {
                         byte prevFlags = SceneDb.PartLitAnim[p];
-                        byte nextFlags = (byte)(prevFlags | LitColour | (c.Times.Length > 1 ? LitKeyed : 0));
+                        byte nextFlags = (byte)(prevFlags | LitColour | (c.Varies ? LitKeyed : 0));
                         Vector3 was = (prevFlags & LitColour) != 0 ? SceneDb.PartLitColour[p] : Rest3(p, Ctl.LightColor, Vector3.One);
-                        Vector3 v = SampleVector(c, t);
+                        Vector3 v = SampleVector(c, c.Varies ? t : 0f);   // the curve through equal keys misses them by a rounding step
                         Vector3 now = RustHost.P18DbAnimBlendVec3(was, v, w);
                         if (nextFlags == prevFlags && now == was) return false;
                         SceneDb.PartLitAnim[p] = nextFlags;
@@ -414,7 +414,7 @@ public static unsafe partial class DbAnim
                     case Ctl.LightRadius:
                     {
                         byte prevFlags = SceneDb.PartLitAnim[p];
-                        byte nextFlags = (byte)(prevFlags | LitRadius | (c.Times.Length > 1 ? LitKeyed : 0));
+                        byte nextFlags = (byte)(prevFlags | LitRadius | (c.Varies ? LitKeyed : 0));
                         float was = (prevFlags & LitRadius) != 0 ? SceneDb.PartLitRadius[p] : Rest1(p, Ctl.LightRadius, 1f);
                         float v = SampleFloat(c, t);
                         float now = RustHost.P18DbAnimBlendScalar(was, v, w);
@@ -431,7 +431,7 @@ public static unsafe partial class DbAnim
                     case Ctl.LightMultiplier:
                     {
                         byte prevFlags = SceneDb.PartLitAnim[p];
-                        byte nextFlags = (byte)(prevFlags | LitMul | (c.Times.Length > 1 ? LitKeyed : 0));
+                        byte nextFlags = (byte)(prevFlags | LitMul | (c.Varies ? LitKeyed : 0));
                         float was = (prevFlags & LitMul) != 0 ? SceneDb.PartLitMul[p] : Rest1(p, Ctl.LightMultiplier, 1f);
                         float v = SampleFloat(c, t);
                         float now = RustHost.P18DbAnimBlendScalar(was, v, w);
@@ -532,7 +532,8 @@ public static unsafe partial class DbAnim
         int k = (idx - 1) * st;
         if (c.Bezier) return Bezier(values[k], values[k + 2 * c.Columns],
                                     values[k + st], values[k + st + c.Columns], a);
-        return (1f - a) * values[k] + a * values[k + st];
+        // Two equal keys are that key: the blend can miss it by a rounding step, and a light that is never quite the same from one frame to the next looks as if it changed.
+        return values[k] == values[k + st] ? values[k] : (1f - a) * values[k] + a * values[k + st];
     }
 
     /// <summary>A vector track at <paramref name="t"/> (<c>GetVectorValue</c> @0x498620). The position-scale
@@ -568,7 +569,8 @@ public static unsafe partial class DbAnim
                                Bezier(values[k + 1], values[k + o + 1], values[j + 1], values[j + m + 1], a),
                                Bezier(values[k + 2], values[k + o + 2], values[j + 2], values[j + m + 2], a));
         }
-        return V3(values, k) * (1f - a) + V3(values, k + st) * a;
+        Vector3 from = V3(values, k), to = V3(values, k + st);
+        return from == to ? from : from * (1f - a) + to * a;
     }
 
     /// <summary>A rotation track at <paramref name="t"/> (<c>GetQuaternionValue</c> @0x498640). Keys are stored

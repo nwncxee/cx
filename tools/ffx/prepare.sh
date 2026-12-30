@@ -29,6 +29,8 @@ prep_key=$( {
 } | sha256sum | cut -d' ' -f1 )
 
 _prepare_ffx() {
+  # The local cache gives back the download's stamp but not the download, and deps.py goes by the stamp.
+  [ -d build/deps/FidelityFX-SDK-1.1.4/sdk ] || rm -f build/deps/.ffx-sdk.sha256
   "$PY" tools/deps.py ffx-sdk build/deps
   local patched shaders
   patched=$(inputs_hash native/ffx/sdk-1.1.4.patch build/deps/.ffx-sdk.sha256 tools/ffx/prepare.sh tools/ffx/stamp.sh)

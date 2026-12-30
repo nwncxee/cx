@@ -21,10 +21,11 @@ use cx_core::alloy::shader::pairs::{self, Names, NoProgram, Pair, Read, Sky, Var
 use cx_core::alloy::shader::Log;
 use cx_core::alloy::shader::content::Param;
 use cx_core::alloy::shader::program::DeviceOpts;
+use cx_core::alloy::shader::surfaces::Surfaces;
 use cx_host::platform::sync::SpinMutex;
 
 use super::build::{Compiler, Module};
-use super::graphics::{self, Got, Handle, Made};
+use super::graphics::{self, Got, Handle, Made, cut::Whole};
 use super::source::{self as chain, HostLog, with_chain};
 use super::worker::{self, Job, Rank};
 use crate::device::PassDevice;
@@ -115,10 +116,14 @@ impl Build {
 
     fn make(&self, with: &dyn Compiler) -> Outcome {
         let refused = |why, units| Outcome::Refused(Refusal { why, units });
-        match pairs::translate(&self.pair.vs, &self.pair.fs, self.variant, &self.images, self.device) {
+        let (pair, v) = (&self.pair, self.variant);
+        match pairs::translate(&pair.vs, &pair.fs, v, Surfaces::Any, &self.images, self.device) {
             Err(NoProgram(why)) => refused(why, true),
-            Ok(t) => match graphics::compile(&self.label, t, self.variant.deferred(), with) {
-                Ok(built) => Outcome::Built(Arc::new(built)),
+            Ok(t) => match graphics::compile(&self.label, t, v.deferred(), with) {
+                Ok(mut built) => {
+                    built.0.whole = v.deferred().then(|| Whole::Pair(pair.clone(), v, self.images.clone()));
+                    Outcome::Built(Arc::new(built))
+                }
                 Err(why) => refused(why, false),
             },
         }
@@ -245,4 +250,4 @@ pub fn sky(
 }
 
 #[cfg(all(test, not(miri)))]
-mod tests;
+pub(super) mod tests;

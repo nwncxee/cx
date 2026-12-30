@@ -21,8 +21,7 @@ internal static partial class GpuGolden
 {
     private static void WorldPassSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
     {
-        ReadOnlySpan<bool> modes = [false, true];
-        AlloyRenderer.WorldFixtureFrame?[]? rs = AlloyRenderer.VkWorldFixture(vk, log, modes, out string why);
+        AlloyRenderer.WorldFixtureFrame?[]? rs = AlloyRenderer.VkWorldFixture(vk, log, [new(), new(Indirect: true)], out string why);
         check.Expect(rs != null, $"world golden: the fixture recorded ({why})");
         if (rs == null) return;
         WorldPassInvariants(check, rs[0]!, "direct");
@@ -152,18 +151,27 @@ internal static partial class GpuGolden
     /// pixel the scene covers (the G-buffer loads as don't-care, so an uncovered pixel holds nothing either wrote).</summary>
     private static void WorldPassSame(Checker check, AlloyRenderer.WorldFixtureFrame a, AlloyRenderer.WorldFixtureFrame b, string an, string bn)
     {
-        const int px = AlloyRenderer.WorldFixtureSide * AlloyRenderer.WorldFixtureSide;
-        int depth = 0, lane = 0, hdr = 0, first = -1;
-        for (int i = 0; i < px; i++)
-        {
-            if (BitConverter.SingleToUInt32Bits(a.Depth[i]) != BitConverter.SingleToUInt32Bits(b.Depth[i])) { depth++; if (first < 0) first = i; }
-            if (a.Depth[i] <= WorldDepth.Clear) continue;
-            if (a.Lanes[i] != b.Lanes[i]) { lane++; if (first < 0) first = i; }
-            if (a.Hdr[i] != b.Hdr[i]) hdr++;
-        }
+        (int depth, int lane, int hdr, int first) = WorldPassDiffer(a, b);
         check.Expect(depth == 0 && lane == 0 && hdr == 0,
                      $"world golden: {an} and {bn} agree (pixels differing: depth {depth}, G-buffer or vis-ID {lane}, HDR {hdr}; first at {first})");
         check.Expect(a.Drawn == b.Drawn && a.Skipped == b.Skipped && a.Prepassed.AsSpan().SequenceEqual(b.Prepassed),
                      $"world golden: {an} and {bn} count alike (drawn {a.Drawn}/{b.Drawn}, skipped {a.Skipped}/{b.Skipped})");
+    }
+
+    /// <summary>The pixels in which two recordings differ by a bit: in depth, and where the scene covers them in the G-buffer's lanes or
+    /// the vis-ID and in the HDR target; the first of them, or -1.</summary>
+    private static (int Depth, int Lane, int Hdr, int First) WorldPassDiffer(AlloyRenderer.WorldFixtureFrame a, AlloyRenderer.WorldFixtureFrame b)
+    {
+        int depth = 0, lane = 0, hdr = 0, first = -1;
+        for (int i = 0; i < a.Depth.Length; i++)
+        {
+            bool z = BitConverter.SingleToUInt32Bits(a.Depth[i]) != BitConverter.SingleToUInt32Bits(b.Depth[i]);
+            bool covered = a.Depth[i] > WorldDepth.Clear, g = covered && a.Lanes[i] != b.Lanes[i], c = covered && a.Hdr[i] != b.Hdr[i];
+            if (z) depth++;
+            if (g) lane++;
+            if (c) hdr++;
+            if (first < 0 && (z || g || c)) first = i;
+        }
+        return (depth, lane, hdr, first);
     }
 }

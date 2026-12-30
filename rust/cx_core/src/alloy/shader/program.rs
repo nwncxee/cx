@@ -11,6 +11,7 @@ use super::edits::{after_version, bindless, deferred, deferred_no_sun, define, i
 use super::overrides::{self, Source, Stage};
 use super::source::get;
 use super::splice::{self, Ask};
+use super::surfaces::Surfaces;
 use super::tokens::{self, Sizes};
 use super::units::Units;
 use crate::alloy::core::renderer_contract::{ac_flare_safe, ac_slot_safe};
@@ -143,6 +144,16 @@ impl Id {
     pub fn of(n: u32) -> Option<Self> {
         IDS.get(n as usize).copied()
     }
+
+    /// Is there a text of this program for frames of surfaces `on`? The one with the soft sun in it needs its registers for
+    /// that, and only without the rain does it run faster; what draws dry and rainy frames has no sun of its own.
+    pub const fn takes(self, on: Surfaces) -> bool {
+        match on {
+            Surfaces::Any => true,
+            Surfaces::Dry | Surfaces::Rain => matches!(self, Self::LitDeferredNoSun | Self::LitDeferredNoSoft),
+            Surfaces::Snow => matches!(self, Self::LitDeferred | Self::LitDeferredNoSun | Self::LitDeferredNoSoft),
+        }
+    }
 }
 
 /// The attachments a program's fragment stage writes. Every program is built for all of its own; a stage cut down to
@@ -158,15 +169,17 @@ impl Targets {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Variant {
     pub targets: Targets,
+    /// What the surfaces it draws wear, for a program that has a text for them ([`Id::takes`]).
+    pub on: Surfaces,
 }
 
 impl Variant {
-    pub const PLAIN: Self = Self { targets: Targets::ALL };
+    pub const PLAIN: Self = Self { targets: Targets::ALL, on: Surfaces::Any };
 
-    /// From the shim's word: the attachment mask, which has one value.
+    /// From the shim's word: the attachment mask, which has one value, and over it the surfaces.
     pub const fn of(word: u32) -> Option<Self> {
-        match word {
-            0xff => Some(Self::PLAIN),
+        match (word & 0xff, Surfaces::of(word >> 8)) {
+            (0xff, Some(on)) => Some(Self { targets: Targets::ALL, on }),
             _ => None,
         }
     }
@@ -176,6 +189,14 @@ impl Variant {
 pub struct Key {
     pub id: Id,
     pub variant: Variant,
+}
+
+impl Key {
+    /// From the shim's words; `None` for a program there is none of.
+    pub fn of(id: u32, variant: u32) -> Option<Self> {
+        let key = Self { id: Id::of(id)?, variant: Variant::of(variant)? };
+        key.id.takes(key.variant.on).then_some(key)
+    }
 }
 
 /// How a program is asked for.
@@ -367,7 +388,11 @@ impl Ctx<'_> {
 /// chain that answers nothing.
 pub fn resolve(key: Key, opts: Opts, chain: &mut dyn Source, log: &mut dyn Log) -> Result<ResolvedText, &'static str> {
     let id = key.id;
-    stages(id, &mut Ctx { what: label(id), opts, chain, log })
+    let mut text = stages(id, &mut Ctx { what: label(id), opts, chain, log })?;
+    if key.variant.on != Surfaces::Any {
+        text.fs = key.variant.on.cut(&text.fs);
+    }
+    Ok(text)
 }
 
 /// What the log calls `id`.

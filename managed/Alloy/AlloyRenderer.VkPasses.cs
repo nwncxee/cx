@@ -189,6 +189,7 @@ public sealed unsafe partial class AlloyRenderer
         VkSpillPass(vk, cl, s, in vp, viewport, folds, log);
 
         cl.BeginLabel("G-buffer"u8);
+        VkCutBegin(gbuf && viz == 0 && !_capturing ? VkSurfaces() : Surfaces.Any);
         // The rig was staged before the prepass. UploadedLights covers live and baked tile-volume lights.
         bool keep = _capturing || viz != 0 || NeedsSurfaceRecords(AlloyLights.UploadedLights, s.MoverDebt, Weather.Film, AlloyLights.Volume.Baked > 0, sunDeferred);
         if (!VkGbufPass(vk, cl, s, surf, viewport, near, far, indirect, colour, gbuf, wantG3, refl, keep, out bool cover)) return false;
@@ -993,6 +994,7 @@ public sealed unsafe partial class AlloyRenderer
                            : deferred && r.Targets != VkTargets.Glow && _vkdef.NoSoftGbufActive && _vkdef.NoSoftGbuf != null
                            ? _vkdef.NoSoftGbuf
                            : s.Progs[(int)VkPlainProgram(lit, deferred, r.Targets == VkTargets.Glow, blend && !_capturing)]!);
+            p = VkCutReady(p, g, r.Targets, blendKey);
             bool equal = r.MatchDepth && _gPrepassed[g] && !(ShaderFeatures.OutOfPrepass(feat) && contentProg == null);
             bool wash = WashPulls(_batch[g].Wash) && !equal;
             CompareOp func = equal ? CompareOp.Equal : split && r.SplitRan && !r.Interior ? WorldDepth.Nearer : WorldDepth.NearerOrEqual;

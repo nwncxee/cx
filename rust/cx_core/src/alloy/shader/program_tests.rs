@@ -5,6 +5,7 @@ use super::edits::{SUN_SOFT, after_version, bindless, instanced, without_sun_sof
 use super::overrides::{Lookup, Source};
 use super::program::{DeviceOpts, IDS, Id, Key, NO_SWAY, Opts, ResolvedText, Variant, resolve, translate};
 use super::source::get;
+use super::surfaces::Surfaces;
 use super::tokens::Sizes;
 use super::units::Units;
 
@@ -160,6 +161,39 @@ fn lit_variants_carry_their_defines() {
     assert!(!has(Id::LitGlow, &["CX_NO_HOT 1", "CX_BLENDED_LIT 1", "CX_GLOW_WRITE 1"], &[]));
     assert!(!has(Id::LitOitFoliage, &["CX_OIT_FOLIAGE 1"], &["CX_BLENDED_LIT 1"]));
     assert!(has(Id::Decal, &["CX_DECAL_WRITE 1"], &[]));
+}
+
+/// A cut is the program's own text under the defines that say what it lacks, an author's as well as ours, and declares
+/// what the whole one does: the shim fills and binds both alike.
+#[test]
+fn a_program_is_cut_from_its_own_text() {
+    let over = own("cx_ownlit_fs").replace("void main()", "// a server's\nvoid main()");
+    for id in [Id::LitDeferred, Id::LitDeferredNoSun, Id::LitDeferredNoSoft] {
+        for mut chain in [Chain::default(), Chain::of("cx_ownlit_fs", &over)] {
+            let whole = text(id, false, &mut chain).unwrap();
+            let declared = translate(Key { id, variant: Variant::PLAIN }, &whole, DeviceOpts::default());
+            for on in Surfaces::CUTS.into_iter().filter(|&on| id.takes(on)) {
+                let key = Key { id, variant: Variant { on, ..Variant::PLAIN } };
+                let opts = Opts { embedded: false, quiet: false, sizes: &sizes() };
+                let t = resolve(key, opts, &mut chain, &mut Lines::new()).unwrap();
+                assert_eq!((&t.vs, &t.fs), (&whole.vs, &on.cut(&whole.fs)), "{key:?}");
+                assert!(t.fs.contains("#define CX_NO_STAINS 1\n"), "{key:?}");
+                let cut = translate(key, &t, DeviceOpts::default());
+                assert_eq!((&cut.error, &cut.loose, &cut.opaques), (&None, &declared.loose, &declared.opaques), "{key:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_program_is_asked_for_by_two_words() {
+    let on = |id: Id, word| Key::of(id as u32, word).map(|k| (k.id, k.variant.on));
+    assert_eq!(on(Id::Water, 0xff), Some((Id::Water, Surfaces::Any)));
+    assert_eq!(on(Id::LitDeferredNoSun, 0x1ff), Some((Id::LitDeferredNoSun, Surfaces::Dry)));
+    assert_eq!(on(Id::LitDeferred, 0x3ff), Some((Id::LitDeferred, Surfaces::Snow)));
+    // no text for it, no such surfaces, no such attachments, no such program
+    assert_eq!([on(Id::Water, 0x1ff), on(Id::LitDeferred, 0x1ff), on(Id::Lit, 0x4ff), on(Id::Lit, 1)], [None; 4]);
+    assert_eq!(Key::of(9999, 0xff), None);
 }
 
 /// The dome's records have no handle row, so it has no map to read; an override of one half written before the shipped pair

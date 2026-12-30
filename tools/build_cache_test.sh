@@ -8,6 +8,7 @@
 # - a failing builder's status also reaches a caller that tests it, and a failed copy is a miss
 # - CI=true (without CX_BUILD_CACHE) and CX_BUILD_CACHE=0 disable the local cache
 # - pruning retains only CX_CACHE_KEEP newest keys per slot
+# - a checkout whose FidelityFX came from the cache prepares it anew once the patch changes
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/cx-build-cache-test.XXXXXX")
@@ -219,4 +220,34 @@ kept=$(find "$prune_cache/entries/prune-slot" -mindepth 1 -maxdepth 1 -type d | 
 [ -d "$prune_cache/entries/prune-slot/k3" ] && [ -d "$prune_cache/entries/prune-slot/k4" ] \
   || fail "pruning did not keep newest entries k3/k4"
 
-echo ">> build_cache_test.sh: all 8 checks passed"
+# 7. The cache gives tools/ffx/prepare.sh back what it made and the download's stamp, but not the download. A checkout that
+# has only those prepares FidelityFX anew when its patch changes. A tiny SDK stands in for AMD's.
+make_ffx_tree() {
+  local wt=$1
+  mkdir -p "$wt/tools/ffx" "$wt/native/ffx"
+  cp "$ROOT/tools/build-cache.sh" "$ROOT/tools/deps.py" "$wt/tools/"
+  cp "$ROOT/tools/ffx/prepare.sh" "$ROOT/tools/ffx/stamp.sh" "$wt/tools/ffx/"
+  cp "$TMP/deps.json" "$wt/tools/"
+  echo 'import pathlib, sys; out = pathlib.Path(sys.argv[3]); out.mkdir(parents=True); (out / "made.h").write_text("made")' > "$wt/tools/ffx/ffx_shaders.py"
+}
+patch_ffx() { printf -- '--- a/sdk/pass.h\n+++ b/sdk/pass.h\n@@ -1 +1 @@\n-amd\n+%s\n' "$2" > "$1/native/ffx/sdk-1.1.4.patch"; }
+prepare_ffx() {
+  # shellcheck disable=SC2030,SC2031 # subshell-scoped env on purpose
+  (unset CI; CX_BUILD_CACHE="$cache" CX_DEPS_CACHE="$TMP/deps" bash "$1/tools/ffx/prepare.sh" python3 true)
+}
+mkdir -p "$TMP/deps" "$TMP/sdk/FidelityFX-SDK-1.1.4/sdk"
+echo amd > "$TMP/sdk/FidelityFX-SDK-1.1.4/sdk/pass.h"
+tar -czf "$TMP/deps/sdk.tar.gz" -C "$TMP/sdk" FidelityFX-SDK-1.1.4
+sdk_sha=$(sha256sum "$TMP/deps/sdk.tar.gz" | cut -d' ' -f1)
+printf '{"%s": {"url": "", "sha256": "%s", "file": "sdk.tar.gz"}, "%s": {"url": "", "sha256": "%s", "file": "sdk.tar.gz"}}\n' \
+  ffx-sdk "$sdk_sha" vulkan-headers "$sdk_sha" > "$TMP/deps.json"
+for wt in "$TMP/ffx1" "$TMP/ffx2"; do make_ffx_tree "$wt"; patch_ffx "$wt" ours; done
+prepare_ffx "$TMP/ffx1" >/dev/null
+out7=$(prepare_ffx "$TMP/ffx2")
+grep -q "restored ffx-prepared from local cache" <<< "$out7" || fail "the second checkout did not take FidelityFX from the cache: $out7"
+rm -rf "$TMP/ffx2/build/deps/FidelityFX-SDK-1.1.4" # vulkan-headers stands for the same archive here
+patch_ffx "$TMP/ffx2" newer
+prepare_ffx "$TMP/ffx2" >/dev/null || fail "FidelityFX from the cache was not prepared anew for another patch"
+[ "$(cat "$TMP/ffx2/build/ffx/sdk/pass.h")" = newer ] || fail "FidelityFX was prepared with the older patch"
+
+echo ">> build_cache_test.sh: all 9 checks passed"

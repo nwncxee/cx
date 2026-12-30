@@ -20,8 +20,9 @@ use core::ptr;
 
 use ash::vk;
 use cx_core::graphics::vk::backend::{
-    vk_ffx_ready_decision, vk_ffx_ring_slot, vk_fsr_prewarm_allowed, vk_fsr_warm_matches, vk_size_settle_clear,
-    vk_size_settle_step, SizeSettleState, FFX_READY_KEEP, FFX_READY_NEED_REPLACE, FFX_READY_REFUSED,
+    vk_ffx_ready_decision, vk_ffx_ring_slot, vk_fsr_dilated_serves, vk_fsr_prewarm_allowed, vk_fsr_warm_matches,
+    vk_size_settle_clear, vk_size_settle_step, DilateInputs, SizeSettleState, FFX_READY_KEEP, FFX_READY_NEED_REPLACE,
+    FFX_READY_REFUSED,
 };
 use cx_host::runtime::log::global_always;
 
@@ -51,6 +52,7 @@ pub(crate) struct FfxDevice {
     pub(crate) device: vk::Device,
     pub(crate) gdpa: vk::PFN_vkGetDeviceProcAddr,
     pub(crate) fp16: u32,
+    pub(crate) packed_dot: u32,
 }
 
 /// One image of a dispatch (`CxFsrImage`): the output (`uav` 1) in GENERAL, every input in
@@ -233,6 +235,7 @@ pub(crate) fn ffx_device(sh: &Shared) -> FfxDevice {
         device: g.device.handle(),
         gdpa: g.instance.fp_v1_0().get_device_proc_addr,
         fp16: u32::from(g.features.fp16 != 0),
+        packed_dot: u32::from(g.props.packed_dot),
     }
 }
 
@@ -381,6 +384,9 @@ pub struct Upscale {
     settle: SizeSettleState,
     ring: FfxRing,
     retired: Vec<Retired>,
+    /// What the context last dilated a frame's depth and motion from; `None` before its first dispatch, or after a
+    /// refused one.
+    dilated: Option<DilateInputs>,
 }
 
 // SAFETY: the context pointers are opaque handles of the leaf, used only by whoever holds the backend.
@@ -397,6 +403,7 @@ impl Upscale {
             settle: SizeSettleState { want_a: 0, want_b: 0, want_c: 0, want_d: 0, held: 0, _pad: 0 },
             ring: FfxRing::new(),
             retired: Vec::new(),
+            dilated: None,
         }
     }
 }
@@ -613,6 +620,7 @@ fn readiness(sh: &Shared, b: &mut Backend, s: [i32; 4]) -> Readiness {
             return Readiness::Settling;
         }
         let old = core::mem::replace(&mut u.context, ptr::null_mut());
+        u.dilated = None;
         let stamp = sync::submits(b, Lane::Graphics);
         b.exec.upscale.retired.push(Retired { ctx: old, stamp });
     }
@@ -655,6 +663,29 @@ macro_rules! refuse {
     ($b:expr, $($arg:tt)*) => {
         return Err($b.faults.note(Refusal::BadArg, format_args!($($arg)*)))
     };
+}
+
+/// What a pass recorded here would read of `depth` and `motion` to dilate them at `render`, the motion times
+/// `mv_scale`.
+pub(crate) fn dilate_inputs(b: &mut Backend, depth: ImageId, motion: ImageId, render: [i32; 2], mv_scale: [f32; 2]) -> DilateInputs {
+    DilateInputs {
+        recording: b.exec.barriers.undo.recording,
+        render_w: render[0],
+        render_h: render[1],
+        mv_scale_x: mv_scale[0].to_bits(),
+        mv_scale_y: mv_scale[1].to_bits(),
+        depth: depth.0,
+        depth_writes: barriers::writes_of(b, depth),
+        motion: motion.0,
+        motion_writes: barriers::writes_of(b, motion),
+    }
+}
+
+/// The FSR context that holds the depth and motion dilated from `own`, for frame generation to read in place of its own;
+/// `None` when FSR has not dilated them, or something else since.
+pub(crate) fn dilated(b: &Backend, own: DilateInputs) -> Option<*mut c_void> {
+    let u = &b.exec.upscale;
+    vk_fsr_dilated_serves(u.dilated, own).then_some(u.context)
 }
 
 /// One FSR dispatch, recorded straight into the list's command buffer: the inputs to SHADER_READ_ONLY and the
@@ -759,9 +790,11 @@ pub(crate) fn run(sh: &Shared, b: &mut Backend, cmd: vk::CommandBuffer, on_async
         fov_y: c.fov_y,
         reset: u32::from(c.reset != 0),
     };
+    let read = dilate_inputs(b, c.depth, c.motion, [c.render_w, c.render_h], [c.mv_scale_x, c.mv_scale_y]);
     // SAFETY: `ctx` is the live context; `d` lives across the call and names live images in the layouts the
     // barriers just flushed into `cmd`, which is recording on the graphics queue outside any rendering.
     let e = unsafe { (a.fsr_dispatch)(ctx, &d) };
+    b.exec.upscale.dilated = (e == 0).then_some(read);
     b.exec.upscale.ring.note(slot, next);
     record::written(b, c.output);
     if e != 0 {
@@ -819,6 +852,7 @@ mod tests {
     fn records_match_the_leafs_layout() {
         assert_eq!(size_of::<FfxDevice>(), 48);
         assert_eq!(offset_of!(FfxDevice, fp16), 40);
+        assert_eq!(offset_of!(FfxDevice, packed_dot), 44);
         assert_eq!(size_of::<FfxImage>(), 24);
         assert_eq!(offset_of!(FfxImage, uav), 20);
         assert_eq!(offset_of!(FsrDispatch, color), 8);

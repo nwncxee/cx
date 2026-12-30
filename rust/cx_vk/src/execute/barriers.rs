@@ -32,6 +32,8 @@ pub(crate) struct ImgTrack {
     pub(crate) id: u32,
     /// Written since its last barrier: the next use needs one even in the same layout.
     pub(crate) written: bool,
+    /// The writes recorded into it so far (wrapping): while this stands still, so do its contents.
+    pub(crate) writes: u32,
     /// The batch and index of its queued barrier (merged into while the batch is open), or -1.
     pub(crate) bar_batch: i64,
     pub(crate) bar_at: i32,
@@ -44,7 +46,13 @@ pub(crate) struct ImgTrack {
 impl ImgTrack {
     /// A fresh image: nothing written, no barrier queued.
     pub(crate) const fn fresh(id: u32) -> Self {
-        Self { id, written: false, bar_batch: -1, bar_at: -1, undo_at: 0, async_rec: 0 }
+        Self { id, written: false, writes: 0, bar_batch: -1, bar_at: -1, undo_at: 0, async_rec: 0 }
+    }
+
+    /// A write was recorded into it.
+    pub(crate) fn wrote(&mut self) {
+        self.written = true;
+        self.writes = self.writes.wrapping_add(1);
     }
 }
 
@@ -386,8 +394,13 @@ pub(crate) fn claim_only(b: &mut Backend, id: ImageId, to: vk::ImageLayout, writ
 /// Image `id` was written by the GPU work just recorded.
 pub(crate) fn mark_written(b: &mut Backend, id: ImageId) {
     if b.res.images.get(id.0).is_some() {
-        track_of(&mut b.exec.barriers.track, id.0).written = true;
+        track_of(&mut b.exec.barriers.track, id.0).wrote();
     }
+}
+
+/// [`ImgTrack::writes`] of image `id`.
+pub(crate) fn writes_of(b: &mut Backend, id: ImageId) -> u32 {
+    track_of(&mut b.exec.barriers.track, id.0).writes
 }
 
 /// Orders every buffer use so far before what follows.
@@ -542,6 +555,17 @@ mod tests {
         assert!(!t.written);
         assert_eq!(t.bar_at, -1);
         assert_eq!(v.len(), 4);
+    }
+
+    #[test]
+    fn every_write_counts_and_a_barrier_forgets_none() {
+        let mut t = ImgTrack::fresh(1);
+        t.wrote();
+        t.written = false; // as its barrier leaves it
+        assert_eq!(t.writes, 1);
+        t.wrote();
+        t.wrote();
+        assert_eq!((t.written, t.writes), (true, 3));
     }
 
     #[test]

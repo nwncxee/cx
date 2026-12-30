@@ -38,6 +38,8 @@ internal struct Batch
     public bool A2c;
     /// <summary>A ground decal, folded into the surface under it. These open the blended.</summary>
     public bool Decal;
+    /// <summary>One of its draws is wet from a swim or bloody, and a program without that code may not draw it.</summary>
+    public bool Stained;
 }
 
 /// <summary><b>The batches of a pass</b>: Rust's (<c>cx_core::alloy::db::batches</c>). It routes a pass, cuts what the stage made of
@@ -282,6 +284,7 @@ internal static unsafe class BatchTable
             At(&d, &d.CullCuts), At(&d, &d.Fading), At(&d, &d.By), At(&d, &d.ByBlended),
             sizeof(Batch), At(&b, &b.Start), At(&b, &b.Len), At(&b, &b.Vao), At(&b, &b.Tex), At(&b, &b.Feat), At(&b, &b.Mode), At(&b, &b.Cls), At(&b, &b.Src),
             At(&b, &b.Dst), At(&b, &b.Wash), At(&b, &b.Lit), At(&b, &b.Dis), At(&b, &b.NoCull), At(&b, &b.A2c), At(&b, &b.Decal),
+            At(&b, &b.Stained),
             sizeof(CullSrcRec), At(&s, &s.IndexCount), At(&s, &s.FirstIndex), At(&s, &s.BaseVertex), At(&s, &s.Slot), At(&s, &s.Batch), At(&s, &s.OutBase),
             At(&s, &s.IndexCount1), At(&s, &s.FirstIndex1), At(&s, &s.IndexCount2), At(&s, &s.FirstIndex2),
             sizeof(MoverDraw), At(&m, &m.Draw), At(&m, &m.Test),

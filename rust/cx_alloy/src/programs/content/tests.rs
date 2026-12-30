@@ -13,7 +13,7 @@ use crate::as_game;
 use crate::fake::FakeDevice;
 
 /// A pair of texts of its own, held as `feat`.
-fn hold(feat: u32, mark: &str) -> Pairs {
+pub(in crate::programs) fn hold(feat: u32, mark: &str) -> Pairs {
     let pair = Pair {
         vs: "#version 460 core\nvoid main() { gl_Position = vec4(0.0); }\n".into(),
         fs: format!("#version 460 core\nout vec4 oReflN;\nvoid main() {{ oReflN = vec4(1.0); }}\n// {mark}\n"),

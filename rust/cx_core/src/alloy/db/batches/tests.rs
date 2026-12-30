@@ -54,6 +54,8 @@ pub(super) struct Show {
     pub(super) kept: i32,
     /// How far the first plane lies from where it did.
     pub(super) turned: f32,
+    /// Somebody is wet or bloody.
+    pub(super) any_wet: bool,
     pub(super) was: Vec<Source>,
 }
 
@@ -124,6 +126,7 @@ impl Show {
             area: 1,
             kept: 0,
             turned: 0.0,
+            any_wet: false,
             was: Vec::new(),
             w,
         }
@@ -195,6 +198,7 @@ impl Show {
         (stage.slot, stage.verdict, stage.row, stage.word) = (self.w.slot.lent(), self.verdict.lent(), self.row.lent(), self.word.lent());
         (stage.sphere, stage.textures, stage.texture_serial) = (self.w.sphere.lent(), self.textures.lent(), 1);
         (stage.authored, stage.levels, stage.leaves) = (self.authored.lent(), self.levels, self.leaves.into());
+        (stage.record, stage.any_wet) = (self.w.record.lent(), self.any_wet.into());
         let mut keys = self.keys;
         keys.area.order += self.w.seated.order.books().still_keys;
         let p = Pass {
@@ -350,6 +354,7 @@ fn draws_that_agree_are_one_batch_which_says_what_they_agree_in() {
         no_cull: 0,
         coverage: 0,
         decal: 0,
+        stained: 0,
     };
     assert_eq!(one, first);
     assert_eq!(two, Batch { start: 3, len: 1, vao: ARENA_FORMAT | 3, texture: s.rows[i[3]].tid, no_cull: 1, coverage: 1, ..first });
@@ -367,6 +372,26 @@ fn draws_that_agree_are_one_batch_which_says_what_they_agree_in() {
     assert_eq!(s.pass(true).batch.len(), 4);
     s.asks |= ask::BY_HANDLE;
     assert_eq!(s.pass(true).batch.len(), 2);
+}
+
+#[test]
+fn a_batch_says_when_one_of_its_draws_is_wet_or_bloody() {
+    let mut s = Show::new();
+    let i: [usize; 4] = core::array::from_fn(|k| s.sit(k + 1, 0, k as f32));
+    s.w.seated.at.two_sided[i[3]] = 1;
+    s.w.seated.told();
+    let mut said = |any: bool, lit: u8, word: f32| {
+        s.any_wet = any;
+        s.w.record[i[1]].ext[2][1] = word;
+        i.iter().for_each(|&k| s.w.seated.at.lit[k] = lit);
+        s.w.seated.told();
+        s.pass(true).batch.iter().map(|b| (b.len, b.stained)).collect::<Vec<_>>()
+    };
+    for (word, stained) in [(0.0, 0), (15.0, 0), (16.0, 1), (-1.0, 1), (0.0, 0)] {
+        assert_eq!(said(true, 1, word), [(3, stained), (1, 0)], "{word}");
+    }
+    assert_eq!(said(false, 1, 16.0), [(3, 0), (1, 0)], "nobody is, and the record is written anew before it is drawn");
+    assert!(said(true, 0, 16.0).iter().all(|b| b.1 == 0), "a program that has no light does not read it");
 }
 
 #[test]
