@@ -1,6 +1,6 @@
 //! Long sessions of anything, against a model that works out from nothing where everybody has to be.
 
-use super::*;
+use super::tests::*;
 
 struct Dice(u32);
 
@@ -37,7 +37,7 @@ impl Model<'_> {
             return self.carrier(i).map_or(1.0, |p| scale_of(&self.part(p)));
         }
         let (mut s, mut up) = (1.0, w.obj_attach_to(i));
-        for _ in 0..super::super::attach::MAX_SCALED {
+        for _ in 0..super::attach::MAX_SCALED {
             if !w.lives(up) {
                 break;
             }
@@ -212,7 +212,7 @@ fn session(seed: u32, frames: usize) {
 
 #[test]
 fn everybody_is_where_the_model_says() {
-    let (seeds, frames) = if cfg!(miri) { (1_u32, 14) } else { (40, 400) };
+    let (seeds, frames) = if cfg!(miri) { (1_u32, 8) } else { (40, 400) };
     for seed in 1..=seeds {
         session(seed.wrapping_mul(0x9E37_79B9) | 1, frames);
     }

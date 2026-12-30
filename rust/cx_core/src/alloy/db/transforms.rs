@@ -448,4 +448,14 @@ impl Xforms {
 }
 
 #[cfg(test)]
+mod churn_tests;
+#[cfg(test)]
+mod levels_tests;
+#[cfg(test)]
+mod step_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod told_tests;
+#[cfg(test)]
+mod view_tests;

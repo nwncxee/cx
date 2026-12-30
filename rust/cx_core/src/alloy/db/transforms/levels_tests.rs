@@ -1,4 +1,4 @@
-use super::*;
+use super::tests::*;
 use crate::alloy::db::anim::dangly_lod::lod_choose;
 
 #[test]

@@ -1,6 +1,6 @@
 //! What is said, marked and counted along the way, and the shortcuts that must not be taken.
 
-use super::*;
+use super::tests::*;
 
 const WHOLE: u8 = 0;
 const WIND: u32 = 1 << 2;
@@ -139,7 +139,7 @@ fn a_piece_of_a_piece_and_one_that_is_only_referred_to() {
 /// More wait and more are carried in one call than one chain may be long.
 #[test]
 fn many_short_chains_are_no_long_one() {
-    const N: usize = super::super::MAX_CHAIN as usize + 6;
+    const N: usize = super::MAX_CHAIN as usize + 6;
     let mut s = Stage::new(2 * N + 2, 2 * N + 2);
     for k in 0..N {
         // the rider first: it has its carrier composed
@@ -156,7 +156,7 @@ fn many_short_chains_are_no_long_one() {
 
 #[test]
 fn a_chain_may_be_as_long_as_it_may_be() {
-    const MOST: usize = super::super::MAX_CHAIN as usize + 1;
+    const MOST: usize = super::MAX_CHAIN as usize + 1;
     for (n, fits) in [(MOST, true), (MOST + 1, false)] {
         let mut s = Stage::new(n + 2, 2 * n + 2);
         let of: Vec<u32> = (0..n).map(|k| s.make([k as f32, 0.0, 0.0], 2, false)).collect();

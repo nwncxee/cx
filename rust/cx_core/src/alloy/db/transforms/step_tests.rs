@@ -1,4 +1,4 @@
-use super::*;
+use super::tests::*;
 
 const WHOLE: u8 = 0;
 
@@ -8,8 +8,8 @@ fn said(all: &[Event], what: i32) -> Vec<i32> {
 
 #[test]
 fn a_row_is_two_lines_of_the_cache() {
-    assert_eq!((size_of::<super::super::Row>(), align_of::<super::super::Row>()), (128, 64));
-    assert_eq!(core::mem::offset_of!(super::super::Row, parts_at), 64, "all that says whether anything is to be done lies in the first");
+    assert_eq!((size_of::<super::Row>(), align_of::<super::Row>()), (128, 64));
+    assert_eq!(core::mem::offset_of!(super::Row, parts_at), 64, "all that says whether anything is to be done lies in the first");
 }
 
 #[test]
@@ -119,7 +119,7 @@ fn a_ring_ends_and_is_said() {
 /// The first of a chain that is longer than one may be asks for all the others.
 #[test]
 fn a_chain_that_is_too_long_is_said_and_one_that_is_not_is_placed() {
-    const N: usize = super::super::MAX_CHAIN as usize + 8;
+    const N: usize = super::MAX_CHAIN as usize + 8;
     let mut s = Stage::new(N + 2, 2 * N + 2);
     let of: Vec<u32> = (0..N).map(|k| s.make([k as f32, 0.0, 0.0], 2, false)).collect();
     for k in 0..N - 1 {
@@ -127,7 +127,7 @@ fn a_chain_that_is_too_long_is_said_and_one_that_is_not_is_placed() {
     }
     let all = s.one(of[0], WHOLE);
     assert_eq!((said(&all, event::DEEP).len(), s.x.head.too_deep), (1, 1));
-    let short = super::super::MAX_CHAIN as usize;
+    let short = super::MAX_CHAIN as usize;
     let all = s.one(of[N - short], WHOLE);
     assert!(said(&all, event::DEEP).is_empty());
     assert!(near(s.at(of[N - short]), [(N - 1) as f32, 0.0, (short - 1) as f32]));
@@ -479,7 +479,7 @@ fn what_the_audit_counts() {
     s.set(w.part_pos, p, [0.0, 0.0, 7.0]);
     s.x.levels[index(man)].at = 0;
     assert_eq!(count(&mut s), [0, 0, 1, 1, 1, 1, 1, 1]);
-    *s.x.row(index(hat)).expect("a row") = super::super::Row { kid_of: index(gem) as i32, ..was };
+    *s.x.row(index(hat)).expect("a row") = super::Row { kid_of: index(gem) as i32, ..was };
     s.x.levels[index(man)] = levels;
     s.moved(gem, XFORM);
     s.settle();
@@ -499,7 +499,7 @@ fn what_the_audit_counts() {
         s.settle();
         frames += 1;
     }
-    assert_eq!((frames, s.x.audit.walk), (super::super::audit::SHARES, walk + 1));
+    assert_eq!((frames, s.x.audit.walk), (super::audit::SHARES, walk + 1));
 
     // another part each walk; a size nobody said; one that stands among the levels of another
     let mut s = Stage::new(16, 64);

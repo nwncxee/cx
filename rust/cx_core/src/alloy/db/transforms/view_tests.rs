@@ -1,4 +1,4 @@
-use super::*;
+use super::tests::*;
 
 fn ahead() -> Looks {
     Looks { pos: [0.0; 3], fwd: [0.0, 1.0, 0.0], fovy: 45.0, aspect: 1.8, near: 0.1, far: 200.0, sun: [0.0; 3], longest: 0.0 }
