@@ -95,6 +95,10 @@ internal static unsafe partial class LightmapBake
     /// mid-range card. The background takes one band a frame, the hold as many as its steps allow.</summary>
     private const int EncodeRows = 128;
 
+    /// <summary>Every caster of the set can be drawn as it is: none waits for the texture it is cut by, or for a pipeline. The page
+    /// keeps the shadows it is made with, in the cache too, and one that joins while it is open is in the next light's.</summary>
+    private static bool CastersIn => !CasterPass.StillUncut && CasterPass.VkCastersMade;
+
     /// <summary>Open the lowest page holding queued rects: the band of its rects the scratch's columns hold, from the
     /// leftmost cell on, the static lights reaching any of them, the scratch cleared and their coverage laid down.</summary>
     private static bool BeginPage()
@@ -113,8 +117,7 @@ internal static unsafe partial class LightmapBake
         int page = Queued().Lowest;
         // the lowest page first, so every resident one is baked before a page that waits for room holds the bake up
         if (page == int.MaxValue || page >= Layers && !VkEnsurePages(page + 1, exact: false)) return false;
-        // the page keeps the shadows it is made with, in the cache too: not while one of the set casts a slab, or cannot be drawn
-        if (CasterPass.StillUncut || !CasterPass.VkCastersMade) return false;
+        if (!CastersIn) return false;
         _bakeRects.Clear(); _bakeLights.Clear(); _bakePicks.Clear();
         for (int ri = 0; ri < _rectN; ri++)
         {
