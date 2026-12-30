@@ -120,8 +120,6 @@ fn session(seed: u32, frames: usize) {
             }
             let (a, b) = (of[d.roll(of.len())], of[d.roll(of.len())]);
             let i = index(a);
-            // whoever sits still is not told that one above it hangs elsewhere now
-            s.x.head.scales += 1;
             match d.roll(12) {
                 0 | 1 => s.goes(a, [d.roll(40) as f32, d.roll(40) as f32, d.roll(4) as f32]),
                 2 => {
@@ -184,13 +182,6 @@ fn session(seed: u32, frames: usize) {
             }
             if d.roll(6) == 0 {
                 s.pending();
-            }
-        }
-        // a piece is not another for what became of the scales above it, and so does not look who rides on it
-        for &c in &of {
-            let up = s.w.obj_attach_to(index(c));
-            if s.w.lives(up) && s.w.obj_seam_flags(index(up)) & PIECE != 0 {
-                s.moved(c, XFORM);
             }
         }
         s.settle();

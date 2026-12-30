@@ -240,18 +240,24 @@ impl Xforms {
             if r.snap_scales != self.head.scales {
                 return false;
             }
-            let mut above = owner;
+            let (mut above, mut grown) = (owner, 1.0);
             for _ in 0..MAX_SCALED {
                 if self.rows[above].marks & mark::ADJUSTED != 0 {
                     return false;
                 }
+                grown *= self.rows[above].vis_scale;
                 let next = w.obj_attach_to(above);
                 if !w.lives(next) {
                     break;
                 }
                 above = index(next);
             }
+            // one of them may hang elsewhere than it did
+            if grown != self.rows[i].from_attach {
+                return false;
+            }
         }
+        let r = &self.rows[i];
         w.obj_pos(i) == r.from_pos && w.obj_rot(i) == r.from_rot && w.obj_scale(i) == r.from_scale
     }
 

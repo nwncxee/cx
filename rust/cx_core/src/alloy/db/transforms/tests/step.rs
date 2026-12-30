@@ -409,3 +409,30 @@ fn whoever_walks_or_stirs_the_air_is_stepped_when_it_moves() {
     let all = s.settle();
     assert_eq!(said(&all, event::CARRIED), [index(crate_) as i32], "carried along, and in no list that says so");
 }
+
+/// A piece has the scale of the part it is on, and who rides on it that of everybody above: the one may change and the other not.
+#[test]
+fn what_a_piece_carries_grows_with_whoever_carries_the_piece() {
+    let mut s = Stage::new(16, 64);
+    let (man, head, helmet) = (s.make([1.0, 0.0, 0.0], 2, false), s.make([0.0; 3], 2, false), s.make([0.0; 3], 1, false));
+    s.rides(head, man, 1, 0);
+    s.set(s.w.obj_seam_flags, index(head), PIECE);
+    s.rides(helmet, head, 1, 0);
+    s.settle();
+    s.taken();
+    let large = |s: &mut Stage, by: f32| {
+        s.x.row(index(man)).expect("a row").vis_scale = by;
+        s.x.head.scales += 1;
+        s.moved(man, XFORM);
+        s.settle();
+        (scale_of(&s.w.obj_world(index(head))), scale_of(&s.w.obj_world(index(helmet))))
+    };
+    assert_eq!(large(&mut s, 2.0), (1.0, 2.0));
+    assert_eq!(large(&mut s, 0.5), (1.0, 0.5));
+    // and the man, thus scaled, puts it off again
+    s.leaves(head);
+    s.set(s.w.obj_seam_flags, index(head), 0);
+    s.moved(head, XFORM);
+    s.settle();
+    assert_eq!(scale_of(&s.w.obj_world(index(helmet))), 1.0);
+}

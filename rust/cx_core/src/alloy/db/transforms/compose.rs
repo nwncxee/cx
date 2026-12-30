@@ -241,11 +241,16 @@ impl Xforms {
             Step::Seat => {
                 f.step = Step::Matrices;
                 if self.sits_still(w, i, f.carrier) {
+                    let grown = f.carrier.is_some() && self.grown(w, i, 0)?;
                     self.head.unchanged += 1;
-                    if f.carrier.is_some() {
-                        self.work.stack.pop();
-                    } else {
+                    if f.carrier.is_none() {
                         self.goes_on(f);
+                    } else if grown {
+                        f.step = Step::Kids;
+                        self.goes_on(f);
+                        self.first_kid(i);
+                    } else {
+                        self.work.stack.pop();
                     }
                     return Ok(());
                 }
@@ -403,10 +408,10 @@ impl Xforms {
 
     /// The scale object `i` gets from whoever carries it: of the part it is a piece on, or of everybody up the chain.
     pub(super) fn scale_above(&mut self, w: &World, i: usize) -> Result<f32, Halt> {
-        let mut up = w.obj_attach_to(i);
         if w.is_piece(i) {
             return Ok(w.live_part(w.obj_attach_part(i)).map_or(1.0, |a| scale_of(&w.part_world(a))));
         }
+        let mut up = w.obj_attach_to(i);
         let mut s = 1.0;
         for _ in 0..MAX_SCALED {
             if !w.lives(up) {
@@ -427,6 +432,24 @@ impl Xforms {
         Ok(s)
     }
 
+    /// Whether somebody on piece `i` is to be of another size than he was composed with, though the piece itself is as it was: that has the scale
+    /// of the part it is on, and they have that of everybody above.
+    fn grown(&mut self, w: &World, i: usize, deep: usize) -> Result<bool, Halt> {
+        let mut c = self.rows[i].kid_head as usize;
+        if c == 0 || deep == MAX_SCALED || !w.is_piece(i) {
+            return Ok(false);
+        }
+        while c != 0 {
+            let r = &self.rows[c];
+            let (next, from) = (r.kid_next as usize, r.from_attach);
+            if if w.is_piece(c) { self.grown(w, c, deep + 1)? } else { self.scale_above(w, c)? != from } {
+                return Ok(true);
+            }
+            c = next;
+        }
+        Ok(false)
+    }
+
     /// Whether object `i` is not any more what it was composed from.
     pub(super) fn stale(&mut self, w: &World, i: usize) -> Result<bool, Halt> {
         let r = &self.rows[i];
@@ -440,7 +463,7 @@ impl Xforms {
     /// Composes object `i` and its parts, if it is stale or `forced`. Whether it was, and whether what it carries is to be placed.
     fn matrices(&mut self, w: &World, i: usize, why: u8, kids: bool, forced: bool) -> Result<(bool, bool), Halt> {
         if !forced && self.rows[i].composed_at == self.head.pose_gen && !self.stale(w, i)? {
-            let owed = kids && self.rows[i].flags & flag::CHILDREN_DUE != 0;
+            let owed = kids && (self.rows[i].flags & flag::CHILDREN_DUE != 0 || self.grown(w, i, 0)?);
             if owed {
                 self.rows[i].flags &= !flag::CHILDREN_DUE;
             }
