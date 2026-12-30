@@ -843,7 +843,8 @@ pub struct OpenParams {
     /// Take the CPU's memory for a heap of its own whatever the device reports: a self-check's stand-in for a card with
     /// system RAM beside it.
     pub host_apart: u8,
-    pub _pad: u8,
+    /// Ask the driver never to give the window the screen to itself (`alloy.sharescreen`). Windows only.
+    pub share_screen: u8,
     /// The folder the pipeline cache file lives in (the shim's `ShaderCache.Dir`), UTF-8; null with length 0 for none,
     /// and then the cache is never seeded or saved. Read only during `cxrs_vk_dev_create`; the copy the device
     /// keeps (`DeviceProps::asked`) has it null.
@@ -862,7 +863,7 @@ impl Default for OpenParams {
             gpl: 0,
             gpu_debug: 0,
             host_apart: 0,
-            _pad: 0,
+            share_screen: 0,
             pipeline_dir: core::ptr::null(),
             pipeline_dir_len: 0,
         }

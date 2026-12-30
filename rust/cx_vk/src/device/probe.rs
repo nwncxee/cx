@@ -6,7 +6,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use arrayvec::ArrayString;
+use arrayvec::{ArrayString, ArrayVec};
 use ash::vk;
 use core::ffi::{c_char, CStr};
 use core::fmt::{self, Write};
@@ -30,6 +30,8 @@ const SURFACE_EXT: &CStr = c"VK_KHR_surface";
 const WINDOW_EXT: &CStr = c"VK_KHR_win32_surface";
 #[cfg(not(windows))]
 const WINDOW_EXT: &CStr = c"VK_KHR_xlib_surface";
+/// What `VK_EXT_full_screen_exclusive` needs of the instance.
+const SURFACE_CAPS2_EXT: &CStr = c"VK_KHR_get_surface_capabilities2";
 /// Pass labels and object names for capture tools: offered by the loader or a capture layer.
 const DEBUG_UTILS_EXT: &CStr = c"VK_EXT_debug_utils";
 
@@ -122,17 +124,20 @@ pub struct DeviceProps {
     pub(crate) asked: OpenParams,
 }
 
-/// The instance [`open_instance`] made, and whether it enabled `VK_EXT_debug_utils`.
+/// The instance [`open_instance`] made, and which of the optional extensions it enabled.
 pub(crate) struct Instance {
     pub(crate) entry: ash::Entry,
     pub(crate) instance: ash::Instance,
     pub(crate) debug_utils: bool,
+    /// `VK_KHR_get_surface_capabilities2`: only where `share_screen` asked for it.
+    pub(crate) surface_caps2: bool,
 }
 
-/// Creates the Vulkan 1.3 instance with the window surface extensions and, when offered, debug utils.
+/// Creates the Vulkan 1.3 instance with the window surface extensions and, when offered, debug utils;
+/// `share_screen` adds what the device extension it turns on needs.
 /// No layer is enabled. On `Err` nothing is left and `why` names the reason.
 /// Requires [`Toolchain::init`]. Game thread.
-pub(crate) fn open_instance(why: &mut LineBuf) -> Outcome<Instance> {
+pub(crate) fn open_instance(share_screen: bool, why: &mut LineBuf) -> Outcome<Instance> {
     let tc = match Toolchain::get() {
         Some(tc) if tc.shaderc.is_some() && tc.vma.is_some() => tc,
         _ => return refuse(why, Refusal::Unsupported, "the staged shaderc or VMA library did not load from the install folder"),
@@ -152,14 +157,21 @@ pub(crate) fn open_instance(why: &mut LineBuf) -> Outcome<Instance> {
         return refuse(why, Refusal::Unsupported, NO_WINDOW_EXT);
     }
     let debug_utils = ext_listed(&offered, DEBUG_UTILS_EXT.to_bytes());
-    // Debug utils last, so leaving it out is only a shorter count.
-    let names: [*const c_char; 3] = [SURFACE_EXT.as_ptr(), WINDOW_EXT.as_ptr(), DEBUG_UTILS_EXT.as_ptr()];
-    let count = if debug_utils { 3 } else { 2 };
+    let surface_caps2 = share_screen && ext_listed(&offered, SURFACE_CAPS2_EXT.to_bytes());
+    let mut names: ArrayVec<*const c_char, 4> = ArrayVec::new();
+    names.push(SURFACE_EXT.as_ptr());
+    names.push(WINDOW_EXT.as_ptr());
+    if debug_utils {
+        names.push(DEBUG_UTILS_EXT.as_ptr());
+    }
+    if surface_caps2 {
+        names.push(SURFACE_CAPS2_EXT.as_ptr());
+    }
     let app = vk::ApplicationInfo::default().api_version(API_FLOOR);
-    let ci = vk::InstanceCreateInfo::default().application_info(&app).enabled_extension_names(&names[..count]);
+    let ci = vk::InstanceCreateInfo::default().application_info(&app).enabled_extension_names(&names);
     // SAFETY: `ci`, `app` and the 'static extension names live across the call; the loader is live.
     match unsafe { entry.create_instance(&ci, None) } {
-        Ok(instance) => Ok(Instance { entry, instance, debug_utils }),
+        Ok(instance) => Ok(Instance { entry, instance, debug_utils, surface_caps2 }),
         Err(_) => refuse(
             why,
             Refusal::Driver,
@@ -172,7 +184,7 @@ pub(crate) fn open_instance(why: &mut LineBuf) -> Outcome<Instance> {
 /// [`Probe`], then destroys the instance. `Ok` when a device can run the backend; on `Err` `why` names the
 /// reason. The caller logs the PASSED/REFUSED line. Game thread.
 pub fn probe(why: &mut LineBuf) -> Outcome<()> {
-    let inst = open_instance(why)?;
+    let inst = open_instance(false, why)?;
     let picked = pick(&inst.instance, why).map(|_| ());
     // SAFETY: the instance was made above and nothing made on it is left (`pick` only queries).
     unsafe { inst.instance.destroy_instance(None) };

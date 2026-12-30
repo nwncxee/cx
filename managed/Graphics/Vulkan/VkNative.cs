@@ -438,7 +438,7 @@ internal static unsafe class VkNative
         public byte Gpl;
         public byte GpuDebug;
         public byte HostApart;
-        public byte Pad0;
+        public byte ShareScreen;
         public byte* PipelineDir;
         public nuint PipelineDirLen;
     }

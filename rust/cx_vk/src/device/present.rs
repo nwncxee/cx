@@ -106,6 +106,8 @@ pub struct SwapState {
     /// The game has a window the shim found no handles for (as the last present said): there is nothing to make
     /// a surface over, and unlike having no window that is a refusal.
     pub(crate) unpresentable: bool,
+    /// The window refused a chain that shares the screen and took one without the ask (per window).
+    pub(crate) share_refused: bool,
     /// The surface's extent is zero (minimised): no chain until it is not.
     pub(crate) empty: bool,
     /// Frames the window has refused a chain for a reason that may pass.
@@ -146,6 +148,7 @@ impl SwapState {
             said_scaled: false,
             refused: false,
             unpresentable: false,
+            share_refused: false,
             empty: false,
             waits: 0,
             modes_unread_said: false,
@@ -189,6 +192,7 @@ impl SwapState {
     pub fn forget_window(&mut self, window: NativeWindow) {
         self.window = window;
         self.refused = false;
+        self.share_refused = false;
         self.empty = false;
         self.waits = 0;
         self.tried_at = -1;
@@ -1340,11 +1344,14 @@ fn make_swapchain(
     let wanted = images_wanted(caps.min_image_count, s.pairs, mode != vk::PresentModeKHR::IMMEDIATE);
     let count = vk_swapchain_image_count(caps.min_image_count, caps.max_image_count, wanted);
     let old = s.swapchain;
+    let mut share = sh.gpu.ext.share_screen && !s.share_refused;
     let graphics = sh.gpu.queues.graphics;
     let shown_by = s.queue(graphics).family;
     let shared = (shown_by != graphics.family).then_some([graphics.family, shown_by]);
     let mut want_lat = latency::wants_swapchain_mode(b);
     let mut lat = vk::SwapchainLatencyCreateInfoNV::default().latency_mode_enable(true);
+    let mut never_alone =
+        vk::SurfaceFullScreenExclusiveInfoEXT::default().full_screen_exclusive(vk::FullScreenExclusiveEXT::DISALLOWED);
     let composite = if caps.supported_composite_alpha.contains(vk::CompositeAlphaFlagsKHR::OPAQUE) {
         vk::CompositeAlphaFlagsKHR::OPAQUE
     } else {
@@ -1370,13 +1377,36 @@ fn make_swapchain(
         if want_lat {
             ci = ci.push_next(&mut lat);
         }
-        // SAFETY: `ci` and the chained latency info live across the call; `surface` and `old` (or null) are live
-        // and the device is idle.
+        if share {
+            ci = ci.push_next(&mut never_alone);
+        }
+        // SAFETY: `ci` and the chained infos live across the call, each with its extension enabled; `surface` and
+        // `old` (or null) are live and the device is idle.
         unsafe { sc.create_swapchain(&ci, None) }
     };
     // The create retires `old` whether or not it succeeded (VUID-VkSwapchainCreateInfoKHR-oldSwapchain-01933), so
     // the old chain goes now either way; a retry passes no old chain.
     drop_chain(sh, b);
+    let first = match first {
+        Err(e) if share && e != vk::Result::ERROR_DEVICE_LOST && vk_create_refusal_holds(e.as_raw(), b.dev.swap.waits) => {
+            // A window is worth more than sharing the screen: ask once more without it.
+            let mut ci = base;
+            if want_lat {
+                ci = ci.push_next(&mut lat);
+            }
+            share = false;
+            // SAFETY: as the first create, naming no old chain.
+            let again = unsafe { sc.create_swapchain(&ci, None) };
+            if again.is_ok() {
+                b.dev.swap.share_refused = true;
+                let mut l = LineBuf::new();
+                let _ = write!(l, "VkBackend: [present] the window refused alloy.sharescreen ({e:?}) and took a swapchain without it");
+                cx_host::runtime::log::global_always(l.as_str());
+            }
+            again
+        }
+        r => r,
+    };
     let made = match first {
         Ok(chain) => Ok(chain),
         Err(first_err) if want_lat && vk_create_refusal_holds(first_err.as_raw(), b.dev.swap.waits) => {
@@ -1469,11 +1499,12 @@ fn make_swapchain(
     let s = &b.dev.swap;
     let _ = write!(
         l,
-        "VkBackend: swapchain {}x{} {:?}, {} images, {mode:?} (asked {want:?}) -- Vulkan presents the frame",
+        "VkBackend: swapchain {}x{} {:?}, {} images, {mode:?} (asked {want:?}) -- Vulkan presents the frame{}",
         s.extent.width,
         s.extent.height,
         fmt.format,
-        s.images.len()
+        s.images.len(),
+        if share { ", never with the screen to itself (alloy.sharescreen)" } else { "" }
     );
     cx_host::runtime::log::global_info(l.as_str());
     Ok(())
