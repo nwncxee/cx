@@ -63,10 +63,10 @@ pub struct Poser {
 }
 
 /// Every struct of this ABI, as `DbAnim.OpenPosing` measures it.
-const LAYOUT: [usize; 60] = layout! {
-    Request { obj anim far t scale w curved driven pad }
-    Question { obj part node far model fit }
-    Head { request question moved moved_n wrote placed posed controllers pieces unbound beziers untaken lit unlit }
+const LAYOUT: [usize; 63] = layout! {
+    Request { anim obj far t scale w pass curved driven pad }
+    Question { fit obj part node far model pad }
+    Head { request question moved moved_n wrote placed posed controllers pieces unbound beziers untaken lit unlit crammed }
     TrackIn { times values times_n values_n kind columns bezier varies pad }
     NodeIn { tracks morphs }
     Rest { node burst colour radius mul pad block }
@@ -119,14 +119,14 @@ unsafe fn many<'a, T>(at: *const T, n: i32) -> &'a [T] {
 /// # Safety
 /// `nodes` and `tracks` are as many as is said, and so are the times and values of each track.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_posing_state(t: *mut Poser, nodes: *const NodeIn, nodes_n: i32, tracks: *const TrackIn, tracks_n: i32) -> u32 {
+pub unsafe extern "C" fn cxrs_posing_state(t: *mut Poser, nodes: *const NodeIn, nodes_n: i32, tracks: *const TrackIn, tracks_n: i32) -> u64 {
     // SAFETY: the caller's.
     unsafe { (*t).of.tracks.state(many(nodes, nodes_n), many(tracks, tracks_n)) }
 }
 
 /// Whether animation `id` is still what was stated.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_posing_knows(t: *mut Poser, id: u32) -> u8 {
+pub unsafe extern "C" fn cxrs_posing_knows(t: *mut Poser, id: u64) -> u8 {
     // SAFETY: the module's.
     u8::from(unsafe { &mut *t }.of.tracks.anim(id).is_some())
 }
@@ -137,15 +137,15 @@ pub unsafe extern "C" fn cxrs_posing_knows(t: *mut Poser, id: u32) -> u8 {
 /// `drives` and `rests` are as many as is said.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_posing_fit(
-    t: *mut Poser, model: u32, anim: u32, under: i32, drives: *const i32, drives_n: i32, bound: i32, nodes: i32, rests: *const Rest, rests_n: i32,
-) -> u32 {
+    t: *mut Poser, model: u32, anim: u64, under: i32, drives: *const i32, drives_n: i32, bound: i32, nodes: i32, rests: *const Rest, rests_n: i32,
+) -> u64 {
     // SAFETY: the caller's.
     unsafe { (*t).of.tracks.fit(model, anim, under, many(drives, drives_n), bound, usize::try_from(nodes).unwrap_or(0), many(rests, rests_n)) }
 }
 
 /// Animation `id` is another than what was stated; for 0 all are.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_posing_forget(t: *mut Poser, id: u32) {
+pub unsafe extern "C" fn cxrs_posing_forget(t: *mut Poser, id: u64) {
     // SAFETY: the module's.
     let tracks = unsafe { &mut (*t).of.tracks };
     if id == 0 { tracks.forget_all() } else { tracks.forget(id) }
@@ -180,7 +180,7 @@ pub struct Local {
 /// # Safety
 /// `to` is one.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_posing_sample(t: *mut Poser, anim: u32, node: i32, at: f32, scale: f32, curved: u8, to: *mut Local) -> i32 {
+pub unsafe extern "C" fn cxrs_posing_sample(t: *mut Poser, anim: u64, node: i32, at: f32, scale: f32, curved: u8, to: *mut Local) -> i32 {
     // SAFETY: the caller's.
     let (t, to) = unsafe { (&mut *t, &mut *to) };
     t.of.sample::<C>(anim, node, at, scale, curved != 0, (&mut to.pos, &mut to.rot, &mut to.scale))

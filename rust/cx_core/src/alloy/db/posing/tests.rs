@@ -18,6 +18,10 @@ mod curves;
 mod limits;
 mod step;
 
+/// A store that is soon full.
+pub(super) const SMALL: Limits = Limits { kept: ROOM, kept_rows: 48, most: 4 * ROOM, most_rows: 96, in_use: 4, pass_rows: 8, pass_bytes: ROOM / 8 };
+pub(super) const ROOM: usize = if cfg!(miri) { 1 << 14 } else { 1 << 16 };
+
 pub(super) struct Std;
 impl Maths for Std {
     fn sin(x: f32) -> f32 {
@@ -76,15 +80,21 @@ pub(super) struct Stage {
     pub(super) models: Vec<Vec<(Named, u8, Rest)>>,
     pub(super) anims: Vec<Vec<Named>>,
     /// The ids the animations have as C# knows them, which may be of ones that went.
-    pub(super) stated: BTreeMap<usize, u32>,
+    pub(super) stated: BTreeMap<usize, u64>,
     pub(super) asked: Vec<i32>,
     pub(super) morphed: bool,
+    /// Each pose is in a pass of its own, except when this is not 0.
+    pub(super) pass: u32,
 }
 
 use core::alloc::Layout;
 
 impl Stage {
     pub(super) fn new(objects: usize, parts: usize) -> Self {
+        Self::within(SMALL, objects, parts)
+    }
+
+    pub(super) fn within(limits: Limits, objects: usize, parts: usize) -> Self {
         let mut mem = Vec::new();
         fn col<T>(mem: &mut Vec<(*mut u8, Layout)>, n: usize) -> *mut T {
             let l = Layout::array::<T>(n).expect("small").align_to(64).expect("small");
@@ -112,7 +122,7 @@ impl Stage {
             part_rot: col(m, parts), part_scale: col(m, parts), part_alpha: col(m, parts), part_self_illum: col(m, parts), part_lit_colour: col(m, parts), part_lit_radius: col(m, parts),
             part_lit_mul: col(m, parts), part_lit_anim: col(m, parts),
         };
-        Self { w, p: Posing::new(), mem, models: vec![], anims: vec![], stated: BTreeMap::new(), asked: vec![], morphed: false }
+        Self { w, p: Posing::within(limits), mem, models: vec![], anims: vec![], stated: BTreeMap::new(), asked: vec![], morphed: false, pass: 0 }
     }
 
     pub(super) fn set<T>(&self, col: *const T, i: usize, v: T) {
@@ -205,7 +215,7 @@ impl Stage {
         unsafe { (*self.w.objects).dirty_at(index(id)) }
     }
 
-    pub(super) fn state(&mut self, a: usize) -> u32 {
+    pub(super) fn state(&mut self, a: usize) -> u64 {
         if let Some(&id) = self.stated.get(&a)
             && self.p.tracks.anim(id).is_some()
         {
@@ -241,7 +251,7 @@ impl Stage {
         self.anims[a].iter().position(|n| n.up == under && n.name == name)
     }
 
-    fn fit(&mut self, a: usize, under: i32, root: usize, model: u32) -> u32 {
+    fn fit(&mut self, a: usize, under: i32, root: usize, model: u32) -> u64 {
         let node = self.binds(a, root, model);
         let bound = node.iter().filter(|&&n| n >= 0).count() as i32;
         let rests: Vec<Rest> = self.models[model as usize - 1].iter().enumerate().map(|(k, m)| Rest { node: k as i32, ..m.2 }).collect();
@@ -256,7 +266,8 @@ impl Stage {
     }
 
     pub(super) fn pose_as(&mut self, a: usize, r: Request) -> Vec<i32> {
-        self.p.head.request = Request { anim: self.stated.get(&a).copied().unwrap_or(0), ..r };
+        let pass = if self.pass == 0 { self.p.tracks.now.0 + 1 } else { self.pass };
+        self.p.head.request = Request { anim: self.stated.get(&a).copied().unwrap_or(0), pass, ..r };
         let w = self.w;
         let mut what = self.p.pose::<Std>(&w);
         while what != ask::NOTHING {
@@ -267,7 +278,7 @@ impl Stage {
                 ask::FIT => self.fit(a, -1, 0, q.model),
                 ask::PIECE if q.node < 0 => self.fit(a, -1, 0, q.model),
                 ask::PIECE => self.child(a, q.node, q.model).map_or(0, |root| self.fit(a, q.node, root, q.model)),
-                ask::MORPH => u32::from(self.morphed),
+                ask::MORPH => u64::from(self.morphed),
                 _ => unreachable!("it asks what C# knows"),
             };
             self.p.head.question.fit = fit;

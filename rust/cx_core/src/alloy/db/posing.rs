@@ -29,7 +29,7 @@ mod tests;
 mod tracks;
 mod world;
 
-pub use tracks::{Held, NodeIn, Rest, TrackIn, Tracks};
+pub use tracks::{Held, LIMITS, Limits, NodeIn, Rest, TrackIn, Tracks};
 pub use world::{World, dirty};
 
 /// Where the sine and its kin come from: to the last bit what C# had.
@@ -65,29 +65,32 @@ pub mod ask {
 #[derive(Clone, Copy, Debug, Default)]
 #[repr(C)]
 pub struct Request {
-    pub obj: i32,
     /// The animation's id, or what it was last, or 0.
-    pub anim: u32,
+    pub anim: u64,
+    pub obj: i32,
     /// The model the object shows from afar just now, or 0.
     pub far: u32,
     pub t: f32,
     pub scale: f32,
     pub w: f32,
+    /// The walk over a scene that asks, each of which has another number.
+    pub pass: u32,
     /// Places and turns go along the curve through the keys, and emitters are there to be driven.
     pub curved: u8,
     pub driven: u8,
-    pub pad: [u8; 2],
+    pub pad: [u8; 6],
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 #[repr(C)]
 pub struct Question {
+    pub fit: u64,
     pub obj: i32,
     pub part: i32,
     pub node: i32,
     pub far: i32,
     pub model: u32,
-    pub fit: u32,
+    pub pad: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -111,6 +114,8 @@ pub struct Head {
     pub untaken: i32,
     pub lit: i32,
     pub unlit: i32,
+    /// How often something that is played had to be let go, as there is no room for all that is played: see [`Limits`].
+    pub crammed: i32,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -126,7 +131,7 @@ enum Stage {
 /// The parts of one model that one fit drives, up to the next.
 #[derive(Clone, Copy, Default)]
 struct Tree {
-    fit: u32,
+    fit: u64,
     model: u32,
     at: usize,
     end: usize,
@@ -142,7 +147,7 @@ struct Job {
     asked: bool,
     tree: Tree,
     /// The fit of the object's own model.
-    own: u32,
+    own: u64,
     walk: Option<Walk>,
     piece: u32,
 }
@@ -168,14 +173,18 @@ impl Default for Posing {
 
 impl Posing {
     pub fn new() -> Self {
+        Self::within(LIMITS)
+    }
+
+    pub fn within(limits: Limits) -> Self {
         // SAFETY: zeros are numbers.
         let moved: Kept<[i32]> = unsafe { Kept::zeroed(WALK_CAP + 2) };
         let head = Head {
             request: Request::default(), question: Question::default(), moved: moved.lent(), moved_n: 0, wrote: 0, placed: 0, posed: 0, controllers: 0, pieces: 0, unbound: 0, beziers: 0,
-            untaken: 0, lit: 0, unlit: 0,
+            untaken: 0, lit: 0, unlit: 0, crammed: 0,
         };
         let job = Job { stage: Stage::Done, asked: false, tree: Tree::default(), own: 0, walk: None, piece: 0 };
-        Self { tracks: Tracks::default(), head: Kept::new(head), moved, job }
+        Self { tracks: Tracks::within(limits), head: Kept::new(head), moved, job }
     }
 
     /// Where C# finds the head for as long as this lives.
@@ -186,7 +195,7 @@ impl Posing {
     /// Poses by [`Head::request`]. What C# is asked ([`ask`]), or 0 when it is done.
     pub fn pose<M: Maths>(&mut self, w: &World) -> i32 {
         (self.head.moved_n, self.head.wrote, self.head.placed) = (0, 0, 0);
-        self.tracks.now += 1;
+        self.tracks.begin(self.head.request.pass);
         self.job.stage = Stage::Own;
         self.job.asked = false;
         self.job.tree = Tree::default();
@@ -206,6 +215,7 @@ impl Posing {
         match self.on::<M>(w) {
             Ok(()) => {
                 self.job.stage = Stage::Done;
+                self.head.crammed = self.tracks.crammed;
                 ask::NOTHING
             }
             Err(Halt(what)) => what,
@@ -295,7 +305,7 @@ impl Posing {
         }
     }
 
-    fn begin(&mut self, w: &World, i: usize, fit: u32, model: u32, still: bool) {
+    fn begin(&mut self, w: &World, i: usize, fit: u64, model: u32, still: bool) {
         let of = w.parts_of(i);
         self.job.tree = Tree { fit, model, at: of.start, end: of.end, still, wrote: false, placed: false };
     }
@@ -308,22 +318,20 @@ impl Posing {
     }
 
     /// The answer, when one was asked for.
-    fn answer(&mut self) -> Option<u32> {
+    fn answer(&mut self) -> Option<u64> {
         core::mem::take(&mut self.job.asked).then_some(self.head.question.fit)
     }
 
     /// A fit that is there, whose animation drives something.
-    fn usable(&mut self, fit: u32) -> Option<u32> {
-        (self.tracks.touch(fit) && self.tracks.both(fit)?.0.bound > 0).then_some(fit)
+    fn usable(&mut self, fit: u64) -> Option<u64> {
+        (self.tracks.both(fit)?.0.bound > 0).then_some(fit)
     }
 
-    fn fit_of(&mut self, i: usize, model: u32, far: bool) -> Result<Option<u32>, Halt> {
+    fn fit_of(&mut self, i: usize, model: u32, far: bool) -> Result<Option<u64>, Halt> {
         if let Some(fit) = self.answer() {
             return Ok(self.usable(fit));
         }
-        if let Some(fit) = self.tracks.fit_of(model, self.head.request.anim, -1)
-            && self.tracks.touch(fit)
-        {
+        if let Some(fit) = self.tracks.find(model, self.head.request.anim, -1) {
             return Ok(self.usable(fit));
         }
         self.head.question = Question { obj: i as i32, far: far.into(), model, ..Question::default() };
@@ -331,7 +339,7 @@ impl Posing {
     }
 
     /// How the animation fits piece `c` of object `i`: it takes what the node it hangs on has below it, and all of it on the root.
-    fn piece_fit(&mut self, w: &World, i: usize, c: usize, model: u32) -> Result<Option<u32>, Halt> {
+    fn piece_fit(&mut self, w: &World, i: usize, c: usize, model: u32) -> Result<Option<u64>, Halt> {
         let answer = self.answer();
         let Some(on) = usize::try_from(w.obj_attach_part(c)).ok().filter(|&p| p < w.part_count && w.part_model(p) == w.obj_model(i)) else { return Ok(None) };
         let node = w.part_node(on);
@@ -349,9 +357,7 @@ impl Posing {
             }
             return Ok(self.usable(theirs));
         }
-        if let Some(theirs) = self.tracks.fit_of(model, anim, under)
-            && self.tracks.touch(theirs)
-        {
+        if let Some(theirs) = self.tracks.find(model, anim, under) {
             return Ok(self.usable(theirs));
         }
         self.head.question = Question { obj: c as i32, node: under, model, ..Question::default() };
@@ -412,7 +418,7 @@ impl Posing {
     }
 
     /// The place, turn and scale that node `node` of animation `anim` has at `t`, each where it drives one: 1, 2 and 4 say which.
-    pub fn sample<M: Maths>(&mut self, anim: u32, node: i32, t: f32, scale: f32, curved: bool, to: (&mut V3, &mut Quat, &mut f32)) -> i32 {
+    pub fn sample<M: Maths>(&mut self, anim: u64, node: i32, t: f32, scale: f32, curved: bool, to: (&mut V3, &mut Quat, &mut f32)) -> i32 {
         let Some(anim) = self.tracks.anim(anim) else { return 0 };
         let Some(&of) = usize::try_from(node).ok().and_then(|n| anim.nodes.get(n)) else { return 0 };
         let mut has = 0;

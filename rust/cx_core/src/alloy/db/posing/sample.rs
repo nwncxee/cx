@@ -32,6 +32,17 @@ enum At {
 pub const UNASKED: u32 = u32::MAX;
 
 impl Keys {
+    /// What they take with every curve that may be asked for.
+    pub fn bytes(&self) -> usize {
+        size_of_val(&*self.tracks) + size_of_val(&*self.floats) + self.on_curves(3) * size_of::<Bend>() + self.on_curves(4) * size_of::<Turn>()
+    }
+
+    /// What they take now.
+    #[cfg(test)]
+    pub fn takes(&self) -> usize {
+        size_of_val(&*self.tracks) + size_of_val(&*self.floats) + self.bends.capacity() * size_of::<Bend>() + self.turns.capacity() * size_of::<Turn>()
+    }
+
     fn times(&self, c: &Track) -> &[f32] {
         &self.floats[c.at as usize..][..c.n as usize]
     }

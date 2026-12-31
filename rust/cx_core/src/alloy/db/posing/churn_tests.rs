@@ -4,8 +4,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::tests::{Named, Said, Stage, node, track};
-use super::tracks::ROOM;
+use super::tests::{Named, ROOM, SMALL, Said, Stage, node, track};
 use super::world::index;
 use super::{CTL_POSITION, V3, flag};
 
@@ -129,6 +128,7 @@ fn session(seed: u32, steps: usize) {
         assert_eq!(moved, changed, "who moved at step {step}");
         s.p.tracks.check();
         assert!((s.p.tracks.held().bytes as usize) < 2 * ROOM, "the store has a bound");
+        assert_eq!(s.p.head.crammed, 0, "and room for whoever plays");
     }
     assert!(went > if cfg!(miri) { 0 } else { 3 }, "what is played goes and comes back: {went}");
     s.p.tracks.forget_all();
@@ -146,7 +146,7 @@ fn a_long_session_poses_everybody_as_the_model_says() {
     }
 }
 
-/// An id is never that of another animation, not even when its row was given out as often as there are numbers for.
+/// An id is never that of another animation, however often its row was given out.
 #[test]
 fn an_id_of_one_that_went_is_nobodys() {
     let mut s = Stage::new(2, 4);
@@ -154,7 +154,7 @@ fn an_id_of_one_that_went_is_nobodys() {
     s.anims.push(vec![node(1, -1, vec![])]);
     let first = s.state(0);
     let mut last = first;
-    for _ in 0..if cfg!(miri) { 20 } else { 4094 } {
+    for _ in 0..if cfg!(miri) { 20 } else { 5000 } {
         s.p.tracks.forget(last);
         assert!(s.p.tracks.anim(last).is_none());
         last = s.state(0);
@@ -179,5 +179,5 @@ fn the_fits_of_models_that_went_do_not_pile_up() {
         most = most.max(s.p.tracks.held().bytes as usize);
         assert_eq!(s.p.tracks.held().anims, 1, "what plays stays");
     }
-    assert!(most <= ROOM + 4096, "{most} bytes");
+    assert!(most <= ROOM + 4096 && s.p.tracks.held().fits as usize <= SMALL.kept_rows, "{most} bytes");
 }

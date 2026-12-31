@@ -498,7 +498,7 @@ public sealed class AnimDef
     public AnimEvent[] Events = Array.Empty<AnimEvent>();
     public AnimNode[] Nodes = Array.Empty<AnimNode>();
     /// <summary>The id the pose step knows it by, or knew it by last (<c>DbAnim.StateAnim</c>); 0 before the first pose.</summary>
-    internal uint PoseRow;
+    internal ulong PoseRow;
 }
 
 public struct AnimEvent

@@ -125,7 +125,19 @@ public static unsafe partial class DbAnim
             Drop(all[who].Body);
         }
         for (int who = 0; who < People; who++) Leaves(who);
-        check.Expect(Still(People, 0.5f) == 0, "and whoever comes when they have left moves too");
+        check.Expect(Still(People, 0.5f) == 0 && _posing->Crammed == 0, "and whoever comes when they have left moves too");
+
+        var heard = new List<string>();
+        (ExtenderLog? was, bool said) = (_log, _crammed.Said);
+        (_log, _crammed.Said) = (new ExtenderLog { Tap = heard.Add }, false);
+        for (int k = 0; k < 2; k++)
+        {
+            RestateAnim(body.Anims[0]);
+            _posing->Crammed = 1;
+            check.Expect(Still(People, 0.5f) == 0, "it moves although the store was full");
+        }
+        (_log, _crammed.Said) = (was, said);
+        check.Expect(heard.FindAll(static l => l.Contains("than there is room for")).Count == 1, $"that the store is full is said once ({string.Join(" / ", heard)})");
         Leaves(People);
         RestateAnim(body.Anims[0]);
         SceneDb.Scenes.Free(scene);

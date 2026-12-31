@@ -1,6 +1,5 @@
 //! What one pose does to a small scene.
 
-use super::super::tracks::ROOM;
 use super::*;
 
 const UP: V3 = [0.0, 0.0, 4.0];
@@ -189,7 +188,7 @@ fn a_node_is_sampled_by_itself() {
     let (mut pos, mut rot, mut scale) = ([9.0; 3], [9.0; 4], 9.0);
     let has = s.p.sample::<Std>(anim, 1, 0.5, 2.0, false, (&mut pos, &mut rot, &mut scale));
     assert_eq!((has, pos, rot, scale), (1, UP, [9.0; 4], 9.0));
-    for (anim, node) in [(anim, -1), (anim, 3), (anim, i32::MAX), (0, 0), (anim + (1 << 20), 0), (u32::MAX, 0)] {
+    for (anim, node) in [(anim, -1), (anim, 3), (anim, i32::MAX), (0, 0), (anim + (1 << 20), 0), (u64::MAX, 0)] {
         assert_eq!(s.p.sample::<Std>(anim, node, 0.5, 2.0, false, (&mut pos, &mut rot, &mut scale)), 0);
     }
 }
@@ -229,7 +228,7 @@ fn rows_that_say_nonsense_are_read_as_nothing() {
     s.p.tracks.forget_all();
     s.p.head.request = Request { obj: i as i32, w: 1.0, ..Request::default() };
     assert_eq!(s.p.pose::<Std>(&w), ask::FIT);
-    s.p.head.question.fit = 0xFFFF_FFFF;
+    s.p.head.question.fit = u64::MAX;
     assert_eq!((s.p.answered::<Std>(&w), s.p.head.wrote), (ask::NOTHING, 0));
 }
 

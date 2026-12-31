@@ -18,18 +18,21 @@ public static unsafe partial class DbAnim
     [StructLayout(LayoutKind.Sequential)]
     private struct PoseRequest
     {
-        public int Obj;
         /// <summary>The ids of the animation and of the model the object shows from afar, 0 for none.</summary>
-        public uint Anim, Far;
+        public ulong Anim;
+        public int Obj;
+        public uint Far;
         public float T, Scale, W;
-        public bool Curved, Driven, Pad0, Pad1;
+        public int Pass;
+        public bool Curved, Driven, Pad0, Pad1, Pad2, Pad3, Pad4, Pad5;
     }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct PoseQuestion
     {
+        public ulong Fit;
         public int Obj, Part, Node, Far;
-        public uint Model, Fit;
+        public uint Model, Pad;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -39,7 +42,7 @@ public static unsafe partial class DbAnim
         public PoseQuestion Question;
         public int* Moved;
         public int MovedN, Wrote, Placed;
-        public int Posed, Controllers, Pieces, Unbound, Beziers, Untaken, Lit, Unlit;
+        public int Posed, Controllers, Pieces, Unbound, Beziers, Untaken, Lit, Unlit, Crammed;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -81,13 +84,13 @@ public static unsafe partial class DbAnim
     }
 
     [DllImport("cxrs")] private static extern IntPtr cxrs_posing_new(IntPtr emitters, XformRow* rows, PoseHead** head, int* layout, int n);
-    [DllImport("cxrs")] private static extern uint cxrs_posing_state(IntPtr t, PoseNode* nodes, int nodesN, PoseTrack* tracks, int tracksN);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_posing_knows(IntPtr t, uint anim);
-    [DllImport("cxrs")] private static extern uint cxrs_posing_fit(IntPtr t, uint model, uint anim, int under, int* drives, int drivesN, int bound, int nodes, PoseRest* rests, int restsN);
-    [DllImport("cxrs")] private static extern void cxrs_posing_forget(IntPtr t, uint anim);
+    [DllImport("cxrs")] private static extern ulong cxrs_posing_state(IntPtr t, PoseNode* nodes, int nodesN, PoseTrack* tracks, int tracksN);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_posing_knows(IntPtr t, ulong anim);
+    [DllImport("cxrs")] private static extern ulong cxrs_posing_fit(IntPtr t, uint model, ulong anim, int under, int* drives, int drivesN, int bound, int nodes, PoseRest* rests, int restsN);
+    [DllImport("cxrs")] private static extern void cxrs_posing_forget(IntPtr t, ulong anim);
     [DllImport("cxrs")] private static extern PoseAsk cxrs_posing_pose(IntPtr t);
     [DllImport("cxrs")] private static extern PoseAsk cxrs_posing_answered(IntPtr t);
-    [DllImport("cxrs")] private static extern int cxrs_posing_sample(IntPtr t, uint anim, int node, float at, float scale, byte curved, PoseLocal* to);
+    [DllImport("cxrs")] private static extern int cxrs_posing_sample(IntPtr t, ulong anim, int node, float at, float scale, byte curved, PoseLocal* to);
     [DllImport("cxrs")] private static extern void cxrs_posing_held(IntPtr t, PoseHeld* to);
 
     private static IntPtr OpenPosing(out PoseHead* head)
@@ -95,10 +98,10 @@ public static unsafe partial class DbAnim
         PoseRequest r; PoseQuestion q; PoseHead h; PoseTrack t; PoseNode n; PoseRest e; PoseHeld l;
         ReadOnlySpan<int> layout =
         [
-            sizeof(PoseRequest), Lies(&r, &r.Obj), Lies(&r, &r.Anim), Lies(&r, &r.Far), Lies(&r, &r.T), Lies(&r, &r.Scale), Lies(&r, &r.W), Lies(&r, &r.Curved), Lies(&r, &r.Driven), Lies(&r, &r.Pad0),
-            sizeof(PoseQuestion), Lies(&q, &q.Obj), Lies(&q, &q.Part), Lies(&q, &q.Node), Lies(&q, &q.Far), Lies(&q, &q.Model), Lies(&q, &q.Fit),
+            sizeof(PoseRequest), Lies(&r, &r.Anim), Lies(&r, &r.Obj), Lies(&r, &r.Far), Lies(&r, &r.T), Lies(&r, &r.Scale), Lies(&r, &r.W), Lies(&r, &r.Pass), Lies(&r, &r.Curved), Lies(&r, &r.Driven), Lies(&r, &r.Pad0),
+            sizeof(PoseQuestion), Lies(&q, &q.Fit), Lies(&q, &q.Obj), Lies(&q, &q.Part), Lies(&q, &q.Node), Lies(&q, &q.Far), Lies(&q, &q.Model), Lies(&q, &q.Pad),
             sizeof(PoseHead), Lies(&h, &h.Request), Lies(&h, &h.Question), Lies(&h, &h.Moved), Lies(&h, &h.MovedN), Lies(&h, &h.Wrote), Lies(&h, &h.Placed), Lies(&h, &h.Posed), Lies(&h, &h.Controllers),
-            Lies(&h, &h.Pieces), Lies(&h, &h.Unbound), Lies(&h, &h.Beziers), Lies(&h, &h.Untaken), Lies(&h, &h.Lit), Lies(&h, &h.Unlit),
+            Lies(&h, &h.Pieces), Lies(&h, &h.Unbound), Lies(&h, &h.Beziers), Lies(&h, &h.Untaken), Lies(&h, &h.Lit), Lies(&h, &h.Unlit), Lies(&h, &h.Crammed),
             sizeof(PoseTrack), Lies(&t, &t.Times), Lies(&t, &t.Values), Lies(&t, &t.TimesN), Lies(&t, &t.ValuesN), Lies(&t, &t.Kind), Lies(&t, &t.Columns), Lies(&t, &t.Bezier), Lies(&t, &t.Varies), Lies(&t, &t.Pad0),
             sizeof(PoseNode), Lies(&n, &n.Tracks), Lies(&n, &n.Morphs),
             sizeof(PoseRest), Lies(&e, &e.Node), Lies(&e, &e.Burst), Lies(&e, &e.Colour), Lies(&e, &e.Radius), Lies(&e, &e.Mul), Lies(&e, &e.Pad), Lies(&e, &e.Block),
@@ -139,7 +142,7 @@ public static unsafe partial class DbAnim
         int i = obj.Index;
         ref PoseRequest r = ref _posing->Request;
         (r.Obj, r.Anim, r.Far, r.T, r.Scale, r.W) = (i, anim.PoseRow, SceneDb.ObjLodShown[i] == 0 ? 0 : FarModel(i)?.EmitterRow ?? 0, _rTime[s], _rPosScale[s], w);
-        (r.Curved, r.Driven) = (AnimKnobs.Curves.V, ChannelSink != null);
+        (r.Pass, r.Curved, r.Driven) = (_frame, AnimKnobs.Curves.V, ChannelSink != null);
         for (PoseAsk what = cxrs_posing_pose(_poser); what != PoseAsk.Nothing; what = cxrs_posing_answered(_poser)) AnswerPose(what, i, anim, ref _posing->Question);
         // what a piece moved is composed and skinned with whoever wears it
         for (int k = 0; k < _posing->MovedN; k++)
@@ -173,6 +176,19 @@ public static unsafe partial class DbAnim
                 q.Fit = _morphs != before ? 1u : 0u;
                 break;
         }
+        if (_posing->Crammed != 0 && !_crammed.Said) SayCrammed();
+    }
+
+    private sealed class CrammedState { internal bool Said; }
+    private static readonly CrammedState _crammed = new();
+
+    private static void SayCrammed()
+    {
+        if (_log is not { } log) return;
+        _crammed.Said = true;
+        PoseHeld held = PosesHeld;
+        log.Always($"DbAnim: more animations play at once than there is room for ({held.Anims} on {held.Fits} models, {held.Bytes >> 20} MB). "
+                   + "Everybody moves as they should, but the frame rate may suffer.");
     }
 
     /// <summary>The child of animation node <paramref name="under"/> that carries the name of <paramref name="piece"/>'s root, or -1. A piece is
@@ -187,7 +203,7 @@ public static unsafe partial class DbAnim
 
     // ---- an animation and how it goes on a model, said once ----
 
-    private static uint StateAnim(AnimDef anim)
+    private static ulong StateAnim(AnimDef anim)
     {
         if (anim.PoseRow != 0 && cxrs_posing_knows(_poser, anim.PoseRow) != 0) return anim.PoseRow;
         var nodes = new PoseNode[anim.Nodes.Length];
@@ -213,9 +229,9 @@ public static unsafe partial class DbAnim
 
     /// <summary>States <paramref name="bind"/>, whose model hangs under node <paramref name="under"/> of its animation, or under none when that is
     /// below 0.</summary>
-    private static uint StateFit(ModelCache.AnimBinding bind, int under)
+    private static ulong StateFit(ModelCache.AnimBinding bind, int under)
     {
-        uint anim = StateAnim(bind.Anim);
+        ulong anim = StateAnim(bind.Anim);
         _posing->Request.Anim = anim;
         if (anim == 0) return 0;
         var rests = new List<PoseRest>();
