@@ -365,6 +365,9 @@ public static unsafe partial class DbAnim
         _flags[i] = ObjAnim.None;
         _addIn[i] = null;
         _rows[i].PartsAt = 0;
+        // Last, for two that are attached to each other are each other's to stitch. Whoever has the row next need not say that it is new: a
+        // camera and a tile's stand-in do not, and would be taken for cloth.
+        cxrs_steps_seat(_stepper, i);
         ActiveRemove(i);
     }
 
@@ -375,6 +378,7 @@ public static unsafe partial class DbAnim
         if (!SceneDb.Objects.Valid(obj)) return;
         int i = obj.Index;
         cxrs_xforms_let_go(_xforms, i);
+        cxrs_steps_seat(_stepper, i);
         ClearBehavior(i);
         ref XformRow r = ref _rows[i];
         (r.Flags, r.ComposedAt, r.PartsAt, r.Carried) = (ObjAnim.None, 0, 0, 0);

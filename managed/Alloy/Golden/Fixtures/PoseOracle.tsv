@@ -42,6 +42,7 @@
 #   and `a long session`.
 # - whoever is told to play a ninth animation plays it, and the oldest add-in makes room, or the oldest of all where there is none; behind eight
 #   add-ins it was refused, and whoever was told to walk slid. In `queues`, with what the log says of it.
+# - whoever is made anew owes no stitch that was owed by the last one in its row, for which it was stepped in every frame. In `a long session`.
 pose	one creature: nobody, frame 1	-
 runs	one creature: nobody, frame 1	-
 rate	one creature: nobody, frame 1	pass 1 of 1, late 0, crowd 0 then 0 x1, ranks Infinity/Infinity/Infinity, player o0; -
@@ -14924,8 +14925,8 @@ digest	a long session: part 2	551 rows af1cd95b
 aside	a long session: part 2	60 frames dba92a1c
 digest	a long session: part 3	571 rows d0557f54
 aside	a long session: part 3	60 frames ec5d646f
-digest	a long session: part 4	544 rows 6d6c6fef
-aside	a long session: part 4	60 frames 27e1fd78
+digest	a long session: part 4	544 rows bcd9a5a4
+aside	a long session: part 4	60 frames 6a3664a1
 digest	a long session: part 5	553 rows b28bf65f
 aside	a long session: part 5	60 frames 83ff908c
 digest	a long session: part 6	529 rows 177eb8a5
@@ -14938,13 +14939,13 @@ digest	a long session: part 9	557 rows f22547b9
 aside	a long session: part 9	60 frames aeb01715
 digest	a long session: part 10	574 rows b578995e
 aside	a long session: part 10	60 frames 849d80dd
-digest	a long session: part 11	553 rows 24dd03ce
-aside	a long session: part 11	60 frames e93a152a
-digest	a long session: part 12	536 rows 03180333
+digest	a long session: part 11	552 rows b929196e
+aside	a long session: part 11	60 frames be2a5c63
+digest	a long session: part 12	536 rows ef922526
 aside	a long session: part 12	60 frames a26e2503
-digest	a long session: part 13	542 rows 842b8ea5
+digest	a long session: part 13	542 rows b46bf5a4
 aside	a long session: part 13	60 frames f30bc50e
-digest	a long session: part 14	534 rows 644d3854
+digest	a long session: part 14	534 rows 56bdd25e
 aside	a long session: part 14	60 frames 753c5d52
 digest	a long session: part 15	511 rows 389869f9
 aside	a long session: part 15	60 frames fa15a257

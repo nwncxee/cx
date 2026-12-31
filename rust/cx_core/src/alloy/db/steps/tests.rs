@@ -186,8 +186,7 @@ impl Town {
     /// As C# does when an object is destroyed.
     pub(super) fn drop(&mut self, id: u32) {
         let i = index(id);
-        self.s.stop(i);
-        self.s.look_clear(i);
+        self.s.seat(i);
         self.s.active_remove(i);
         self.x.drop(id);
         self.s.active_remove(i);

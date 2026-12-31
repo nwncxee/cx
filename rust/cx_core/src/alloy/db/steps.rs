@@ -386,12 +386,13 @@ impl Steps {
 
     // ---- an object that comes and goes ----
 
-    /// A new object has row `i`, of which nothing is known.
+    /// Row `i` is as if nobody had ever had it: before an object takes it, and after one that gave it up, for not everybody who takes one says so.
     pub fn seat(&mut self, i: usize) {
         self.stop(i);
         self.look_clear(i);
         let r = &mut self.rows[i];
-        (r.speed, r.speed_to, r.speed_rate, r.vis_to, r.vis_rate, r.anim_at) = (1.0, 1.0, 0.0, 1.0, 0.0, 0);
+        // (the two lists it may be on still have it)
+        *r = Row { speed: 1.0, speed_to: 1.0, vis_to: 1.0, active_at: r.active_at, queued: r.queued, ..Row::default() };
     }
 
     /// The tree of object `i` is another one.

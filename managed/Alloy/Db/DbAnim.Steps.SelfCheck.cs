@@ -71,7 +71,10 @@ public static unsafe partial class DbAnim
             // whoever goes looks at nobody
             LookAtBegin(child, obj, "leaf", "leaf", 60f, 30f, 0f);
             int row = child.Index;
+            (_stepRows[row].Dangly, _stepRows[row].Skin, _stepRows[row].SpeedRate, _stepRows[row].VisRate) = (true, true, 1f, 1f);
             Drop(child);
+            StepRow gone = _stepRows[row];
+            check.Expect(!gone.Dangly && !gone.Skin && gone.SpeedRate == 0f && gone.VisRate == 0f, "...and leaves nothing to whoever has its row next");
             check.Expect(_stepRows[row].Look == StepLooks.None && StepsAuditedNow().Length == 0, $"an object that is gone neither plays nor looks, not{StepsAudited()}");
         }
         finally

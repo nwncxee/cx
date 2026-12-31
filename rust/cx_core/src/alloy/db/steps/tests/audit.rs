@@ -71,6 +71,25 @@ fn a_walk_takes_all_rows_in_shares() {
     t.check();
 }
 
+/// A camera has a row as well, and nobody says that it is new: it does nothing that the one before it did.
+#[test]
+fn a_row_is_left_as_it_was_found() {
+    let (mut t, all) = three();
+    let (w, i) = (t.w(), index(all[2]));
+    t.s.scanned(&w, i, true, true, 1);
+    let r = &mut t.s.rows[i];
+    (r.stitch, r.behaves, r.band, r.speed, r.speed_rate, r.vis_rate, r.held) = (1, 1, 3, 2.0, 1.0, 1.0, 0.5);
+    t.drop(all[2]);
+    let camera = t.x.make([0.0; 3], 0, false);
+    assert_eq!(index(camera), i);
+    t.check();
+    let w = t.w();
+    t.s.moved(&w, i);
+    t.frame(FRAME);
+    assert!(t.s.is_idle(&w, i) && t.s.rows[i].active_at == 0 && t.s.rows[i].speed == 1.0);
+    t.check();
+}
+
 /// What is being told of is held by the telling as well, and that is no fault.
 #[test]
 fn a_walk_that_ends_in_the_middle_of_a_call() {

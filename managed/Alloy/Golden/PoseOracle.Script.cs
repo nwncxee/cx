@@ -57,6 +57,7 @@ internal sealed unsafe partial class PoseScript : TransformScript
         Tell("events", key, _events.Count <= 12 ? _events.Count == 0 ? "-" : string.Join(", ", _events) : DbAnim.ForCheck.List([.. _events], null, ", "));
         Tell("answers", key, _answers.Count == 0 ? "-" : string.Join(", ", _answers));
         Tell("said", key, _heard.Count == 0 ? "-" : DbAnim.ForCheck.List([.. _heard.Select(static h => h.Replace('\n', ' ').Replace('\t', ' '))], null, " | "));
+        _check.Expect(DbAnim.StepsAuditedNow().Length == 0, $"{key}: whoever plays is stepped and holds what they play, not{DbAnim.StepsAudited()}");
         _events.Clear(); _answers.Clear(); _heard.Clear();
     }
 
