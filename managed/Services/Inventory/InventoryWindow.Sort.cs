@@ -13,8 +13,8 @@ internal sealed partial class InventoryWindow
 {
     // ---- sorting: the backpack's items to their places, the locked ones to theirs, each page by what it is for ----
 
-    /// <summary>Fills in the kind of each base item (<see cref="RustHost.InvSortKinds"/>).</summary>
-    internal delegate void KindReader(ReadOnlySpan<uint> bases, Span<byte> kinds);
+    /// <summary>Fills in what a sort orders each item by (<see cref="RustHost.InvSortFacts"/>).</summary>
+    internal delegate void FactReader(ReadOnlySpan<uint> oids, Span<RustSortFacts> facts);
 
     /// <summary>What the player set (the places and the pages' roles), and the sort under way.</summary>
     private sealed class SortState
@@ -31,6 +31,9 @@ internal sealed partial class InventoryWindow
         /// <summary>Clicks lock and unlock single items until the player is done.</summary>
         public bool Locking;
         public RustSortRun Run;
+        /// <summary>Stacks the server did not put together with others that look the same, by id
+        /// (<see cref="RustSortItem.Apart"/>), so that the next sort does not ask for it again.</summary>
+        public readonly Dictionary<uint, byte> Apart = new();
 
         public Span<RustHome> Places => Homes.AsSpan(0, HomeCount);
         public Span<RustSortItem> All => Items.AsSpan(0, Count);
@@ -39,7 +42,7 @@ internal sealed partial class InventoryWindow
     /// <summary>The Sort button's design width and left edge, right of Move page.</summary>
     private const float SortW = 56f, SortX0 = MoveX0 + MoveW + 4f;
     private const string SortText = "Sort", StopText = "Stop", DoneText = "Done";
-    private const string SortTip = "Sort this page or all of them, lock items in their places, and choose what each page is for. Alt+click an item to lock or unlock just that one.";
+    private const string SortTip = "Sort this page or all of them, choose the order, lock items in their places, and set what each page is for. Alt+click an item to lock or unlock just that one.";
     private const string SortStopTip = "The backpack is being sorted, one item at a time. Click to stop.";
     private const string LockDoneTip = "Click when you have locked what you want.";
     private const string SortReads = "Sorting: reading the pages", SortStops = "Stopping",
@@ -52,7 +55,8 @@ internal sealed partial class InventoryWindow
     private static readonly string[] KindNames = { "Armor and clothing", "Weapons", "Potions and scrolls", "Jewelry and wands", "Everything else" };
 
     private const int TagPage = 1, TagAll = 2, TagBack = 3, TagLock = 4, TagUnlock = 5, TagUnlockAll = 6, TagRoles = 7,
-                      TagAnything = 8, TagLeave = 9, TagSingle = 10, TagKind = 16;
+                      TagAnything = 8, TagLeave = 9, TagSingle = 10, TagOrder = 11, TagFrom = 12, TagMerge = 13, TagKind = 16,
+                      TagBy = 32, TagUnusable = 40, TagUnknown = 41, TagCorner = 48, TagColumns = 56;
 
     private readonly SortState _sort = new();
     private string _sortText = "";
@@ -63,8 +67,8 @@ internal sealed partial class InventoryWindow
     public bool Sorting => _sort.Run.Phase != 0;
     /// <summary>Clicks on the backpack lock and unlock items, one by one.</summary>
     public bool Locking => _sort.Locking && SortOn;
-    /// <summary>The kind of each base item; the self-check sets its own.</summary>
-    public KindReader KindsOf = RustHost.InvSortKinds;
+    /// <summary>What the items are ordered by; the self-check sets its own.</summary>
+    public FactReader FactsOf = RustHost.InvSortFacts;
     /// <summary>The player changed a locked place or a page's role: the service saves <see cref="HomesText"/> and
     /// <see cref="RolesText"/>.</summary>
     public Action? SortSaved;
@@ -115,15 +119,44 @@ internal sealed partial class InventoryWindow
             new CascadeItem("Unlock this page's places", disabled: here == 0, count: here > 0 ? here.ToString() : "", tag: TagUnlock),
             new CascadeItem("Unlock every place", disabled: _sort.HomeCount == 0, count: _sort.HomeCount > 0 ? _sort.HomeCount.ToString() : "", tag: TagUnlockAll),
             new CascadeItem($"Page {TabText[page]} is for", hasChildren: true, count: RoleText(_sort.Roles[page]), tag: TagRoles) { RuleAbove = true },
+            new CascadeItem("Sort by", hasChildren: true, count: Chosen(InventoryKnobs.SortBy), tag: TagOrder) { RuleAbove = true },
+            new CascadeItem("Sort from", hasChildren: true, count: Chosen(InventoryKnobs.SortFrom), tag: TagFrom),
+            Tick("Merge stacks when sorting", InventoryKnobs.SortMerge, TagMerge),
         };
     }
 
-    /// <summary>What the menu's page is for: any number of kinds, or anything, or not to be sorted.</summary>
+    private static string Chosen(Knob<string> knob) => knob.FormatChoice().ToLowerInvariant();
+
+    private static CascadeItem Row(string name, bool on, int tag, bool held = false) => new(on ? "• " + name : name, disabled: held, tag: tag);
+
+    /// <summary>A row for a setting that is on or off; one the server holds cannot be picked.</summary>
+    private static CascadeItem Tick(string name, Knob<bool> knob, int tag) => Row(name, knob.V, tag, knob.Enforced);
+
+    private static List<CascadeItem> Choices(Knob<string> knob, string[] values, string[] names, int tag)
+    {
+        var rows = new List<CascadeItem>(values.Length + 2);
+        for (int i = 0; i < values.Length; i++) rows.Add(Row(names[i], knob.V == values[i], tag + i, knob.Enforced));
+        return rows;
+    }
+
+    /// <summary>What the menu's page is for: any number of kinds, or anything, or not to be sorted; the orders; or the corners.</summary>
     internal CascadeItem[] SortSubmenu(object? tag)
     {
+        if (tag is TagOrder)
+        {
+            List<CascadeItem> orders = Choices(InventoryKnobs.SortBy, InventoryKnobs.SortOrders, InventoryKnobs.SortOrderNames, TagBy);
+            orders.Add(Tick("Unusable items last", InventoryKnobs.SortUnusableLast, TagUnusable) with { RuleAbove = true });
+            orders.Add(Tick("Unidentified items together", InventoryKnobs.SortUnknownTogether, TagUnknown));
+            return orders.ToArray();
+        }
+        if (tag is TagFrom)
+        {
+            List<CascadeItem> corners = Choices(InventoryKnobs.SortFrom, InventoryKnobs.SortCorners, InventoryKnobs.SortCornerNames, TagCorner);
+            corners.Add(Tick("Down the columns", InventoryKnobs.SortColumns, TagColumns) with { RuleAbove = true });
+            return corners.ToArray();
+        }
         if (tag is not TagRoles) return Array.Empty<CascadeItem>();
         byte role = _sort.Roles[_sort.MenuPage];
-        CascadeItem Row(string name, bool on, int t) => new(on ? "• " + name : name, tag: t);
         var rows = new List<CascadeItem>(KindNames.Length + 2) { Row("Anything", role == 0, TagAnything) };
         for (int k = 0; k < KindNames.Length; k++) rows.Add(Row(KindNames[k], role != RustHost.InvRoleLeave && (role & 1 << k) != 0, TagKind + k));
         rows.Add(Row("Leave it alone", role == RustHost.InvRoleLeave, TagLeave) with { RuleAbove = true });
@@ -154,10 +187,18 @@ internal sealed partial class InventoryWindow
             case TagAnything: role = 0; break;
             case TagLeave: role = RustHost.InvRoleLeave; break;
             case int kind and >= TagKind and < TagKind + RustHost.InvKinds: role = RustHost.InvRoleToggle(role, kind - TagKind); break;
+            case int by and >= TagBy and < TagUnusable: InventoryKnobs.SortBy.Set(InventoryKnobs.SortOrders[by - TagBy]); return;
+            case int at and >= TagCorner and < TagColumns: InventoryKnobs.SortFrom.Set(InventoryKnobs.SortCorners[at - TagCorner]); return;
+            case TagUnusable: Flip(InventoryKnobs.SortUnusableLast); return;
+            case TagUnknown: Flip(InventoryKnobs.SortUnknownTogether); return;
+            case TagColumns: Flip(InventoryKnobs.SortColumns); return;
+            case TagMerge: Flip(InventoryKnobs.SortMerge); return;
             default: return;
         }
         SortSaved?.Invoke();
     }
+
+    private static void Flip(Knob<bool> knob) => knob.Set(!knob.V);
 
     /// <summary>Lock the picked items of the backpack, or every item of page <paramref name="page"/>, to the places they are
     /// in. False when there is none.</summary>
@@ -224,12 +265,16 @@ internal sealed partial class InventoryWindow
             ref InvItem it = ref Model.Items[i];
             if (it.Y < 0 || !wanted(it)) continue;
             uint oid = it.Oid;
-            ulong name = RustHost.InvSortName(PlainName(oid), out uint hash);
-            s.Items[s.Count++] = new RustSortItem
+            int flags = Array.Find(was, o => o.Oid == oid).Flags & RustHost.InvSortOurs;
+            if (it.Unusable) flags |= RustHost.InvSortUnusable;
+            if (it.Unidentified) flags |= RustHost.InvSortUnknown;
+            ref RustSortItem to = ref s.Items[s.Count++];
+            to = new RustSortItem
             {
-                Name = name, NameHash = hash, Oid = oid, Base = (uint)Math.Max(0, it.BaseId), Stack = it.Stack,
-                X = it.X, Y = it.Y, W = Math.Max(1, it.W), H = Math.Max(1, it.H), Flags = Array.Find(was, o => o.Oid == oid).Flags,
+                Oid = oid, Base = (uint)Math.Max(0, it.BaseId), Stack = it.Stack, X = it.X, Y = it.Y, W = Math.Max(1, it.W), H = Math.Max(1, it.H),
+                Flags = (byte)flags, Apart = s.Apart.GetValueOrDefault(oid),
             };
+            RustHost.InvSortName(ref to, PlainName(oid));
         }
     }
 
@@ -246,7 +291,9 @@ internal sealed partial class InventoryWindow
         _pickedCount = 0; _sortFor = -1;
         _band = _scrolling = _lootScrolling = SearchFocused = false;
         _sort.Count = 0; _sort.HomesOnly = homesOnly; _sort.Limit = PageLimit;
-        RustHost.InvSortStart(ref _sort.Run, only, PageLimit, _sort.Roles, homesOnly);
+        RustSortHow how = InventoryKnobs.SortHow();
+        if (ServerPolicy.Route("inventory.merge") == PolicyRoute.Deny) how.Opts &= unchecked((byte)~RustHost.InvOptMerge);
+        RustHost.InvSortStart(ref _sort.Run, only, PageLimit, _sort.Roles, homesOnly, how);
     }
 
     /// <summary>Per frame while sorting: read the pages first, then move at most one item on. The view follows, so that the
@@ -259,7 +306,8 @@ internal sealed partial class InventoryWindow
         int streamed = Model.Awaiting < 0 && Model.Selected >= 0 && Model.Fresh[Model.Selected] ? Model.Selected : -1;
         int seen = 0;
         for (int p = 0; p < PageLimit; p++) if (!Model.Blank(p)) seen |= 1 << p;
-        byte act = RustHost.InvSortStep(ref s.Run, s.All, Model.FillRects(), streamed, (byte)seen, MoveAnswer(),
+        int held = s.Run.Current >= 0 ? Model.Find(s.Items[s.Run.Current].Oid) : -1;
+        byte act = RustHost.InvSortStep(ref s.Run, s.All, Model.FillRects(), streamed, (byte)seen, MoveAnswer(), held < 0 ? 0 : Model.Items[held].Stack,
                                         (long)(now * 1000.0 / Stopwatch.Frequency), MovePace(), out int at, out int x, out int y);
         switch (act)
         {
@@ -267,9 +315,13 @@ internal sealed partial class InventoryWindow
                 Send(InvActKind.Move, s.Items[at].Oid, x, y, 0);
                 SetPage(y / InventoryModel.Rows);
                 break;
+            case RustHost.InvStepMerge:
+                Send(InvActKind.Merge, s.Items[x].Oid, 0, 0, s.Items[at].Oid);
+                SetPage(y / InventoryModel.Rows);
+                break;
             case RustHost.InvStepPage:
                 if (Model.Awaiting < 0) { if (Model.Selected == y) Model.Again(y); else Model.Touch(y); }
-                if (s.Run.Phase == RustHost.InvSortRuns) SetPage(y);
+                if (s.Run.Phase is RustHost.InvSortRuns or RustHost.InvSortMerges) SetPage(y);
                 break;
             case RustHost.InvStepPlan: if (PlanSort() == 0) EndSort(now); break;
             case RustHost.InvStepDone: EndSort(now); break;
@@ -280,26 +332,37 @@ internal sealed partial class InventoryWindow
     private int PlanSort()
     {
         SortState s = _sort;
+        KeepApart();
         RustSortItem[] was = s.All.ToArray();
         Gather(static _ => true);
+        Span<uint> oids = stackalloc uint[RustHost.InvSortMax];
+        Span<RustSortFacts> facts = stackalloc RustSortFacts[RustHost.InvSortMax];
+        for (int i = 0; i < s.Count; i++) oids[i] = s.Items[i].Oid;
+        if (s.Count > 0) FactsOf(oids[..s.Count], facts[..s.Count]);
+        for (int i = 0; i < s.Count; i++)
+        {
+            ref RustSortItem it = ref s.Items[i];
+            (it.Value, it.Weight, it.Alike, it.MaxStack, it.Kind) = (facts[i].Value, facts[i].Weight, facts[i].Alike, facts[i].MaxStack, facts[i].Kind);
+        }
         // One the sort has moved and no page shows stays on the list, so that it is looked for.
         foreach (RustSortItem o in was)
-            if (o.Flags != 0 && s.Count < s.Items.Length && Model.Find(o.Oid) < 0) s.Items[s.Count++] = o with { X = -1, Y = -1 };
-        Span<uint> bases = stackalloc uint[RustHost.InvSortMax];
-        Span<byte> kinds = stackalloc byte[RustHost.InvSortMax];
-        for (int i = 0; i < s.Count; i++) bases[i] = s.Items[i].Base;
-        if (s.Count > 0) KindsOf(bases[..s.Count], kinds[..s.Count]);
-        for (int i = 0; i < s.Count; i++) s.Items[i].Kind = kinds[i];
+            if ((o.Flags & RustHost.InvSortOurs) != 0 && s.Count < s.Items.Length && Model.Find(o.Oid) < 0) s.Items[s.Count++] = o with { X = -1, Y = -1 };
         string homes = HomesText;
         int far = RustHost.InvSortPlan(ref s.Run, s.All, s.Places);
         if (HomesText != homes) SortSaved?.Invoke();
         return far;
     }
 
+    private void KeepApart()
+    {
+        foreach (ref RustSortItem it in _sort.All) if (it.Apart != 0) _sort.Apart[it.Oid] = it.Apart;
+    }
+
     /// <summary>The sort is over: say why, unless all is in its place.</summary>
     private void EndSort(long now)
     {
         SortState s = _sort;
+        KeepApart();
         RustSortRun r = s.Run;
         if (r.Sends > 0) Model.Stale(now);
         string say = r.End switch
@@ -314,6 +377,8 @@ internal sealed partial class InventoryWindow
             _ when r.Stuck > 0 => s.HomesOnly ? $"Locked items that cannot go back: {r.Stuck}. There is no room for what is in their places."
                                               : $"Sorted, except for {r.Stuck} with no room on the pages for them.",
             _ when r.Sends == 0 => s.HomesOnly ? "Nothing to put back." : "Already sorted.",
+            _ when r.Tier == RustHost.InvTierGaps => "Sorted. The backpack is too full to keep the groups apart, so small items fill the gaps.",
+            _ when r.Tier == RustHost.InvTierSize => "The backpack is too full for the order you chose, so it is packed by size.",
             _ => "",
         };
         if (say.Length > 0) Refuse(say);
@@ -333,6 +398,7 @@ internal sealed partial class InventoryWindow
     {
         _sort.Run = default;
         _sort.Met = 0;
+        _sort.Apart.Clear();
         foreach (ref RustHome h in _sort.Places) h.Oid = 0;
     }
 
@@ -356,12 +422,13 @@ internal sealed partial class InventoryWindow
     {
         ref RustSortRun r = ref _sort.Run;
         if (r.Halted != 0) return SortStops;
-        if (r.Phase != RustHost.InvSortRuns) return SortReads;
-        int done = Math.Max(0, r.Far - r.Left);
-        if (_sortFor != done * 1000 + r.Far)
+        if (r.Phase is not (RustHost.InvSortRuns or RustHost.InvSortMerges)) return SortReads;
+        int done = Math.Max(0, r.Far - r.Left), now = (done * 1000 + r.Far) * 4 + r.Phase;
+        if (_sortFor != now)
         {
-            _sortFor = done * 1000 + r.Far;
-            _sortText = _sort.HomesOnly ? $"Putting back {done} of {r.Far}" : $"Sorting {done} of {r.Far}";
+            _sortFor = now;
+            string what = r.Phase == RustHost.InvSortMerges ? "Merging stacks" : _sort.HomesOnly ? "Putting back" : "Sorting";
+            _sortText = $"{what} {done} of {r.Far}";
         }
         return _sortText;
     }

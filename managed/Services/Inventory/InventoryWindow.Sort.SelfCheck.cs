@@ -10,11 +10,23 @@ namespace CX.Services.Inventory;
 
 internal sealed partial class InventoryWindow
 {
-    /// <summary>The bench's base items by kind: helmet and belt armor, sword and dagger weapons, the potion, and the rest.</summary>
-    private static void SortKinds(ReadOnlySpan<uint> bases, Span<byte> kinds)
+    private const int SortStackMax = 10;
+
+    /// <summary>The bench's items: helmet and belt armor, sword and dagger weapons, the potion, and the rest; the belt is worth the
+    /// most and the bag the least; potions stack.</summary>
+    private static FactReader SortFacts(InventoryWindow w) => (oids, facts) =>
     {
-        for (int i = 0; i < bases.Length; i++) kinds[i] = bases[i] switch { 17 or 21 => 0, 1 or 22 => 1, 49 => 2, _ => 4 };
-    }
+        for (int i = 0; i < oids.Length; i++)
+        {
+            int type = w.Info(oids[i]).BaseId;
+            facts[i] = new RustSortFacts
+            {
+                Kind = type switch { 17 or 21 => 0, 1 or 22 => 1, 49 => 2, _ => 4 },
+                Value = oids[i] switch { Belt => 400, Sword => 300, Dagger => 200, Helm => 100, Potion => 50, Bag => 10, _ => 0 },
+                Alike = (uint)type, MaxStack = type == 49 ? SortStackMax : 1,
+            };
+        }
+    };
 
     /// <summary>Where the backpack's items are, by id.</summary>
     private static string SortCells(InventoryWindow w)
@@ -32,7 +44,7 @@ internal sealed partial class InventoryWindow
     {
         InventoryWindow w = b.W;
         var server = new GroupServer(b);
-        w.KindsOf = SortKinds;
+        w.FactsOf = SortFacts(w);
         int saved = 0;
         w.SortSaved = () => saved++;
 
@@ -103,7 +115,7 @@ internal sealed partial class InventoryWindow
     {
         InventoryWindow w = b.W;
         GroupServer server = null!;
-        w.KindsOf = SortKinds;
+        w.FactsOf = SortFacts(w);
         void Anew() { b.Build(); b.Acts.Clear(); server = new GroupServer(b); }
 
         // Given a sort with its first move sent
@@ -221,7 +233,7 @@ internal sealed partial class InventoryWindow
     {
         InventoryWindow w = b.W;
         var server = new GroupServer(b);
-        w.KindsOf = SortKinds;
+        w.FactsOf = SortFacts(w);
         const float tabX = 353f;
         float x = b.Cx(0), y = b.Cy(0);
 
@@ -283,7 +295,7 @@ internal sealed partial class InventoryWindow
     {
         InventoryWindow w = b.W;
         var server = new GroupServer(b);
-        w.KindsOf = SortKinds;
+        w.FactsOf = SortFacts(w);
         int saved = 0;
         w.SortSaved = () => saved++;
         string Locked() => string.Join(" ", w._sort.Places.ToArray().Select(p => p.Oid).Order());
@@ -428,5 +440,142 @@ internal sealed partial class InventoryWindow
                          $"each character keeps their own ('{set}', '{Lines()}')");
         }
         finally { InventoryKnobs.Places.Replace(real); }
+    }
+
+    /// <summary>The player chooses the order and the corner in the menu. Oracle: the cells worked out by hand below.</summary>
+    private static void SortOrders(Checker check, Bench b)
+    {
+        InventoryWindow w = b.W;
+        GroupServer server = null!;
+        void Anew() { b.Build(); b.Acts.Clear(); server = new GroupServer(b); w.FactsOf = SortFacts(w); }
+        string Ticked(int tag) => string.Join("|", w.SortSubmenu(tag).Where(r => r.Label.StartsWith('•')).Select(r => r.Label));
+        try
+        {
+            // Given a page with a sword, helmet, potion, bag, dagger and belt
+            // When the player picks Value under Sort by, and sorts the page
+            // Then the dearest stands top left and the others follow in that order; the menu says which order it is
+            Anew();
+            SortPick(b, TagBy + 2);
+            string by = w.SortMenu()[8].Count, tick = Ticked(TagOrder);
+            SortPick(b, TagPage);
+            server.Run(25f);
+            check.Expect(by == "value" && tick == "• Value" && SortCells(w) == "101@1,0 105@3,0 106@5,0 107@6,0 108@2,0 109@0,0" && server.Said() == "",
+                         $"the dearest comes first ('{by}', '{tick}'; {SortCells(w)}; '{server.Said()}')");
+
+            // Given that order
+            // When the player has it start from the bottom right, down the columns, and sorts again
+            // Then the belt stands in that corner, with the sword and dagger above it and the rest in the columns to the left
+            SortPick(b, TagCorner + 3); SortPick(b, TagColumns);
+            string from = w.SortMenu()[9].Count;
+            tick = Ticked(TagFrom);
+            SortPick(b, TagPage);
+            server.Run(25f);
+            check.Expect(from == "bottom right" && tick == "• Bottom right|• Down the columns" && SortCells(w) == "101@9,2 105@7,4 106@8,3 107@7,1 108@9,0 109@9,5",
+                         $"a page fills from the corner chosen ('{from}', '{tick}'; {SortCells(w)})");
+
+            // Given best fit from the top left, unusable items last, and a sword the character cannot use
+            // When the player sorts the page
+            // Then the sword, else the first, is the last
+            Anew();
+            w.Model.Items[w.Model.Find(Sword)].Unusable = true;
+            SortPick(b, TagBy); SortPick(b, TagCorner); SortPick(b, TagColumns); SortPick(b, TagUnusable);
+            SortPick(b, TagPage);
+            server.Run(25f);
+            check.Expect(SortCells(w) == "101@7,0 105@0,0 106@6,0 107@2,0 108@4,0 109@5,0", $"an unusable item comes last ({SortCells(w)})");
+
+            // Given a backpack too full for the order chosen
+            // When the sort is over
+            // Then the player is told what was done in its place
+            string Told(byte tier)
+            {
+                Anew();
+                SortPick(b, TagPage);
+                server.Run(0.2f);
+                w._sort.Run.Tier = tier;
+                server.Run(25f);
+                return server.Said();
+            }
+            string gaps = Told(RustHost.InvTierGaps), size = Told(RustHost.InvTierSize);
+            check.Expect(gaps == "Sorted. The backpack is too full to keep the groups apart, so small items fill the gaps."
+                         && size == "The backpack is too full for the order you chose, so it is packed by size.", $"an order given up is said ('{gaps}'; '{size}')");
+
+            // Given a server that holds the order at Weight
+            // When the player opens the menu
+            // Then Weight is ticked and none of the orders can be picked, while the corners can
+            InventoryKnobs.SortBy.Enforce("weight");
+            tick = Ticked(TagOrder);
+            check.Expect(tick == "• Weight|• Unusable items last" && w.SortSubmenu(TagOrder).Take(5).All(r => r.Disabled) && !w.SortSubmenu(TagOrder)[5].Disabled
+                         && !w.SortSubmenu(TagFrom)[0].Disabled, $"what the server holds cannot be picked ('{tick}')");
+        }
+        finally
+        {
+            InventoryKnobs.SortBy.Release();
+            foreach (Knob k in new Knob[] { InventoryKnobs.SortBy, InventoryKnobs.SortFrom, InventoryKnobs.SortColumns, InventoryKnobs.SortUnusableLast }) k.Reset();
+        }
+    }
+
+    /// <summary>Stacks are put together before a sort when the player wants it. Oracle: the requests and stacks written by hand
+    /// below.</summary>
+    private static void SortMerges(Checker check, Bench b)
+    {
+        InventoryWindow w = b.W;
+        GroupServer server = null!;
+        void Anew()
+        {
+            b.Build(); b.Acts.Clear(); server = new GroupServer(b); w.FactsOf = SortFacts(w);
+            w.Model.Items[w.Model.Find(Potion)].Stack = 3;
+            w.Model.Items[w.Model.Count++] = new InvItem { Oid = Gem, X = 0, Y = 8, W = 1, H = 1, BaseId = 49, Stack = 8 };
+            w.Model.Epoch++;
+        }
+        string Merged() => $"{server.Moves(InvActKind.Merge)}: {w.Info(Gem).Stack}+{w.Info(Potion).Stack}";
+        try
+        {
+            // Given 3 potions on page I and 8 on page II, ten to a stack
+            // When the player sorts all pages with merging off, as it is by default
+            // Then no stacks are put together
+            Anew();
+            SortPick(b, TagAll);
+            server.Run(25f);
+            check.Expect(Merged() == ": 8+3" && !w.Sorting, $"stacks are left alone by default ({Merged()})");
+
+            // Given the same backpack
+            // When the player turns merging on and sorts all pages
+            // Then two potions go over in one request, before anything is moved, and the plate says so
+            Anew();
+            SortPick(b, TagMerge);
+            string tick = w.SortMenu()[10].Label;
+            SortPick(b, TagAll);
+            string head = "";
+            for (int i = 0; i < 500 && w.Sorting; i++) { server.Run(0.05f); if (head == "" && w._sort.Run.Phase == RustHost.InvSortMerges) head = w.SortHead(); }
+            check.Expect(tick == "• Merge stacks when sorting" && head == "Merging stacks 0 of 1" && Merged() == "Merge:c9@0,0>6a: 10+1"
+                         && server.Sent[0].A.Kind == InvActKind.Merge && server.Sent.Count > 1 && server.Said() == "",
+                         $"stacks are put together first ('{tick}', '{head}', {Merged()}; {server.Moves()}; '{server.Said()}')");
+
+            // Given a server that keeps the two stacks apart, which it does not say
+            // When the player sorts, and sorts again
+            // Then it is asked once, the rest is sorted, and the second sort does not ask again
+            Anew();
+            server.KeepsApart = true;
+            SortPick(b, TagAll);
+            server.Run(30f);
+            bool done = !w.Sorting && server.Sent.Count > 1;
+            string first = Merged();
+            SortPick(b, TagAll);
+            server.Run(30f);
+            check.Expect(done && first == "Merge:c9@0,0>6a: 8+3" && Merged() == first && server.Said() == "Already sorted.",
+                         $"a merge the server does not do is asked for once (done {done}, {first}; {Merged()}; '{server.Said()}')");
+
+            // Given a server that denies merging
+            // When the player sorts
+            // Then it is not asked to merge, and the rest is sorted
+            Anew();
+            w.ForgetSort();
+            ServerPolicy.Apply("inventory.merge.route=deny");
+            SortPick(b, TagAll);
+            server.Run(25f);
+            ServerPolicy.Clear();
+            check.Expect(Merged() == ": 8+3" && server.Sent.Count > 0 && server.Said() == "", $"a denied merge is left out ({Merged()}; '{server.Said()}')");
+        }
+        finally { InventoryKnobs.SortMerge.Reset(); }
     }
 }

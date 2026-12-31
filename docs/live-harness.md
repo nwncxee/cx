@@ -382,6 +382,11 @@ The keys sort all pages twice, lock one item, drag it onto another page and have
 nothing, one place must be saved, the item must come back in one move, and the server must refuse none and lose none. The order is
 in the screenshots.
 
+`inventory_order_regression.sh` runs the showcase `invorder`, a backpack with part stacks of the same items, two pairs that only
+look the same, and one item worth more than the rest. The keys pick Value, Bottom right and Merge stacks in the Sort menu and sort all
+pages twice. The server must end up with the stacks put together, asked for one pair it keeps apart just once; the dearest item must
+go to the corner, and the second sort must send nothing.
+
 ## Deferred walk A/B (`tools/live/deferred_walk_*.sh`)
 
 The deferred lights walk's live examples, each against main 65203c28. `--base DIR` is a checkout of that commit

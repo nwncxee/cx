@@ -25,6 +25,8 @@ internal sealed partial class InventoryWindow
         public readonly HashSet<uint> Refuses = new();
         public byte Answer;
         public bool Deaf;
+        /// <summary>No two stacks are the same item to it.</summary>
+        public bool KeepsApart;
         /// <summary>Moves that did not land on the cell they named.</summary>
         public int Strays;
 
@@ -36,7 +38,7 @@ internal sealed partial class InventoryWindow
             b.W.Act = a =>
             {
                 b.Acts.Add(a);
-                if (a.Kind is not (InvActKind.Move or InvActKind.Take or InvActKind.Put)) return;
+                if (a.Kind is not (InvActKind.Move or InvActKind.Take or InvActKind.Put or InvActKind.Merge)) return;
                 Sent.Add((b.Now, a));
                 _asked = a; _due = b.Now + 2 * _step; Answer = RustHost.InvAnswerNone;
             };
@@ -58,6 +60,17 @@ internal sealed partial class InventoryWindow
         private void Serve(InvAction a)
         {
             InventoryWindow w = _b.W;
+            if (a.Kind == InvActKind.Merge)
+            {
+                // As the real server: no answer to one it does not do; what the first cannot take stays in the other.
+                int into = w.Model.Find(a.Oid), from = w.Model.Find(a.Other);
+                if (KeepsApart || into < 0 || from < 0) return;
+                int poured = Math.Min(w.Model.Items[from].Stack, SortStackMax - w.Model.Items[into].Stack);
+                w.Model.Items[into].Stack += poured;
+                if ((w.Model.Items[from].Stack -= poured) == 0) Remove(w.Model, a.Other);
+                w.Model.Epoch++;
+                return;
+            }
             // As the real server: into a chest goes only what the player holds outside a bag.
             bool intoChest = a.Kind == InvActKind.Put && a.Other == LootChest;
             if (Refuses.Contains(a.Oid) || intoChest && w.Model.Find(a.Oid) < 0 && w.Loot.Find(a.Oid) < 0)

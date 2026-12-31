@@ -179,6 +179,7 @@ pub enum LayoutId {
     ItemPropertyStride,
     ItemPropertyType,
     ItemPropertySubType,
+    ItemArmorValue,
     BaseItemEquipSlots,
     BaseItemInvSlotWidth,
     BaseItemInvSlotHeight,
@@ -1239,7 +1240,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1211] = [
+pub const LAYOUT_META: [LayoutMeta; 1212] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1393,6 +1394,7 @@ pub const LAYOUT_META: [LayoutMeta; 1211] = [
     LayoutMeta { row: "ItemPropertyStride", class_name: "CNWItemProperty", field_name: "stride", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ItemPropertyType", class_name: "CNWItemProperty", field_name: "propertyName", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ItemPropertySubType", class_name: "CNWItemProperty", field_name: "subType", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "ItemArmorValue", class_name: "CNWCItem", field_name: "armorValue", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "BaseItemEquipSlots", class_name: "CNWBaseItem", field_name: "equipSlots", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "BaseItemInvSlotWidth", class_name: "CNWBaseItem", field_name: "invSlotWidth", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "BaseItemInvSlotHeight", class_name: "CNWBaseItem", field_name: "invSlotHeight", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2454,7 +2456,7 @@ pub const LAYOUT_META: [LayoutMeta; 1211] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1211;
+    pub const COUNT: usize = 1212;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2614,6 +2616,7 @@ impl LayoutId {
             "ItemPropertyStride" => Some(Self::ItemPropertyStride),
             "ItemPropertyType" => Some(Self::ItemPropertyType),
             "ItemPropertySubType" => Some(Self::ItemPropertySubType),
+            "ItemArmorValue" => Some(Self::ItemArmorValue),
             "BaseItemEquipSlots" => Some(Self::BaseItemEquipSlots),
             "BaseItemInvSlotWidth" => Some(Self::BaseItemInvSlotWidth),
             "BaseItemInvSlotHeight" => Some(Self::BaseItemInvSlotHeight),
@@ -14611,6 +14614,18 @@ pub mod views {
         #[inline]
         pub unsafe fn set_active_properties(&self, val_ptr: isize) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::ItemActiveProperties)) as *mut isize, val_ptr) };
+        }
+        #[inline]
+        pub unsafe fn armor_value(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::ItemArmorValue)) as *const i32) }
+        }
+        #[inline]
+        pub fn armor_value_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::ItemArmorValue)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_armor_value(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::ItemArmorValue)) as *mut i32, val) };
         }
         #[inline]
         pub unsafe fn stolen(&self) -> i32 {

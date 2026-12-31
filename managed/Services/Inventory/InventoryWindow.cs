@@ -1171,6 +1171,8 @@ internal sealed partial class InventoryWindow
     /// write the engine's pending fields. The pages the action lands on are touched (<see cref="Touch"/>).</summary>
     public void MarkPending(in InvAction a)
     {
+        // The sort watches its own merge, and asks for pages at its own pace.
+        if (Sorting && a.Kind == InvActKind.Merge) return;
         Touch(a);
         if (a.Kind is not (InvActKind.Move or InvActKind.Unequip or InvActKind.Equip or InvActKind.Merge or InvActKind.Split
                            or InvActKind.Drop or InvActKind.Take or InvActKind.Put or InvActKind.Sell)) return;

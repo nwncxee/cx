@@ -2916,6 +2916,8 @@ public readonly unsafe partial struct CNWCItem(IntPtr ptr)
     public ref CNWItemProperty ActiveProperties => ref *(CNWItemProperty*)(Ptr + EngineLayout.ItemActiveProperties);
     /// <inheritdoc cref="EngineLayout.ItemActivePropertyCount"/>
     public ref int ActivePropertyCount => ref *(int*)(Ptr + EngineLayout.ItemActivePropertyCount);
+    /// <inheritdoc cref="EngineLayout.ItemArmorValue"/>
+    public ref int ArmorValue => ref *(int*)(Ptr + EngineLayout.ItemArmorValue);
     /// <inheritdoc cref="EngineLayout.ItemAsObject"/>
     public CNWCObject AsObject => new(Ptr + EngineLayout.ItemAsObject);
     /// <inheritdoc cref="EngineLayout.ItemBaseItem"/>

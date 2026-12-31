@@ -622,7 +622,7 @@ fn rules_ptr() -> isize {
 }
 
 #[inline]
-fn base_items_ptr() -> isize {
+pub(super) fn base_items_ptr() -> isize {
     let r = rules_ptr();
     if r == 0 {
         0

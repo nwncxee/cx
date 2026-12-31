@@ -1169,13 +1169,18 @@ while the client's cloak option is on, so a doll shows none with it off.
 Knobs (all holdable): `inventory.enabled`, `inventory.size`, `inventory.mode`, `inventory.kilograms` (a kilograms tooltip on the weight)
 (`tabbed`/`scrolled`), `inventory.search`, `inventory.dragscroll`, `inventory.dropground`, `inventory.clickgrab`, `inventory.movepage` (the
 Move page buttons, the box round items and shift-click on a bag), `inventory.sort` (the Sort button, its menu and the locked
-places), `inventory.movepace` (seconds, 0.5 to 5: the least time between two requests while Sort, Move page or Take all works through
+places), `inventory.sortby` (`fit`/`kind`/`value`/`weight`/`name`), `inventory.sortfrom` (`topleft`/`topright`/`bottomleft`/`bottomright`),
+`inventory.sortcolumns`, `inventory.sortunusable`, `inventory.sortunidentified` (how a sort arranges the items),
+`inventory.sortmerge` (put stacks of the same item together before a sort; off by default), `inventory.movepace` (seconds, 0.5 to 5: the least time between two requests while Sort, Move page or Take all works through
 many items), `inventory.esccontainerfirst`.
 
-Sort and Move page ask for one thing at a time, a page or a move, and never sooner than `inventory.movepace` after the last. Once a
+Sort and Move page ask for one thing at a time, a page, a move or a merge, and never sooner than `inventory.movepace` after the last. Once a
 move is answered they also wait twice as long as the answer took, up to 5 s, so they slow down with a busy server. Hold a higher
 `inventory.movepace` for a server that has many players, hold `inventory.sort=0`, `inventory.movepage=0` or `inventory.takeall=0` to
-take a button away, or route `inventory.move`, `inventory.take` and `inventory.put` to `deny`.
+take a button away, or route `inventory.move`, `inventory.take` and `inventory.put` to `deny`. A sort leaves stacks as they are while
+`inventory.merge` is on `deny`. The engine's own merge compares the tag, look, charges, usable properties and the number of other
+properties of two stacks, not what those others are, so hold `inventory.sortmerge=0` if your items differ in nothing else. CX does
+not ask for a merge when the names or the prices for one differ.
 
 Components, each with `.visible` (bool), `.label` (string), `.dx` / `.dy` (design px, the vanilla panel's scale:
 one backpack cell is 33):
