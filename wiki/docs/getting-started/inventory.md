@@ -48,7 +48,7 @@ Press **Sort** in the backpack's bottom bar to open its menu:
 | Lock or unlock single items | Click the items you want to lock, one by one. Click one again to unlock it. Press **Done** or **Escape** when you are finished |
 | Lock this page's items in their places | Each item keeps the cells it is in now. If you dragged a box around some items first, only those are locked |
 | Unlock this page's places, Unlock every place | Gives the locked places up |
-| Page I is for | Sets which kinds of item the page takes when you sort all pages |
+| Page I is for | Sets which kinds of item, or which of your own [item groups](#item-groups), the page takes when you sort all pages |
 | Sort by | Sets the order, see below |
 | Sort from | Sets the corner of a page that is filled first, and whether a page is filled row by row or down the columns |
 | Merge stacks when sorting | Puts stacks of the same item together before the sort. Off at first |
@@ -98,6 +98,31 @@ A page takes **anything** at first. You can tick one or more kinds instead: armo
 Set a page to **Leave it alone** and **Sort all pages** does not touch it. **Sort this page** still sorts it if you ask for that, and a locked item still goes back to it.
 
 Locked places and page settings are saved for each character and server.
+
+### Item groups
+
+You can make groups of your own, such as your healing potions or your crafting materials, and give each one a page. Open **Sort → Page I is for → Edit item groups...** and add a group. Then type what its items are called:
+
+| List | An item is in the group when |
+| --- | --- |
+| The name contains | The text is anywhere in its name |
+| The name is exactly | Its whole name is the text |
+| The name starts with, ends with | Its name starts or ends with the text |
+| The name matches a regex | The [regular expression](https://docs.rs/regex/latest/regex/#syntax) matches its name |
+
+One match in any list is enough. Press **Enter** after a text to type the next one. The **×** beside a text removes it. The panel shows which items in your backpack match.
+
+CX reads the name as you see it. Colors in a name do not matter, even when only a part of a word is colored, and neither do capitals. In a regex capitals do matter, unless it starts with `(?i)`. An item you have not identified goes by the name it shows until you identify it.
+
+Turn on the group's pages at the bottom of the panel, or tick the group under **Page I is for**. A page can be for several groups and kinds at once. **Sort all pages** then puts each item:
+
+1. on the first page for a group it is in,
+2. when those are full, or there is none, on a page for its kind,
+3. and then on a page for anything.
+
+Items go to their pages when you sort. Something you pick up lands where the game puts it, until the next sort.
+
+You can have 16 groups with 100 texts each. All your characters share the groups, but each has its own page settings.
 
 ### Room and time
 

@@ -20,6 +20,8 @@ internal static class InventoryKnobs
     internal static readonly WindowPlacement Placement;
     /// <summary>What each character locked and set the pages to (<see cref="InventorySort"/>).</summary>
     internal static readonly KnobBag Places;
+    /// <summary>The player's own groups of items (<see cref="Framework.ItemGroups"/>), the same for every character.</summary>
+    internal static readonly KnobBag Groups;
 
     /// <summary>The <see cref="Mode"/> values: vanilla page tabs, or one view scrolling through every page.</summary>
     internal const string ModeTabbed = "tabbed", ModeScrolled = "scrolled";
@@ -86,6 +88,7 @@ internal static class InventoryKnobs
         MovePace = G.Slider("movepace", "Wait between moves", 0.5f, 5f, 0.1f, 0.5f, " s",
                             help: "On a server, the least time between two requests while Sort, Move page or Take all works through many items. They wait longer by themselves when the server is slow to answer. Single player does not wait.").AllowServer();
         Places = G.Bag("lock");
+        Groups = G.Bag("group");
         DragScroll = G.Toggle("dragscroll", "Auto-scroll while dragging", false,
                               help: "In Scroll mode, holding a dragged item near the top or bottom edge scrolls the inventory automatically.",
                               changed: InventoryService.Relayout).AllowServer();

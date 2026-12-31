@@ -80,8 +80,9 @@ public sealed unsafe class KnobPanelService : IExtenderService
     }
 
     /// <summary>The window the settings panel draws in, registered with the UI host on creation, always above NUI. Its
-    /// hit-test, popup answer and input reach <paramref name="panel"/>; its draw is the service's own panel's.</summary>
-    internal static Window NewWindow(KnobPanel panel)
+    /// hit-test, popup answer and input reach <paramref name="panel"/>; its draw is <paramref name="draw"/>, else the service's own
+    /// panel's.</summary>
+    internal static Window NewWindow(KnobPanel panel, Action? draw = null)
     {
         Window w = null!;
         w = new Window(0, 0, 0, 0)
@@ -90,7 +91,7 @@ public sealed unsafe class KnobPanelService : IExtenderService
             Focusable = false,
             RaiseOnPress = true,
             AboveScreenFade = true,
-            DrawContent = Draw,
+            DrawContent = draw ?? Draw,
             OnMouseButton = (down, button, x, y) => OnMouseButton(panel, w, down, button, x, y),
             OnMouseMotion = (x, y) => OnMouseMotion(panel, w, x, y),
             OnMouseWheel = dy => panel.Open && Visible && !panel.Peeking && panel.MouseWheel(dy),
@@ -223,8 +224,7 @@ public sealed unsafe class KnobPanelService : IExtenderService
             else { SyncKeyboard(panel, window); SyncRect(panel, window); }
             return up;
         }
-        Refit();
-        SyncEpoch();
+        if (ReferenceEquals(panel, _panel)) { Refit(); SyncEpoch(); }
         bool wasEditing = panel.Editing;
         if (!panel.MouseDown(x, y)) return false;
         SyncKeyboard(panel, window);

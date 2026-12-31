@@ -64,7 +64,8 @@ public sealed partial class KnobPanel
     /// list-content px -- the column's scroll offset and origin are added at draw and hit-test.</summary>
     public sealed class Row
     {
-        public RowKind Kind;
+        /// <summary>A consumer's row is a control unless it says otherwise.</summary>
+        public RowKind Kind = RowKind.Knob;
         public Knob? K;
         /// <summary>The control a <see cref="RowKind.Knob"/> / <see cref="RowKind.Channel"/> row draws and
         /// hit-tests, right-aligned past the label and its wrapped help: the knob's kind -- toggle, slider with an
@@ -311,7 +312,8 @@ public sealed partial class KnobPanel
     /// <summary>Write a raw value for a consumer slider / channel row (in the row's Min..Max units) onto the
     /// consumer's model, and mirror it back onto the row's <see cref="Row.Norm"/>.</summary>
     public Action<Row, float>? ApplyValue;
-    /// <summary>Commit a consumer text row's edit (never empty; the consumer decides what it means).</summary>
+    /// <summary>Commit a consumer text row's edit (never empty, unless <see cref="Row.AllowEmpty"/>), or a list item's, where an
+    /// empty text removes it; the consumer decides what it means.</summary>
     public Action<Row, string>? CommitLabel;
 
     public readonly ScrollColumn Cats = new(), SubCol = new(), List = new();
@@ -861,8 +863,10 @@ public sealed partial class KnobPanel
 
     /// <summary>Lay a consumer's rows out top to bottom for the current faces (control widths, wrapped label
     /// and help, row heights, a slider's value text) and publish the list; the consumer's <see cref="Source"/>
-    /// ends here. A <see cref="RowKind.Section"/> row is a header; a <see cref="RowKind.Channel"/> row is a
-    /// compact 0..255 slider; every other row is a control of its <see cref="Row.Ctl"/>.</summary>
+    /// ends here. A <see cref="RowKind.Section"/> row is a header; a <see cref="RowKind.Note"/> row is text across the
+    /// column; a <see cref="RowKind.Channel"/> row is a compact 0..255 slider; a <see cref="RowKind.Item"/> row is an entry
+    /// of a list, or its add box (<see cref="Row.Adds"/>), whose edit and removal reach <see cref="CommitLabel"/>; every
+    /// other row is a control of its <see cref="Row.Ctl"/>.</summary>
     public void Publish(List<Row> rows)
     {
         Cats.ContentH = 0.4f * Em + Categories.Length * NavH;
@@ -874,6 +878,8 @@ public sealed partial class KnobPanel
             Row r = rows[i];
             r.Top = y;
             if (r.Kind == RowKind.Section) r.H = SecH;
+            else if (r.Kind == RowKind.Item) r.H = ItemH;
+            else if (r.Kind == RowKind.Note) WrapNote(r, ListInnerW());
             else if (r.Kind == RowKind.Channel) { r.Ctl = KnobKind.Slider; r.H = ChanH; r.CtlW = ControlColW; r.Value = FormatValue(r); }
             else
             {
@@ -983,10 +989,16 @@ public sealed partial class KnobPanel
 
     private void AddNote(List<Row> rows, ref float y, string text, float w)
     {
-        var r = new Row { Kind = RowKind.Note, Text = text, Top = y, Help = Wrap(Small, text, w) };
-        r.H = 0.6f * Em + r.Help.Length * SmallLh;
+        var r = new Row { Kind = RowKind.Note, Text = text, Top = y };
+        WrapNote(r, w);
         rows.Add(r);
         y += r.H;
+    }
+
+    private void WrapNote(Row r, float w)
+    {
+        r.Help = Wrap(Small, r.Text, w);
+        r.H = 0.6f * Em + r.Help.Length * SmallLh;
     }
 
     /// <summary>A multi-line element (status, strip): each <c>\n</c> line wrapped in the small face, all lines
@@ -1459,12 +1471,12 @@ public sealed partial class KnobPanel
     /// removes the item.</summary>
     private void ItemPress(Row r, float top, float mx, float my)
     {
-        if (r.K is not Knob<TextList> kl) return;
         ItemRect(r, top, out float x0, out float x1, out float y0, out float y1);
         if (In(mx, my, x0, x1, y0, y1)) { BeginEdit(r, r.Value); return; }
         RemoveRect(r, top, out x0, out x1, out y0, out y1);
-        if (r.Adds || !In(mx, my, x0, x1, y0, y1) || r.Item >= kl.V.Count) return;
-        kl.Set(kl.V.RemoveAt(r.Item));
+        if (r.Adds || !In(mx, my, x0, x1, y0, y1)) return;
+        if (r.K is not Knob<TextList> kl) CommitLabel?.Invoke(r, "");
+        else if (r.Item < kl.V.Count) kl.Set(kl.V.RemoveAt(r.Item));
         LayoutRows();
     }
 

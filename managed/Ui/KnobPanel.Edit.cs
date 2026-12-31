@@ -238,10 +238,17 @@ public sealed partial class KnobPanel
         return false;
     }
 
-    /// <summary>A list item's edit as a set of the whole list, then a relayout; true when the item count changed.</summary>
+    /// <summary>A list item's edit as a set of the whole list, or handed to the consumer, then a relayout; true when the rows
+    /// below it moved.</summary>
     private bool CommitItem(Row r, string t)
     {
-        if (r.K is not Knob<TextList> kl) return false;
+        if (r.K is not Knob<TextList> kl)
+        {
+            float was = List.ContentH;
+            CommitLabel?.Invoke(r, t);
+            LayoutRows();
+            return List.ContentH != was;
+        }
         TextList v = kl.V;
         TextList next = r.Item >= v.Count ? v.Add(t) : v.With(r.Item, t);
         if (!next.Equals(v)) kl.Set(next);
@@ -251,10 +258,10 @@ public sealed partial class KnobPanel
 
     /// <summary>Enter in a list's add box after an append: open the new add box, scrolled into view, so entries can be
     /// typed one after another.</summary>
-    private void KeepAdding(Knob k)
+    private void KeepAdding(Row to)
     {
         Row? add = null;
-        foreach (Row r in _rows) if (r.Kind == RowKind.Item && r.Adds && ReferenceEquals(r.K, k)) add = r;
+        foreach (Row r in _rows) if (r.Kind == RowKind.Item && r.Adds && ReferenceEquals(r.K, to.K) && r.Bit == to.Bit) add = r;
         if (add == null) return;
         if (add.Top + add.H > List.Offset + List.H)
         {
@@ -316,7 +323,7 @@ public sealed partial class KnobPanel
                 return Open;
             case KpEditAct.Commit:
             {
-                Knob? adding = _editRow is { Kind: RowKind.Item, Adds: true } ar && _editText.Trim().Length > 0 ? ar.K : null;
+                Row? adding = _editRow is { Kind: RowKind.Item, Adds: true } ar && _editText.Trim().Length > 0 ? ar : null;
                 Commit();
                 if (adding != null) KeepAdding(adding);
                 return Open;

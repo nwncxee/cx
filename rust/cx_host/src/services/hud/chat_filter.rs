@@ -29,6 +29,8 @@ pub enum FilterKind {
     Contains = 2,
     /// The message ends with the text, capitals ignored.
     EndsWith = 3,
+    /// It is the text, capitals ignored. For an item's name (`super::item_groups`): a chat tab does not offer it.
+    Exact = 4,
 }
 
 impl FilterKind {
@@ -38,6 +40,7 @@ impl FilterKind {
             1 => Some(Self::StartsWith),
             2 => Some(Self::Contains),
             3 => Some(Self::EndsWith),
+            4 => Some(Self::Exact),
             _ => None,
         }
     }
@@ -73,15 +76,21 @@ impl LineFilter {
         if pattern.len() > MAX_PATTERN_UNITS {
             return Err(FilterError::TooBig);
         }
-        let Ok(pattern) = String::from_utf16(pattern) else {
-            return Err(FilterError::NotText);
-        };
+        match String::from_utf16(pattern) {
+            Ok(pattern) => Self::compile_text(kind, &pattern, message),
+            Err(_) => Err(FilterError::NotText),
+        }
+    }
+
+    /// [`LineFilter::compile`] of a text the caller keeps short.
+    pub fn compile_text(kind: FilterKind, pattern: &str, message: &mut String) -> Result<Self, FilterError> {
         // (?s): a plain text's ends are the message's, whatever line breaks it holds.
         let pattern = match kind {
-            FilterKind::Regex => pattern,
-            FilterKind::StartsWith => format!(r"(?is)\A{}", regex::escape(&pattern)),
-            FilterKind::Contains => format!("(?is){}", regex::escape(&pattern)),
-            FilterKind::EndsWith => format!(r"(?is){}\z", regex::escape(&pattern)),
+            FilterKind::Regex => String::from(pattern),
+            FilterKind::StartsWith => format!(r"(?is)\A{}", regex::escape(pattern)),
+            FilterKind::Contains => format!("(?is){}", regex::escape(pattern)),
+            FilterKind::EndsWith => format!(r"(?is){}\z", regex::escape(pattern)),
+            FilterKind::Exact => format!(r"(?is)\A{}\z", regex::escape(pattern)),
         };
         match RegexBuilder::new(&pattern).size_limit(MAX_COMPILED_BYTES).build() {
             Ok(regex) => Ok(Self { regex }),
@@ -100,7 +109,12 @@ impl LineFilter {
         let text = if with_name { text } else { message_of(text, channel) };
         let mut utf8 = String::with_capacity(text.len());
         utf8.extend(char::decode_utf16(text.iter().copied()).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)));
-        self.regex.is_match(&utf8)
+        self.is_match(&utf8)
+    }
+
+    /// Whether the filter passes `text` as it is.
+    pub fn is_match(&self, text: &str) -> bool {
+        self.regex.is_match(text)
     }
 }
 
@@ -234,7 +248,8 @@ mod tests {
         assert!(!filter(FilterKind::EndsWith, "one").matches(&u16s("one\ntwo"), FEEDBACK, false));
         assert!(filter(FilterKind::EndsWith, "one\ntwo").matches(&u16s("zero one\ntwo"), FEEDBACK, false));
         assert_eq!(FilterKind::from_i32(3), Some(FilterKind::EndsWith));
-        assert_eq!(FilterKind::from_i32(4), None);
+        assert_eq!(FilterKind::from_i32(4), Some(FilterKind::Exact));
+        assert_eq!(FilterKind::from_i32(5), None);
         assert_eq!(FilterKind::from_i32(-1), None);
     }
 

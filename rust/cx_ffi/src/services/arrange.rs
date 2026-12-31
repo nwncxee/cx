@@ -28,12 +28,12 @@ unsafe fn homes<'a>(at: *mut Home, count: usize) -> &'a mut [Home] {
     unsafe { slice::from_raw_parts_mut(at, count) }
 }
 
-unsafe fn text<'a>(at: *const u8, len: usize) -> &'a str {
+pub(super) unsafe fn text<'a>(at: *const u8, len: usize) -> &'a str {
     core::str::from_utf8(unsafe { bytes_from_raw(at, len) }).unwrap_or("")
 }
 
 /// Copy `text` to `dst` when it fits `cap` bytes; returns its length either way.
-unsafe fn give(text: &str, dst: *mut u8, cap: usize) -> usize {
+pub(super) unsafe fn give(text: &str, dst: *mut u8, cap: usize) -> usize {
     if !dst.is_null() && text.len() <= cap {
         unsafe { ptr::copy_nonoverlapping(text.as_ptr(), dst, text.len()) };
     }
@@ -49,9 +49,9 @@ unsafe fn store(all: &[Home], home: *mut Home) -> usize {
     all.len()
 }
 
-/// `PAGES` bytes at `roles`.
-unsafe fn page_roles(roles: *const u8) -> Option<[u8; PAGES]> {
-    (!roles.is_null()).then(|| core::array::from_fn(|p| unsafe { *roles.add(p) }))
+/// `PAGES` numbers at `roles`.
+unsafe fn page_roles(roles: *const u32) -> Option<[u32; PAGES]> {
+    (!roles.is_null() && roles.is_aligned()).then(|| core::array::from_fn(|p| unsafe { *roles.add(p) }))
 }
 
 /// `name_key` into the item at `at`.
@@ -71,13 +71,13 @@ pub unsafe extern "C" fn cxrs_inv_sort_facts(oids: *const u32, count: usize, out
     host::item_facts(unsafe { slice::from_raw_parts(oids, count) }, unsafe { slice::from_raw_parts_mut(out, count) });
 }
 
-/// `SortRun::start`; `roles` points at `PAGES` bytes. No `how` is the default one.
+/// `SortRun::start`; `roles` points at `PAGES` numbers. No `how` is the default one.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_inv_sort_start(
     run: *mut SortRun,
     only: i32,
     pages: i32,
-    roles: *const u8,
+    roles: *const u32,
     homes_only: u8,
     how: *const SortHow,
 ) {
@@ -191,19 +191,19 @@ pub unsafe extern "C" fn cxrs_inv_homes_decode(saved: *const u8, len: usize, hom
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_inv_role_toggle(role: u8, kind: u8) -> u8 {
-    core_sort::toggle_role(role, kind)
+pub extern "C" fn cxrs_inv_role_toggle(role: u32, bit: u32) -> u32 {
+    core_sort::toggle_role(role, bit)
 }
 
-/// What the pages are for (`PAGES` bytes at `roles`) as `cx.cfg` holds it; returns the text's length.
+/// What the pages are for (`PAGES` numbers at `roles`) as `cx.cfg` holds it; returns the text's length.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_inv_roles_encode(roles: *const u8, dst: *mut u8, cap: usize) -> usize {
+pub unsafe extern "C" fn cxrs_inv_roles_encode(roles: *const u32, dst: *mut u8, cap: usize) -> usize {
     unsafe { page_roles(roles) }.map_or(0, |roles| unsafe { give(&core_sort::encode_roles(&roles), dst, cap) })
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_inv_roles_decode(saved: *const u8, len: usize, roles: *mut u8) {
-    if roles.is_null() {
+pub unsafe extern "C" fn cxrs_inv_roles_decode(saved: *const u8, len: usize, roles: *mut u32) {
+    if roles.is_null() || !roles.is_aligned() {
         return;
     }
     for (p, role) in core_sort::decode_roles(unsafe { text(saved, len) }).into_iter().enumerate() {
@@ -222,7 +222,7 @@ mod tests {
     #[test]
     fn abi_struct_sizes_and_alignments() {
         assert_eq!((size_of::<SortItem>(), align_of::<SortItem>()), (96, 8));
-        assert_eq!((size_of::<SortRun>(), align_of::<SortRun>()), (80, 8));
+        assert_eq!((size_of::<SortRun>(), align_of::<SortRun>()), (104, 8));
         assert_eq!((size_of::<Home>(), align_of::<Home>()), (28, 4));
         assert_eq!((size_of::<SortFacts>(), align_of::<SortFacts>()), (20, 4));
         assert_eq!((size_of::<SortHow>(), align_of::<SortHow>()), (3, 1));
@@ -235,7 +235,7 @@ mod tests {
             SortItem { oid: 1, base: 4, x: 2, y: 0, w: 1, h: 1, ..SortItem::default() },
             SortItem { oid: 2, x: 6, y: 3, w: 1, h: 1, ..SortItem::default() },
         ];
-        let (roles, mut run, mut out) = ([0u8; PAGES], SortRun::default(), [0i32; 3]);
+        let (roles, mut run, mut out) = ([0u32; PAGES], SortRun::default(), [0i32; 3]);
         let mut saved = [0u8; 64];
         unsafe {
             let n = cxrs_inv_homes_lock(home.as_mut_ptr(), 0, all.as_mut_ptr(), 1);
@@ -266,11 +266,11 @@ mod tests {
             assert_eq!(step(&mut run, &mut all, &now, 1, 9, &mut out), STEP_DONE);
             assert_eq!(cxrs_inv_homes_unlock(home.as_mut_ptr(), 1, 0), 0);
 
-            assert_eq!(cxrs_inv_role_toggle(1, 1), 3);
-            let mut read = [9u8; PAGES];
-            let len = cxrs_inv_roles_encode([1, 0, 128, 3, 0, 0].as_ptr(), saved.as_mut_ptr(), saved.len());
+            assert_eq!(cxrs_inv_role_toggle(1, 1 << 8), 0x101);
+            let mut read = [9u32; PAGES];
+            let len = cxrs_inv_roles_encode([1, 0, 128, 3 << 22, 0, 0].as_ptr(), saved.as_mut_ptr(), saved.len());
             cxrs_inv_roles_decode(saved.as_ptr(), len, read.as_mut_ptr());
-            assert_eq!(read, [1, 0, 128, 3, 0, 0]);
+            assert_eq!(read, [1, 0, 128, 3 << 22, 0, 0]);
             cxrs_inv_sort_name(&mut all[0], b"a".as_ptr(), 1);
             assert_eq!((all[0].name, all[0].name_hash), ([0x61 << 56, 0, 0, 0], 0xe40c_292c));
         }
@@ -279,7 +279,7 @@ mod tests {
     #[test]
     fn bad_arguments_sort_nothing() {
         let mut one = [SortItem { oid: 1, w: 1, h: 1, x: 3, ..SortItem::default() }];
-        let (roles, mut run) = ([0u8; PAGES], SortRun::default());
+        let (roles, mut run) = ([0u32; PAGES], SortRun::default());
         unsafe {
             cxrs_inv_sort_start(ptr::null_mut(), 0, 6, roles.as_ptr(), 0, ptr::null());
             cxrs_inv_sort_name(ptr::null_mut(), ptr::null(), 0);

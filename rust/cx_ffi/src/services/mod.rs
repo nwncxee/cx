@@ -6,6 +6,7 @@ pub mod chatlog;
 pub mod effects;
 pub mod examine;
 pub mod inventory;
+pub mod item_groups;
 pub mod map;
 pub mod overlays;
 pub mod place;
