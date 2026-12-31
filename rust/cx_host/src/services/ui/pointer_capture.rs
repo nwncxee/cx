@@ -14,6 +14,7 @@
 //! restore position *while still hidden and grabbed* so XWayland commits `set_cursor_position_hint`
 //! before destroying `zwp_locked_pointer_v1`; Windows exits `SDL_SetRelativeMouseMode(0)` first.
 
+use alloc::format;
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
@@ -23,6 +24,7 @@ use cx_core::ui::pointer_track::{
 };
 
 use crate::engine::engine_gen::{SymId, fns};
+use crate::platform::clock::monotonic_ms;
 use crate::platform::sdl::{SdlRawEvent, viewport_size};
 use crate::platform::sync::SpinMutex;
 use crate::platform::x11_raw::X11RawPointer;
@@ -33,6 +35,109 @@ const OWN_TRACK: bool = !cfg!(target_os = "windows");
 /// Motions to defer fallback edge-warps at the start of a drag when XInput2 is ready, giving
 /// KWin/XWayland time to switch from `xwayland-pointer` (absolute) to `xwayland-relative-pointer`.
 const XI2_WARMUP_MOTIONS: i32 = 4;
+
+/// One pointer step this long, in pixels on either axis, is reported as a jump.
+const JUMP_PX: i32 = 150;
+
+/// How long after a drag's release a jump of the pointer is still put down to that release.
+const RELEASE_WATCH_MS: u64 = 500;
+
+/// A jump is reported only once it has lasted this long: positions queued before the release warp
+/// are read just after it, and the warp's own motion then takes them back.
+const JUMP_SETTLE_MS: u64 = 50;
+
+/// SDL stamps an event when it queues it, and the game polls until the queue is empty. A press stamped
+/// this soon after the release came in the same round, so it may carry the position from before the
+/// pointer was put back. No hand presses again that fast.
+const SAME_PUMP_MS: u32 = 20;
+
+#[inline]
+fn apart(a: (i32, i32), b: (i32, i32), px: i32) -> bool {
+    a.0.abs_diff(b.0).max(a.1.abs_diff(b.1)) >= px.unsigned_abs()
+}
+
+/// Follows the pointer for a moment after a drag put it back.
+#[derive(Clone, Copy, Debug)]
+struct ReleaseWatch {
+    armed: bool,
+    /// The pointer was seen at the restore point.
+    settled: bool,
+    moved: bool,
+    at_ms: u64,
+    /// SDL's timestamp of the button release that ended the drag; 0 when something else ended it.
+    stamp: u32,
+    home: (i32, i32),
+    last: (i32, i32),
+    /// The step under suspicion: from, to, and milliseconds after the release.
+    jump: Option<((i32, i32), (i32, i32), u64)>,
+}
+
+impl ReleaseWatch {
+    const fn new() -> Self {
+        Self {
+            armed: false,
+            settled: false,
+            moved: false,
+            at_ms: 0,
+            stamp: 0,
+            home: (0, 0),
+            last: (0, 0),
+            jump: None,
+        }
+    }
+
+    fn arm(&mut self, home: (i32, i32), now: u64) {
+        *self = Self { armed: true, at_ms: now, home, last: home, ..Self::new() };
+    }
+
+    /// Feed a motion outside any drag; returns a jump that lasted, once.
+    fn motion(&mut self, at: (i32, i32), now: u64) -> Option<((i32, i32), (i32, i32), u64)> {
+        if !self.armed {
+            return None;
+        }
+        let since = now.saturating_sub(self.at_ms);
+        if let Some(jump) = self.jump {
+            if !apart(jump.0, at, JUMP_PX) {
+                self.jump = None;
+            } else if since >= JUMP_SETTLE_MS {
+                self.armed = false;
+                return Some(jump);
+            }
+        } else if since > RELEASE_WATCH_MS {
+            self.armed = false;
+            return None;
+        } else if apart(self.last, at, JUMP_PX) {
+            self.jump = Some((self.last, at, since));
+        }
+        self.settled |= !apart(self.home, at, 3);
+        self.moved = true;
+        self.last = at;
+        None
+    }
+
+    /// Where the pointer was put back, for a press at `at` that SDL queued before that happened.
+    fn same_pump(&self, at: (i32, i32), stamp: u32) -> Option<(i32, i32)> {
+        let same = self.armed
+            && !self.settled
+            && self.stamp != 0
+            && stamp.wrapping_sub(self.stamp) < SAME_PUMP_MS
+            && apart(self.home, at, 3);
+        same.then_some(self.home)
+    }
+
+    /// A new drag starts at `at`; returns the restore point and the milliseconds since the release
+    /// when the press still carries a position from before the pointer was put back.
+    fn press(&mut self, at: (i32, i32), now: u64) -> Option<((i32, i32), u64)> {
+        let since = now.saturating_sub(self.at_ms);
+        let stale = self.armed
+            && since <= RELEASE_WATCH_MS
+            && !self.settled
+            && (!self.moved || self.jump.is_some())
+            && apart(self.home, at, 3);
+        self.armed = false;
+        stale.then_some((self.home, since))
+    }
+}
 
 struct CaptureState {
     track: PointerTrackState,
@@ -45,6 +150,9 @@ struct CaptureState {
     hud_hidden: bool,
     software_cursor: bool,
     chained: bool,
+    watch: ReleaseWatch,
+    /// A long single step in this drag may still be logged (once a drag, never for a warped start).
+    step_unlogged: bool,
 }
 
 impl CaptureState {
@@ -60,6 +168,8 @@ impl CaptureState {
             hud_hidden: false,
             software_cursor: false,
             chained: false,
+            watch: ReleaseWatch::new(),
+            step_unlogged: false,
         }
     }
 }
@@ -282,6 +392,18 @@ pub fn set_software_cursor(active: bool) {
 
 /// Begin capturing motion around `(x, y)`; `warped` records whether the cursor is warped to center first.
 pub fn begin(x: i32, y: i32, warped: bool) {
+    let stale = {
+        let mut s = STATE.lock();
+        s.step_unlogged = !warped;
+        s.watch.press((x, y), monotonic_ms())
+    };
+    if let Some(((hx, hy), ms)) = stale
+        && !warped
+    {
+        crate::runtime::log::global_info(&format!(
+            "PointerCapture: a drag began at ({x},{y}) {ms} ms after the last one, before the pointer was seen back at ({hx},{hy})"
+        ));
+    }
     if !OWN_TRACK {
         let win = resolve_window(0);
         {
@@ -375,6 +497,9 @@ fn end_inner(restore: Option<(i32, i32)>) {
         {
             s.track.arm_release_warp(rx, ry);
         }
+        if let Some(home) = restore {
+            s.watch.arm(home, monotonic_ms());
+        }
         let win = s.window;
         let grab = s.grab;
         s.window = 0;
@@ -448,6 +573,61 @@ pub fn drain_raw() -> Option<(i32, i32)> {
     }
 }
 
+/// Note the button release `ev` that ended a drag, after `end_at` put the pointer back.
+pub fn released_by(ev: SdlRawEvent) {
+    let mut s = STATE.lock();
+    if s.watch.armed {
+        s.watch.stamp = unsafe { ev.timestamp() };
+    }
+}
+
+/// Move the button press `ev` to where the last drag put the pointer back, when SDL queued both in
+/// one round of polling: the press then carries the hidden pointer's position, and a drag from there would turn
+/// the camera back and leave the pointer there.
+pub fn correct_press(ev: SdlRawEvent) {
+    let (x, y, stamp) = unsafe { (ev.mouse_x(), ev.mouse_y(), ev.timestamp()) };
+    let home = STATE.lock().watch.same_pump((x, y), stamp);
+    if let Some((hx, hy)) = home {
+        unsafe {
+            ev.set_x(hx);
+            ev.set_y(hy);
+        }
+        crate::runtime::log::global_info(&format!(
+            "PointerCapture: a press right after a drag's release carried ({x},{y}); used ({hx},{hy}), where the pointer was put back"
+        ));
+    }
+}
+
+/// Note a motion outside any drag, and log it when the pointer jumped away after a drag's release.
+pub fn watch_motion(x: i32, y: i32) {
+    let jump = {
+        let mut s = STATE.lock();
+        if !s.watch.armed {
+            return;
+        }
+        s.watch.motion((x, y), monotonic_ms()).map(|j| (j, s.watch.home, s.track.warps, s.window))
+    };
+    if let Some((((ax, ay), (bx, by), ms), (hx, hy), warps, win)) = jump {
+        let (w, h) = window_size_for(win);
+        crate::runtime::log::global_info(&format!(
+            "PointerCapture: {ms} ms after a drag put the pointer back at ({hx},{hy}) it jumped from ({ax},{ay}) to ({bx},{by}); window {w}x{h}, {warps} warps in that drag"
+        ));
+    }
+}
+
+/// Log the first long single step of a drag: a camera that snaps shows up here.
+fn note_step(dx: i32, dy: i32, source: &str) {
+    if !apart((0, 0), (dx, dy), JUMP_PX) {
+        return;
+    }
+    let first = core::mem::replace(&mut STATE.lock().step_unlogged, false);
+    if first {
+        crate::runtime::log::global_info(&format!(
+            "PointerCapture: one {source} motion turned the camera by ({dx},{dy}) px"
+        ));
+    }
+}
+
 /// Read one captured motion event delta `(dx, dy)` in pixels; `None` for stale/lost warp echoes.
 pub fn delta(ev: isize) -> Option<(i32, i32)> {
     if ev == 0 {
@@ -457,6 +637,7 @@ pub fn delta(ev: isize) -> Option<(i32, i32)> {
     if !OWN_TRACK {
         let dx = unsafe { raw.xrel() };
         let dy = unsafe { raw.yrel() };
+        note_step(dx, dy, "relative");
         return Some((dx, dy));
     }
 
@@ -506,6 +687,7 @@ pub fn delta(ev: isize) -> Option<(i32, i32)> {
         );
     }
     if res.moved != 0 {
+        note_step(res.dx, res.dy, "absolute");
         Some((res.dx, res.dy))
     } else {
         None
@@ -541,6 +723,8 @@ pub fn reset_for_test() {
     s.hud_hidden = false;
     s.software_cursor = false;
     s.chained = false;
+    s.watch = ReleaseWatch::new();
+    s.step_unlogged = false;
     HELD_FLAG.store(false, Ordering::Release);
     HUD_HIDDEN_FLAG.store(false, Ordering::Release);
     SOFTWARE_CURSOR_FLAG.store(false, Ordering::Release);
@@ -565,11 +749,11 @@ unsafe extern "C" fn on_refresh_mouse_model(gui_man: isize) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use core::sync::atomic::AtomicI32;
 
-    static TEST_LOCK: SpinMutex<()> = SpinMutex::new(());
+    pub(crate) static TEST_LOCK: SpinMutex<()> = SpinMutex::new(());
     static FAKE_CURSOR_SHOWN: AtomicI32 = AtomicI32::new(1);
 
     unsafe extern "C" fn fake_show_cursor(toggle: i32) -> i32 {
@@ -714,6 +898,62 @@ mod tests {
         assert_eq!(FAKE_CURSOR_SHOWN.load(Ordering::Acquire), 1);
 
         reset_for_test();
+    }
+
+    #[test]
+    fn release_watch_reports_a_jump_that_lasts() {
+        let mut w = ReleaseWatch::new();
+        assert_eq!(w.motion((900, 500), 10), None, "nothing to watch before a release");
+        w.arm((600, 500), 1000);
+        assert_eq!(w.motion((600, 500), 1002), None);
+        assert_eq!(w.motion((1200, 505), 1010), None, "not yet known to last");
+        assert_eq!(w.motion((1203, 505), 1060), Some(((600, 500), (1200, 505), 10)));
+        assert_eq!(w.motion((100, 100), 1070), None, "one line a release");
+    }
+
+    #[test]
+    fn release_watch_ignores_hand_movement_and_positions_queued_before_the_warp() {
+        let mut w = ReleaseWatch::new();
+        w.arm((600, 500), 1000);
+        for i in 0..40 {
+            assert_eq!(w.motion((600 + i * 20, 500), 1000 + (i as u64) * 8), None);
+        }
+        // Read after the release but queued before it; the warp's own motion follows.
+        w.arm((600, 500), 2000);
+        assert_eq!(w.motion((1200, 500), 2000), None);
+        assert_eq!(w.motion((1210, 500), 2000), None);
+        assert_eq!(w.motion((600, 500), 2016), None);
+        assert_eq!(w.motion((620, 500), 2100), None);
+        assert_eq!(w.motion((1300, 500), 2700), None, "past the watch");
+    }
+
+    #[test]
+    fn release_watch_tells_a_stale_press_from_a_moved_one() {
+        let mut w = ReleaseWatch::new();
+        w.arm((600, 500), 1000);
+        assert_eq!(w.press((1200, 500), 1001), Some(((600, 500), 1)));
+        w.arm((600, 500), 1000);
+        assert_eq!(w.press((600, 500), 1090), None, "pressed where it was put back");
+        w.arm((600, 500), 1000);
+        w.motion((640, 500), 1050);
+        assert_eq!(w.press((640, 500), 1090), None, "the hand moved it there");
+        w.arm((600, 500), 1000);
+        assert_eq!(w.press((1200, 500), 9000), None, "too long ago");
+    }
+
+    #[test]
+    fn same_pump_takes_only_a_press_queued_before_the_warp() {
+        let mut w = ReleaseWatch::new();
+        w.arm((600, 500), 1000);
+        assert_eq!(w.same_pump((1200, 500), 5001), None, "no button release ended the drag");
+        w.stamp = 5000;
+        assert_eq!(w.same_pump((1200, 500), 5001), Some((600, 500)));
+        assert_eq!(w.same_pump((640, 500), 5090), None, "a hand's press, wherever it moved to");
+        assert_eq!(w.same_pump((601, 500), 5001), None, "already there");
+        w.stamp = u32::MAX;
+        assert_eq!(w.same_pump((1200, 500), 1), Some((600, 500)), "SDL's clock wraps");
+        w.motion((600, 500), 1001);
+        assert_eq!(w.same_pump((640, 500), 1), None, "the pointer was seen back");
     }
 
     #[test]

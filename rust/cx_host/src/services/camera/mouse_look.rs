@@ -696,6 +696,7 @@ pub unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
             if cur_state == DragState::Idle
                 && (b == SDL_BUTTON_MIDDLE || (b == SDL_BUTTON_RIGHT && right_on))
             {
+                pointer_capture::correct_press(raw);
                 let mx = unsafe { raw.mouse_x() };
                 let my = unsafe { raw.mouse_y() };
                 if !engine_gui_wants_press() && !ui_hit_test(mx, my) {
@@ -744,12 +745,15 @@ pub unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
                 }
                 turn(ev);
                 return 0;
+            } else {
+                pointer_capture::watch_motion(unsafe { raw.mouse_x() }, unsafe { raw.mouse_y() });
             }
         }
         SDL_MOUSEBUTTONUP => {
             if cur_state != DragState::Idle && unsafe { raw.button() } == cur_btn {
                 if cur_btn == SDL_BUTTON_MIDDLE {
                     release_drag();
+                    pointer_capture::released_by(raw);
                     unsafe {
                         raw.set_x(ox);
                         raw.set_y(oy);
@@ -768,6 +772,7 @@ pub unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
                     return unsafe { forward_win(ev) };
                 }
                 release_drag();
+                pointer_capture::released_by(raw);
                 return 0;
             }
         }
@@ -1798,6 +1803,70 @@ pub fn reset_for_test() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    static SEEN: SpinMutex<Vec<(u32, i32, i32)>> = SpinMutex::new(Vec::new());
+
+    unsafe extern "C" fn record_win_message(ev: isize) -> i32 {
+        let raw = SdlRawEvent::new(ev);
+        SEEN.lock().push(unsafe { (raw.ev_type(), raw.mouse_x(), raw.mouse_y()) });
+        1
+    }
+
+    fn send_middle(ty: u32, stamp: u32, x: i32, y: i32) {
+        let mut buf = [0u8; SDL_EVENT_SIZE];
+        buf[0x00..0x04].copy_from_slice(&ty.to_ne_bytes());
+        buf[0x04..0x08].copy_from_slice(&stamp.to_ne_bytes());
+        if ty != SDL_MOUSEMOTION {
+            buf[0x10] = SDL_BUTTON_MIDDLE;
+        }
+        let raw = SdlRawEvent::new(buf.as_mut_ptr() as isize);
+        unsafe {
+            raw.set_x(x);
+            raw.set_y(y);
+            on_win_message(raw.ptr);
+        }
+    }
+
+    #[test]
+    fn a_press_in_the_same_pump_as_a_release_drags_from_where_the_pointer_was_put_back() {
+        let _guard = pointer_capture::tests::TEST_LOCK.lock();
+        reset_for_test();
+        pointer_capture::reset_for_test();
+        crate::services::camera::service::set_mode_for_test(0);
+        let mut slot = record_win_message as *const () as usize as isize;
+        NEXT_WIN_MSG.store((&raw mut slot).cast::<c_void>(), Ordering::Release);
+        SEEN.lock().clear();
+
+        send_middle(SDL_MOUSEBUTTONDOWN, 1000, 600, 500);
+        send_middle(SDL_MOUSEMOTION, 1100, 1200, 505);
+        // One pump: SDL's own position is still where the hidden pointer went.
+        send_middle(SDL_MOUSEBUTTONUP, 2000, 1200, 505);
+        send_middle(SDL_MOUSEBUTTONDOWN, 2001, 1200, 505);
+        let origin = {
+            let s = STATE.lock();
+            (s.state == DragState::Looking, s.origin_x, s.origin_y)
+        };
+        send_middle(SDL_MOUSEBUTTONUP, 2500, 650, 500);
+        // A hand's re-press, later and elsewhere, is left alone.
+        send_middle(SDL_MOUSEBUTTONDOWN, 2600, 700, 520);
+        send_middle(SDL_MOUSEBUTTONUP, 2700, 700, 520);
+        let seen = core::mem::take(&mut *SEEN.lock());
+
+        crate::services::camera::service::set_mode_for_test(-1);
+        reset_for_test();
+        pointer_capture::reset_for_test();
+
+        assert_eq!(origin, (true, 600, 500));
+        let (down, up) = (SDL_MOUSEBUTTONDOWN, SDL_MOUSEBUTTONUP);
+        assert_eq!(
+            seen,
+            [
+                (down, 600, 500), (up, 600, 500), // the drag's motion is swallowed
+                (down, 600, 500), (up, 600, 500),
+                (down, 700, 520), (up, 700, 520),
+            ]
+        );
+    }
 
     #[test]
     fn action_gate_stays_open_with_hud_hidden_and_yields_to_menus_or_cutscenes() {
