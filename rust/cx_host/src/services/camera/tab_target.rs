@@ -1333,6 +1333,11 @@ fn arm(self_ptr: isize) {
     }
 }
 
+/// Whether a "Quick with preview" cast waits for its key to come up: the aim is where the camera looks, not a click.
+pub fn preview_pending() -> bool {
+    STATE.lock().pending != 0
+}
+
 fn resolve_pending() {
     let self_ptr = {
         let mut s = STATE.lock();

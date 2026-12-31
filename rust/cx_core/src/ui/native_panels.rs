@@ -169,6 +169,24 @@ pub fn is_excluded_scene_name(raw: &[u8]) -> bool {
         || starts_with_ignore_ascii(s, b"guiModelView")
 }
 
+/// True for the scene of a stock window the player opens to work in: conversation, inventory, shop, character sheet,
+/// journal, spellbook, examine, barter, area map, level up. A list of what counts, so a HUD panel it does not know
+/// (chat, quickbar, compass, party bar) is never taken for one.
+pub fn is_window_scene_name(raw: &[u8]) -> bool {
+    let s = strip_scene_gui_prefix(trim_nul(raw));
+    eq_ignore_ascii(s, b"PNL_DIALOG")
+        || eq_ignore_ascii(s, b"PNL_STORE")
+        || eq_ignore_ascii(s, b"PNL_BARTER")
+        || starts_with_ignore_ascii(s, b"PNL_INV")
+        || starts_with_ignore_ascii(s, b"PNL_CHRSHT")
+        || starts_with_ignore_ascii(s, b"PNL_SPELLBOOK")
+        || starts_with_ignore_ascii(s, b"PNL_SPELLMEMORIZ")
+        || starts_with_ignore_ascii(s, b"PNL_JNL")
+        || starts_with_ignore_ascii(s, b"PNL_EXAM")
+        || starts_with_ignore_ascii(s, b"PNL_MAPGEN")
+        || starts_with_ignore_ascii(s, b"PNL_LVLUP")
+}
+
 /// True when `r` covers virtually the whole screen (fade panels, modal dimmers).
 #[inline]
 pub fn is_fullscreen_rect(r: PlaceRect, vp_w: f32, vp_h: f32) -> bool {
@@ -1351,6 +1369,18 @@ mod tests {
         assert!(!is_excluded_scene_name(b"sceneGUI_PNL_CHRSHT"));
         assert!(!is_excluded_scene_name(b"sceneGUI_Viewport_Compass"));
         assert!(!is_excluded_scene_name(b"sceneGUI_Viewport_Partybar"));
+        for w in [
+            &b"sceneGUI_PNL_DIALOG"[..], b"sceneGUI_PNL_INV", b"sceneGUI_pnl_store", b"PNL_CHRSHT2", b"PNL_JNL_PANEL",
+            b"PNL_SPELLBOOK", b"PNL_EXAM_ITEM", b"PNL_BARTER\0junk",
+        ] {
+            assert!(is_window_scene_name(w));
+        }
+        for hud in [
+            &b"sceneGUI_PNL_CHAT"[..], b"PNL_QUICK_BAR", b"PNL_COMPASS", b"PNL_PARTY_BAR", b"PNL_STATUS", b"PNL_IG_PLR_STATE",
+            b"PNL_ACTIONQUEUE", b"PNL_FLOATYTEXT", b"PNL_DM_TASKBAR", b"sceneGUI_InGame", b"",
+        ] {
+            assert!(!is_window_scene_name(hud));
+        }
     }
 
     #[test]

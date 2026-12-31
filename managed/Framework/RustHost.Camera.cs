@@ -11,6 +11,7 @@ internal struct RustCameraUiBridgeConfig
     public nuint AnyKbOwnerCb;
     public nuint AnySuppressCb;
     public nuint AnyBlocksActionCamCb;
+    public nuint AnyFreesCursorCb;
     public nuint ChatWantsKeyCb;
     public nuint CameraCutCb;
     public nuint DbFacadeCb;
@@ -91,7 +92,7 @@ internal struct RustFreeCamToggleResult
 internal struct RustMouseLookReportStats
 {
     public byte DragState, Action, CrosshairVisible, ActionAllowed, MouselookOn, RightDrag, Invert;
-    public byte AssistReady, AssistOn, AutoTarget, FeedbackReady, FeedbackOn, FbAttacking;
+    public byte AssistReady, AssistOn, AutoTarget, FeedbackReady, FeedbackOn, FbAttacking, FreeWhy;
     public float Sens;
     public int Threshold, AssistPx, Looks, Clicks, Actions, WalksRefused, SelfHidden;
     public int Hits, Scanned, Fires, FbSent;

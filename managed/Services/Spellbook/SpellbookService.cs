@@ -26,6 +26,9 @@ public sealed partial class SpellbookService : IExtenderService
         public Window? BookWin, QcWin, RadialWin, CtxWin;
         /// <summary>The server opened the spellbook itself while it had the panel disabled (<see cref="GuiPanels.OpenedOverDisable"/>).</summary>
         public bool BookByServer;
+        /// <summary>The player opened Quickcast since the game started. One that came back from the last session is part of
+        /// the HUD and leaves the action camera alone.</summary>
+        public bool QcCalledUp;
         public readonly SpellbookWindow Book = new();
         public readonly QuickcastWindow Qc = new();
         public readonly SpellRadialWindow Radial = new();
@@ -246,6 +249,7 @@ public sealed partial class SpellbookService : IExtenderService
             OnMouseWheel = dy => !Native.ModalPanelUp() && _s.Qc.MouseWheel(dy),
             OnKey = (k, m) => !Native.ModalPanelUp() && HandleQcInput(_s.Qc.Key((int)k, m)),
             HitTestOverride = (px, py) => _s.Qc.HitTest(px, py) && !Native.ModalPanelUp(),
+            FreesCursor = static () => _s.QcCalledUp && _s.Qc.Open && !SpellbookKnobs.QuickcastLocked.V,
             OnFocusLost = static () => _s.Qc.FocusLost(),
         };
         UiHost.SendToBack(_s.QcWin);
@@ -1706,6 +1710,7 @@ public sealed partial class SpellbookService : IExtenderService
     {
         if (!_s.Ready || !GameGate.InGame || !SpellbookKnobs.QuickcastEnabled.V) return;
         _s.Qc.Open = !_s.Qc.Open;
+        _s.QcCalledUp = _s.Qc.Open;
         PersistQuickcastOpen(_s.Qc.Open);
         if (_s.Qc.Open)
         {

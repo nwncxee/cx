@@ -11,7 +11,7 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
 
 use cx_core::camera::drive::should_suppress_engine_chase;
 use cx_core::camera::solve::{
-    AIM_GAIN, AIM_RATE, EASE_GAIN, GATE_ACTIVE, GATE_COUNT, GATE_NAMES, GATE_NO_MODULE,
+    AIM_GAIN, AIM_RATE, CAMERA_FLAG_DISABLE_COLLISION, EASE_GAIN, GATE_ACTIVE, GATE_COUNT, GATE_NAMES, GATE_NO_MODULE,
     GATE_NOT_WORLD_CAMERA, GATE_OFF, HOLD_CENTERED, HOLD_COMBAT, HOLD_DEAD_ZONE, HOLD_GRACE,
     HOLD_IDLE, HOLD_LATERAL, HOLD_NAMES, HOLD_NO_CREATURE, HOLD_OFF, HOLD_ORBITING, HOLD_RECENTERING,
     JUMP_DEG, PITCH_CEIL, PITCH_FLOOR, Projector, TIE_ZONE, TYPE_CREATURE, YawWatchState, abs_f32,
@@ -19,7 +19,9 @@ use cx_core::camera::solve::{
     pose_quat, quat_forward, rig_pos, settle_collision_flag, smooth_damp, smooth_damp_vec3,
     sqrt_f32, wrap_deg,
 };
+use cx_core::camera::spring_arm::{SpringArm, along, arm_ends, arm_part, floor_ray, over_floor, own_floor_ray};
 use cx_core::camera::stature::fit_rise;
+use cx_core::math::{quat_right, quat_transform};
 
 use crate::engine::abi::{Quat, Vec3};
 use crate::engine::builds;
@@ -31,6 +33,7 @@ use crate::engine::engine_gen::{LayoutId, SymId, fns};
 use crate::runtime::knobs::KnobRef;
 use crate::runtime::service::HostContext;
 use crate::services::camera::drive::CameraDriveCtx;
+use crate::services::camera::scene_ray;
 use crate::platform::sync::SpinMutex;
 
 const REQUIRED_CLASSES: [&str; 7] = [
@@ -144,6 +147,12 @@ static MODES: [ModeKnobs; MODE_COUNT] = [
 ];
 
 static TAB_TILT_KNOB: KnobRef = KnobRef::new(b"tabtarget.tilt");
+static KEEP_CLEAR_KNOB: KnobRef = KnobRef::new(b"actioncam.keepclear");
+
+/// `actioncam.keepclear`: the camera goes where it likes.
+const KEEP_CLEAR_OFF: i32 = 0;
+/// It stops at the walls as well as at the floor.
+const KEEP_CLEAR_WALLS: i32 = 2;
 
 struct CameraState {
     gate: u8,
@@ -161,6 +170,7 @@ struct CameraState {
     head: f32,
     want_no_collision: bool,
     we_set_flag: bool,
+    arm: SpringArm,
 
     grace: f32,
     idle: f32,
@@ -213,6 +223,7 @@ impl CameraState {
             head: 0.0,
             want_no_collision: false,
             we_set_flag: false,
+            arm: SpringArm::new(),
 
             grace: 0.0,
             idle: 0.0,
@@ -393,6 +404,41 @@ pub fn mode_head_yaw(mode: i32) -> f32 {
 #[inline]
 pub fn mode_head_pitch(mode: i32) -> f32 {
     mode_ref(mode).map_or(30.0, |m| m.head_pitch.f32_or(30.0))
+}
+
+/// The eye kept off the floor and, with `walls`, on the character's side of what stands between them. Only tiles and
+/// static placeables count (`scene_ray::cast_static`). Casts outside the state lock: the scene database answers from C#.
+fn keep_clear(pivot: [f32; 3], eye: [f32; 3], q: [f32; 4], walls: bool, dt: f32, cut: bool) -> [f32; 3] {
+    let scene = scene_ray::world_scene();
+    if scene == 0 {
+        return eye;
+    }
+    let vec = |p: [f32; 3]| Vec3 { x: p[0], y: p[1], z: p[2] };
+    let meet = |from: [f32; 3], to: [f32; 3]| {
+        scene_ray::cast_static(scene, vec(from), vec(to)).map(|h| [h.x, h.y, h.z])
+    };
+    // The floor differs where the eye comes to stand after moving in, so it is asked again there.
+    let off_floor = |mut at: [f32; 3]| {
+        for _ in 0..2 {
+            let (from, to) = floor_ray(pivot, at);
+            let under = meet(from, to).or_else(|| own_floor_ray(pivot, at).and_then(|(from, to)| meet(from, to)));
+            let Some(floor) = under else { break };
+            let next = over_floor(pivot, at, floor[2]);
+            if next == at {
+                break;
+            }
+            at = next;
+        }
+        at
+    };
+    let eye = off_floor(eye);
+    if !walls {
+        return eye;
+    }
+    let up = quat_transform(q, [0.0, 1.0, 0.0]);
+    let hits = arm_ends(eye, quat_right(q), up).map(|end| meet(pivot, end));
+    let part = STATE.lock().arm.step(arm_part(pivot, eye, &hits), dt, cut);
+    if part < 1.0 { off_floor(along(pivot, eye, part)) } else { eye }
 }
 
 #[inline]
@@ -985,8 +1031,22 @@ fn adjust(self_ptr: isize, dt: f32) {
         (PITCH_FLOOR, PITCH_CEIL)
     };
 
-    let (pos, q, notify_cut) = {
+    let keep = if mode_action_allowed(mode) && scene_ray::armed() {
+        KEEP_CLEAR_KNOB.i32_or(KEEP_CLEAR_OFF)
+    } else {
+        KEEP_CLEAR_OFF
+    };
+    let mod_ptr = module();
+    let no_collision =
+        mod_ptr != 0 && unsafe { CNWCModule::new(mod_ptr).camera_flags() } & CAMERA_FLAG_DISABLE_COLLISION != 0;
+
+    let (mut pos, q, notify_cut, pivot, keep) = {
         let mut s = STATE.lock();
+        // A server that turned camera collision off itself means it.
+        let keep = if no_collision && !s.we_set_flag { KEEP_CLEAR_OFF } else { keep };
+        if keep != KEEP_CLEAR_WALLS {
+            s.arm = SpringArm::new();
+        }
         if !s.fov_written.is_nan() && s.fov_read != s.fov_written {
             s.fov_rewrites += 1;
         }
@@ -1060,11 +1120,15 @@ fn adjust(self_ptr: isize, dt: f32) {
         s.head = stature.map_or(0.0, |t| t.head);
         let (pos, _) = rig_pos(raw_pos, q, off_x, off_y + s.lift);
         s.offset_on = offset_on;
-        s.want_no_collision = offset_on;
+        s.want_no_collision = offset_on || keep == KEEP_CLEAR_WALLS;
         s.pos = pos;
         s.fov_written = target_fov;
-        (pos, q, did_snap)
+        (pos, q, did_snap, s.s_focus, keep)
     };
+    if keep != KEEP_CLEAR_OFF {
+        pos = keep_clear(pivot, pos, q, keep == KEEP_CLEAR_WALLS, dt, notify_cut);
+        STATE.lock().pos = pos;
+    }
 
     if notify_cut {
         crate::services::camera::bridge::notify_camera_cut();

@@ -20,6 +20,7 @@ static HIT_TEST_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static ANY_KB_OWNER_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static ANY_SUPPRESS_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static ANY_BLOCKS_ACTION_CAM_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static ANY_FREES_CURSOR_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CHAT_WANTS_KEY_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static ALLOY_ON: AtomicBool = AtomicBool::new(false);
 static CAMERA_CUT_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
@@ -37,6 +38,7 @@ pub struct CameraUiBridgeConfig {
     pub any_kb_owner_cb: usize,
     pub any_suppress_cb: usize,
     pub any_blocks_action_cam_cb: usize,
+    pub any_frees_cursor_cb: usize,
     pub chat_wants_key_cb: usize,
     pub camera_cut_cb: usize,
     pub db_facade_cb: usize,
@@ -66,6 +68,7 @@ pub unsafe fn configure(cfg: &CameraUiBridgeConfig) {
         &ANY_BLOCKS_ACTION_CAM_CB,
         unsafe { opt_fn::<UiBoolCb>(cfg.any_blocks_action_cam_cb) },
     );
+    crate::services::store_opt_fn(&ANY_FREES_CURSOR_CB, unsafe { opt_fn::<UiBoolCb>(cfg.any_frees_cursor_cb) });
     crate::services::store_opt_fn(&CHAT_WANTS_KEY_CB, unsafe { opt_fn::<UiBoolCb>(cfg.chat_wants_key_cb) });
     crate::services::store_opt_fn(&CAMERA_CUT_CB, unsafe { opt_fn::<VoidCb>(cfg.camera_cut_cb) });
     crate::services::store_opt_fn(&DB_FACADE_CB, unsafe { opt_fn::<DbCamFacadeCb>(cfg.db_facade_cb) });
@@ -119,6 +122,12 @@ pub fn ui_any_blocks_action_camera() -> bool {
     } else {
         ui_any_suppress_chords()
     }
+}
+
+/// Whether a CX window the player works in is open, so the action camera lets the pointer go.
+#[inline]
+pub fn ui_any_frees_cursor() -> bool {
+    unsafe { crate::services::read_trampoline::<UiBoolCb>(&ANY_FREES_CURSOR_CB) }.is_some_and(|f| unsafe { f() != 0 })
 }
 
 #[inline]
@@ -192,6 +201,7 @@ pub fn clear_for_test() {
     ANY_KB_OWNER_CB.store(core::ptr::null_mut(), Ordering::Release);
     ANY_SUPPRESS_CB.store(core::ptr::null_mut(), Ordering::Release);
     ANY_BLOCKS_ACTION_CAM_CB.store(core::ptr::null_mut(), Ordering::Release);
+    ANY_FREES_CURSOR_CB.store(core::ptr::null_mut(), Ordering::Release);
     CHAT_WANTS_KEY_CB.store(core::ptr::null_mut(), Ordering::Release);
     CAMERA_CUT_CB.store(core::ptr::null_mut(), Ordering::Release);
     DB_FACADE_CB.store(core::ptr::null_mut(), Ordering::Release);

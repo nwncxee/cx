@@ -96,8 +96,10 @@ public sealed unsafe partial class MouseLookService : IExtenderService
         string age = r.FbAgeMs < 0 ? "(none)" : $"{r.FbAgeMs}ms ago";
         string fb = r.FeedbackReady == 0 ? "feedback off (stood down)"
             : FormattableString.Invariant($"feedback {(r.FeedbackOn != 0 ? "on" : "off")}, {r.FbSent} order(s), last {ActionFeedback.Name(r.FbKind)} on 0x{r.FbTarget:x} {age}; {r.FbQueued} pending, {(r.FbAttacking != 0 ? $"attacking 0x{r.FbAiTarget:x}" : "not attacking")}");
+        // auto_free.rs: 1 a window, 2 a target being picked, 4 the pause.
+        string free = r.FreeWhy == 0 ? "" : $" (cursor free:{((r.FreeWhy & 1) != 0 ? " window" : "")}{((r.FreeWhy & 2) != 0 ? " target" : "")}{((r.FreeWhy & 4) != 0 ? " pause" : "")})";
         return FormattableString.Invariant(
-            $"{(r.MouselookOn != 0 ? "on" : "OFF (the stock middle-drag)")}; right-drag {(r.RightDrag != 0 ? "on" : "off")}, middle-drag {(r.MouselookOn != 0 ? "captured" : "stock")}; sensitivity {r.Sens:0.##} invert {r.Invert} threshold {r.Threshold}px | {r.Looks} look(s), {r.Clicks} replayed click(s), state {dragName}, {PointerCapture.Report()}; action camera {(r.ActionAllowed != 0 ? (r.Action != 0 ? "on" : "paused") : "off")}, {r.Actions} capture(s), {r.WalksRefused} walk(s) refused, {r.SelfHidden} self-pick(s) hidden | {assist} | {fb} | {HeadTrackService.Fragment}");
+            $"{(r.MouselookOn != 0 ? "on" : "OFF (the stock middle-drag)")}; right-drag {(r.RightDrag != 0 ? "on" : "off")}, middle-drag {(r.MouselookOn != 0 ? "captured" : "stock")}; sensitivity {r.Sens:0.##} invert {r.Invert} threshold {r.Threshold}px | {r.Looks} look(s), {r.Clicks} replayed click(s), state {dragName}, {PointerCapture.Report()}; action camera {(r.ActionAllowed != 0 ? (r.Action != 0 ? "on" : "paused") : "off")}{free}, {r.Actions} capture(s), {r.WalksRefused} walk(s) refused, {r.SelfHidden} self-pick(s) hidden | {assist} | {fb} | {HeadTrackService.Fragment}");
     }
 }
 

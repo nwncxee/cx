@@ -12,6 +12,7 @@ use cx_core::camera::solve::{
     decide_action_target_activate, feedback_pending_count, feedback_target_offset,
     is_feedback_major, sqrt_f32,
 };
+use cx_core::camera::auto_free::{AutoFree, FREE_PAUSE, FREE_TARGET, FREE_WINDOW, button_bit, is_paused};
 use cx_core::camera::cursor_key::{
     CursorKeyMachine, EV_KEY_DOWN, EV_KEY_UP, EV_MOUSE_DOWN, EV_MOUSE_UP,
 };
@@ -27,7 +28,7 @@ use crate::runtime::knobs::KnobRef;
 use crate::platform::sdl::{
     SDL_BUTTON_MIDDLE, SDL_BUTTON_RIGHT, SDL_EVENT_SIZE, SDL_KEYDOWN, SDL_KEYUP,
     SDL_MOUSEBUTTONDOWN, SDL_MOUSEBUTTONUP, SDL_MOUSEMOTION, SDL_WINDOW_FOCUS_LOST,
-    SDL_WINDOWEVENT, SdlRawEvent, engine_gui_wants_press, viewport_size,
+    SDL_WINDOWEVENT, SdlRawEvent, app_internal, engine_gui_wants_press, viewport_size,
 };
 use crate::runtime::service::HostContext;
 use crate::services::camera::service::{
@@ -35,10 +36,12 @@ use crate::services::camera::service::{
     mode_assist_px, mode_auto_target, mode_enabled, mode_feedback, mode_invert, mode_mouse_look,
     mode_right_drag, mode_sens, mode_threshold, module, player_creature, read_camera_projector,
 };
-use crate::services::camera::bridge::{action_camera_keyboard_free, keyboard_free, ui_hit_test};
+use crate::services::camera::bridge::{
+    action_camera_keyboard_free, keyboard_free, ui_any_frees_cursor, ui_hit_test,
+};
 use crate::services::{read_slot, read_trampoline, store_opt_fn};
 use crate::services::camera::free_cam;
-use crate::services::ui::pointer_capture;
+use crate::services::ui::{native_panels, pointer_capture};
 use crate::services::camera::tab_target;
 use crate::platform::sync::SpinMutex;
 
@@ -87,6 +90,7 @@ struct MouseLookState {
     toggle_code: i32,
     cursor_codes: [CursorCodes; 3],
     cursor_machine: CursorKeyMachine,
+    auto_free: AutoFree,
 
     // AimAssist / ActionFeedback stats
     hits: i32,
@@ -123,6 +127,7 @@ impl MouseLookState {
                 down_b: 0,
                 free: 0,
             },
+            auto_free: AutoFree::new(),
             hits: 0,
             fires: 0,
             scanned: 0,
@@ -140,6 +145,10 @@ impl MouseLookState {
 static STATE: SpinMutex<MouseLookState> = SpinMutex::new(MouseLookState::new());
 static HIDE_HUD_CURSOR: KnobRef = KnobRef::new(b"actioncam.hidehudcursor");
 static UI_HIDE_HUD_CURSOR: KnobRef = KnobRef::new(b"ui.hidehudcursor");
+static SHOW_CROSSHAIR: KnobRef = KnobRef::new(b"actioncam.crosshair");
+static FREE_ON_WINDOW: KnobRef = KnobRef::new(b"actioncam.freeonwindow");
+static FREE_ON_TARGET: KnobRef = KnobRef::new(b"actioncam.freeontarget");
+static FREE_ON_PAUSE: KnobRef = KnobRef::new(b"actioncam.freeonpause");
 
 static ACTION_HELD: AtomicBool = AtomicBool::new(false);
 static CROSSHAIR_VISIBLE: AtomicBool = AtomicBool::new(false);
@@ -184,6 +193,8 @@ pub struct MouseLookReportStats {
     pub feedback_ready: u8,
     pub feedback_on: u8,
     pub fb_attacking: u8,
+    /// Why the pointer is free by itself (`auto_free` bits); 0 when it is not.
+    pub free_why: u8,
     pub sens: f32,
     pub threshold: i32,
     pub assist_px: i32,
@@ -227,7 +238,7 @@ pub fn action_held() -> bool {
 
 #[inline]
 pub fn crosshair_visible() -> bool {
-    CROSSHAIR_VISIBLE.load(Ordering::Acquire) && !hud_crosshair_hidden()
+    CROSSHAIR_VISIBLE.load(Ordering::Acquire) && SHOW_CROSSHAIR.bool_or(true) && !hud_crosshair_hidden()
 }
 
 #[inline]
@@ -417,7 +428,64 @@ pub fn sync_hud_cursor() {
 }
 
 unsafe extern "C" fn on_hud_cursor_tick(_ctx: usize) {
+    refresh_auto_free();
     sync_hud_cursor();
+}
+
+/// Why the action camera should let the pointer go now, as `auto_free` bits.
+fn free_reasons() -> u8 {
+    let mut why = 0;
+    if FREE_ON_WINDOW.bool_or(true) && (ui_any_frees_cursor() || (game_gate::in_game() && native_panels::stock_window_open())) {
+        why |= FREE_WINDOW;
+    }
+    let intern = app_internal();
+    if intern.is_null() {
+        return why;
+    }
+    if FREE_ON_TARGET.bool_or(true) && unsafe { intern.action_target().ptr } != 0 && !tab_target::preview_pending() {
+        why |= FREE_TARGET;
+    }
+    if FREE_ON_PAUSE.bool_or(true) && is_paused(unsafe { intern.pause_state() }) {
+        why |= FREE_PAUSE;
+    }
+    why
+}
+
+/// Once a frame, whether or not the action camera has the pointer now: a reason that began under the options menu must
+/// already hold when the menu closes.
+fn refresh_auto_free() {
+    let why = if mode_action_allowed(mode()) { free_reasons() } else { 0 };
+    STATE.lock().auto_free.hold(why);
+}
+
+fn auto_freed() -> bool {
+    STATE.lock().auto_free.free
+}
+
+/// Counts a press as the event comes in and answers the button a release lifts, which counts only once the event is
+/// handled: that release still belongs to the free pointer.
+fn note_buttons(ev: isize) -> u8 {
+    if ev == 0 {
+        return 0;
+    }
+    let raw = SdlRawEvent::new(ev);
+    match unsafe { raw.ev_type() } {
+        SDL_MOUSEBUTTONDOWN => {
+            let bit = button_bit(unsafe { raw.button() });
+            let mut s = STATE.lock();
+            let down = s.auto_free.buttons | bit;
+            s.auto_free.press(down);
+            0
+        }
+        SDL_MOUSEBUTTONUP => button_bit(unsafe { raw.button() }),
+        SDL_WINDOWEVENT => {
+            if unsafe { raw.window_kind() } == SDL_WINDOW_FOCUS_LOST {
+                STATE.lock().auto_free.press(0);
+            }
+            0
+        }
+        _ => 0,
+    }
 }
 
 pub fn cursor_freed(m: i32) -> bool {
@@ -429,7 +497,14 @@ pub fn cursor_freed(m: i32) -> bool {
 
 #[inline]
 fn action_wanted() -> bool {
-    action_gate_open() && !cursor_freed(mode())
+    action_gate_open() && !cursor_freed(mode()) && !auto_freed()
+}
+
+/// Whether the cursor key answers. One that toggles does not while the pointer is already free by itself: Alt+click in
+/// the inventory would otherwise leave it free after the inventory closes.
+#[inline]
+fn cursor_key_answers(m: i32) -> bool {
+    action_gate_open() && !(mode_alt_toggle(m) && auto_freed())
 }
 
 pub fn feed_cursor_event(ev: isize, gate_open: bool, m: i32) -> bool {
@@ -636,6 +711,17 @@ fn on_action_event(ev: isize) -> i32 {
 }
 
 pub unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
+    let lifted = note_buttons(ev);
+    let r = unsafe { handle_win_message(ev) };
+    if lifted != 0 {
+        let mut s = STATE.lock();
+        let down = s.auto_free.buttons & !lifted;
+        s.auto_free.press(down);
+    }
+    r
+}
+
+unsafe fn handle_win_message(ev: isize) -> i32 {
     if ev == 0 {
         return unsafe { forward_win(ev) };
     }
@@ -661,7 +747,7 @@ pub unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
         }
         return unsafe { forward_win(ev) };
     }
-    let took = !crate::services::hotkeys::input::claims(raw_pre) && feed_cursor_event(ev, action_gate_open(), m);
+    let took = !crate::services::hotkeys::input::claims(raw_pre) && feed_cursor_event(ev, cursor_key_answers(m), m);
     let want = action_wanted();
     if want != action_held() {
         set_action(want);
@@ -1488,6 +1574,7 @@ pub fn report_stats() -> MouseLookReportStats {
         feedback_ready: u8::from(FEEDBACK_READY.load(Ordering::Acquire)),
         feedback_on: u8::from(mode_feedback(m)),
         fb_attacking: u8::from(s.fb_attacking),
+        free_why: s.auto_free.reasons,
         sens: mode_sens(m),
         threshold: mode_threshold(m),
         assist_px: mode_assist_px(m),

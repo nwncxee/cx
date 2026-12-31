@@ -251,9 +251,9 @@ public static class HitTest
     /// <summary>Is this <c>ComputeZValue</c>'s FLOOR probe? Statics-only is its shape, but so is the camera's
     /// top-down branch, and a short near-horizontal segment at eye height is neither -- counting those as
     /// floor misses made the instrument read 28 failures where the real one was a single spot. The engine's
-    /// probe is a vertical segment that descends, so that is the test.</summary>
+    /// probe is a vertical segment that descends, so that is the test. A cast that passes water is CX's own.</summary>
     private static bool IsFloorProbe(in HitQuery q)
-        => RustHost.P18DbSceneHitIsFloorProbe(q.Objects, q.WalkMesh, q.From, q.To);
+        => !q.PassWater && RustHost.P18DbSceneHitIsFloorProbe(q.Objects, q.WalkMesh, q.From, q.To);
 
     /// <summary>Floor casts answered, and the first few per scene named in full. A statics-only cast is
     /// <c>ComputeZValue</c>'s shape, and its answer is what decides whether the engine keeps its Z=9

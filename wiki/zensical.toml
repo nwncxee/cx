@@ -24,6 +24,7 @@ nav = [
     { "Action Queue & Effects List" = "getting-started/hud-panels.md" },
     { "Area Map & Minimap" = "getting-started/map.md" },
     { "Chat Logs" = "getting-started/chat-logs.md" },
+    { "Action Camera" = "getting-started/action-camera.md" },
     { "Photo Mode" = "getting-started/photo-mode.md" },
   ] },
   { "Mods, Assets & Graphics" = [

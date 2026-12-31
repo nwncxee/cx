@@ -8,6 +8,7 @@ using CX.Alloy.Seam;
 using CX.Engine;
 using CX.Framework;
 using CX.Services.Chat;
+using CX.Services.Dialog;
 using CX.Ui;
 
 namespace CX.Services.Camera;
@@ -26,6 +27,11 @@ internal static unsafe class CameraBridge
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static byte AnyBlocksActionCam() => UiHost.AnyBlocksActionCamera ? (byte)1 : (byte)0;
+
+    /// <summary>With the HUD hidden only the conversation still draws, so only it counts.</summary>
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static byte AnyFreesCursor()
+        => (GameGate.InGame ? UiHost.AnyFreesCursor : DialogService.SnapRectOut(out _)) ? (byte)1 : (byte)0;
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static byte ChatWantsKey() => ChatService.WantsKey ? (byte)1 : (byte)0;
@@ -79,6 +85,7 @@ internal static unsafe class CameraBridge
             AnyKbOwnerCb = (nuint)(delegate* unmanaged[Cdecl]<byte>)&AnyKbOwner,
             AnySuppressCb = (nuint)(delegate* unmanaged[Cdecl]<byte>)&AnySuppress,
             AnyBlocksActionCamCb = (nuint)(delegate* unmanaged[Cdecl]<byte>)&AnyBlocksActionCam,
+            AnyFreesCursorCb = (nuint)(delegate* unmanaged[Cdecl]<byte>)&AnyFreesCursor,
             ChatWantsKeyCb = (nuint)(delegate* unmanaged[Cdecl]<byte>)&ChatWantsKey,
             CameraCutCb = (nuint)(delegate* unmanaged[Cdecl]<void>)&CameraCut,
             DbFacadeCb = (nuint)(delegate* unmanaged[Cdecl]<nint, uint*, byte>)&DbFacade,
@@ -121,6 +128,7 @@ public sealed unsafe class CameraService : IExtenderService
         });
         byte kind = RustHost.CameraInit(hooks);
         if (kind == 0) return;
+        SceneRay.Init();
         if (kind == 2)
         {
             DbAnimCamera.FeelBefore = &DbBefore;
