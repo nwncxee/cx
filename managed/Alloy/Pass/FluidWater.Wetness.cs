@@ -504,8 +504,16 @@ internal static partial class FluidWater
         s.WetDripCount = dripCount;
     }
 
+    /// <summary>A drop leaves its body at least this far above the feet, or it would land as it comes up, m.</summary>
+    private const float DripClearM = 0.14f;
+
+    /// <summary>How far round the spot it leaves from a drop comes up, m. Past the 0.01 that marks a dripping mover.</summary>
+    private const float DripSpotM = 0.02f;
+
     /// <summary>Append emerging dripping objects into unused <c>uFlMoverPos/Vel</c> slots using negative radius
-    /// (<c>mp.w &lt; -0.01</c>, skipped by <c>cx_flrip_cs</c> and read by <c>cx_flpart_cs</c>).</summary>
+    /// (<c>mp.w &lt; -0.01</c>, skipped by <c>cx_flrip_cs</c> and read by <c>cx_flpart_cs</c>): a drop comes up within that
+    /// radius of xy and between the heights <c>mv.w</c> and <c>mv.x</c>. That is one spot of the body as it is posed, another
+    /// one each frame; a thing with no mesh to pose drips round its middle, no higher than its box.</summary>
     private static int AppendDripMovers(FluidWaterState s, int count)
     {
         if (count >= MaxMovers || s.WetDripCount <= 0) return count;
@@ -517,10 +525,21 @@ internal static partial class FluidWater
             for (int i = 0; i < s.WetCount && count < MaxMovers; i++)
             {
                 ref WetObjectEntry e = ref s.WetEntries[i];
-                if (e.IsCreature != wantCreature || e.InWater || e.DripRate <= 0f) continue;
-                float r = Math.Clamp(e.Radius, 0.25f, 1.2f);
-                s.MoverPos[count] = new Vector4(e.PosX, e.PosY, e.BaseZ, -r);
-                s.MoverVel[count] = new Vector4(e.WetTopZ, e.Wetness, e.DripRate, 0f);
+                if (e.IsCreature != wantCreature || e.InWater || e.DripRate <= 0f || !SceneDb.ObjVisible[e.ObjIdx]) continue;
+                float lo = e.BaseZ + DripClearM, hi = e.WetTopZ;
+                if (DbAnim.SurfaceSpot(e.ObjId, lo, hi, (uint)e.LastSeenFrame, out Vector3 at, out int parts))
+                {
+                    s.MoverPos[count] = new Vector4(at.X, at.Y, e.BaseZ, -DripSpotM);
+                    s.MoverVel[count] = new Vector4(at.Z, e.Wetness, e.DripRate, at.Z);
+                }
+                else if (parts == 0)
+                {
+                    float boxTop = SceneDb.HitObjBMax[e.ObjIdx].Z;
+                    if (SceneDb.HitObjBMin[e.ObjIdx].Z <= boxTop) hi = MathF.Min(hi, boxTop);
+                    s.MoverPos[count] = new Vector4(e.PosX, e.PosY, e.BaseZ, -Math.Clamp(e.Radius, 0.25f, 1.2f));
+                    s.MoverVel[count] = new Vector4(MathF.Max(hi, lo + 0.16f), e.Wetness, e.DripRate, lo);
+                }
+                else continue;
                 count++;
             }
         }

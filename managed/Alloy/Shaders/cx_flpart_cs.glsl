@@ -163,7 +163,8 @@ void main()
     if (p.velLife.w <= 0.0 || any(isnan(p.posAge)) || any(isnan(p.velLife)))
     {
         // Race-free per-thread drip spawning: each frame a sliding window of 2*moverCount dead slots
-        // checks dripping wet objects encoded with negative radius (mp.w < -0.01) in uFlMoverPos/Vel.
+        // checks dripping wet objects encoded with negative radius (mp.w < -0.01) in uFlMoverPos/Vel: a drop
+        // comes up within that radius of mp.xy, between the heights mv.w and mv.x. mp.z is the floor.
         int moverCount = clamp(uFlCounts.x, 0, CX_FLUID_MAX_MOVERS);
         if (moverCount > 0 && (uFlCounts.z & 2) != 0 && uFlLook.w > 0.01 && dt > 1e-4)
         {
@@ -187,11 +188,9 @@ void main()
                         float rSz = CxPartRand(uvec3(id, mIdx, seed + 5u));
                         float rVx = CxPartRand(uvec3(id, mIdx, seed + 6u));
                         float rVy = CxPartRand(uvec3(id, mIdx, seed + 7u));
-                        float rad = clamp(-mp.w, 0.25, 1.2) * (0.25 + 0.55 * sqrt(rRad));
+                        float rad = min(-mp.w, 1.2) * (0.25 + 0.55 * sqrt(rRad));
                         float ang = rAng * 6.2831853;
-                        float zLo = mp.z + 0.14;
-                        float zHi = max(mv.x, zLo + 0.16);
-                        vec3 spawnPos = vec3(mp.x + cos(ang) * rad, mp.y + sin(ang) * rad, mix(zLo, zHi, rZ));
+                        vec3 spawnPos = vec3(mp.x + cos(ang) * rad, mp.y + sin(ang) * rad, mix(mv.w, max(mv.x, mv.w), rZ));
                         vec3 spawnVel = vec3((rVx - 0.5) * 0.22, (rVy - 0.5) * 0.22, -0.22 - 0.30 * rSz);
                         p.posAge = vec4(spawnPos, 0.0);
                         p.velLife = vec4(spawnVel, mix(0.55, 0.95, rSz));

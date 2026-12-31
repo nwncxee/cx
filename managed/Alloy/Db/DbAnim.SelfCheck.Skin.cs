@@ -78,6 +78,7 @@ public static unsafe partial class DbAnim
         SceneDb.Scenes.Free(scene);
         BoneTableForm(check);
         BoneMapOfRoot(check);
+        SurfaceOfBody(check);
         GraftedBoneNames(check);
         HostRetree(check);
         BoundaryStitch(check);
@@ -348,6 +349,74 @@ public static unsafe partial class DbAnim
         SceneDb.PieceDropAll(body);
         SceneDb.ObjSeamFlags[pi] &= ~(uint)SeamFlag.Composed;
         SceneDb.SetAttachTo(pi, default);
+        Drop(piece);
+        Drop(body);
+        SceneDb.Scenes.Free(scene);
+    }
+
+    /// <summary>Water leaves a body where its meshes are. A rigid hand is 0.6 m out from <c>mid</c>, and a skinned mesh of a
+    /// grafted piece rides the body's <c>leaf</c>. Oracle: the fixture's own numbers, one place per mesh, and again after both
+    /// bones moved.</summary>
+    private static void SurfaceOfBody(Checker check)
+    {
+        ModelDef bm = Chain(), pm = Chain();
+        bm.Nodes[1].Kind = NodeKind.TriMesh;
+        bm.Nodes[1].Mesh = new MeshDef { Positions = new[] { new Vector3(0.6f, 0f, 0f) }, BMax = new Vector3(0.6f, 0f, 0f) };
+        pm.Nodes[1].Kind = NodeKind.Skin;
+        pm.Nodes[1].Mesh = new MeshDef { Positions = new[] { new Vector3(0f, 0.1f, 0f) }, BMax = new Vector3(0f, 0.6f, 0f) };
+        pm.Nodes[1].Skin = new SkinDef
+        {
+            BoneNodes = new[] { -1, -1, 0 },
+            BoneNodesAreMap = true,
+            BindRotation = new[] { Quaternion.Identity, Quaternion.Identity, Quaternion.Identity },
+            BindTranslation = new[] { Vector3.Zero, Vector3.Zero, Vector3.Zero },
+            Weights = new[] { new Vector4(1f, 0f, 0f, 0f) },
+            Bones = new[] { 0u },
+        };
+        DbId scene = SceneDb.Scenes.Alloc();
+        DbId body = Subject(bm, scene, out int bodyFirst), piece = Subject(pm, scene, out int first);
+        int pi = piece.Index, hand = bodyFirst + 1, skin = first + 1;
+        foreach ((int p, PartKind kind, MeshDef mesh) in new[] { (hand, PartKind.Mesh, bm.Nodes[1].Mesh!), (skin, PartKind.Skin, pm.Nodes[1].Mesh!) })
+        {
+            SceneDb.PartKindOf[p] = kind;
+            SceneDb.PartMeshDef[p] = mesh;
+            SceneDb.PartLodTree[p] = 0;
+        }
+        ScanTree(pi);
+        SceneDb.SetAttachTo(pi, body);
+        SceneDb.SetAttachPart(pi, bodyFirst + 2);
+        SceneDb.ObjSeamFlags[pi] |= (uint)SeamFlag.Composed;
+        check.Expect(SceneDb.PieceLink(body, piece), "the piece would not link onto the body");
+        Moved(body.Index); Finish(body);
+        Moved(pi); Finish(piece);
+
+        void Spots(string when, Vector3 wantHand, Vector3 wantSkin)
+        {
+            int hands = 0, skins = 0, off = 0;
+            Vector3 stray = default;
+            for (uint f = 0; f < 64; f++)
+            {
+                if (!SurfaceSpot(body, 0.14f, 9f, f, out Vector3 at, out int parts) || parts != 2) { off++; continue; }
+                if (NearV(at, wantHand)) hands++;
+                else if (NearV(at, wantSkin)) skins++;
+                else { off++; stray = at; }
+            }
+            check.Expect(hands > 0 && skins > 0 && off == 0,
+                         $"{when}, water leaves a body from its meshes alone (hand {hands}, skin {skins}, elsewhere {off}, at {stray})");
+        }
+        Spots("at rest", new Vector3(0.6f, 0f, 1f), new Vector3(0f, 0.1f, 2f));
+        SceneDb.PartPos[bodyFirst + 1] = new Vector3(1f, 2f, 1.5f);
+        Moved(body.Index); Finish(body);
+        Spots("posed", new Vector3(1.6f, 2f, 1.5f), new Vector3(1f, 2.1f, 2.5f));
+        bool low = true;
+        for (uint f = 0; f < 64; f++) low &= !SurfaceSpot(body, 0.14f, 1.2f, f, out _, out _);
+        check.Expect(low, "...and from none above the wet line");
+
+        Unskin(skin);
+        SceneDb.PieceDropAll(body);
+        SceneDb.ObjSeamFlags[pi] &= ~(uint)SeamFlag.Composed;
+        SceneDb.SetAttachTo(pi, default);
+        foreach (int p in new[] { hand, skin }) { SceneDb.PartMeshDef[p] = null; SceneDb.PartKindOf[p] = PartKind.Dummy; }
         Drop(piece);
         Drop(body);
         SceneDb.Scenes.Free(scene);
