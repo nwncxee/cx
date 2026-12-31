@@ -1,3 +1,4 @@
+using System;
 using CX.Framework;
 using CX.Ui;
 using CX.Services.Setup;
@@ -11,8 +12,9 @@ namespace CX.Services.Inventory;
 internal static class InventoryKnobs
 {
     internal static readonly KnobGroup G;
-    internal static readonly Knob<bool> Enabled, DragDrop, Search, Kilograms, AboveNui, Placed, TakeAll, MovePage, Sort, DragScroll, ClickGrab, EscClosesContainerFirst;
-    internal static readonly Knob<string> Mode;
+    internal static readonly Knob<bool> Enabled, DragDrop, Search, Kilograms, AboveNui, Placed, TakeAll, MovePage, Sort, DragScroll, ClickGrab, EscClosesContainerFirst,
+        SortColumns, SortUnusableLast, SortUnknownTogether, SortMerge;
+    internal static readonly Knob<string> Mode, SortBy, SortFrom;
     internal static readonly Knob<float> Size, Opacity, MovePace, X, Y;
     internal static readonly TextStyle Text;
     internal static readonly WindowPlacement Placement;
@@ -21,6 +23,22 @@ internal static class InventoryKnobs
 
     /// <summary>The <see cref="Mode"/> values: vanilla page tabs, or one view scrolling through every page.</summary>
     internal const string ModeTabbed = "tabbed", ModeScrolled = "scrolled";
+
+    /// <summary>The <see cref="SortBy"/> values, in the order of <c>RustHost.InvOrder*</c>, and the <see cref="SortFrom"/> ones, in that of
+    /// the bits <c>RustHost.InvPackRight</c> and <c>InvPackBottom</c>; and as the settings and the Sort menu name them.</summary>
+    internal static readonly string[] SortOrders = { "fit", "kind", "value", "weight", "name" },
+                                      SortCorners = { "topleft", "topright", "bottomleft", "bottomright" },
+                                      SortOrderNames = { "Best fit", "Kind", "Value", "Weight", "Name" },
+                                      SortCornerNames = { "Top left", "Top right", "Bottom left", "Bottom right" };
+
+    /// <summary>How the player wants a sort to arrange the items.</summary>
+    internal static RustSortHow SortHow() => new()
+    {
+        Order = (byte)Math.Max(0, Array.IndexOf(SortOrders, SortBy.V)),
+        Pack = (byte)(Math.Max(0, Array.IndexOf(SortCorners, SortFrom.V)) | (SortColumns.V ? RustHost.InvPackDown : 0)),
+        Opts = (byte)((SortUnusableLast.V ? RustHost.InvOptUnusableLast : 0) | (SortUnknownTogether.V ? RustHost.InvOptUnknownTogether : 0)
+                      | (SortMerge.V ? RustHost.InvOptMerge : 0)),
+    };
 
     static InventoryKnobs()
     {
@@ -53,6 +71,18 @@ internal static class InventoryKnobs
         Sort = G.Toggle("sort", "Sort button", true,
                         help: "Adds a Sort button to the backpack. Its menu sorts one page or all of them, locks items in their places so that they come back to them, and sets what each page is for. Alt+click locks a single item.",
                         changed: InventoryService.Relayout).AllowServer();
+        SortBy = G.Dropdown("sortby", "Sort by", SortOrders, SortOrders[0], SortOrderNames,
+                            help: "What a sort puts first. Best fit packs big items before small ones and leaves the most room. Kind keeps armor, weapons, potions and so on apart. Value and Weight start with the highest. Small items fill the gaps between larger ones.").AllowServer();
+        SortFrom = G.Dropdown("sortfrom", "Sort from", SortCorners, SortCorners[0], SortCornerNames,
+                              help: "The corner of a page that a sort fills first.").AllowServer();
+        SortColumns = G.Toggle("sortcolumns", "Sort down the columns", false,
+                               help: "Fills a page column by column. Off fills it row by row.").AllowServer();
+        SortUnusableLast = G.Toggle("sortunusable", "Sort unusable items last", false,
+                                    help: "Puts items your character cannot use after all others.").AllowServer();
+        SortUnknownTogether = G.Toggle("sortunidentified", "Sort unidentified items together", false,
+                                       help: "Puts unidentified items together, after the identified ones. Sorting by value always does.").AllowServer();
+        SortMerge = G.Toggle("sortmerge", "Merge stacks when sorting", false,
+                             help: "Puts stacks of the same item together before a sort. A locked stack takes from others and is never emptied. If an emptied stack was on your quickbar, its slot stops working.").AllowServer();
         MovePace = G.Slider("movepace", "Wait between moves", 0.5f, 5f, 0.1f, 0.5f, " s",
                             help: "On a server, the least time between two requests while Sort, Move page or Take all works through many items. They wait longer by themselves when the server is slow to answer. Single player does not wait.").AllowServer();
         Places = G.Bag("lock");

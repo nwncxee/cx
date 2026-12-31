@@ -453,6 +453,10 @@ public static unsafe partial class EngineLayout
     public static readonly int ItemPropertyType = Field<ushort>("CNWItemProperty", "propertyName");
     /// <inheritdoc cref="ItemPropertyStride"/>
     public static readonly int ItemPropertySubType = Field<ushort>("CNWItemProperty", "subType");
+    /// <summary>CNWCItem: a suit of armor's base armour class, the row of <c>armor.2da</c> (<c>int</c>); set for base item 16 only,
+    /// by <c>CNWCMessage::HandleServerToPlayerActiveItemProperties</c> (Linux nm @0x7613d0 <c>item+0x1d8</c>, Windows rva 0x76bd30
+    /// <c>item+0x1b8</c>).</summary>
+    public static readonly int ItemArmorValue = Field<int>("CNWCItem", "armorValue");
     /// <summary>CNWBaseItem (a 200-byte record of <c>baseitems.2da</c>, reached through
     /// <see cref="SymbolMap.GetBaseItem"/>): the <b>equippable-slot bitmask</b>. The whole client-side equip
     /// rule is <c>(base-&gt;equipSlots &amp; invbox-&gt;slotMask) != 0</c>. Identical on both builds, paired

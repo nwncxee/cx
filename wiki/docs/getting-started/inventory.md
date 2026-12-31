@@ -42,15 +42,44 @@ Press **Sort** in the backpack's bottom bar to open its menu:
 
 | Entry | What it does |
 | --- | --- |
-| Sort this page | Packs the items of this page from its top left corner. If the page is full, an item may wait on another page for a moment |
+| Sort this page | Packs the items of this page. If the page is full, an item may wait on another page for a moment |
 | Sort all pages | Packs all pages, and fills the first ones first |
 | Put locked items back | Brings every locked item back to its place, and moves other items only to make room for it |
 | Lock or unlock single items | Click the items you want to lock, one by one. Click one again to unlock it. Press **Done** or **Escape** when you are finished |
 | Lock this page's items in their places | Each item keeps the cells it is in now. If you dragged a box around some items first, only those are locked |
 | Unlock this page's places, Unlock every place | Gives the locked places up |
 | Page I is for | Sets which kinds of item the page takes when you sort all pages |
+| Sort by | Sets the order, see below |
+| Sort from | Sets the corner of a page that is filled first, and whether a page is filled row by row or down the columns |
+| Merge stacks when sorting | Puts stacks of the same item together before the sort. Off at first |
 
-A sort puts tall items first, then wide ones, and groups items of the same size by kind and name.
+### The order
+
+| Sort by | What comes first |
+| --- | --- |
+| Best fit | Tall items, then wide ones. Items of the same size are grouped by kind and name. This leaves the most room |
+| Kind | Armor and clothing, then weapons, potions and scrolls, jewelry and wands, and everything else. Kinds are kept apart |
+| Value | The most valuable item or stack. Plot items count as worth nothing, and items you have not identified come last |
+| Weight | The heaviest item or stack |
+| Name | A to Z |
+
+In every order but Kind, a small item can fill a gap that larger ones before it left. Best fit is the order at first.
+
+Tick **Unusable items last** to put what your character cannot use after everything else, and **Unidentified items together** to do the
+same with items you have not identified.
+
+If the backpack is too full to keep the order, the sort packs items by size instead and tells you.
+
+The game does not tell CX about everything. A bag counts by its own weight, without what is in it, and an item with a property that
+makes it lighter counts by its normal weight.
+
+### Merging stacks
+
+With **Merge stacks when sorting** on, a sort first puts part stacks of the same item together. A locked stack takes from the others
+but is never emptied. This cannot be undone, and if an emptied stack was on your quickbar, that slot stops working.
+
+CX merges only stacks with the same name and the same price for one. The game checks them again, but not every property. If your
+server has items that look the same and differ in a hidden way, leave this off.
 
 ### Locked places
 
@@ -80,4 +109,4 @@ Like the group moves above, a sort asks the server for one thing at a time, on a
 
 Press **Stop**, press **Escape** or close the window to end a sort early. What has moved stays moved, so an item may be left waiting on another page. Sort all pages to bring it back in order.
 
-Turn the button off with `inventory.sort`. A server can hold this setting too.
+Turn the button off with `inventory.sort`. A server can hold this setting and those of the menu too. What it holds cannot be picked.

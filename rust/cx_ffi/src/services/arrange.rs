@@ -3,7 +3,7 @@
 
 use core::{ptr, slice};
 
-use cx_core::services::arrange::{self as core_sort, HOME_MAX, Home, PAGES, SORT_END_CHANGED, SORT_MAX, SORT_OFF, SortItem, SortRun};
+use cx_core::services::arrange::{self as core_sort, HOME_MAX, Home, PAGES, SORT_END_CHANGED, SORT_MAX, SORT_OFF, SortFacts, SortHow, SortItem, SortRun};
 use cx_core::services::inventory::InvRect;
 use cx_core::services::transfer::STEP_DONE;
 use cx_host::services::hud::arrange as host;
@@ -54,30 +54,35 @@ unsafe fn page_roles(roles: *const u8) -> Option<[u8; PAGES]> {
     (!roles.is_null()).then(|| core::array::from_fn(|p| unsafe { *roles.add(p) }))
 }
 
-/// `name_key`: the ordering key, and the hash into `out_hash`.
+/// `name_key` into the item at `at`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_inv_sort_name(name: *const u8, len: usize, out_hash: *mut u32) -> u64 {
-    let (key, hash) = core_sort::name_key(unsafe { bytes_from_raw(name, len) });
-    if let Some(out) = unsafe { out_hash.as_mut() } {
-        *out = hash;
+pub unsafe extern "C" fn cxrs_inv_sort_name(at: *mut SortItem, name: *const u8, len: usize) {
+    if let Some(item) = unsafe { at.as_mut() } {
+        (item.name, item.name_hash) = core_sort::name_key(unsafe { bytes_from_raw(name, len) });
     }
-    key
 }
 
-/// The kind of each of `count` base items, a byte each into `out`.
+/// The facts of each of `count` items, into `out`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_inv_sort_kinds(bases: *const u32, count: usize, out: *mut u8) {
-    if bases.is_null() || !bases.is_aligned() || out.is_null() || count == 0 || count > SORT_MAX {
+pub unsafe extern "C" fn cxrs_inv_sort_facts(oids: *const u32, count: usize, out: *mut SortFacts) {
+    if oids.is_null() || !oids.is_aligned() || out.is_null() || !out.is_aligned() || count == 0 || count > SORT_MAX {
         return;
     }
-    host::base_kinds(unsafe { slice::from_raw_parts(bases, count) }, unsafe { slice::from_raw_parts_mut(out, count) });
+    host::item_facts(unsafe { slice::from_raw_parts(oids, count) }, unsafe { slice::from_raw_parts_mut(out, count) });
 }
 
-/// `SortRun::start`; `roles` points at `PAGES` bytes.
+/// `SortRun::start`; `roles` points at `PAGES` bytes. No `how` is the default one.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_inv_sort_start(run: *mut SortRun, only: i32, pages: i32, roles: *const u8, homes_only: u8) {
+pub unsafe extern "C" fn cxrs_inv_sort_start(
+    run: *mut SortRun,
+    only: i32,
+    pages: i32,
+    roles: *const u8,
+    homes_only: u8,
+    how: *const SortHow,
+) {
     if let (Some(run), Some(roles)) = (unsafe { run.as_mut() }, unsafe { page_roles(roles) }) {
-        run.start(only, pages, roles, homes_only != 0);
+        run.start(only, pages, roles, homes_only != 0, unsafe { how.as_ref() }.copied().unwrap_or_default());
     }
 }
 
@@ -97,7 +102,8 @@ pub unsafe extern "C" fn cxrs_inv_sort_plan(run: *mut SortRun, at: *mut SortItem
     run.plan(items, unsafe { homes(home, home_count) })
 }
 
-/// `SortRun::step`; `out` takes the item's index and the cell, or the page as its row. Lists it cannot take end the run.
+/// `SortRun::step`; `out` takes the item's index and the cell, the page as its row, or the other item's index as its column. Lists
+/// it cannot take end the run.
 #[allow(clippy::too_many_arguments)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_inv_sort_step(
@@ -109,6 +115,7 @@ pub unsafe extern "C" fn cxrs_inv_sort_step(
     streamed: i32,
     seen: u8,
     answer: u8,
+    stack: i32,
     now_ms: i64,
     pace_ms: i64,
     out: *mut [i32; 3],
@@ -120,7 +127,7 @@ pub unsafe extern "C" fn cxrs_inv_sort_step(
         (run.phase, run.end) = (SORT_OFF, SORT_END_CHANGED);
         return STEP_DONE;
     };
-    let (act, index, x, row) = run.step(items, now, streamed, seen, answer, now_ms, pace_ms);
+    let (act, index, x, row) = run.step(items, now, streamed, seen, answer, stack, now_ms, pace_ms);
     if let Some(out) = unsafe { out.as_mut() } {
         *out = [index, x, row];
     }
@@ -214,9 +221,11 @@ mod tests {
 
     #[test]
     fn abi_struct_sizes_and_alignments() {
-        assert_eq!((size_of::<SortItem>(), align_of::<SortItem>()), (56, 8));
+        assert_eq!((size_of::<SortItem>(), align_of::<SortItem>()), (96, 8));
         assert_eq!((size_of::<SortRun>(), align_of::<SortRun>()), (80, 8));
         assert_eq!((size_of::<Home>(), align_of::<Home>()), (28, 4));
+        assert_eq!((size_of::<SortFacts>(), align_of::<SortFacts>()), (20, 4));
+        assert_eq!((size_of::<SortHow>(), align_of::<SortHow>()), (3, 1));
     }
 
     #[test]
@@ -242,9 +251,12 @@ mod tests {
 
             let mut now = [InvRect { oid: 1, x: 2, y: 0, w: 1, h: 1 }, InvRect { oid: 2, x: 6, y: 3, w: 1, h: 1 }];
             let step = |run: &mut SortRun, all: &mut [SortItem], now: &[InvRect], answer, ms, out: &mut [i32; 3]| {
-                cxrs_inv_sort_step(run, all.as_mut_ptr(), all.len(), now.as_ptr(), now.len(), 0, 1, answer, ms, 0, out)
+                cxrs_inv_sort_step(run, all.as_mut_ptr(), all.len(), now.as_ptr(), now.len(), 0, 1, answer, 0, ms, 0, out)
             };
-            cxrs_inv_sort_start(&mut run, 0, 6, roles.as_ptr(), 0);
+            cxrs_inv_sort_start(&mut run, 0, 6, roles.as_ptr(), 0, &SortHow { order: 3, pack: 5, opts: 3 });
+            assert_eq!(run.how, SortHow { order: 3, pack: 5, opts: 3 });
+            run = SortRun::default();
+            cxrs_inv_sort_start(&mut run, 0, 6, roles.as_ptr(), 0, ptr::null());
             assert_eq!(step(&mut run, &mut all, &now, 0, 0, &mut out), STEP_PLAN);
             assert_eq!(cxrs_inv_sort_plan(&mut run, all.as_mut_ptr(), 2, home.as_mut_ptr(), 1), 1, "the locked one stays");
             assert_eq!((all[1].to_x, all[1].to_y, home[0].oid), (0, 0, 1));
@@ -259,9 +271,8 @@ mod tests {
             let len = cxrs_inv_roles_encode([1, 0, 128, 3, 0, 0].as_ptr(), saved.as_mut_ptr(), saved.len());
             cxrs_inv_roles_decode(saved.as_ptr(), len, read.as_mut_ptr());
             assert_eq!(read, [1, 0, 128, 3, 0, 0]);
-            let mut hash = 0;
-            assert_eq!(cxrs_inv_sort_name(b"a".as_ptr(), 1, &mut hash), 0x61 << 56);
-            assert_eq!(hash, 0xe40c_292c);
+            cxrs_inv_sort_name(&mut all[0], b"a".as_ptr(), 1);
+            assert_eq!((all[0].name, all[0].name_hash), ([0x61 << 56, 0, 0, 0], 0xe40c_292c));
         }
     }
 
@@ -270,20 +281,21 @@ mod tests {
         let mut one = [SortItem { oid: 1, w: 1, h: 1, x: 3, ..SortItem::default() }];
         let (roles, mut run) = ([0u8; PAGES], SortRun::default());
         unsafe {
-            cxrs_inv_sort_start(ptr::null_mut(), 0, 6, roles.as_ptr(), 0);
-            cxrs_inv_sort_start(&mut run, 0, 6, ptr::null(), 0);
+            cxrs_inv_sort_start(ptr::null_mut(), 0, 6, roles.as_ptr(), 0, ptr::null());
+            cxrs_inv_sort_name(ptr::null_mut(), ptr::null(), 0);
+            cxrs_inv_sort_start(&mut run, 0, 6, ptr::null(), 0, ptr::null());
             assert_eq!(run.phase, SORT_OFF);
             cxrs_inv_sort_halt(ptr::null_mut());
-            cxrs_inv_sort_kinds(ptr::null(), 1, ptr::null_mut());
+            cxrs_inv_sort_facts(ptr::null(), 1, ptr::null_mut());
             cxrs_inv_roles_decode(ptr::null(), 0, ptr::null_mut());
             assert_eq!(cxrs_inv_sort_plan(ptr::null_mut(), one.as_mut_ptr(), 1, ptr::null_mut(), 0), 0);
-            cxrs_inv_sort_start(&mut run, 0, 6, roles.as_ptr(), 0);
+            cxrs_inv_sort_start(&mut run, 0, 6, roles.as_ptr(), 0, ptr::null());
             assert_eq!(cxrs_inv_sort_plan(&mut run, one.as_mut_ptr(), SORT_MAX + 1, ptr::null_mut(), 0), 0);
             assert_eq!(cxrs_inv_sort_plan(&mut run, one.as_mut_ptr(), 1, ptr::null_mut(), 5), 1, "no places");
-            assert_eq!(cxrs_inv_sort_step(&mut run, one.as_mut_ptr(), 1, ptr::null(), 1, 0, 1, 0, 0, 0, ptr::null_mut()), STEP_DONE);
+            assert_eq!(cxrs_inv_sort_step(&mut run, one.as_mut_ptr(), 1, ptr::null(), 1, 0, 1, 0, 0, 0, 0, ptr::null_mut()), STEP_DONE);
             assert_eq!((run.phase, run.end), (SORT_OFF, SORT_END_CHANGED), "it does not hang");
-            assert_eq!(cxrs_inv_sort_step(&mut run, one.as_mut_ptr(), 0, ptr::null(), 0, 0, 1, 0, 0, 0, ptr::null_mut()), STEP_WAIT);
-            assert_eq!(cxrs_inv_sort_step(ptr::null_mut(), one.as_mut_ptr(), 1, ptr::null(), 0, 0, 1, 0, 0, 0, ptr::null_mut()), STEP_DONE);
+            assert_eq!(cxrs_inv_sort_step(&mut run, one.as_mut_ptr(), 0, ptr::null(), 0, 0, 1, 0, 0, 0, 0, ptr::null_mut()), STEP_WAIT);
+            assert_eq!(cxrs_inv_sort_step(ptr::null_mut(), one.as_mut_ptr(), 1, ptr::null(), 0, 0, 1, 0, 0, 0, 0, ptr::null_mut()), STEP_DONE);
             assert_eq!(cxrs_inv_homes_decode(ptr::null(), 0, ptr::null_mut()), 0);
             assert_eq!(cxrs_inv_homes_lock(ptr::null_mut(), 0, one.as_mut_ptr(), 1), 0);
             assert_eq!(cxrs_inv_homes_unlock(ptr::null_mut(), 3, 0), 0);

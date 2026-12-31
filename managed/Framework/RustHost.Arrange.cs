@@ -9,12 +9,39 @@ namespace CX.Framework;
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustSortItem
 {
-    /// <summary>The name as <see cref="RustHost.InvSortName"/> folds it.</summary>
-    public ulong Name;
+    private ulong _name0, _name1, _name2, _name3;
     public uint Oid, Base, NameHash;
     public int Stack, X, Y, W, H, ToX, ToY;
+    /// <summary>What <see cref="RustHost.InvSortFacts"/> says of it.</summary>
+    public uint Value;
+    public int Weight;
+    public uint Alike;
+    public int MaxStack;
+    /// <summary><see cref="Flags"/>: <see cref="RustHost.InvSortOurs"/> and the two beside it.</summary>
     public byte Kind, Flags;
-    private byte _state, _p0, _p1, _p2, _p3, _p4;
+    private byte _state;
+    /// <summary>How many stacks like it the server did not put it together with; kept from one sort to the next.</summary>
+    public byte Apart;
+    private int _p0;
+}
+
+/// <summary>What the engine knows of an item that a sort orders by: the whole stack's worth in gold and weight in tenths of a pound,
+/// which stacks it may be put together with, how many a stack holds, and its kind.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustSortFacts
+{
+    public uint Value;
+    public int Weight;
+    public uint Alike;
+    public int MaxStack;
+    public byte Kind;
+}
+
+/// <summary>How a sort arranges the items: <c>RustHost.InvOrder*</c>, <c>InvPack*</c> and <c>InvOpt*</c>.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustSortHow
+{
+    public byte Order, Pack, Opts;
 }
 
 /// <summary>A place the player locked, and the base item and name it is kept for. <see cref="Oid"/>: that item in this
@@ -31,13 +58,16 @@ internal struct RustHome
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustSortRun
 {
-    /// <summary>0 none under way, 1 its pages are being read, <see cref="RustHost.InvSortRuns"/>.</summary>
+    /// <summary>0 none under way, 1 its pages are being read, <see cref="RustHost.InvSortRuns"/>,
+    /// <see cref="RustHost.InvSortMerges"/>.</summary>
     public byte Phase;
     public byte Halted, End;
     private byte _replans, _only, _pages, _homesOnly, _unread;
     private ulong _roles;
     public int Current, AtX, AtY, Sends, Budget, Far, Left, Stuck, Refused;
-    private int _p0;
+    public RustSortHow How;
+    /// <summary>0 the order asked for was kept, <see cref="RustHost.InvTierGaps"/>, <see cref="RustHost.InvTierSize"/>.</summary>
+    public byte Tier;
     private long _sentAtMs, _nextAtMs, _pageAtMs;
 }
 
@@ -46,10 +76,21 @@ public static unsafe partial class RustHost
     /// <summary>The most items a sort takes, and places a player can lock: every cell of the backpack.</summary>
     internal const int InvSortMax = 360;
     /// <summary>A sort step's own requests beside <see cref="InvStepSend"/> and <see cref="InvStepDone"/>: the page in
-    /// <c>y</c> has to be streamed; the items as they are now and a call of <see cref="InvSortPlan"/>.</summary>
-    internal const byte InvStepPage = 6, InvStepPlan = 7;
-    /// <summary><see cref="RustSortRun.Phase"/>: items are being moved.</summary>
-    internal const byte InvSortRuns = 2;
+    /// <c>y</c> has to be streamed; the items as they are now and a call of <see cref="InvSortPlan"/>; the item's stack to be put
+    /// into that of the item whose index is in <c>x</c>.</summary>
+    internal const byte InvStepPage = 6, InvStepPlan = 7, InvStepMerge = 8;
+    /// <summary><see cref="RustSortRun.Phase"/>: items are being moved; stacks are being put together.</summary>
+    internal const byte InvSortRuns = 2, InvSortMerges = 3;
+    /// <summary><see cref="RustSortRun.Tier"/>: small items went into the gaps; packed by size, no other order had room.</summary>
+    internal const byte InvTierGaps = 1, InvTierSize = 2;
+    /// <summary><see cref="RustSortItem.Flags"/>: the sort's own; the character cannot use it; it is not identified.</summary>
+    internal const byte InvSortOurs = 1, InvSortUnusable = 2, InvSortUnknown = 4;
+    /// <summary><see cref="RustSortHow.Order"/>.</summary>
+    internal const byte InvOrderFit = 0, InvOrderKind = 1, InvOrderValue = 2, InvOrderWeight = 3, InvOrderName = 4;
+    /// <summary><see cref="RustSortHow.Pack"/>, a bit each: from the right, from the bottom, down the columns first.</summary>
+    internal const byte InvPackRight = 1, InvPackBottom = 2, InvPackDown = 4;
+    /// <summary><see cref="RustSortHow.Opts"/>, a bit each: unusable items last, unidentified ones together, stacks merged.</summary>
+    internal const byte InvOptUnusableLast = 1, InvOptUnknownTogether = 2, InvOptMerge = 4;
     /// <summary><see cref="RustSortRun.End"/>.</summary>
     internal const byte InvSortDone = 0, InvSortNoRoom = 1, InvSortChanged = 2, InvSortSilent = 3, InvSortNoPage = 4, InvSortHalted = 5;
     /// <summary>What a page is for: 0 anything, else a bit for each of the <see cref="InvKinds"/> kinds, or left alone.</summary>
@@ -57,13 +98,13 @@ public static unsafe partial class RustHost
     internal const int InvKinds = 5;
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern ulong cxrs_inv_sort_name(byte* text, nuint len, uint* outHash);
+    private static extern void cxrs_inv_sort_name(RustSortItem* item, byte* text, nuint len);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_inv_sort_kinds(uint* bases, nuint count, byte* kinds);
+    private static extern void cxrs_inv_sort_facts(uint* oids, nuint count, RustSortFacts* facts);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_inv_sort_start(RustSortRun* run, int only, int pages, byte* roles, byte homesOnly);
+    private static extern void cxrs_inv_sort_start(RustSortRun* run, int only, int pages, byte* roles, byte homesOnly, RustSortHow* how);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_inv_sort_halt(RustSortRun* run);
@@ -74,7 +115,7 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_inv_sort_step(
         RustSortRun* run, RustSortItem* items, nuint count, RustInvRect* rects, nuint rectCount,
-        int streamed, byte seen, byte answer, long nowMs, long paceMs, int* outMove);
+        int streamed, byte seen, byte answer, int stack, long nowMs, long paceMs, int* outMove);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern nuint cxrs_inv_homes_lock(RustHome* homes, nuint count, RustSortItem* items, nuint itemCount);
@@ -106,32 +147,30 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_inv_roles_decode(byte* text, nuint len, byte* roles);
 
-    /// <summary>A name as a sort orders by it, and as a locked place knows its item again.</summary>
-    internal static ulong InvSortName(string name, out uint hash)
+    /// <summary>Give the item its name, as a sort orders by it and as a locked place knows its item again.</summary>
+    internal static void InvSortName(ref RustSortItem item, string name)
     {
         byte[] text = Encoding.UTF8.GetBytes(name);
-        uint h;
-        ulong key;
-        fixed (byte* t = text) key = cxrs_inv_sort_name(t, (nuint)text.Length, &h);
-        hash = h;
-        return key;
+        fixed (RustSortItem* i = &item)
+        fixed (byte* t = text)
+            cxrs_inv_sort_name(i, t, (nuint)text.Length);
     }
 
-    /// <summary>The kind of each base item, as <c>baseitems.2da</c> has it. Cold: asks the engine for each.</summary>
-    internal static void InvSortKinds(ReadOnlySpan<uint> bases, Span<byte> kinds)
+    /// <summary>The facts of each item. Cold: asks the engine for each.</summary>
+    internal static void InvSortFacts(ReadOnlySpan<uint> oids, Span<RustSortFacts> facts)
     {
-        fixed (uint* b = bases)
-        fixed (byte* k = kinds)
-            cxrs_inv_sort_kinds(b, (nuint)Math.Min(bases.Length, kinds.Length), k);
+        fixed (uint* o = oids)
+        fixed (RustSortFacts* f = facts)
+            cxrs_inv_sort_facts(o, (nuint)Math.Min(oids.Length, facts.Length), f);
     }
 
     /// <summary>Start a sort of page <paramref name="only"/>, or of the first <paramref name="pages"/> when it is negative;
     /// <paramref name="homesOnly"/>: put nothing but the locked places right.</summary>
-    internal static void InvSortStart(ref RustSortRun run, int only, int pages, ReadOnlySpan<byte> roles, bool homesOnly)
+    internal static void InvSortStart(ref RustSortRun run, int only, int pages, ReadOnlySpan<byte> roles, bool homesOnly, RustSortHow how)
     {
         fixed (RustSortRun* r = &run)
         fixed (byte* p = roles)
-            cxrs_inv_sort_start(r, only, pages, p, homesOnly ? (byte)1 : (byte)0);
+            cxrs_inv_sort_start(r, only, pages, p, homesOnly ? (byte)1 : (byte)0, &how);
     }
 
     /// <summary>Send no further item; the run ends once the one in flight is answered.</summary>
@@ -152,17 +191,17 @@ public static unsafe partial class RustHost
 
     /// <summary>Advance a sort once a frame over the backpack as it is. <paramref name="streamed"/>: the page the server
     /// streams, negative while another is on its way; <paramref name="seen"/>: the pages, a bit each, whose contents are
-    /// known.</summary>
+    /// known; <paramref name="stack"/>: how many the item in flight (<see cref="RustSortRun.Current"/>) holds now.</summary>
     internal static byte InvSortStep(
         ref RustSortRun run, Span<RustSortItem> items, ReadOnlySpan<RustInvRect> now, int streamed, byte seen, byte answer,
-        long nowMs, long paceMs, out int index, out int x, out int y)
+        int stack, long nowMs, long paceMs, out int index, out int x, out int y)
     {
         int* move = stackalloc int[3];
         fixed (RustSortRun* r = &run)
         fixed (RustSortItem* i = items)
         fixed (RustInvRect* n = now)
         {
-            byte act = cxrs_inv_sort_step(r, i, (nuint)items.Length, n, (nuint)now.Length, streamed, seen, answer, nowMs, paceMs, move);
+            byte act = cxrs_inv_sort_step(r, i, (nuint)items.Length, n, (nuint)now.Length, streamed, seen, answer, stack, nowMs, paceMs, move);
             index = move[0]; x = move[1]; y = move[2];
             return act;
         }
