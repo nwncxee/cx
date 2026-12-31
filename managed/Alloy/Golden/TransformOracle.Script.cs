@@ -14,30 +14,34 @@ namespace CX.Alloy;
 
 /// <summary>The script behind <see cref="TransformOracle"/>: scenes of a few objects each, over tables of their own, placed, worn,
 /// carried and stepped by the engine's own calls. Each frame runs in the game's order and says what <see cref="DbAnim.ForCheck"/> finds.</summary>
-internal sealed unsafe partial class TransformScript
+internal unsafe partial class TransformScript
 {
-    private readonly Checker _check;
+    private protected readonly Checker _check;
     private readonly ExtenderLog _log;
-    private readonly StringBuilder? _said;
-    private readonly Dictionary<string, string> _was = new(StringComparer.Ordinal);
-    private readonly List<string> _answers = [], _heard = [];
-    private List<string> _rows = [];
-    private string _chapter = "";
-    private SceneSlotsByHand _call = null!;
-    private DbAnim.ForCheck _at = null!;
-    private UniformPins _pins = null!;
-    private DbId _world, _panel;
+    private protected readonly StringBuilder? _said;
+    private protected readonly Dictionary<string, string> _was = new(StringComparer.Ordinal);
+    private protected readonly List<string> _answers = [], _heard = [];
+    private protected List<string> _rows = [];
+    private protected string _chapter = "";
+    private protected SceneSlotsByHand _call = null!;
+    private protected DbAnim.ForCheck _at = null!;
+    private protected UniformPins _pins = null!;
+    private protected DbId _world, _panel;
     /// <summary>Seconds a frame takes, and whether the panel's scene is stepped too, before the world's.</summary>
-    private float _dt;
-    private bool _panels;
+    private protected float _dt;
+    private protected bool _panels;
     /// <summary>What reads or changes something between the world's step and the frame's end.</summary>
-    private Action? _between;
+    private protected Action? _between;
 
-    private TransformScript(Checker check, ExtenderLog log, StringBuilder? said) => (_check, _log, _said) = (check, log, said);
+    private protected TransformScript(Checker check, ExtenderLog log, StringBuilder? said) => (_check, _log, _said) = (check, log, said);
 
     internal static List<string> Run(Checker check, ExtenderLog log, StringBuilder? said)
     {
-        var s = new TransformScript(check, log, said);
+        return Played(new TransformScript(check, log, said));
+    }
+
+    private protected static List<string> Played(TransformScript s)
+    {
         CultureInfo spoken = CultureInfo.CurrentCulture;
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         try { s.Play(); }
@@ -45,12 +49,16 @@ internal sealed unsafe partial class TransformScript
         return s._rows;
     }
 
+    /// <summary>The models of the script, and whether everything is to be found where it is after each frame of this scene.</summary>
+    private protected virtual void Content(Dictionary<string, ModelDef> into) => Models(into);
+    private protected virtual bool Audited => _chapter is not ("standing" or "slowly" or "anchors that go");
+
     /// <summary>One scene of the script over empty tables, and everything given back whatever stopped it.</summary>
-    private void Chapter(string name, Action play)
+    private protected void Chapter(string name, Action play)
     {
         (_chapter, _dt, _panels, _between) = (name, 1f / 32f, false, null);
         _was.Clear(); _answers.Clear(); _heard.Clear();
-        using var session = new SceneSession(_check, _log, Models);
+        using var session = new SceneSession(_check, _log, Content);
         using var files = new StandInFiles();
         files.Put("tfo_tree", ObjectFns.LodResType, "tfo_tree\n20 tfo_tree1\n40 tfo_tree2\n");
         files.Put("tfo_bush", ObjectFns.LodResType, "tfo_bush\n15 tfo_bush1\n");
@@ -81,7 +89,7 @@ internal sealed unsafe partial class TransformScript
     }
 
     /// <summary>What a frame reads of the session, as a script starts: a sun, no lamp, the knobs at what the table was recorded with.</summary>
-    private void Pins()
+    private protected virtual void Pins()
     {
         void Hold<T>(Knob<T> k, T v) => _pins.Hold(k.V, k.SetTransient, v);
         Hold(Renderer.AnimDist, 30f); Hold(Renderer.LodHyst, 0.1f); Hold(Shadows.Dist, 60f); Hold(Shadows.CubeDist, 40f); Hold(Dangly.Enabled, true);
@@ -98,7 +106,7 @@ internal sealed unsafe partial class TransformScript
         DbAnim.ForCheck.StandIns.Bends = Quaternion.Identity;
     }
 
-    private static int[] Living() => [.. Enumerable.Range(1, Math.Max(0, SceneDb.Objects.High - 1)).Where(SceneDb.Objects.LiveAt)];
+    private protected static int[] Living() => [.. Enumerable.Range(1, Math.Max(0, SceneDb.Objects.High - 1)).Where(SceneDb.Objects.LiveAt)];
 
     private void Leave()
     {
@@ -119,7 +127,7 @@ internal sealed unsafe partial class TransformScript
 
     /// <summary>A frame in the game's order: the panels' step, the world's, what the client asks in between, the settling, then the fold
     /// that takes what is dirty.</summary>
-    private void Frame(string name)
+    private protected void Frame(string name)
     {
         if (_panels) DbAnim.Animate(_panel, _dt);
         DbAnim.Animate(_world, _dt);
@@ -127,7 +135,7 @@ internal sealed unsafe partial class TransformScript
         DbAnim.Settle();
         Row(name);
         // (those write what nobody is told of, or take a part from under what hangs on it)
-        if (_chapter is not ("standing" or "slowly" or "anchors that go"))
+        if (Audited)
             _check.Expect(DbAnim.XformsAuditedNow().Length == 0, $"{_chapter}: {name}: everything is where it is, not{DbAnim.XformsAudited()}");
         DbFeed.FoldForCheck();
         SceneDb.Objects.TakeDirty();
@@ -138,7 +146,7 @@ internal sealed unsafe partial class TransformScript
         MeshArena.FrameEdgeForCheck();
     }
 
-    private void Row(string name)
+    private protected virtual void Row(string name)
     {
         string key = $"{_chapter}: {name}";
         foreach ((string kind, string what) in _at.Rows(_said, key)) Tell(kind, key, what);
@@ -147,16 +155,16 @@ internal sealed unsafe partial class TransformScript
         _answers.Clear(); _heard.Clear();
     }
 
-    private void Tell(string kind, string key, string what)
+    private protected void Tell(string kind, string key, string what)
     {
         if (_was.GetValueOrDefault(kind) != what) _rows.Add($"{kind}\t{key}\t{what}");
         _was[kind] = what;
     }
 
-    private void Frames(string name, int n) { for (int k = 1; k <= n; k++) Frame($"{name}, frame {k}"); }
+    private protected void Frames(string name, int n) { for (int k = 1; k <= n; k++) Frame($"{name}, frame {k}"); }
 
     /// <summary>Everything <paramref name="play"/> says, as one row.</summary>
-    private void AsOne(string name, Action play)
+    private protected void AsOne(string name, Action play)
     {
         List<string> rows = _rows;
         _rows = [];
@@ -171,23 +179,23 @@ internal sealed unsafe partial class TransformScript
     }
 
     /// <summary>Many frames as one row, and one after them in full.</summary>
-    private void Runs(string name, int n) { AsOne(name, () => Frames(name, n)); Frame($"{name}, after"); }
+    private protected void Runs(string name, int n) { AsOne(name, () => Frames(name, n)); Frame($"{name}, after"); }
 
     // ---- the script's words ----
 
-    private void Say(string what) => _answers.Add(what);
-    private static string F(float x) => DbAnim.ForCheck.F(x);
-    private static string V(Vector3 v) => DbAnim.ForCheck.V(v);
-    private static nint Shell(DbId id) => Facade.ObjectShell(id);
+    private protected void Say(string what) => _answers.Add(what);
+    private protected static string F(float x) => DbAnim.ForCheck.F(x);
+    private protected static string V(Vector3 v) => DbAnim.ForCheck.V(v);
+    private protected static nint Shell(DbId id) => Facade.ObjectShell(id);
 
     /// <summary>Exact, so that no turn hangs on a sine.</summary>
-    private static Quaternion Turn(Vector3 axis, float quarters) => quarters switch
+    private protected static Quaternion Turn(Vector3 axis, float quarters) => quarters switch
     {
         0f => Quaternion.Identity, 2f => new Quaternion(axis, 0f), 1f => new Quaternion(axis * MathF.Sqrt(0.5f), MathF.Sqrt(0.5f)),
         _ => Quaternion.Normalize(new Quaternion(axis * quarters, 1f)),
     };
 
-    private DbId Make(string model, Vector3 at = default, DbId? scene = null, Quaternion? q = null)
+    private protected DbId Make(string model, Vector3 at = default, DbId? scene = null, Quaternion? q = null)
     {
         DbId id = _call.NewObject(model), s = scene ?? _world;
         _check.Expect(!id.IsNull, $"{model} is made");
@@ -197,7 +205,7 @@ internal sealed unsafe partial class TransformScript
         return id;
     }
 
-    private DbId Being(string model, Vector3 at, Quaternion? q = null)
+    private protected DbId Being(string model, Vector3 at, Quaternion? q = null)
     {
         DbId id = Make(model, at, null, q);
         _call.Gob(67, Shell(id));
@@ -212,26 +220,26 @@ internal sealed unsafe partial class TransformScript
         return id;
     }
 
-    private void Ends(DbId id)
+    private protected void Ends(DbId id)
     {
         if (!SceneDb.Objects.Valid(id)) return;
         if (Shell(id) != 0) _call.Destroy(Shell(id)); else Drop(id);
     }
 
-    private void Goes(DbId id, Vector3 at) => _call.SetPosition(Shell(id), at);
-    private void Faces(DbId id, Quaternion q) => _call.SetOrientation(Shell(id), q);
-    private void Rides(DbId id, DbId on, string node, int mode = 0) => Say($"o{id.Index} on {node} {(_call.Attach(id, on, node, mode) ? "yes" : "no")}");
-    private void Leaves(DbId id) => _call.Attach(id, default, "", 0);
-    private static void Plays(DbId id, string anim, float speed = 1f, int flags = RunFlags.Loop, float fade = 0f) => DbAnim.PlayAnimation(id, anim, speed, flags, fade);
-    private DbId Grows(DbId on, string model, string node)
+    private protected void Goes(DbId id, Vector3 at) => _call.SetPosition(Shell(id), at);
+    private protected void Faces(DbId id, Quaternion q) => _call.SetOrientation(Shell(id), q);
+    private protected void Rides(DbId id, DbId on, string node, int mode = 0) => Say($"o{id.Index} on {node} {(_call.Attach(id, on, node, mode) ? "yes" : "no")}");
+    private protected void Leaves(DbId id) => _call.Attach(id, default, "", 0);
+    private protected static void Plays(DbId id, string anim, float speed = 1f, int flags = RunFlags.Loop, float fade = 0f) => DbAnim.PlayAnimation(id, anim, speed, flags, fade);
+    private protected DbId Grows(DbId on, string model, string node)
     {
         int[] had = Living();
         Say($"{model} grown {_call.Append(on, model, node)}");
         return SceneDb.Objects.IdAt(Living().Except(had).FirstOrDefault());
     }
 
-    private static void Eye(Vector3 from, Vector3 along, float far = 200f, bool perspective = true, bool valid = true) => DbAnim.ForCheck.Looks(from, along, far, perspective, valid);
-    private static int PartOf(DbId id, int k) => SceneDb.ObjPartFirst[id.Index] + k;
+    private protected static void Eye(Vector3 from, Vector3 along, float far = 200f, bool perspective = true, bool valid = true) => DbAnim.ForCheck.Looks(from, along, far, perspective, valid);
+    private protected static int PartOf(DbId id, int k) => SceneDb.ObjPartFirst[id.Index] + k;
 
     private void Asks(DbId id)
     {
@@ -247,9 +255,9 @@ internal sealed unsafe partial class TransformScript
 
     // ---- the content ----
 
-    private static ControllerTrack Keys(int type, int columns, float[] times, params float[] values) => new() { Type = type, Columns = columns, Times = times, Values = values };
+    private protected static ControllerTrack Keys(int type, int columns, float[] times, params float[] values) => new() { Type = type, Columns = columns, Times = times, Values = values };
 
-    private static ModelDef Tree(string name, byte kind, params NodeDef[] nodes)
+    private protected static ModelDef Tree(string name, byte kind, params NodeDef[] nodes)
     {
         var m = new ModelDef { Name = name, Classification = kind, AnimScale = 1f, Radius = 1f, BMin = new Vector3(-0.5f, -0.5f, 0f), BMax = new Vector3(0.5f, 0.5f, 2f) };
         for (int k = 0; k < nodes.Length; k++)
@@ -263,17 +271,17 @@ internal sealed unsafe partial class TransformScript
         return m;
     }
 
-    private static NodeDef Node(string name, int parent, float x = 0f, float y = 0f, float z = 0f, float scale = 1f, Quaternion? q = null, NodeKind kind = NodeKind.Dummy)
+    private protected static NodeDef Node(string name, int parent, float x = 0f, float y = 0f, float z = 0f, float scale = 1f, Quaternion? q = null, NodeKind kind = NodeKind.Dummy)
         => new() { Name = name, Parent = parent, Position = new Vector3(x, y, z), Orientation = q ?? Quaternion.Identity, Scale = scale, Kind = kind };
 
-    private static NodeDef Sheet(string name, int parent, float x, float y, float z, float size)
+    private protected static NodeDef Sheet(string name, int parent, float x, float y, float z, float size)
     {
         NodeDef n = TileBuildCheck.Quad(name, 0, parent, "tfo_skin", 0f, 0f, size, size, 0f);
         n.Position = new Vector3(x, y, z);
         return n;
     }
 
-    private static AnimDef Anim(string name, float length, string root, AnimEvent[] events, params (string Node, string? Parent, ControllerTrack[] Keys)[] nodes) => new()
+    private protected static AnimDef Anim(string name, float length, string root, AnimEvent[] events, params (string Node, string? Parent, ControllerTrack[] Keys)[] nodes) => new()
     {
         Name = name, Length = length, TransTime = 0.25f, AnimRoot = root, Events = events,
         Nodes = [.. nodes.Select(n => new AnimNode { Name = n.Node, Parent = n.Parent == null ? -1 : Array.FindIndex(nodes, p => p.Node == n.Parent), Controllers = n.Keys })],
@@ -302,7 +310,7 @@ internal sealed unsafe partial class TransformScript
     }
 
     /// <summary>The script's models: a creature and what it wears, holds and rides, things that stand, things that fly.</summary>
-    private static void Models(Dictionary<string, ModelDef> into)
+    private protected static void Models(Dictionary<string, ModelDef> into)
     {
         const byte Effect = 1, Tile = 2, Creature = 4, Item = 8;   // not-an-offset: model classes
         void Add(ModelDef m) => into[m.Name] = m;

@@ -49,8 +49,8 @@ pub mod ch {
     pub const COUNT: usize = 32;
 }
 
-/// Rows there may be at once, each with a model in use: some twenty times those of a large area.
-pub const ROWS: usize = if cfg!(miri) { 32 } else { 1 << 16 };
+/// Rows there may be at once, each with a model in use: more than there are objects and parts to name one, for without an id a model is not posed.
+pub const ROWS: usize = if cfg!(miri) { 32 } else { 1 << GEN_BITS };
 /// Rows that gather before those nobody names go.
 const GATHERED: usize = if cfg!(miri) { 8 } else { 4096 };
 const GEN_BITS: u32 = 20;

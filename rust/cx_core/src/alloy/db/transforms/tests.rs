@@ -267,3 +267,21 @@ impl Drop for Stage {
         }
     }
 }
+
+#[test]
+fn a_turn_of_a_turn_is_the_same_four_at_a_time() {
+    let some = [0.0, -0.0, 1.0, -1.0, 0.7071068, -0.3, 1e-20, 3e-42, 1e30, -7.25, f32::MAX, f32::INFINITY, f32::NAN];
+    let mut at = 1u32;
+    let mut next = || -> Quat {
+        core::array::from_fn(|_| {
+            at = at.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            some[(at >> 16) as usize % some.len()] * (1.0 + (at >> 24) as f32 / 256.0)
+        })
+    };
+    for _ in 0..if cfg!(miri) { 40 } else { 20_000 } {
+        let (l, r) = (next(), next());
+        let (four, one) = (super::math::turned(l, r), super::math::turned_by_ones(l, r));
+        // (which of two that are no numbers is kept is nobody's promise)
+        assert!((0..4).all(|k| four[k].to_bits() == one[k].to_bits() || four[k].is_nan() && one[k].is_nan()), "{four:?} for {one:?} of {l:?} and {r:?}");
+    }
+}

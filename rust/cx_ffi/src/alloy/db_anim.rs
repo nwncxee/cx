@@ -20,8 +20,7 @@ use cx_core::alloy::db::anim::{
     BehaviorPoseOut, DanglyFadeOut, DynMorphPlan, LookAtAnglesOut, LookAtFadeOut, LookAtLimits,
     RateRankCutoffs, RateStepOut, SkinTailPlan, StitchPackResult, WallBudgetPlan, WeaveNormalOut,
     anim_advance_fade_decrement, anim_advance_phase1, anim_behavior_is_attach_family,
-    anim_behavior_is_cross_scene_attach, anim_bezier_f32, anim_blend_quat, anim_blend_scalar,
-    anim_blend_vec3, anim_build_inverse_binding, anim_clamp_fade, anim_controller_holds,
+    anim_behavior_is_cross_scene_attach, anim_clamp_fade,
     anim_current_index, anim_gates_allow, anim_insert_index, anim_next_pass, anim_play_init_time,
     anim_ramp_step, anim_rebind_time, anim_vis_scale_setup, anim_weight_ramp,
     behavior_navigate_step, behavior_on_a_stick_step, dangly_body_hash_mix, dangly_cell_for,
@@ -233,83 +232,6 @@ pub unsafe extern "C" fn cxrs_p18_db_anim_run_weight_ramp(
         return 0;
     }
     unsafe { *out = anim_weight_ramp(w, blend, fade, dt, done, flags) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_anim_pose_controller_holds(
-    n: usize,
-    cols: usize,
-    bezier: u8,
-    values_len: usize,
-    min_cols: usize,
-) -> u8 {
-    u8::from(anim_controller_holds(n, cols, bezier != 0, values_len, min_cols))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_db_anim_pose_build_inverse(
-    node_map_ptr: *const i32,
-    node_map_len: usize,
-    inv_out_ptr: *mut i32,
-    inv_out_len: usize,
-) -> u8 {
-    if node_map_len > i32::MAX as usize
-        || !ranges_disjoint(node_map_ptr, node_map_len, inv_out_ptr, inv_out_len)
-    {
-        return 0;
-    }
-    let Some(map) = (unsafe { slice_from_raw(node_map_ptr, node_map_len) }) else {
-        return 0;
-    };
-    let Some(inv) = (unsafe { slice_from_raw_mut(inv_out_ptr, inv_out_len) }) else {
-        return 0;
-    };
-    anim_build_inverse_binding(map, inv);
-    1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_anim_pose_bezier_f32(
-    p0: f32,
-    out_t: f32,
-    p3: f32,
-    in_t: f32,
-    t: f32,
-) -> f32 {
-    anim_bezier_f32(p0, out_t, p3, in_t, t)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_anim_pose_blend_scalar(was: f32, target: f32, w: f32) -> f32 {
-    anim_blend_scalar(was, target, w)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_db_anim_pose_blend_vec3(
-    was: *const Vec3F,
-    target: *const Vec3F,
-    w: f32,
-    out: *mut Vec3F,
-) -> u8 {
-    if !ptr_ok(was) || !ptr_ok(target) || !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe { *out = anim_blend_vec3(*was, *target, w) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_db_anim_pose_blend_quat(
-    was: *const QuatXyzw,
-    target: *const QuatXyzw,
-    w: f32,
-    out: *mut QuatXyzw,
-) -> u8 {
-    if !ptr_ok(was) || !ptr_ok(target) || !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe { *out = anim_blend_quat(*was, *target, w) };
     1
 }
 
@@ -1040,10 +962,8 @@ mod tests {
                 0
             );
 
-            // Aliasing rejection on pose_build_inverse & skin_build_slot_nodes.
+            // Aliasing rejection on skin_build_slot_nodes.
             let mut buf_i32 = [0i32; 4];
-            assert_eq!(cxrs_p18_db_anim_pose_build_inverse(buf_i32.as_ptr(), 4, buf_i32.as_mut_ptr(), 4), 0);
-            assert_eq!(cxrs_p18_db_anim_pose_build_inverse(a.ptr::<i32>(), 2, buf_i32.as_mut_ptr(), 4), 0);
             assert_eq!(cxrs_p18_db_anim_skin_build_slot_nodes(buf_i32.as_ptr(), 4, buf_i32.as_mut_ptr(), 4), 0);
             assert_eq!(cxrs_p18_db_anim_skin_build_slot_nodes(a.ptr::<i32>(), 2, buf_i32.as_mut_ptr(), 4), 0);
 
@@ -1126,12 +1046,6 @@ mod tests {
             assert_eq!(cxrs_p18_db_anim_skin_slot_count(core::ptr::null(), 0), 0);
             assert_eq!(cxrs_p18_db_anim_skin_name_is_root(b"ROOT".as_ptr(), 4), 1);
             assert_eq!(cxrs_p18_db_anim_skin_name_eq_ci(b"Head".as_ptr(), 4, b"head".as_ptr(), 4), 1);
-
-            // Inverse binding round-trip.
-            let map = [1i32, 0, 1];
-            let mut inv = [0i32; 3];
-            assert_eq!(cxrs_p18_db_anim_pose_build_inverse(map.as_ptr(), map.len(), inv.as_mut_ptr(), inv.len()), 1);
-            assert_eq!(inv, [1, 0, -1]);
 
             // Event window wrap-around round-trip.
             let ev = [0.25f32, 1.0, 1.75];

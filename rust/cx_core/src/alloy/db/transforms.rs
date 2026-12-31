@@ -23,7 +23,7 @@ mod attach;
 mod audit;
 mod compose;
 mod levels;
-mod math;
+pub(crate) mod math;
 mod view;
 mod world;
 

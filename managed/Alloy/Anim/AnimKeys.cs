@@ -5,7 +5,7 @@ using CX.Framework;
 namespace CX.Alloy;
 
 /// <summary>
-/// The two pieces of the engine's key sampler <c>DbAnim.Pose</c> runs on:
+/// The two pieces of the engine's key sampler, which the pose step has in Rust and the turn of a head takes from here:
 /// <c>NewController::GetKeyIndexAndAlpha</c> @0x4980e0 and <c>slerp</c> @0x5b6500, backed by
 /// <c>cx_core::alloy_sims_core</c>. Allocation-free.
 /// </summary>

@@ -98,9 +98,35 @@ pub fn turn_of(m: &Mat) -> Quat {
     xform_rot_of(&Mat4F32 { m: *m })
 }
 
+/// The signs of the products of [`turned`], for each of `l`'s first three.
+const SIGNS: [Quat; 3] = [[1.0, -1.0, 1.0, -1.0], [1.0, 1.0, -1.0, -1.0], [-1.0, 1.0, 1.0, -1.0]];
+
 /// `r`, then `l`, the products in .NET's order.
-fn turned(l: Quat, r: Quat) -> Quat {
-    const SIGNS: [Quat; 3] = [[1.0, -1.0, 1.0, -1.0], [1.0, 1.0, -1.0, -1.0], [-1.0, 1.0, 1.0, -1.0]];
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+pub fn turned(l: Quat, r: Quat) -> Quat {
+    use core::arch::x86_64::{_mm_add_ps, _mm_loadu_ps, _mm_mul_ps, _mm_set1_ps, _mm_shuffle_ps, _mm_storeu_ps};
+    let mut to = [0.0; 4];
+    // SAFETY: SSE is part of the x86-64 baseline, and each of the arrays has four.
+    unsafe {
+        let (r, signs) = (_mm_loadu_ps(r.as_ptr()), SIGNS.map(|s| _mm_loadu_ps(s.as_ptr())));
+        // backwards, the halves the other way round, and each two of a half
+        let from = [_mm_shuffle_ps::<0x1B>(r, r), _mm_shuffle_ps::<0x4E>(r, r), _mm_shuffle_ps::<0xB1>(r, r)];
+        let mut sum = _mm_mul_ps(r, _mm_set1_ps(l[3]));
+        for t in 0..3 {
+            sum = _mm_add_ps(sum, _mm_mul_ps(_mm_mul_ps(from[t], _mm_set1_ps(l[t])), signs[t]));
+        }
+        _mm_storeu_ps(to.as_mut_ptr(), sum);
+    }
+    to
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+pub use self::turned_by_ones as turned;
+
+/// [`turned`] a number at a time.
+#[cfg(any(test, not(target_arch = "x86_64")))]
+pub fn turned_by_ones(l: Quat, r: Quat) -> Quat {
     const FROM: [[usize; 4]; 3] = [[3, 2, 1, 0], [2, 3, 0, 1], [1, 0, 3, 2]];
     let mut to = r.map(|c| c * l[3]);
     for (t, (signs, from)) in SIGNS.iter().zip(&FROM).enumerate() {

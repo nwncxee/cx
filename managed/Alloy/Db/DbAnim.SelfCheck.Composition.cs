@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using CX.Alloy.Mdl;
 using CX.Framework;
@@ -35,6 +36,135 @@ public static unsafe partial class DbAnim
         CompositionDepth(check);
         Reanchored(check);
         LetGoByBehaviour(check);
+        SeenFromAfar(check);
+        SaidAnew(check);
+        InClothesOfTheirOwn(check);
+    }
+
+    /// <summary>The model an object shows from afar is posed by its own nodes. Oracle: <see cref="Chain"/>'s "mid" is at x = 2 after a second, and
+    /// here it is the last node, beside another.</summary>
+    private static void SeenFromAfar(Checker check)
+    {
+        ModelDef near = Chain(), far = Chain();
+        (far.Name, far.Anims) = ("cx_selfcheck_far", []);
+        (far.Nodes[1].Name, far.Nodes[2].Name, far.Nodes[2].Parent) = ("else", "mid", 0);   // a name counts under its own parent alone
+        (far.Nodes[0].Children, far.Nodes[1].Children) = ([1, 2], []);
+        DbId scene = SceneDb.Scenes.Alloc();
+        DbId obj = Subject(near, scene, out int first);
+        for (int p = first; p < first + 3; p++) SceneDb.PartModel[p] = far;
+        (SceneDb.ObjSeamLodModel1[obj.Index], SceneDb.ObjLodShown[obj.Index]) = (far, 1);
+        PlayAnimation(obj, "wave", 1f, RunFlags.NoFadeIn, 0f);
+        _rTime[Slot(obj.Index, 0)] = 1f;
+        Pose(obj, near.Anims[0], Slot(obj.Index, 0), 1f);
+        check.Expect(SceneDb.PartPos[first + 2] == new Vector3(2f, 0f, 0f) && SceneDb.PartPos[first + 1].X == 0f,
+                     $"what is seen from afar moves by its own nodes' names ({SceneDb.PartPos[first + 1]}, {SceneDb.PartPos[first + 2]})");
+        (SceneDb.ObjSeamLodModel1[obj.Index], SceneDb.ObjLodShown[obj.Index]) = (null, 0);
+        Drop(obj);
+        SceneDb.Scenes.Free(scene);
+    }
+
+    /// <summary>Five people on one body, each in sixteen pieces that nobody else wears: how a piece fits is said once, however long they play, and
+    /// each piece goes on moving, as does whoever comes after them. Oracle: the places written into the animation here.</summary>
+    private static void InClothesOfTheirOwn(Checker check)
+    {
+        const int People = 5, Pieces = 16;
+        ModelDef body = Chain();
+        // a node for each piece under "leaf", with the name of the piece's own root
+        var nodes = new List<AnimNode>(body.Anims[0].Nodes);
+        for (int k = 0; k < Pieces; k++)
+        {
+            nodes.Add(new AnimNode { Name = $"piece{k}", Parent = 2,
+                Controllers = [new ControllerTrack { Type = Ctl.Position, Columns = 3, Times = new[] { 0f, 1f }, Values = new[] { 0f, 0f, 0f, 0f, k + 1f, 0f } }] });
+        }
+        body.Anims[0].Nodes = [.. nodes];
+        DbId scene = SceneDb.Scenes.Alloc();
+        var all = new List<(DbId Body, DbId[] Worn, int[] At)>();
+        for (int who = 0; who <= People; who++)
+        {
+            DbId one = Subject(body, scene, out int first);
+            var worn = new DbId[Pieces];
+            var at = new int[Pieces];
+            for (int k = 0; k < Pieces; k++)
+            {
+                ModelDef piece = Chain();
+                (piece.Name, piece.Anims, piece.Nodes[0].Name) = ($"cx_selfcheck_piece{who}_{k}", [], $"piece{k}");
+                worn[k] = Subject(piece, scene, out at[k]);
+                SceneDb.ObjAttachTo[worn[k].Index] = one;
+                SceneDb.SetAttachPart(worn[k].Index, first + 2);
+                SceneDb.ObjSeamFlags[worn[k].Index] |= (uint)SeamFlag.Composed;
+                check.Expect(SceneDb.PieceLink(one, worn[k]), "a piece would not link onto its body");
+            }
+            PlayAnimation(one, "wave", 1f, RunFlags.NoFadeIn | RunFlags.Loop, 0f);
+            all.Add((one, worn, at));
+        }
+
+        int Still(int who, float t)
+        {
+            (DbId one, _, int[] at) = all[who];
+            _rTime[Slot(one.Index, 0)] = t;
+            Pose(one, body.Anims[0], Slot(one.Index, 0), 1f);
+            int still = 0;
+            for (int k = 0; k < Pieces; k++) if (SceneDb.PartPos[at[k]] != new Vector3(0f, (k + 1f) * t, 0f)) still++;
+            return still;
+        }
+
+        int before = PosesHeld.Fits, wrong = 0;
+        for (int frame = 0; frame < 40; frame++)
+            for (int who = 0; who < People; who++) wrong += Still(who, frame % 2 == 0 ? 0.5f : 1f);
+        check.Expect(_posing->Request.Pass == _frame, "the store hears which walk over the objects it is, by which it knows what is old");
+        check.Expect(wrong == 0, $"every piece of every outfit moves with the body ({wrong} did not)");
+        check.Expect(PosesHeld.Fits - before == People * Pieces + 1, $"how each fits is held once ({PosesHeld.Fits - before} for {People * Pieces} pieces and the body)");
+        void Leaves(int who)
+        {
+            SceneDb.PieceDropAll(all[who].Body);
+            foreach (DbId piece in all[who].Worn)
+            {
+                (SceneDb.ObjAttachTo[piece.Index], SceneDb.ObjSeamFlags[piece.Index]) = (default, 0u);
+                SceneDb.SetAttachPart(piece.Index, -1);
+                Drop(piece);
+            }
+            Drop(all[who].Body);
+        }
+        for (int who = 0; who < People; who++) Leaves(who);
+        check.Expect(Still(People, 0.5f) == 0 && _posing->Crammed == 0, "and whoever comes when they have left moves too");
+
+        var heard = new List<string>();
+        (ExtenderLog? was, bool said) = (_log, _crammed.Said);
+        (_log, _crammed.Said) = (new ExtenderLog { Tap = heard.Add }, false);
+        for (int k = 0; k < 2; k++)
+        {
+            RestateAnim(body.Anims[0]);
+            _posing->Crammed = 1;
+            check.Expect(Still(People, 0.5f) == 0, "it moves although the store was full");
+        }
+        (_log, _crammed.Said) = (was, said);
+        check.Expect(heard.FindAll(static l => l.Contains("than there is room for")).Count == 1, $"that the store is full is said once ({string.Join(" / ", heard)})");
+        Leaves(People);
+        RestateAnim(body.Anims[0]);
+        SceneDb.Scenes.Free(scene);
+    }
+
+    /// <summary>An animation that Rust let go is stated again when it plays on.</summary>
+    private static void SaidAnew(Checker check)
+    {
+        ModelDef m = Chain();
+        DbId scene = SceneDb.Scenes.Alloc();
+        DbId obj = Subject(m, scene, out int first);
+        PlayAnimation(obj, "wave", 1f, RunFlags.NoFadeIn, 0f);
+        int s = Slot(obj.Index, 0);
+        _rTime[s] = 0.5f;
+        Pose(obj, m.Anims[0], s, 1f);
+        float before = SceneDb.PartPos[first + 1].X;
+        PoseHeld held = PosesHeld;
+        RestateAnim(m.Anims[0]);
+        check.Expect(PosesHeld.Anims == held.Anims - 1 && PosesHeld.Fits == held.Fits - 1, "an animation that goes takes how it fits with it");
+        _rTime[s] = 1f;
+        Pose(obj, m.Anims[0], s, 1f);
+        check.Expect(before < 2f && SceneDb.PartPos[first + 1].X == 2f && PosesHeld.Anims == held.Anims && PosesHeld.Fits == held.Fits,
+                     $"and comes back when it plays on ({before} then {SceneDb.PartPos[first + 1].X})");
+        RestateAnim(m.Anims[0]);
+        Drop(obj);
+        SceneDb.Scenes.Free(scene);
     }
 
     // Given an effect attached to a node that lives on a creature's appended piece

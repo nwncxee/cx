@@ -140,6 +140,7 @@ internal static partial class RecipeOracle
                 AirScene.Reset();
                 GroundMist.Reset();
                 Held(Air.Quality, Air.Levels[0]); Held(ViewKnobs.Wind, true); Held(WorldImpulses.Enabled, true); Held(Particles.Enabled, true);
+                Held(PoseScript.Knob("crossfade"), false);   // (as it was recorded, when nobody had declared it yet)
                 Look(new Vector3(0, -20, 6), Vector3.UnitY);
             }
 

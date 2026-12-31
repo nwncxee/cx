@@ -212,8 +212,8 @@ public static unsafe partial class DbAnim
 
     /// <summary>Per-period counters. Each refusal is a hole in a pose, so each has its own count rather than a
     /// shared "errors".</summary>
-    private static int _objects, _skipped, _runs, _crossfades, _dropped, _lookAts, _posed, _controllers;
-    private static int _queueFull, _unbound, _noBlock, _bezier, _morphs, _traced;
+    private static int _objects, _skipped, _runs, _crossfades, _dropped, _lookAts;
+    private static int _queueFull, _noBlock, _morphs, _traced;
 
     /// <summary>The animation clock the GAME handed this period, summed. NOT the global <c>DeltaT</c> the particle
     /// sim reads (the pause-frozen timer at <c>CClientExoAppInternal+0x50</c>): the <c>Animate</c> slot's dt comes
@@ -946,11 +946,12 @@ public static unsafe partial class DbAnim
         if (_dynFull != 0) s += $", {_dynFull} part(s) past the dynamic-buffer ceiling (drawing rest geometry)";
         if (_lookAtNoHead != 0) s += $", {_lookAtNoHead} look-at(s) with no head part";
         if (_reanchored != 0) s += $", {_reanchored} rider(s) re-anchored after a tree change";
-        int pieces = TakeComposedPieces();
-        if (pieces != 0) s += $", {pieces} appended piece(s) posed with the object they are grafted onto";
+        if (_graftPosed != 0) s += $", {_graftPosed} appended piece(s) posed with the object they are grafted onto";
+        PoseHeld held = PosesHeld;
+        s += $" | {held.Anims} animation(s) held for {held.Fits} model(s) in {held.Bytes >> 10} KB, {held.Stated} stated and {held.Gone} let go since the start";
         s += CensusPeriod();
         _gusts = 0;
-        _objects = _skipped = _runs = _crossfades = _dropped = _lookAts = _posed = _controllers = 0;
+        _objects = _skipped = _runs = _crossfades = _dropped = _lookAts = _posed = _controllers = _graftPosed = 0;
         _unbound = _queueFull = _noBlock = _bezier = _morphs = _traced = 0;
         _uvMorphs = _offChannel = _dynFull = _lookAtNoHead = _idle = _foldSkipped = _reanchored = _skinOnly = 0;
         _periodDt = 0f; _periodCalls = 0;

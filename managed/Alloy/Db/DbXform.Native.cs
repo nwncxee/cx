@@ -186,6 +186,9 @@ public static unsafe partial class DbAnim
     private static readonly IntPtr _xforms = OpenXforms(out _place);
     private static readonly XformView _place;
     private static XformHead* _head => _place.Head;
+    // the pose step marks the rows of this one, so it is opened after it: fields begin in the order they stand in, file by file
+    private static readonly IntPtr _poser = OpenPosing(out _posing);
+    private static readonly PoseHead* _posing;
     private static readonly Col<XformRow> _rows = new(_place.Rows, SceneDb.MaxObjects);
     private static readonly Col<XformLevel> _levels = new(_place.Levels, SceneDb.MaxObjects);
 

@@ -159,4 +159,14 @@ public static unsafe partial class DbAnim
     }
 
     private static Vector3 Translation(in Matrix4x4 m) => new(m.M41, m.M42, m.M43);
+
+    /// <summary><c>slerp</c> @0x5b6500, transcribed so the blend is bit-identical: the shortest arc by negating the FIRST argument, the engine's
+    /// two exact escapes, and no renormalisation.</summary>
+    private static Quaternion Slerp(Quaternion a, Quaternion b, float w)
+    {
+        CX.Engine.Quat r = AnimKeys.Slerp(
+            new CX.Engine.Quat { W = a.W, X = a.X, Y = a.Y, Z = a.Z },
+            new CX.Engine.Quat { W = b.W, X = b.X, Y = b.Y, Z = b.Z }, w);
+        return new Quaternion(r.X, r.Y, r.Z, r.W);
+    }
 }

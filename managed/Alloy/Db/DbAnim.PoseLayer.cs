@@ -75,14 +75,7 @@ public static unsafe partial class DbAnim
         Vector3 pos = nd.Position;
         Quaternion rot = nd.Orientation;
         float scale = nd.Scale;
-        int a = Inverse(ModelCache.Bind(model, anim))[node];
-        if (a >= 0)
-            foreach (ControllerTrack c in anim.Nodes[a].Controllers)
-            {
-                if (c.Type == CtlPosition) pos = SampleVector(c, t) * posScale;
-                else if (c.Type == CtlOrientation) rot = SampleQuat(c, t);
-                else if (c.Type == CtlScale) scale = SampleFloat(c, t);
-            }
+        Sample(model, anim, node, t, posScale, ref pos, ref rot, ref scale);
         return Build(scale, rot, pos);
     }
 
