@@ -254,9 +254,10 @@ public static unsafe partial class DbAnim
     private static void Sample(DbId obj, AnimDef anim, float t)
     {
         int s = Slot(obj.Index, 0);
+        if (!ReferenceEquals(_rAnim[s], anim)) cxrs_steps_rebind(_stepper, obj.Index, 0, ClipOf(anim), 1f);
         _rTime[s] = t;
         _rPosScale[s] = 1f;
-        Pose(obj, anim, s, 1f);
+        Pose(obj, 1f);
     }
 
     // ================= 2: crossfade weights =================
@@ -274,11 +275,11 @@ public static unsafe partial class DbAnim
         int s = Slot(obj.Index, 0);
         check.Expect(_rBlend[s] == 0f && _rFade[s] == 0.5f,
                      "a faded-in run starts at weight 0 with the animation's own cross-fade time");
-        Advance(obj, 0.25f, 1);
+        Advance(obj, 0.25f);
         check.Expect(Math.Abs(_rBlend[s] - 0.5f) < 1e-5f, "half the fade time is half the weight");
-        Advance(obj, 0.25f, 1);
+        Advance(obj, 0.25f);
         check.Expect(_rBlend[s] == 1f, "the fade time reaches full weight, and clamps there");
-        Advance(obj, 0.25f, 1);
+        Advance(obj, 0.25f);
         check.Expect(_rBlend[s] == 1f, "...and stays");
         Drop(obj);
 
@@ -317,7 +318,7 @@ public static unsafe partial class DbAnim
         check.Expect(NearV(SceneDb.PartPos[first + 1], new Vector3(4f, 0f, 0f)), "the pose lands at the last key");
         int ps = Slot(obj.Index, 0);
         _rTime[ps] = 0f;
-        Pose(obj, anim, ps, 0.5f);
+        Pose(obj, 0.5f);
         check.Expect(NearV(SceneDb.PartPos[first + 1], new Vector3(2f, 0f, 0f)),
                      "half weight is halfway between the column's previous pose and the new key");
         Drop(obj);
@@ -337,7 +338,7 @@ public static unsafe partial class DbAnim
         {
             PlayAnimation(obj, "wave", 1f, RunFlags.EndOnly, 0f);
             PlayAnimation(obj, "wave", 1000f, 0, 0f);
-            Advance(obj, 0.001f, _runN[obj.Index]);
+            Advance(obj, 0.001f);
             PlayAnimation(obj, "wave", 0f, 0, 0f);
         }
         check.Expect(MathF.Abs(SceneDb.PartPos[first + 1].X - 1.2650f) < 2e-3f,
@@ -768,13 +769,13 @@ public static unsafe partial class DbAnim
         ObjectWorld(parent);
         check.Expect(by[(int)ComposeCause.Other] == 1, "a getter's compose is credited to no edge");
 
-        CensusStep(p);
-        check.Expect(_census.WorldSteps == 1, "a world object's step is a world step");
-        CensusStep(inPanel.Index);
-        check.Expect(_census.WorldSteps == 1, "a panel object's step is not a world step");
+        Stepped(p);
+        check.Expect(AnimCensusState.WorldSteps == 1, "a world object's step is a world step");
+        Stepped(inPanel.Index);
+        check.Expect(AnimCensusState.WorldSteps == 1, "a panel object's step is not a world step");
 
         CensusPeriod();
-        check.Expect(_census.WorldSteps == 0 && by[(int)ComposeCause.Other] == 0,
+        check.Expect(AnimCensusState.WorldSteps == 0 && by[(int)ComposeCause.Other] == 0,
                      "the period line resets the census");
         SceneDb.ObjAttachTo[c] = default;
         SceneDb.ObjAttachPart[c] = -1;
@@ -783,6 +784,23 @@ public static unsafe partial class DbAnim
         Drop(parent);
         SceneDb.Scenes.Free(world);
         SceneDb.Scenes.Free(panel);
+    }
+
+    /// <summary>Steps object <paramref name="i"/>, which has something to do.</summary>
+    private static void Stepped(int i)
+    {
+        _animAt[i] = 0;
+        PlayAnimation(SceneDb.Objects.IdAt(i), "wave", 1f, RunFlags.NoFadeIn, 0f);
+        StepObject(SceneDb.Objects.IdAt(i), 0f, 0);
+    }
+
+    /// <summary>Whether a step of object <paramref name="i"/> finds nothing to do.</summary>
+    private static bool StepsIdle(int i)
+    {
+        int had = _idle;
+        _animAt[i] = 0;
+        StepObject(SceneDb.Objects.IdAt(i), 0f, 0);
+        return _idle != had;
     }
 
     /// <summary>A still frame composes NOTHING -- the change-driven claim, and the one that is invisible when
@@ -929,9 +947,9 @@ public static unsafe partial class DbAnim
             SceneDb.ObjSeamFlags[g] |= (uint)SeamFlag.Composed;
             _hasSkin[g] = true;
             _flags[g] &= ~(ObjAnim.Moved | ObjAnim.SkinDue | ObjAnim.PoseOwed);
-            check.Expect(Idle(g), "a grafted skinned piece with no own runs or pending debt is idle");
+            check.Expect(StepsIdle(g), "a grafted skinned piece with no own runs or pending debt is idle");
             SceneDb.ObjSeamFlags[g] &= ~(uint)SeamFlag.Composed;
-            check.Expect(!Idle(g), "a non-grafted skinned object remains non-idle");
+            check.Expect(!StepsIdle(g), "a non-grafted skinned object remains non-idle");
         }
         finally
         {
@@ -1016,7 +1034,7 @@ public static unsafe partial class DbAnim
         nint shell = EventShell(check, log, obj, out bool freshTables);
         Listen(shell, reentry, any);
         PlayAnimation(obj, "wave", 1f, RunFlags.NoFadeIn | RunFlags.Loop, 0f);
-        for (int i = 0; i < 30; i++) Advance(obj, 0.2f, _runN[obj.Index]);
+        for (int i = 0; i < 30; i++) Advance(obj, 0.2f);
         check.Expect(SceneDb.Objects.Valid(obj) && _runN[obj.Index] >= 1,
                      "a handler may play an animation from inside the advance");
         _reentry = Reentry.None;
@@ -1030,7 +1048,7 @@ public static unsafe partial class DbAnim
         shell = EventShell(check, log, obj, out freshTables);
         Listen(shell, reentry, any);
         PlayAnimation(obj, "wave", 1f, RunFlags.NoFadeIn | RunFlags.Loop, 0f);
-        for (int i = 0; i < 10; i++) Advance(obj, 0.5f, _runN[obj.Index]);
+        for (int i = 0; i < 10; i++) Advance(obj, 0.5f);
         check.Expect(_runN[obj.Index] == 0 && _block[obj.Index] < 0,
                      "a handler may clear the queue from inside the advance");
         _reentry = Reentry.None;
@@ -1208,7 +1226,7 @@ public static unsafe partial class DbAnim
         SceneDb.PartLitAnim[lp] = 0;
         int ps = Slot(obj.Index, 0);
         _rTime[ps] = 2f;
-        Pose(obj, m.Anims[0], ps, 0.5f);
+        Pose(obj, 0.5f);
         check.Expect(NearV(LitColour3(lp, Vector3.One), new Vector3(0.5f, 0f, 0.5f)),
                      "the first blend starts from the node's rest key, not from zero");
 
@@ -1430,9 +1448,9 @@ public static unsafe partial class DbAnim
             crowd[k] = Subject(m, scene, out _);
             PlayAnimation(crowd[k], "wave", 1f, RunFlags.NoFadeIn, 0f);
         }
-        check.Expect(_noBlock == beforeNoBlock && _runPool.Anim.Length >= count * MaxRuns
+        check.Expect(_noBlock == beforeNoBlock && _steps.Head->RunsN >= count * MaxRuns
                      && !crowd[count - 1].IsNull && _block[crowd[count - 1].Index] >= InitialBlocks,
-                     $"run pool did not double seamlessly past {InitialBlocks} blocks (held {count}, len {_runPool.Anim.Length})");
+                     $"run pool did not double seamlessly past {InitialBlocks} blocks (held {count}, len {_steps.Head->RunsN})");
         for (int k = 0; k < count; k++) if (!crowd[k].IsNull) Drop(crowd[k]);
 
         SceneDb.Scenes.Free(scene);
@@ -1485,20 +1503,20 @@ public static unsafe partial class DbAnim
 
         PlayAnimation(obj, "smoke", 1f, RunFlags.NoFadeIn, 0f);
         _rTime[Slot(obj.Index, 0)] = 0f;
-        Pose(obj, m.Anims[0], Slot(obj.Index, 0), 1f);
+        Pose(obj, 1f);
         check.Expect(_dynUv[part].Length != 0, "an animmesh with UV frames and no position frames still morphs");
         if (_dynUv[part].Length != 0)
         {
             check.Expect(MathF.Abs(Uv0(part).X - 0f) < 1e-4f && MathF.Abs(Uv0(part).Y - 0f) < 1e-4f,
                          "...frame 0 of the UV pool at t=0");
             _rTime[Slot(obj.Index, 0)] = 0.5f;
-            Pose(obj, m.Anims[0], Slot(obj.Index, 0), 1f);
+            Pose(obj, 1f);
             check.Expect(MathF.Abs(Uv0(part).X - 0.5f) < 1e-4f, "...halfway between frames 0 and 1 at t=0.5");
             _rTime[Slot(obj.Index, 0)] = 5f;
-            Pose(obj, m.Anims[0], Slot(obj.Index, 0), 1f);
+            Pose(obj, 1f);
             check.Expect(MathF.Abs(Uv0(part).X - 1f) < 1e-4f, "...and the LAST frame past the end, never past it");
             _rTime[Slot(obj.Index, 0)] = 0f;
-            Pose(obj, m.Anims[0], Slot(obj.Index, 0), 0.5f);
+            Pose(obj, 0.5f);
             check.Expect(MathF.Abs(Uv0(part).X - 0.5f) < 1e-4f, "a half-weight run blends the UVs, as it does positions");
         }
 
@@ -1531,7 +1549,7 @@ public static unsafe partial class DbAnim
         check.Expect(!CastMorphed(part, mesh, from, ref to), "an unmorphed thumb is hit only on its rest sliver");
         PlayAnimation(obj, "smoke", 1f, RunFlags.NoFadeIn, 0f);
         _rTime[Slot(obj.Index, 0)] = 5f;
-        Pose(obj, m.Anims[0], Slot(obj.Index, 0), 1f);
+        Pose(obj, 1f);
         check.Expect(CastMorphed(part, mesh, from, ref to) && MathF.Abs(to.Z) < 1e-4f, $"the stretched thumb is hit where it is drawn ({to})");
         Vector3 lo = new(-1f, 0f, 0f), hi = new(1f, 0.1f, 0f);
         HitBounds.MorphBox(m, "mid", ref lo, ref hi);

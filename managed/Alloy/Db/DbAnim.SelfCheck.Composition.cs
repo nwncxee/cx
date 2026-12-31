@@ -53,9 +53,10 @@ public static unsafe partial class DbAnim
         DbId obj = Subject(near, scene, out int first);
         for (int p = first; p < first + 3; p++) SceneDb.PartModel[p] = far;
         (SceneDb.ObjSeamLodModel1[obj.Index], SceneDb.ObjLodShown[obj.Index]) = (far, 1);
+        ScanTree(obj.Index);
         PlayAnimation(obj, "wave", 1f, RunFlags.NoFadeIn, 0f);
         _rTime[Slot(obj.Index, 0)] = 1f;
-        Pose(obj, near.Anims[0], Slot(obj.Index, 0), 1f);
+        Pose(obj, 1f);
         check.Expect(SceneDb.PartPos[first + 2] == new Vector3(2f, 0f, 0f) && SceneDb.PartPos[first + 1].X == 0f,
                      $"what is seen from afar moves by its own nodes' names ({SceneDb.PartPos[first + 1]}, {SceneDb.PartPos[first + 2]})");
         (SceneDb.ObjSeamLodModel1[obj.Index], SceneDb.ObjLodShown[obj.Index]) = (null, 0);
@@ -102,7 +103,7 @@ public static unsafe partial class DbAnim
         {
             (DbId one, _, int[] at) = all[who];
             _rTime[Slot(one.Index, 0)] = t;
-            Pose(one, body.Anims[0], Slot(one.Index, 0), 1f);
+            Pose(one, 1f);
             int still = 0;
             for (int k = 0; k < Pieces; k++) if (SceneDb.PartPos[at[k]] != new Vector3(0f, (k + 1f) * t, 0f)) still++;
             return still;
@@ -153,13 +154,13 @@ public static unsafe partial class DbAnim
         PlayAnimation(obj, "wave", 1f, RunFlags.NoFadeIn, 0f);
         int s = Slot(obj.Index, 0);
         _rTime[s] = 0.5f;
-        Pose(obj, m.Anims[0], s, 1f);
+        Pose(obj, 1f);
         float before = SceneDb.PartPos[first + 1].X;
         PoseHeld held = PosesHeld;
         RestateAnim(m.Anims[0]);
         check.Expect(PosesHeld.Anims == held.Anims - 1 && PosesHeld.Fits == held.Fits - 1, "an animation that goes takes how it fits with it");
         _rTime[s] = 1f;
-        Pose(obj, m.Anims[0], s, 1f);
+        Pose(obj, 1f);
         check.Expect(before < 2f && SceneDb.PartPos[first + 1].X == 2f && PosesHeld.Anims == held.Anims && PosesHeld.Fits == held.Fits,
                      $"and comes back when it plays on ({before} then {SceneDb.PartPos[first + 1].X})");
         RestateAnim(m.Anims[0]);

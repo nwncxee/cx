@@ -499,6 +499,8 @@ public sealed class AnimDef
     public AnimNode[] Nodes = Array.Empty<AnimNode>();
     /// <summary>The id the pose step knows it by, or knew it by last (<c>DbAnim.StateAnim</c>); 0 before the first pose.</summary>
     internal ulong PoseRow;
+    /// <summary>One more than the row the step knows it by, or knew it by last (<c>DbAnim.ClipOf</c>); 0 before it first plays.</summary>
+    internal int ClipRow;
 }
 
 public struct AnimEvent

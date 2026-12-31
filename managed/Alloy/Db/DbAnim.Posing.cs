@@ -88,8 +88,6 @@ public static unsafe partial class DbAnim
     [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_posing_knows(IntPtr t, ulong anim);
     [DllImport("cxrs")] private static extern ulong cxrs_posing_fit(IntPtr t, uint model, ulong anim, int* drives, int drivesN, int bound, int nodes, PoseRest* rests, int restsN);
     [DllImport("cxrs")] private static extern void cxrs_posing_forget(IntPtr t, ulong anim);
-    [DllImport("cxrs")] private static extern PoseAsk cxrs_posing_pose(IntPtr t);
-    [DllImport("cxrs")] private static extern PoseAsk cxrs_posing_answered(IntPtr t);
     [DllImport("cxrs")] private static extern int cxrs_posing_sample(IntPtr t, ulong anim, int node, float at, float scale, byte curved, PoseLocal* to);
     [DllImport("cxrs")] private static extern void cxrs_posing_held(IntPtr t, PoseHeld* to);
 
@@ -130,26 +128,6 @@ public static unsafe partial class DbAnim
 
     /// <summary>How many animations Rust holds, how they fit models, and what that takes.</summary>
     internal static PoseHeld PosesHeld { get { PoseHeld h; cxrs_posing_held(_poser, &h); return h; } }
-
-    /// <summary>Apply run <paramref name="s"/> of <paramref name="anim"/> to <paramref name="obj"/>'s parts at
-    /// weight <paramref name="w"/>. True when anything of them changed.</summary>
-    private static bool Pose(DbId obj, AnimDef anim, int s, float w) => Pose(obj, anim, s, w, out _);
-
-    /// <inheritdoc cref="Pose(DbId, AnimDef, int, float)"/>
-    /// <param name="xform">whether where one of its own parts stands did.</param>
-    private static bool Pose(DbId obj, AnimDef anim, int s, float w, out bool xform)
-    {
-        int i = obj.Index;
-        ref PoseRequest r = ref _posing->Request;
-        (r.Obj, r.Anim, r.Far, r.T, r.Scale, r.W) = (i, anim.PoseRow, SceneDb.ObjLodShown[i] == 0 ? 0 : FarModel(i)?.EmitterRow ?? 0, _rTime[s], _rPosScale[s], w);
-        (r.Pass, r.Curved, r.Driven) = (_frame, AnimKnobs.Curves.V, ChannelSink != null);
-        for (PoseAsk what = cxrs_posing_pose(_poser); what != PoseAsk.Nothing; what = cxrs_posing_answered(_poser)) AnswerPose(what, i, anim, ref _posing->Question);
-        // what a piece moved is composed and skinned with whoever wears it
-        for (int k = 0; k < _posing->MovedN; k++)
-            if (_posing->Moved[k] is int m && (m == i || !Grafted(m)) && NeedsActive(m)) ActiveAdd(m);
-        xform = _posing->Placed != 0;
-        return _posing->Wrote != 0;
-    }
 
     /// <summary>The SHOWN .lod alternate animates too, as the engine's does: SetLODModel swaps it in at Gob+0x90/+0x68, the very pair
     /// AnimateHierarchy reads.</summary>
@@ -261,7 +239,14 @@ public static unsafe partial class DbAnim
     }
 
     /// <summary>A check changed <paramref name="anim"/> or a model it goes on, which nothing else does: it is said anew.</summary>
-    internal static void RestateAnim(AnimDef anim) { if (anim.PoseRow != 0) cxrs_posing_forget(_poser, anim.PoseRow); }
+    internal static void RestateAnim(AnimDef anim)
+    {
+        if (anim.PoseRow != 0) cxrs_posing_forget(_poser, anim.PoseRow);
+        RestateClip(anim);
+    }
+
+    /// <summary>A check changed the length, the fade or the events of <paramref name="anim"/>.</summary>
+    internal static void RestateClip(AnimDef anim) { if (ReferenceEquals(ClipAt(anim.ClipRow - 1), anim)) StateClip(anim, anim.ClipRow - 1); }
 
     /// <summary>What <paramref name="anim"/> makes of a node of <paramref name="model"/> at <paramref name="t"/>, whatever it does not drive as it is.</summary>
     private static void Sample(ModelDef model, AnimDef anim, int node, float t, float posScale, ref Vector3 pos, ref Quaternion rot, ref float scale)

@@ -157,9 +157,9 @@ internal sealed unsafe partial class PoseScript
             ModelDef m = ModelCache.Acquire("pfo_base")!;
             AnimDef run = m.Anims.First(static x => x.Name == "pause");
             float was = run.TransTime;
-            run.TransTime = takes;
+            run.TransTime = takes; DbAnim.RestateClip(run);
             DbId man = One("pfo_man"); Does(man, "walk", 1f, Loop | NoFade); Frame($"before one that takes {F(takes)}"); Does(man, "pause", 1f, Loop); Frames($"one that takes {F(takes)}", 5); AsOne($"one that takes {F(takes)}, on", () => Frames("on", 40)); Frame($"one that takes {F(takes)}, then");
-            Ends(man); run.TransTime = was; ModelCache.Release(m);
+            Ends(man); run.TransTime = was; DbAnim.RestateClip(run); ModelCache.Release(m);
         }
         // in the time of the one before, which nobody ends: the newest is the first to be all there, and two go at once. One whose steps end on 1
         // to the last bit takes nobody along.
@@ -168,12 +168,12 @@ internal sealed unsafe partial class PoseScript
         float quickly = quick.TransTime;
         foreach (float takes in (float[])[0.1f, 0.125f])
         {
-            quick.TransTime = takes;
+            quick.TransTime = takes; DbAnim.RestateClip(quick);
             DbId last = One("pfo_man");
             Does(last, "walk", 1f, Loop | NoFade); Frame($"one of three, {F(takes)}"); Does(last, "run", 1f, Loop | Same); Frame($"two of three, {F(takes)}"); Does(last, "pause", 1f, Loop | Same); Frames($"three, {F(takes)}", 6);
             Ends(last);
         }
-        quick.TransTime = quickly; ModelCache.Release(of);
+        quick.TransTime = quickly; DbAnim.RestateClip(quick); ModelCache.Release(of);
     }
 
     private void Supers()
@@ -387,7 +387,7 @@ internal sealed unsafe partial class PoseScript
             DbAnim.PoseSaid.Puts(man, 0, x); Then($"at the time {F(x)}"); DbAnim.PoseSaid.Puts(man, 0, 0.5f, x); Then($"at the weight {F(x)}");
             DbAnim.SetVisualScale(man, x, 0.1f); Then($"looks of {F(x)}"); DbAnim.SetVisualScale(man, 2f, x); Then($"looks over {F(x)}"); DbAnim.SetVisualScale(man, 1f, 0f);
             ModelDef m = ModelCache.Acquire("pfo_base")!; AnimDef run = m.Anims.First(static a => a.Name == "pause"); (float length, float takes) = (run.Length, run.TransTime);
-            run.Length = x; Does(man, "pause", 1f, Loop); Then($"one as long as {F(x)}"); run.Length = length; run.TransTime = x; Does(man, "pause", 1f, Loop); Then($"one that takes {F(x)}"); run.TransTime = takes; ModelCache.Release(m);
+            run.Length = x; DbAnim.RestateClip(run); Does(man, "pause", 1f, Loop); Then($"one as long as {F(x)}"); run.Length = length; DbAnim.RestateClip(run); run.TransTime = x; DbAnim.RestateClip(run); Does(man, "pause", 1f, Loop); Then($"one that takes {F(x)}"); run.TransTime = takes; DbAnim.RestateClip(run); ModelCache.Release(m);
             int p = PartOf(man, 2); SceneDb.PartRot[p] = new Quaternion(x, 0, 0, 1); SceneDb.PartPos[p] = new Vector3(x, 0, 0); SceneDb.PartScale[p] = x; Does(man, "run", 1f, Loop); Then($"a part at {F(x)}");
             DbId at = One("pfo_man", new Vector3(3, 3, 0)); Goes(at, new Vector3(x, 0, 0)); DbAnim.BeginLookAt(man, at, "head", "head", 60f, 60f, 0f, 0f); Then($"looks at {F(x)}"); Ends(at); AsOne($"looked at {F(x)}", () => Frames("on", 12));
         }
@@ -587,7 +587,7 @@ internal sealed unsafe partial class PoseScript
             DbId id = Make(name, new Vector3(0, 4, 0));
             int first = PartOf(id, 1);
             AnimDef all = SceneDb.ObjModel[id.Index]!.Anims[0];
-            all.TransTime = 1e9f;   // (so that a weight stays what it is put at)
+            all.TransTime = 1e9f; DbAnim.RestateClip(all);   // (so that a weight stays what it is put at)
             Does(id, "all", 1f, Loop | NoFade);
             foreach (bool curves in (bool[])[true, false])
             {

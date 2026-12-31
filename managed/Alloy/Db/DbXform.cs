@@ -15,7 +15,11 @@ public static unsafe partial class DbAnim
 {
     /// <summary>Compose everything that has changed since the last pass, then <paramref name="then"/> in any case. Idempotent and cheap to
     /// repeat: a still frame walks an empty tail and composes nothing.</summary>
-    private static void ComposePending(DbId then = default) => Heard(cxrs_xforms_pending(_xforms, GuiScaleNow(), then.Value));
+    private static void ComposePending(DbId then = default)
+    {
+        int depth = _steps.Head->Depth;
+        Heard(cxrs_steps_pending(_stepper, GuiScaleNow(), then.Value), depth);
+    }
 
     /// <summary>True when neither objects nor part pose/tree clocks moved since the last completed compose of the whole lists.</summary>
     private static bool ComposeIsSettled() => cxrs_xforms_settled(_xforms, GuiScaleNow()) != 0;
@@ -29,16 +33,6 @@ public static unsafe partial class DbAnim
     private static void ComposeObject(DbId obj)
     {
         if (SceneDb.Objects.Valid(obj)) Compose(obj.Index);
-    }
-
-    /// <summary>What object <paramref name="i"/> owes for having moved, once it is composed: its own skin and its body's, when it is a
-    /// piece of one.</summary>
-    private static void SkinMoved(int i)
-    {
-        if (HasSkinWork(i) || (SceneDb.ObjFlags[i] & ObjFlag.Creature) != 0) MarkSkinDue(i);
-        if (!Grafted(i)) return;
-        int root = TreeRoot(SceneDb.Objects.IdAt(i)).Index;
-        if (root != i && HasSkinWork(root)) MarkSkinDue(root);
     }
 
     /// <summary>What the transform step reads of an object's model, said whenever that is another: whether the view gate may hold it, and its

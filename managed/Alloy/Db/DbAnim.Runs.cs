@@ -5,10 +5,10 @@ using CX.Framework;
 
 namespace CX.Alloy.Db;
 
-/// <summary>The run queue: <c>Gob::PlayAnimation</c> @0x49a750 and the queue advance inside
-/// <c>Gob::Animate</c> @0x49d8c0, ported onto the pool in <c>DbAnim.cs</c>.
+/// <summary>The run queue as the game asks for it: <c>Gob::PlayAnimation</c> @0x49a750 and what goes by an animation's name. The queue itself and
+/// its advance inside <c>Gob::Animate</c> @0x49d8c0 are Rust's (<c>cx_core::alloy::db::steps</c>).
 /// <para>Index 0 is the NEWEST run and the advance walks <c>n-1</c> down to 0, so it writes its pose last and
-/// dominates: <see cref="DbAnim.Control"/> lerps into the column the previous run left, with no pose buffer.</para></summary>
+/// dominates: each lerps into the columns the run before it left, with no pose buffer.</para></summary>
 public static unsafe partial class DbAnim
 {
     private static int Slot(int i, int k) => _block[i] * MaxRuns + k;
@@ -22,104 +22,7 @@ public static unsafe partial class DbAnim
         return SettledIndex(obj.Index);
     }
 
-    private static bool SettledIndex(int i)
-    {
-        int n = _runN[i];
-        for (int k = 0; k < n; k++)
-        {
-            int s = Slot(i, k);
-            if (_rAnim[s] == null) continue;
-            int fl = _rFlags[s];
-            if ((fl & RunFlags.Queued) != 0) continue;
-            if ((fl & RunFlags.FadeOut) != 0 || _rBlend[s] < 1f) return false;
-        }
-        return true;
-    }
-
-    private static void ClearBlock(int b)
-    {
-        int b0 = b * MaxRuns;
-        for (int k = 0; k < MaxRuns; k++) _rAnim[b0 + k] = null;
-    }
-
-    private static void GiveBlock(int i)
-    {
-        _runN[i] = 0;
-        int b = cxrs_anim_pool_give_block(_animPool, i);
-        if (b >= 0) ClearBlock(b);
-    }
-
-    private static void ClearQueue(int i) => GiveBlock(i);
-
-    /// <summary>Drop run <paramref name="k"/>, closing the gap so index 0 stays the newest
-    /// (<c>CExoArrayList&lt;AnimRun*&gt;::Remove</c>, which shifts rather than swapping).
-    /// <paramref name="count"/> is false on the reuse path, where the run is taken out and put back rather
-    /// than dropped -- counting it there overstates the period line's drops.</summary>
-    private static void Remove(int i, int k, bool count = true)
-    {
-        NativeRemoveOutcome r;
-        if (cxrs_anim_pool_remove(_animPool, i, k, &r) == 0) return;
-        _runN[i] = r.NewN;
-        int n = r.OldN;
-        int b = r.Block * MaxRuns;
-        for (int j = k; j < n - 1; j++)
-        {
-            _rAnim[b + j] = _rAnim[b + j + 1];
-            _rRate[b + j] = _rRate[b + j + 1]; _rPrev[b + j] = _rPrev[b + j + 1];
-            _rTime[b + j] = _rTime[b + j + 1]; _rBlend[b + j] = _rBlend[b + j + 1];
-            _rFade[b + j] = _rFade[b + j + 1]; _rPosScale[b + j] = _rPosScale[b + j + 1];
-            _rFlags[b + j] = _rFlags[b + j + 1]; _rDone[b + j] = _rDone[b + j + 1];
-        }
-        _rAnim[b + n - 1] = null;
-        if (count) _dropped++;
-        if (r.FreedBlock >= 0) ClearBlock(r.FreedBlock);
-    }
-
-    /// <summary>Open a slot at <paramref name="k"/> (<c>Insert</c>). The oldest run is dropped when the queue is
-    /// already full -- counted and said once.</summary>
-    private static bool Insert(int i, int k)
-    {
-        NativeInsertOutcome ins;
-        if (cxrs_anim_pool_insert(_animPool, i, k, &ins) == 0)
-        {
-            _noBlock++;
-            if (_noBlock == 1)
-                _log?.Always($"DbAnim: all {MaxBlocks} animation run blocks are taken -- this object will not "
-                           + "animate. Raise DbAnim.MaxBlocks; counted as REFUSED play(s) on [dbanim].");
-            return false;
-        }
-        _runN[i] = ins.NewN;
-        _runPool.EnsureBlocks(ins.Block + 1);
-        if (ins.Overflowed != 0)
-        {
-            _queueFull++;
-            if (_queueFull == 1)
-                _log?.Always($"DbAnim: an object stacked more than {MaxRuns} animation runs -- the OLDEST is "
-                           + "dropped (its pose contribution is gone). Counted on [dbanim] as queue overflow(s).");
-        }
-        int b = ins.Block * MaxRuns;
-        int at = ins.InsertAt;
-        for (int j = ins.OldN; j > at; j--)
-        {
-            _rAnim[b + j] = _rAnim[b + j - 1];
-            _rRate[b + j] = _rRate[b + j - 1]; _rPrev[b + j] = _rPrev[b + j - 1];
-            _rTime[b + j] = _rTime[b + j - 1]; _rBlend[b + j] = _rBlend[b + j - 1];
-            _rFade[b + j] = _rFade[b + j - 1]; _rPosScale[b + j] = _rPosScale[b + j - 1];
-            _rFlags[b + j] = _rFlags[b + j - 1]; _rDone[b + j] = _rDone[b + j - 1];
-        }
-        _flags[i] |= ObjAnim.PoseOwed;
-        ActiveAdd(i);
-        return true;
-    }
-
-    /// <summary><c>AnimRun::AnimRun</c> @0x497bf0: rate 1, flags 0, times 0, weight 1, fade 0, posScale 1.</summary>
-    private static void Seat(int s, AnimDef anim)
-    {
-        _rAnim[s] = anim;
-        _rRate[s] = 1f; _rPrev[s] = 0f; _rTime[s] = 0f;
-        _rBlend[s] = 1f; _rFade[s] = 0f; _rPosScale[s] = 1f;
-        _rFlags[s] = 0; _rDone[s] = 0;
-    }
+    private static bool SettledIndex(int i) => _runN[i] == 0 || cxrs_steps_is_settled(_stepper, i) != 0;
 
     /// <summary>The animation <paramref name="name"/> as this object resolves it: the add-in model's chain
     /// first, then its own, through the <c>ModelCache.Resolve</c> memo so a <c>PlayAnimation</c> costs no chain
@@ -153,7 +56,7 @@ public static unsafe partial class DbAnim
         // A null, empty or literal "NULL" name is "stop everything", and it answers 1.
         if (string.IsNullOrEmpty(name) || string.Equals(name, "NULL", StringComparison.OrdinalIgnoreCase))
         {
-            ClearQueue(i);
+            cxrs_steps_stop(_stepper, i);
             Moved(i);
             SceneDb.Objects.Mark(i, Dirty.Anim);
             return 1;
@@ -179,243 +82,23 @@ public static unsafe partial class DbAnim
         if (reuse < 0 && string.Equals(name, "current", StringComparison.OrdinalIgnoreCase))
             reuse = CurrentIndex(i);
 
+        bool ends = (flags & RunFlags.EndOnly) != 0;
+        if (ends && reuse < 0) return 0;
         // The engine does not rebuild a reused run: it takes the same AnimRun out of the list and puts it back
-        // at the new index, so its TIME and WEIGHT survive. Carried by value here, because the pool slot it
-        // lived in is about to be closed up.
-        AnimDef? reused = null;
-        float reTime = 0f, reBlend = 1f, reFade = 0f;
-        if (reuse >= 0)
+        // at the new index, so its TIME and WEIGHT survive.
+        float scale = 1f;
+        AnimDef? anim = ends ? null : Find(i, name, out _, out scale);
+        if (anim == null && !ends)
         {
-            int rs = Slot(i, reuse);
-            reused = _rAnim[rs];
-            reTime = _rTime[rs];
-            reBlend = _rBlend[rs];
-            reFade = _rFade[rs];
-            Remove(i, reuse, count: false);
-            if ((flags & RunFlags.EndOnly) != 0)
-            {
-                Lifecycle(obj, DonePrefix, reused);
-                return 1;
-            }
+            if (reuse < 0) return 0;
+            // The name no longer resolves but a run of it exists: the engine still takes a scale, and takes it
+            // for a NULL animation -- which is the whole chain's product, not 1.
+            scale = ModelCache.FindAnimScale(_addIn[i] ?? SceneDb.ObjModel[i], null);
         }
-        else if ((flags & RunFlags.EndOnly) != 0) return 0;
-
-        AnimDef? anim = Find(i, name, out _, out float animScale);
-        if (anim == null && reused == null) return 0;
-        // The name no longer resolves but a run of it exists: the engine still takes a scale, and takes it
-        // for a NULL animation -- which is the whole chain's product, not 1.
-        if (anim == null)
-        {
-            anim = reused!;
-            animScale = ModelCache.FindAnimScale(_addIn[i] ?? SceneDb.ObjModel[i], null);
-        }
-
-        float fade = RustHost.P18DbAnimClampFade(fadeTime, anim.Length);
-
-        int idx;
-        if ((flags & RunFlags.AddIn) != 0) idx = 0;
-        else
-        {
-            idx = 0;
-            while (idx < _runN[i])
-            {
-                int fl = _rFlags[Slot(i, idx)];
-                if ((fl & RunFlags.AddIn) == 0
-                    && ((flags & RunFlags.Queued) != 0 || (fl & RunFlags.Queued) == 0)) break;
-                idx++;
-            }
-        }
-        if (!Insert(i, idx)) return 0;
-        int s = Slot(i, idx);
-        Seat(s, anim);
-
-        // The engine re-inserts the SAME AnimRun: its time, its weight AND its cross-fade time survive. A
-        // zeroed fade time would snap the weight to 1 in one frame and evict the run below it a frame early,
-        // which reads as a pop on every re-play of the animation already playing.
-        if (reused != null) { _rTime[s] = reTime; _rBlend[s] = reBlend; _rFade[s] = reFade; }
-        else
-        {
-            // The starting time, in the engine's order: the sign of the speed picks an end, and a non-zero
-            // fade time then overrides it outright.
-            _rTime[s] = RustHost.P18DbAnimPlayInitTime(speed, anim.Length, fade);
-            if ((flags & RunFlags.NoFadeIn) == 0) { _rBlend[s] = 0f; _rFade[s] = anim.TransTime; }
-        }
-
-        _rPosScale[s] = animScale;
-        _rDone[s] = 0;
-        _rFlags[s] = flags;
-        _rRate[s] = _speed[i] * speed;
-        _rPrev[s] = _rTime[s];
-        if ((flags & RunFlags.Trace) != 0) _traced++;
-
-        Moved(i);
-        SceneDb.Objects.Mark(i, Dirty.Anim);
-
-        if ((flags & RunFlags.InheritTime) == 0)
-        {
-            if ((flags & (RunFlags.AddIn | RunFlags.Queued)) != 0) return 1;
-            // Everything older than the new run is finished outright, each announcing itself first -- and
-            // each announcement is game code that can reshape the queue, so the new run's own slot is
-            // re-derived after every one of them.
-            while (_runN[i] > idx + 1)
-            {
-                AnimDef? old = _rAnim[Slot(i, idx + 1)];
-                Remove(i, idx + 1);
-                Lifecycle(obj, DonePrefix, old);
-                if (!Still(obj, idx, anim, out s)) return 1;
-            }
-        }
-        else
-        {
-            if (idx + 1 < _runN[i]) { _rTime[s] = _rTime[Slot(i, idx + 1)]; return 1; }
-            if ((flags & (RunFlags.AddIn | RunFlags.Queued)) != 0) return 1;
-        }
-
-        Lifecycle(obj, StartPrefix, anim);
-        return 1;
-    }
-
-    /// <summary>The run at the given index has its "start pending" bit: clear it and announce the start, as the
-    /// engine does once per step before the advance. False = the object died under the event.</summary>
-    private static bool StartQueued(DbId obj, int k)
-    {
-        int i = obj.Index;
-        if (k < 0 || k >= _runN[i]) return true;
-        int s = Slot(i, k);
-        if ((_rFlags[s] & RunFlags.Queued) == 0) return true;
-        _rFlags[s] &= ~RunFlags.Queued;
-        Lifecycle(obj, StartPrefix, _rAnim[s]);
-        // The object surviving is the caller's contract; the QUEUE may well have been reshaped, which is why
-        // every caller re-derives its own slot afterwards.
-        return SceneDb.Objects.Valid(obj);
-    }
-
-    /// <summary>
-    /// Is run <paramref name="k"/> still the run this iteration started on, and is its slot still addressable?
-    /// <para>Every event call below runs GAME code, and a handler may call <c>PlayAnimation</c> (which inserts
-    /// at or below this index and SHIFTS the queue), clear the queue (giving the run block back), or destroy
-    /// the object. The run index is POSITIONAL, so after any of those the slot addresses a different run.</para>
-    /// </summary>
-    private static bool Still(DbId obj, int k, AnimDef anim, out int s)
-    {
-        s = -1;
-        if (!SceneDb.Objects.Valid(obj)) return false;
-        int i = obj.Index;
-        if (_block[i] < 0 || k >= _runN[i]) return false;
-        s = Slot(i, k);
-        return ReferenceEquals(_rAnim[s], anim);
-    }
-
-    /// <summary>
-    /// The queue advance, oldest run to newest (index <c>n-1</c> down to 0). Ported term for term from
-    /// <c>AnimRuntime.Advance</c>, which is itself the transcription of <c>Gob::Animate</c>'s run loop: the
-    /// time step, the loop wrap, the fade-out ladder, the weight ramp, then the pose and the keyframe events.
-    /// False = the object died under an event.
-    /// </summary>
-    private static bool Advance(DbId obj, float dt, int n)
-    {
-        int i = obj.Index;
-        for (int k = n - 1; k >= 0; k--)
-        {
-            if (k >= _runN[i]) continue;
-            int s = Slot(i, k);
-            AnimDef? anim = _rAnim[s];
-            if (anim == null) continue;
-            int fl = _rFlags[s];
-            if ((fl & RunFlags.Queued) != 0) continue;
-            float rate = _rRate[s];
-            RustP18AnimAdvancePhase ph = RustHost.P18DbAnimAdvancePhase1(
-                _rTime[s], rate, _rBlend[s], fl, _rDone[s], dt, anim.Length);
-            _rPrev[s] = ph.Prev;
-            if (ph.RemoveAndDone != 0)
-            {
-                // Removed FIRST, then the event -- so a handler that walks the queue cannot see the run it is
-                // being told about.
-                Remove(i, k);
-                Lifecycle(obj, DonePrefix, anim);
-                if (!SceneDb.Objects.Valid(obj)) return false;
-                continue;
-            }
-            float w = ph.Weight;
-            if (ph.WrapEvent != 0)
-            {
-                float safeDt = float.IsFinite(dt) && dt > 0f ? dt : 0f;
-                float safeRate = float.IsFinite(rate) ? rate : 0f;
-                float rawT = ph.Prev + safeDt * safeRate;
-                _rTime[s] = rawT;
-                Lifecycle(obj, LoopPrefix, anim);
-                if (!SceneDb.Objects.Valid(obj)) return false;
-                if (!Still(obj, k, anim, out s)) continue;
-                fl = _rFlags[s];
-                float afterT = _rTime[s];
-                if (afterT == rawT)
-                {
-                    _rTime[s] = ph.Time;
-                    w = _rBlend[s];
-                }
-                else if (ph.WrapEvent == 1)
-                {
-                    float wt = afterT + anim.Length;
-                    _rTime[s] = wt < 0f ? 0f : wt;
-                    w = _rBlend[s];
-                }
-                else
-                {
-                    float len = anim.Length;
-                    float wt = afterT - len;
-                    _rTime[s] = wt > len ? len : wt;
-                    w = _rBlend[s];
-                }
-            }
-            else
-            {
-                _rTime[s] = ph.Time;
-                if (ph.NeedStartQueued != 0)
-                {
-                    if (k > 0 && !StartQueued(obj, k - 1)) return false;
-                    if (!Still(obj, k, anim, out s)) continue;
-                    fl = _rFlags[s];
-                    RustP18AnimAdvancePhase dec = RustHost.P18DbAnimAdvanceFadeDecrement(_rBlend[s], _rFade[s], dt);
-                    _rBlend[s] = dec.Blend;
-                    _rDone[s] = dec.Done;
-                    w = dec.Weight;
-                }
-            }
-
-            // The weight ramp. Reached from every path above, including the fade-out one while its weight is
-            // still positive -- which is why the effective fade-out step is dt/fadeTime and not 2*dt/fadeTime.
-            RustP18AnimWeightRampOut wr = RustHost.P18DbAnimWeightRamp(w, _rBlend[s], _rFade[s], dt, _rDone[s], fl);
-            _rBlend[s] = wr.Blend;
-            w = wr.Weight;
-            if (wr.Crossfaded != 0) _crossfades++;
-            if (wr.EvictOlder != 0)
-            {
-                while (_runN[i] > k + 1) Remove(i, k + 1);
-                w = _rBlend[s];
-            }
-
-            // The FIELD, not the rate cached at the top: an event fired above may have changed it.
-            bool reverse = _rRate[s] < 0f;
-            float pw = Weight(i, w);
-            long tPose = FrameZones.Now;
-            bool changed = Pose(obj, anim, s, pw, out bool xform);
-            FrameZones.Add(FrameZones.Zone.AnimPose, tPose);
-            float from = _rPrev[s], to = _rTime[s];
-            if (!FireEvents(obj, anim, from, to, reverse)) return false;
-            _runs++;
-            if (changed && xform) SceneDb.Objects.Mark(i, Dirty.Anim);
-            if (!SceneDb.Objects.Valid(obj)) return false;
-        }
-        return true;
-    }
-
-    /// <summary>The crossfade weight remap (the knob lives with <c>CrossfadeService</c>), for objects outside a GUI
-    /// panel's scene. A panel replays its state animation every update and settles over many tiny linear weights
-    /// (the party bar's locator arrow), which smoothstep squares to nothing.</summary>
-    private static float Weight(int i, float w)
-    {
-        DbId sc = SceneDb.ObjScene[i];
-        return SceneDb.Scenes.Valid(sc) && !SceneDb.SceneIsWorld[sc.Index] ? w : CX.Services.Anim.CrossfadeService.Weight(w);
+        var play = new StepPlay { Speed = speed, Fade = fadeTime, Flags = flags, Reuse = reuse, Clip = anim == null ? -1 : ClipOf(anim), Scale = scale };
+        int depth = _steps.Head->Depth;
+        SayMoment();
+        return Heard(cxrs_steps_play(_stepper, obj, &play), depth);
     }
 
     /// <summary><c>CurrentAnimation</c> @0x499ac0: the first run in queue order whose flags carry neither
@@ -534,17 +217,7 @@ public static unsafe partial class DbAnim
             AnimDef? oldAnim = _rAnim[s];
             if (oldAnim == null) continue;
             AnimDef? next = Find(i, oldAnim.Name, out _, out float scale);
-            if (next == null)
-            {
-                Remove(i, k, count: false);
-                continue;
-            }
-            _rAnim[s] = next;
-            _rPosScale[s] = scale;
-            bool loop = (_rFlags[s] & RunFlags.Loop) != 0;
-            RustP18AnimRebindOut rb = RustHost.P18DbAnimRebindTime(_rTime[s], _rPrev[s], next.Length, loop);
-            _rTime[s] = rb.Time;
-            _rPrev[s] = rb.Prev;
+            cxrs_steps_rebind(_stepper, i, k, next == null ? -1 : ClipOf(next), scale);
         }
         _flags[i] |= ObjAnim.PoseOwed;
     }

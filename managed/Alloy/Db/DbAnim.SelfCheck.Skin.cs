@@ -442,7 +442,7 @@ public static unsafe partial class DbAnim
         check.Expect(MathF.Abs(Yaw() - 60f) < 2f, $"...and settles on the clamped aim (yaw {Yaw():F1})");
         LookAtEnd(obj);
         for (int k = 0; k < 10; k++) LookAtStep(obj, 0.05f);
-        check.Expect(!_lookAt[obj.Index].Active, "an ended look fades out and lets go");
+        check.Expect(_stepRows[obj.Index].Look == StepLooks.None, "an ended look fades out and lets go");
 
         fixed (byte* leaf = "leaf\0"u8)
         {

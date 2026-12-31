@@ -29,7 +29,7 @@ public static unsafe partial class DbAnim
                 if (!IsDanglyPart(first + k)) continue;
                 DanglyDropRig(first + k);
                 DanglyDropStock(first + k);
-                if (far) _rate.Rigid++;
+                if (far) RateState.It.Rigid++;
             }
             return;
         }

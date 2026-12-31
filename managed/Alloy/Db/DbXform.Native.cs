@@ -161,17 +161,19 @@ public static unsafe partial class DbAnim
 
     private enum Asked { Nothing, Behaviour, Visual, VisualScale, Interface }
 
-    private enum Told { Moved = 1, Active, Skin, Carried, Lost, Rooted, Ring, Deep, Vanished }
+    /// <summary>What there is to be done after a call: what the transform step says, and from 101 on what only a step does.</summary>
+    private enum Told
+    {
+        Moved = 1, Active, Skin, Carried, Lost, Rooted, Ring, Deep, Vanished,
+        /// <summary>It went on in the wind; through the mist; its own parts' skins are to be laid over their bones.</summary>
+        Gust = 101, Mist, OwnSkin,
+    }
 
     /// <summary>What <see cref="Asked.Behaviour"/> is answered when there is no part.</summary>
     private const int NoPart = -1, ForeignBehaviour = -2;
 
     [DllImport("cxrs")] private static extern IntPtr cxrs_xforms_new(XformShell* shell, XformView* view, int* layout, int n);
-    [DllImport("cxrs")] private static extern Asked cxrs_xforms_one(IntPtr t, int i, ComposeCause why, How way);
     [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_xforms_rests(IntPtr t, int i);
-    [DllImport("cxrs")] private static extern Asked cxrs_xforms_pending(IntPtr t, float gui, uint then);
-    [DllImport("cxrs")] private static extern Asked cxrs_xforms_settle(IntPtr t, float gui);
-    [DllImport("cxrs")] private static extern Asked cxrs_xforms_answered(IntPtr t);
     [DllImport("cxrs")] private static extern void cxrs_xforms_audit(IntPtr t);
     [DllImport("cxrs")] private static extern int cxrs_xforms_audited(IntPtr t, int k, byte** name, int* len);
     [DllImport("cxrs")] private static extern byte cxrs_xforms_settled(IntPtr t, float gui);
@@ -179,7 +181,6 @@ public static unsafe partial class DbAnim
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_xforms_let_go(IntPtr t, int i);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_xforms_new_tree(IntPtr t, int i, int first, int n);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_xforms_set_levels(IntPtr t, int i, int levels);
-    [DllImport("cxrs")] private static extern void cxrs_xforms_choose_levels(IntPtr t, int scene, float x, float y, float z, byte enabled, float reach, float band);
     [DllImport("cxrs")] private static extern void cxrs_xforms_look(IntPtr t, XformLooks* looks, XformLit* lit);
     [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_xforms_out_of_view(IntPtr t, int i);
 
@@ -189,8 +190,13 @@ public static unsafe partial class DbAnim
     // the pose step marks the rows of this one, so it is opened after it: fields begin in the order they stand in, file by file
     private static readonly IntPtr _poser = OpenPosing(out _posing);
     private static readonly PoseHead* _posing;
+    // and the step goes over both
+    private static readonly IntPtr _stepper = OpenSteps(_xforms, _poser, out _steps);
+    private static readonly StepView _steps;
     private static readonly Col<XformRow> _rows = new(_place.Rows, SceneDb.MaxObjects);
     private static readonly Col<XformLevel> _levels = new(_place.Levels, SceneDb.MaxObjects);
+    private static readonly Col<StepRow> _stepRows = new(_steps.Rows, SceneDb.MaxObjects);
+    private static readonly Col<StepLook> _looks = new(_steps.Looks, SceneDb.MaxObjects);
 
     private static IntPtr OpenXforms(out XformView view)
     {
@@ -263,21 +269,14 @@ public static unsafe partial class DbAnim
     // ---- a call, its questions, and what is to be done after it ----
 
     /// <summary>Composes object <paramref name="i"/> for <paramref name="why"/>, unless nothing of it changed.</summary>
-    private static void Compose(int i, ComposeCause why = ComposeCause.Other, How way = How.Whole) => Heard(cxrs_xforms_one(_xforms, i, why, way));
+    private static void Compose(int i, ComposeCause why = ComposeCause.Other, How way = How.Whole) 
+    {
+        int depth = _steps.Head->Depth;
+        Heard(cxrs_steps_compose(_stepper, i, why, way), depth);
+    }
 
     /// <summary>For a getter: most of what is asked about stands as it was composed, which a call that asks nothing and says nothing tells.</summary>
     private static void ComposeAsked(int i) { if (cxrs_xforms_rests(_xforms, i) == 0) Compose(i); }
-
-    /// <summary>Answers what the call asks until it is done, then does what it said. Neither may compose anything itself.</summary>
-    private static void Heard(Asked what)
-    {
-        while (what != Asked.Nothing)
-        {
-            Answer(what, ref _head->Ask);
-            what = cxrs_xforms_answered(_xforms);
-        }
-        for (int k = 0; k < _head->EventsN; k++) Do(in _head->Events[k]);
-    }
 
     private static void Answer(Asked what, ref XformAsk a)
     {
@@ -297,23 +296,6 @@ public static unsafe partial class DbAnim
             default:
                 a.Scale = GuiScaleNow();
                 break;
-        }
-    }
-
-    private static void Do(in XformEvent e)
-    {
-        int i = e.Obj;
-        switch (e.What)
-        {
-            case Told.Moved: if (e.Value != 0f || HasWork(i) || _hasSkin[i]) ActiveAdd(i); break;
-            case Told.Active: ActiveAdd(i); break;
-            case Told.Skin: SkinMoved(i); break;
-            case Told.Carried: if (HitFeed.Armed) HitFeed.RefreshCarried(i); break;
-            case Told.Lost: ReportLostAnchor(i, new DbId(e.On)); break;
-            case Told.Rooted: ReportRooted(i, new DbId(e.On)); break;
-            case Told.Ring: ReportDeep(i, "closes a CYCLE"); break;
-            case Told.Deep: ReportDeep(i, $"is deeper than {MaxAttachSnap} hops"); break;
-            case Told.Vanished: VanishedGraft(i, e.Value); break;
         }
     }
 }

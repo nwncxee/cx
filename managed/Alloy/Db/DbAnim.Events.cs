@@ -94,29 +94,13 @@ public static unsafe partial class DbAnim
 
     // ================= the animation's own events =================
 
-    /// <summary>
-    /// <c>AnimateEvents</c> @0x497f30: every event of the run's animation in this step's window, which is
-    /// HALF-OPEN at the low end -- forward <c>(prev, now]</c>, reverse <c>[now, prev)</c> -- with a looping
-    /// wrap firing the cycle's TAIL then its head, in the animation's own array order rather than by time.
-    /// <para>Every advanced run fires, whatever its blend weight; a handler may destroy the object, so the walk re-checks.</para>
-    /// </summary>
-    private static bool FireEvents(DbId obj, AnimDef anim, float from, float to, bool reverse)
+    /// <summary><paramref name="obj"/> hears what an animation did: that it begins, starts over or ends, or which of its events
+    /// <c>AnimateEvents</c> @0x497f30 came by -- those in this step's window, HALF-OPEN at the low end, a looping wrap's TAIL and then its head, in
+    /// the animation's own array order rather than by time. Every advanced run fires, whatever its blend weight.</summary>
+    private static void Hears(DbId obj, int which, AnimDef? anim)
     {
-        AnimEvent[] ev = anim.Events;
-        int n = ev.Length;
-        if (n == 0) return true;
-        AnimNames? names = Names(anim);
-        if (names == null) return true;
-        Span<float> times = n <= 64 ? stackalloc float[n] : new float[n];
-        Span<uint> hits = n <= 64 ? stackalloc uint[n] : new uint[n];
-        for (int i = 0; i < n; i++) times[i] = ev[i].Time;
-        int fired = RustHost.P18DbAnimEventCollectWindow(times, from, to, reverse, hits);
-        for (int k = 0; k < fired; k++)
-        {
-            EventFire(obj, names.Event((int)hits[k]), 0);
-            if (!SceneDb.Objects.Valid(obj)) return false;
-        }
-        return true;
+        if (which < EventKey) Lifecycle(obj, which, anim);
+        else if (anim != null && Names(anim) is { } names) EventFire(obj, names.Event(which - EventKey), 0);
     }
 
     // ================= the three lifecycle events =================

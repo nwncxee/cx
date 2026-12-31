@@ -81,8 +81,5 @@ public static unsafe partial class DbAnim
 
     /// <summary>Is a look-at running (not fading back) on <paramref name="obj"/>?</summary>
     internal static bool LookingAt(DbId obj)
-        => SceneDb.Objects.Valid(obj) && _lookAt[obj.Index].Active && !_lookAt[obj.Index].Ending;
-
-    /// <summary>The layer's two calls inside <see cref="StepObject"/>, for a creature only.</summary>
-    private static bool PoseLayer(int i) => PoseBefore != null && (SceneDb.ObjFlags[i] & ObjFlag.Creature) != 0;
+        => SceneDb.Objects.Valid(obj) && _stepRows[obj.Index].Look == StepLooks.Active;
 }

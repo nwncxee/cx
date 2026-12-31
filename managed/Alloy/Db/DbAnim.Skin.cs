@@ -18,56 +18,6 @@ public static unsafe partial class DbAnim
     private static int _skinned, _skinNoBind, _skinNoSlot;
     private static bool _skinNoSlotSaid;
 
-    /// <summary>Compact set of objects whose matrices were composed since their last skin solve, drained at the
-    /// end of <see cref="Animate"/> and <see cref="Settle"/> when <see cref="FinishTail"/> did not consume them.</summary>
-    private sealed class SkinDueState
-    {
-        public int[] Objects = new int[256];
-        public int Count;
-        public readonly bool[] Queued = new bool[SceneDb.MaxObjects];
-    }
-
-    private static readonly SkinDueState _skinDue = new();
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool HasSkinWork(int i)
-        => _hasSkin[i] || SceneDb.HasPieces(i) || _stitch.Due[i];
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void MarkSkinDue(int i)
-    {
-        _flags[i] |= ObjAnim.SkinDue;
-        SkinDueState st = _skinDue;
-        if (st.Queued[i]) return;
-        if (st.Count >= st.Objects.Length)
-            Array.Resize(ref st.Objects, Math.Min(SceneDb.MaxObjects, st.Objects.Length * 2));
-        st.Objects[st.Count++] = i;
-        st.Queued[i] = true;
-    }
-
-    /// <summary>Solve skin palettes for any object composed outside <see cref="FinishTail"/> (e.g. external
-    /// <see cref="PoseWritten"/>, <see cref="ComposeFor"/>, or a fresh graft composed in <see cref="Settle"/>).
-    /// Zero work on settled frames or when <see cref="FinishTail"/> already consumed the debt.</summary>
-    private static void FlushSkinDue()
-    {
-        SkinDueState st = _skinDue;
-        if (st.Count == 0) return;
-        for (int k = 0; k < st.Count; k++)
-        {
-            int i = st.Objects[k];
-            st.Queued[i] = false;
-            if (!SceneDb.Objects.LiveAt(i)) continue;
-            ObjAnim f = _flags[i];
-            if ((f & ObjAnim.SkinDue) == 0) continue;
-            _flags[i] &= ~ObjAnim.SkinDue;
-            if ((f & ObjAnim.ChildrenDue) != 0) Compose(i, way: How.Carried);
-            DbId obj = SceneDb.Objects.IdAt(i);
-            SkinObject(obj);
-            SkinPieces(obj, 0);
-        }
-        st.Count = 0;
-    }
-
     /// <summary>Solve every skinned part of <paramref name="obj"/> into the renderer's bone stage and name the
     /// slot in <see cref="SceneDb.PartBoneBase"/>. Called at the end of the object's step, after the pose and
     /// the compose, because a palette is composed world matrices read back.</summary>
@@ -258,30 +208,6 @@ public static unsafe partial class DbAnim
                           && SceneDb.Objects.Valid(SceneDb.ObjAttachTo[root.Index]); hop++)
             root = SceneDb.ObjAttachTo[root.Index];
         return root;
-    }
-
-    /// <summary>Re-skin the skinned pieces grafted onto <paramref name="obj"/>: their bones are ITS parts (see
-    /// <see cref="TreeRoot"/>), so their palettes are owed whenever its pose moves -- and a piece that only rides
-    /// is never <c>Moved</c> itself, which froze TDN's feet onto one bone. Composed first, so the mesh's own world
-    /// the palette inverts is this frame's.</summary>
-    private static void SkinPieces(DbId obj, int depth)
-    {
-        if (depth > 3) return;
-        foreach (DbId c in SceneDb.Pieces(obj))
-        {
-            int ci = c.Index;
-            if (_hasSkin[ci])
-            {
-                Compose(ci, way: How.IfStale);
-                _flags[ci] &= ~ObjAnim.SkinDue;
-                SkinObject(c);
-            }
-            else
-            {
-                _flags[ci] &= ~ObjAnim.SkinDue;
-            }
-            SkinPieces(c, depth + 1);
-        }
     }
 
     /// <summary>How many slots a bone MAP addresses: its largest entry plus one. Meaningless for the ASCII

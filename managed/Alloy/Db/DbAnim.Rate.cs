@@ -31,40 +31,25 @@ public static unsafe partial class DbAnim
     internal const float CrowdMinScale = 0.45f;
     /// <summary>Closest-N non-PC creature rank caps for 1/1, 1/2, and 1/4 animation rates (remainder runs at 1/8).</summary>
     internal const int RankBand1Max = 12, RankBand2Max = 28, RankBand4Max = 48;
-    /// <summary>Preallocated per-pass non-PC root creature distance buffer capacity (zero hot-path allocations).</summary>
-    private const int RankCap = 256;
-
-    /// <summary>The band layer's whole state: the eye this pass bands against, the band and next-due pass of
+    /// <summary>The band layer's whole state, which is Rust's: the eye this pass bands against, the band and next-due pass of
     /// each object, the animation time each is holding, and the period counters.</summary>
     private sealed class RateState
     {
-        internal readonly byte[] Band = new byte[SceneDb.MaxObjects];
-        internal readonly int[] Due = new int[SceneDb.MaxObjects];
-        internal readonly int[] OverduePass = new int[SceneDb.MaxObjects];
-        internal readonly float[] Held = new float[SceneDb.MaxObjects];
-        internal readonly float[] RootDistSq = new float[RankCap];
-        internal Vector3 Eye, RankOrigin;
-        internal bool On, WorldActive;
-        /// <summary>World-scene animate passes, which is what a stride counts. NOT <see cref="_frame"/>: that
-        /// counts every scene's animate, so with three panels open a stride of four would be one frame.</summary>
-        internal int Pass, WorldPass, OverdueFlushes;
-        /// <summary>Player creature's root object index (0 when unknown), exempt from rate throttling.</summary>
-        internal int PlayerRoot;
-        /// <summary>World scene handle last stepped; a change resets crowd rank carry-over across area edges.</summary>
-        internal uint LastSceneId;
-        /// <summary>In-view active root creatures counted across the world walk, and the latched count + scale.</summary>
-        internal int SeenCreatures, LastCreatures, RootDistN;
-        internal float CrowdScale = 1f;
-        internal float Rank1MaxSq = float.PositiveInfinity;
-        internal float Rank2MaxSq = float.PositiveInfinity;
-        internal float Rank4MaxSq = float.PositiveInfinity;
-        internal int Mid, Far, VeryFar, Deferred, Rigid, Walls, NoCamera;
+        internal readonly struct Bands { public ref byte this[int i] => ref _stepRows[i].Band; }
+        internal readonly struct Dues { public ref int this[int i] => ref _stepRows[i].Due; }
+        internal readonly struct Overdues { public ref int this[int i] => ref _stepRows[i].Overdue; }
+        internal readonly struct Owed { public ref float this[int i] => ref _stepRows[i].Held; }
+        internal readonly Bands Band = default;
+        internal readonly Dues Due = default;
+        internal readonly Overdues OverduePass = default;
+        internal readonly Owed Held = default;
+        internal static ref StepRate It => ref *_steps.Rate;
     }
 
-    private static RateState _rate = new();
+    private static readonly RateState _rate = new();
 
     /// <summary>Player creature's root object index latched for the current world animate pass (0 when unknown).</summary>
-    internal static int RatePlayerRoot => _rate.PlayerRoot;
+    internal static int RatePlayerRoot => RateState.It.Player;
 
     /// <summary>Adaptive distance multiplier for <c>alloy.animdist</c> based on active in-view creature count. Pure.</summary>
     internal static float ChooseCrowdScale(int activeCreatures)
@@ -96,127 +81,6 @@ public static unsafe partial class DbAnim
         rank4MaxSq = c.Rank4MaxSq;
     }
 
-    /// <summary>Records one active in-view root creature for crowd scaling and the next pass's closest-N rank cutoffs.</summary>
-    private static void RateRecordCreature(int i)
-    {
-        _rate.SeenCreatures++;
-        if (!_rate.On || i == _rate.PlayerRoot) return;
-        int n = _rate.RootDistN;
-        if (n >= RankCap) return;
-        float d2 = Vector3.DistanceSquared(SceneDb.ObjWorld[i].Translation, _rate.RankOrigin);
-        if (!float.IsFinite(d2) || d2 < 0f) return;
-        _rate.RootDistSq[n] = d2;
-        _rate.RootDistN = n + 1;
-    }
-
-    /// <summary>Latch the eye the member walk bands against -- the WORLD view's, as <see cref="LodChoose"/>
-    /// takes it, and only for the world scene, so a GUI panel's models are posed at full rate whatever the
-    /// camera is doing. No knob, no world scene or no measured world view stands the whole band down.</summary>
-    private static void RateBegin(int sceneIndex)
-    {
-        _rate.On = false;
-        _view.On = false;
-        _rate.WorldActive = false;
-        if ((uint)sceneIndex >= SceneDb.MaxScenes || !SceneDb.SceneIsWorld[sceneIndex]) return;
-        uint sceneId = SceneDb.Scenes.IdAt(sceneIndex).Value;
-        if (sceneId != _rate.LastSceneId)
-        {
-            _rate.LastSceneId = sceneId;
-            _rate.SeenCreatures = 0;
-            _rate.LastCreatures = 0;
-            _rate.RootDistN = 0;
-            _rate.Rank1MaxSq = _rate.Rank2MaxSq = _rate.Rank4MaxSq = float.PositiveInfinity;
-        }
-        _rate.WorldActive = true;
-        _rate.WorldPass++;
-        _rate.LastCreatures = _rate.SeenCreatures;
-        _rate.SeenCreatures = 0;
-        _rate.CrowdScale = ChooseCrowdScale(_rate.LastCreatures);
-        _rate.PlayerRoot = ResolvePlayerRoot(sceneIndex);
-        int prevDistN = _rate.RootDistN;
-        _rate.RootDistN = 0;
-        if (!(Renderer.AnimDist.V > 0f))
-        {
-            _rate.Rank1MaxSq = _rate.Rank2MaxSq = _rate.Rank4MaxSq = float.PositiveInfinity;
-            return;
-        }
-        ref readonly AlloyView wv = ref AlloyCamera.WorldView;
-        if (!wv.Valid || !Matrix4x4.Invert(wv.View, out Matrix4x4 inv))
-        {
-            _rate.Rank1MaxSq = _rate.Rank2MaxSq = _rate.Rank4MaxSq = float.PositiveInfinity;
-            _rate.NoCamera++;
-            return;
-        }
-        _rate.Eye = inv.Translation;
-        _rate.RankOrigin = _rate.PlayerRoot != 0
-            ? SceneDb.ObjWorld[_rate.PlayerRoot].Translation
-            : _rate.Eye;
-        ComputeRankCutoffs(_rate.RootDistSq.AsSpan(0, prevDistN),
-                           out _rate.Rank1MaxSq, out _rate.Rank2MaxSq, out _rate.Rank4MaxSq);
-        _rate.Pass++;
-        _rate.OverdueFlushes = 0;
-        _rate.On = true;
-        ViewBegin(in wv);
-    }
-
-    /// <summary>End of the member walk: nothing outside it bands, so an external animate of a world object
-    /// (<see cref="AnimateOneExternal"/>) steps at full rate as it always did.</summary>
-    private static void RateEnd()
-    {
-        _rate.On = false;
-        _view.On = false;
-        _rate.WorldActive = false;
-    }
-
-    /// <summary>The animation time object <paramref name="i"/> steps by this pass -- <paramref name="dt"/> plus
-    /// what it has been holding -- or a NEGATIVE number when this is a pass it skips. The one writer of
-    /// <see cref="RateState.Band"/>. A behaviour is never reduced: an attach solver WRITES the object's
-    /// placement from its parent's part, and a rider moving every fourth frame stutters at any distance.</summary>
-    private static float RateStep(int i, float dt)
-    {
-        DbId root = SceneDb.ObjRunRoot[i];
-        int rootIdx = SceneDb.Objects.Valid(root) ? root.Index : i;
-        if (!_rate.On || _behavior[i] != 0 || (_rate.PlayerRoot != 0 && rootIdx == _rate.PlayerRoot))
-        {
-            _rate.Band[i] = 0;
-            // The held time is handed over, never dropped: a band that stands down mid-session must not cost
-            // the object the frames it was already holding.
-            float owed = _rate.Held[i];
-            _rate.Held[i] = 0f;
-            return dt + owed;
-        }
-        float near = Renderer.AnimDist.V * _rate.CrowdScale;
-        bool isCreature = (SceneDb.ObjFlags[rootIdx] & ObjFlag.Creature) != 0;
-        float rankDistSq = isCreature
-            ? Vector3.DistanceSquared(SceneDb.ObjWorld[rootIdx].Translation, _rate.RankOrigin)
-            : 0f;
-        int band = ChooseEffectiveRateBand(
-            RateDistance(rootIdx), near, near * FarBand, near * VeryFarBand,
-            rankDistSq, _rate.Rank1MaxSq, _rate.Rank2MaxSq, _rate.Rank4MaxSq,
-            isCreature, isPlayer: false, _rate.Band[i]);
-        _rate.Band[i] = (byte)band;
-        if (band == 1) _rate.Mid++;
-        else if (band == 2) _rate.Far++;
-        else if (band >= 3) _rate.VeryFar++;
-        RustP18RateStepOut rs = RustHost.P18DbAnimRateStepTime(
-            dt, _rate.Held[i], band, _rate.Due[i], _rate.Pass, rootIdx,
-            _rate.OverduePass[rootIdx] == _rate.Pass, _rate.OverdueFlushes);
-        if (rs.Action == RustHost.P18RateActDefer)
-        {
-            _rate.Held[i] = rs.NextHeld;
-            _rate.Deferred++;
-            return -1f;
-        }
-        if (rs.Action == RustHost.P18RateActRunChargeOverdue)
-        {
-            _rate.OverduePass[rootIdx] = _rate.Pass;
-            _rate.OverdueFlushes++;
-        }
-        _rate.Held[i] = 0f;
-        _rate.Due[i] = _rate.Pass + 1;
-        return rs.StepDt;
-    }
-
     /// <summary>How far object <paramref name="i"/>'s geometry is from the eye: its cull sphere's distance less
     /// its radius, because a 40 m tile gob whose origin is far off still has geometry at the camera. A record
     /// with no sphere yet has not composed once, so it reads as near and steps.</summary>
@@ -224,7 +88,7 @@ public static unsafe partial class DbAnim
     {
         Vector4 s = SceneDb.ObjSphere[i];
         if (!(s.W > 0f)) return 0f;
-        return (new Vector3(s.X, s.Y, s.Z) - _rate.Eye).Length() - s.W;
+        return (new Vector3(s.X, s.Y, s.Z) - RateState.It.Eye).Length() - s.W;
     }
 
     /// <summary>The band for <paramref name="dist"/>, from the current one, with hysteresis both ways and at
@@ -255,46 +119,37 @@ public static unsafe partial class DbAnim
             isCreature, isPlayer, cur);
 
     /// <summary>Does object <paramref name="i"/> sit in the far band, where its dangly parts hang rigid at rest
-    /// instead of being solved? Read by the part walk, after <see cref="RateStep"/> set the band.</summary>
-    private static bool RateRestsDangly(int i) => RustHost.P18DbAnimRateRestsDangly(_rate.On, _rate.Band[i]);
+    /// instead of being solved? Read by the part walk, after the step set the band.</summary>
+    private static bool RateRestsDangly(int i) => RustHost.P18DbAnimRateRestsDangly(RateState.It.On, _rate.Band[i]);
 
     /// <summary>Is <paramref name="part"/> near enough for its wall collision to be gathered and pushed
     /// against? Counted when it is not, because the push is a measurable share of the dangly solve.</summary>
     private static bool RateWallsNear(int part)
     {
-        if (!_rate.On) return true;
+        ref StepRate r = ref RateState.It;
+        if (!r.On) return true;
         DbId o = SceneDb.PartObj[part];
         if (!SceneDb.Objects.Valid(o)) return true;
         DbId root = SceneDb.ObjRunRoot[o.Index];
         int rootIdx = SceneDb.Objects.Valid(root) ? root.Index : o.Index;
-        if (_rate.PlayerRoot != 0 && rootIdx == _rate.PlayerRoot) return true;
-        if (RateDistance(rootIdx) <= Renderer.AnimDist.V * _rate.CrowdScale * WallBand) return true;
-        _rate.Walls++;
+        if (r.Player != 0 && rootIdx == r.Player) return true;
+        if (RateDistance(rootIdx) <= Renderer.AnimDist.V * r.CrowdScale * WallBand) return true;
+        r.Walls++;
         return false;
-    }
-
-    /// <summary>Forget object <paramref name="i"/>'s band: a recycled index must not inherit a stride, and its
-    /// next step is due at once (a tree change owes a stitch and a palette, which the tail only pays on a step).</summary>
-    private static void RateForget(int i)
-    {
-        _rate.Band[i] = 0;
-        _rate.Due[i] = 0;
-        _rate.OverduePass[i] = 0;
-        _rate.Held[i] = 0f;
     }
 
     /// <summary>The band layer's period numbers. Objects are counted per visit, so they divide by frames; the
     /// skipped step and the rigid part counts are the saving itself.</summary>
     private static string RatePeriod(int frames)
     {
-        RateState r = _rate;
+        ref StepRate r = ref RateState.It;
         if (!(Renderer.AnimDist.V > 0f)) return "rate off (alloy.animdist 0)";
         int f = frames > 0 ? frames : 1;
         string s = $"rate: {r.Mid / f} object(s)/frame posed at 1/{MidStride}, {r.Far / f} at 1/{FarStride}"
                  + (r.VeryFar != 0 ? $", {r.VeryFar / f} at 1/{VeryFarStride}" : "")
-                 + (r.CrowdScale < 0.99f || float.IsFinite(r.Rank1MaxSq)
-                    ? $" (crowd {r.LastCreatures} -> {r.CrowdScale:F2}x dist"
-                      + (float.IsFinite(r.Rank1MaxSq) ? $", rank1 {MathF.Sqrt(r.Rank1MaxSq):F1}m" : "")
+                 + (r.CrowdScale < 0.99f || float.IsFinite(r.Rank1)
+                    ? $" (crowd {r.LastSeen} -> {r.CrowdScale:F2}x dist"
+                      + (float.IsFinite(r.Rank1) ? $", rank1 {MathF.Sqrt(r.Rank1):F1}m" : "")
                       + ")"
                     : "")
                  + $", {r.Deferred} pose step(s) skipped, {r.Rigid / f} dangly part(s)/frame held at rest, "
