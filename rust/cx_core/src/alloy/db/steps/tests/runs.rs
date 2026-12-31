@@ -360,3 +360,23 @@ fn a_run_goes_by_the_speed_of_its_object() {
     t.s.scanned(&w, i, false, false, 0);
     assert!(t.row(id).flags & flag::POSE_OWED != 0);
 }
+
+/// Sixteen frames of a sixteenth each are the whole to the last bit, and there is no seventeenth in which the older one could still go.
+#[test]
+fn a_crossfade_that_ends_exactly_ends_the_older_one() {
+    let (mut t, id, a) = one();
+    let b = t.anim(2.0, 16.0 * FRAME, &[]);
+    t.play(id, a, LOOP | NO_FADE_IN);
+    t.play(id, b, LOOP | INHERIT_TIME);
+    t.taken();
+    for _ in 1..16 {
+        t.frame(FRAME);
+        assert_eq!(t.runs(id), [b, a]);
+    }
+    t.taken();
+    t.frame(FRAME);
+    assert_eq!((t.run(id, 0).blend, t.runs(id), t.taken()), (1.0, vec![b], vec![]));
+    t.frame(3.0);
+    assert!(t.taken().iter().all(|e| *e != event(id, a, HIT)), "it has no steps to be heard any more");
+    t.check();
+}

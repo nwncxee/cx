@@ -34,6 +34,10 @@
 #
 # A rule changed on purpose re-records the rows it moves in its own commit, with the reason here. A change to where the animations live or
 # who samples them never does.
+#
+# Rows that a changed rule moved:
+# - a crossfade that comes to its end exactly ends the older animations as one that goes past it does; they stayed for good and went on being
+#   posed and heard. In `from one to another: three, 0.125`, `everybody leaves` after it, `lamps that settle` and `a long session`.
 pose	one creature: nobody, frame 1	-
 runs	one creature: nobody, frame 1	-
 rate	one creature: nobody, frame 1	pass 1 of 1, late 0, crowd 0 then 0 x1, ranks Infinity/Infinity/Infinity, player o0; -
@@ -4910,22 +4914,22 @@ runs	from one to another: three, 0.125, frame 3	o1 pause 0.12499>0.15624 w0.75 f
 rate	from one to another: three, 0.125, frame 3	pass 1281 of 1281, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
 driven	from one to another: three, 0.125, frame 3	o1 p13 emits 12.4992 1eeb543e
 pose	from one to another: three, 0.125, frame 4	o1 16@1 0/0.0110073835/0.8499413 362870f4 93dc0c58
-runs	from one to another: three, 0.125, frame 4	o1 pause 0.15624>0.18749 w1 f0.125 r1 s0.625 14, run 0.15624>0.18749 w0.625 f0.25 r1 s0.5 14, walk 0.15624>0.18749 w1 f0 r1 s0.625 6 settling
+runs	from one to another: three, 0.125, frame 4	o1 pause 0.15624>0.18749 w1 f0.125 r1 s0.625 14
 rate	from one to another: three, 0.125, frame 4	pass 1282 of 1282, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
 driven	from one to another: three, 0.125, frame 4	o1 p13 emits 14.9992 7d15c5b6
-pose	from one to another: three, 0.125, frame 5	o1 16@1 0/0.005924592/0.935117 93e9ea9f 84699743
-runs	from one to another: three, 0.125, frame 5	o1 pause 0.18749>0.21874 w1 f0.125 r1 s0.625 14, run 0.18749>0.21874 w0.75 f0.25 r1 s0.5 14, walk 0.18749>0.21874 w1 f0 r1 s0.625 6 settling
+counts	from one to another: three, 0.125, frame 4	runs 3 posed 9 tracks 12 fading 2 dropped 2
+pose	from one to another: three, 0.125, frame 5	o1 16@1 0/0.0110073835/0.8499413 dc3e4d18 93dc0c58
+runs	from one to another: three, 0.125, frame 5	o1 pause 0.18749>0.21874 w1 f0.125 r1 s0.625 14
 rate	from one to another: three, 0.125, frame 5	pass 1283 of 1283, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
-driven	from one to another: three, 0.125, frame 5	o1 p13 emits 17.4992 909b7db9
-counts	from one to another: three, 0.125, frame 5	runs 3 posed 9 tracks 12 fading 1
-pose	from one to another: three, 0.125, frame 6	o1 16@1 0/0.0016784669/0.98724365 bf5deb87 bb8aeb24
-runs	from one to another: three, 0.125, frame 6	o1 pause 0.21874>0.24999 w1 f0.125 r1 s0.625 14, run 0.21874>0.24999 w0.875 f0.25 r1 s0.5 14, walk 0.21874>0.24999 w1 f0 r1 s0.625 6 settling
+driven	from one to another: three, 0.125, frame 5	-
+marks	from one to another: three, 0.125, frame 5	o1=9; p3=8
+counts	from one to another: three, 0.125, frame 5	runs 1 posed 1 tracks 2
+pose	from one to another: three, 0.125, frame 6	o1 16@1 0/0.0110073835/0.8499413 893668e7 93dc0c58
+runs	from one to another: three, 0.125, frame 6	o1 pause 0.21874>0.24999 w1 f0.125 r1 s0.625 14
 rate	from one to another: three, 0.125, frame 6	pass 1284 of 1284, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
-driven	from one to another: three, 0.125, frame 6	o1 p13 emits 19.9992 1f705222
 pose	from one to another: everybody leaves, frame 1	-
 runs	from one to another: everybody leaves, frame 1	-
 rate	from one to another: everybody leaves, frame 1	pass 1285 of 1285, late 0, crowd 1 then 0 x1, ranks Infinity/Infinity/Infinity, player o0; -
-driven	from one to another: everybody leaves, frame 1	-
 marks	from one to another: everybody leaves, frame 1	o1=273; 16 0016d2f4: p1=256
 steps	from one to another: everybody leaves, frame 1	; -
 beside	from one to another: everybody leaves, frame 1	folds 1 left out 1; -; -; 8 wakes 4dfc7f68; no gust
@@ -14895,11 +14899,11 @@ marks	levels: everybody leaves, frame 2	-; -
 counts	levels: everybody leaves, frame 2	-
 digest	a long session: part 0	474 rows 6202b8f4
 aside	a long session: part 0	60 frames d395be31
-digest	a long session: part 1	518 rows ca7e374e
+digest	a long session: part 1	514 rows 0b5bdcc5
 aside	a long session: part 1	60 frames a422cf3e
-digest	a long session: part 2	552 rows c9850516
+digest	a long session: part 2	552 rows a8982ff6
 aside	a long session: part 2	60 frames a6efe6e4
-digest	a long session: part 3	571 rows d9532eb7
+digest	a long session: part 3	571 rows ae20cc65
 aside	a long session: part 3	60 frames 176bf1e2
 digest	a long session: part 4	541 rows 06167cc7
 aside	a long session: part 4	60 frames be179d11
@@ -15522,16 +15526,17 @@ runs	lamps that settle: a map is baked, frame 7	6 104f42d6: o1 burn 0.18749>0.21
 rate	lamps that settle: a map is baked, frame 7	pass 21 of 21, late 0, crowd 2 then 2 x1, ranks Infinity/Infinity/Infinity, player o0; 5 dd357a31: o1 band 0 due -6 owes 0
 driven	lamps that settle: a map is baked, frame 7	6 519aee11: o1 p2 light 10 0/0/0 7.3037047 0 moves
 pose	lamps that settle: a map is baked, frame 8	o5 16@17 0/0.039062504/0.703125 11d9b830 bb8aeb24 | o6 16@33 0/0.039062504/0.703125 11d9b830 bb8aeb24
-runs	lamps that settle: a map is baked, frame 8	6 b7628b16: o1 burn 0.21874>0.24999 w1 f0.25 r1 s1 4
+runs	lamps that settle: a map is baked, frame 8	6 39533bb4: o1 burn 0.21874>0.24999 w1 f0.25 r1 s1 4
 rate	lamps that settle: a map is baked, frame 8	pass 22 of 22, late 0, crowd 2 then 2 x1, ranks Infinity/Infinity/Infinity, player o0; 5 322f45d0: o1 band 0 due -7 owes 0
 driven	lamps that settle: a map is baked, frame 8	6 f6d35827: o1 p2 light 10 0/0/0 7.4999404 0 moves
+counts	lamps that settle: a map is baked, frame 8	runs 8 posed 18 tracks 28 fading 8 dropped 2 light writes 6
 pose	lamps that settle: a map is baked, frame 9	o5 16@17 0/0.024416018/0.673832 5f729e4d 694f2a18
-runs	lamps that settle: a map is baked, frame 9	4 6053f7a9: o1 burn 0.24999>0.28124 w1 f0.25 r1 s1 4
+runs	lamps that settle: a map is baked, frame 9	4 ed1d02d8: o1 burn 0.24999>0.28124 w1 f0.25 r1 s1 4
 rate	lamps that settle: a map is baked, frame 9	pass 23 of 23, late 1, crowd 2 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; 5 e3ee5273: o1 band 0 due 1 owes 0
 driven	lamps that settle: a map is baked, frame 9	4 1c06f0dc: o1 p2 light 10 0/0/0 7.68744 0 moves
 marks	lamps that settle: a map is baked, frame 9	o5=9; 10 bce65f09: p18=8
 beside	lamps that settle: a map is baked, frame 9	stepped 6 of the world 6 held 1 folds 1 left out 1; -; -; no wake; no gust
-counts	lamps that settle: a map is baked, frame 9	runs 5 posed 9 tracks 15 light writes 3 raised 1
+counts	lamps that settle: a map is baked, frame 9	runs 4 posed 9 tracks 12 light writes 3 raised 1
 events	lamps that settle: a map is baked, frame 9	o5:snd_footstep
 pose	lamps that settle: a map is baked, frame 10	-
 runs	lamps that settle: a map is baked, frame 10	4 cc4d5c8f: o1 burn 0.28124>0.31249 w1 f0.25 r1 s1 4
@@ -15549,11 +15554,11 @@ runs	lamps that settle: a map is baked, frame 12	o1 burn 0.34374>0.37499 w1 f0.2
 rate	lamps that settle: a map is baked, frame 12	pass 26 of 26, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; o4 band 3 due -1 owes 0.0625 | o5 band 3 due -2 owes 0.09375
 driven	lamps that settle: a map is baked, frame 12	o1 p2 light 10 0/0/0 8.24994 0 moves | o2 p2 light 10 0/0/0 8.24994 0 moves | o3 p2 light 10 0/0/0 8.24994 0 moves
 pose	lamps that settle: a map is baked, frame 13	o5 16@17 0/1.5646219E-06/0.6250031 de9428cd e5dbb4b6
-runs	lamps that settle: a map is baked, frame 13	4 62ab3e84: o1 burn 0.37499>0.40624 w1 f0.25 r1 s1 4
+runs	lamps that settle: a map is baked, frame 13	4 eb413f42: o1 burn 0.37499>0.40624 w1 f0.25 r1 s1 4
 rate	lamps that settle: a map is baked, frame 13	pass 27 of 27, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; o4 band 3 due -2 owes 0.09375 | o5 band 3 due 1 owes 0
 driven	lamps that settle: a map is baked, frame 13	4 a306ef45: o1 p2 light 10 0/0/0 8.43744 0 moves
 marks	lamps that settle: a map is baked, frame 13	o5=9; 10 bce65f09: p18=8
-counts	lamps that settle: a map is baked, frame 13	runs 5 posed 9 tracks 15 light writes 3
+counts	lamps that settle: a map is baked, frame 13	runs 4 posed 9 tracks 12 light writes 3
 pose	lamps that settle: a map is baked, frame 14	-
 runs	lamps that settle: a map is baked, frame 14	4 884befc7: o1 burn 0.40624>0.43749 w1 f0.25 r1 s1 4
 rate	lamps that settle: a map is baked, frame 14	pass 28 of 28, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; o4 band 3 due 1 owes 0 | o5 band 3 due 0 owes 0.03125
@@ -15569,11 +15574,11 @@ runs	lamps that settle: it is baked, frame 2	o1 burn 0.46874>0.49999 w1 f0.25 r1
 rate	lamps that settle: it is baked, frame 2	pass 30 of 30, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; o4 band 3 due -1 owes 0.0625 | o5 band 3 due -2 owes 0.09375
 driven	lamps that settle: it is baked, frame 2	o1 p2 light 10 0/0/0 8.99994 0 moves | o2 p2 light 10 0/0/0 8.99994 0 moves | o3 p2 light 10 0/0/0 8.99994 0 moves
 pose	lamps that settle: it is baked, frame 3	o5 16@17 0/-0.024412107/0.5761758 f4c62bf3 62bd4ca0
-runs	lamps that settle: it is baked, frame 3	4 5b79f448: o1 burn 0.49999>0.53124 w1 f0.25 r1 s1 4
+runs	lamps that settle: it is baked, frame 3	4 d1d9ed8d: o1 burn 0.49999>0.53124 w1 f0.25 r1 s1 4
 rate	lamps that settle: it is baked, frame 3	pass 31 of 31, late 1, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; o4 band 3 due -2 owes 0.09375 | o5 band 3 due 1 owes 0 late
 driven	lamps that settle: it is baked, frame 3	4 58fa1aeb: o1 p2 light 10 0/0/0 8.81256 0 moves
 marks	lamps that settle: it is baked, frame 3	o5=9; 10 bce65f09: p18=8
-counts	lamps that settle: it is baked, frame 3	runs 5 posed 9 tracks 15 light writes 3 raised 1
+counts	lamps that settle: it is baked, frame 3	runs 4 posed 9 tracks 12 light writes 3 raised 1
 events	lamps that settle: it is baked, frame 3	o5:between
 pose	lamps that settle: everybody leaves, frame 1	-
 runs	lamps that settle: everybody leaves, frame 1	-

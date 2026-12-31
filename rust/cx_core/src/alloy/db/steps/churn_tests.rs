@@ -283,7 +283,7 @@ impl Model {
         if !now.done && now.blend < 1.0 {
             let more = if now.fade > 0.0 { now.blend + dt / now.fade } else { now.blend + 1.0 };
             now.blend = more.min(1.0);
-            if more > 1.0 && now.flags & ADD_IN == 0 {
+            if more >= 1.0 && now.flags & ADD_IN == 0 {
                 self.runs(id).truncate(k + 1);
             }
         }

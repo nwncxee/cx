@@ -706,7 +706,8 @@ pub fn anim_advance_fade_decrement(blend: f32, fade: f32, dt: f32) -> AnimAdvanc
     }
 }
 
-/// Phase-2 blend weight ramp (`DbAnim.Advance` lines 399-413), NaN/negative-dt safe.
+/// Phase-2 blend weight ramp, NaN/negative-dt safe. A run that reaches the whole ends those before it in that same step, also when it reaches it
+/// exactly: there is no further step of its fade in which it could.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn anim_weight_ramp(w: f32, blend: f32, fade: f32, dt: f32, done: u8, flags: i32) -> AnimWeightRampOut {
@@ -729,7 +730,7 @@ pub fn anim_weight_ramp(w: f32, blend: f32, fade: f32, dt: f32, done: u8, flags:
         1.0
     };
     let next = safe_w + step;
-    if next <= 1.0 {
+    if next < 1.0 {
         AnimWeightRampOut {
             weight: next,
             blend: next,
@@ -741,7 +742,7 @@ pub fn anim_weight_ramp(w: f32, blend: f32, fade: f32, dt: f32, done: u8, flags:
         AnimWeightRampOut {
             weight: 1.0,
             blend: 1.0,
-            crossfaded: 0,
+            crossfaded: u8::from(next == 1.0),
             evict_older: if (flags & RUN_FLAG_ADD_IN) == 0 { 1 } else { 0 },
             _pad: [0; 2],
         }
