@@ -6,7 +6,7 @@
 
 use alloc::boxed::Box;
 
-use cx_core::alloy::db::transforms::{Ask, Event, Gate, Head, Level, Looks, Row, Shell, View, World, Xforms, ask};
+use cx_core::alloy::db::transforms::{Ask, Event, Gate, Head, Level, Looks, Row, Shell, View, World, Xforms};
 use cx_core::alloy::tails::types::CullPlanePod;
 use cx_host::services::alloy::transforms::live;
 
@@ -188,6 +188,7 @@ mod tests {
     use alloc::vec::Vec;
     use core::ptr::{null, null_mut};
     use cx_core::alloy::db::record_table::RecordTable;
+    use cx_core::alloy::db::transforms::ask;
 
     const OBJECTS: usize = 6;
     const PARTS: usize = 12;
