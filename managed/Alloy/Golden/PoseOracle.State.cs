@@ -37,6 +37,8 @@ public static unsafe partial class DbAnim
         {
             public int Runs, Crossfades, Dropped, LookAts, Posed, Controllers, QueueFull, Unbound, NoBlock, Bezier, Traced, OffChannel, LitWrites, LitUncarried, Grafts, NoHead, Solved, Dispatched;
             public int Fired, Starts, Loops, Dones, NoFacade, Storms;
+            public int Steps, Twice, Idle, World, Held, Ungated, SkinOnly, Skinned, FoldSkips;
+            public long Gusts, Folds;
         }
 
         private static Counts Counted() => new()
@@ -44,6 +46,8 @@ public static unsafe partial class DbAnim
             Runs = _runs, Crossfades = _crossfades, Dropped = _dropped, LookAts = _lookAts, Posed = _posed, Controllers = _controllers, QueueFull = _queueFull, Unbound = _unbound, NoBlock = _noBlock, Bezier = _bezier,
             Traced = _traced, OffChannel = _offChannel, LitWrites = _litWrites, LitUncarried = _litUncarried, Grafts = _graftPosed, NoHead = _lookAtNoHead, Solved = _solved, Dispatched = _dispatched,
             Fired = _events.Fired, Starts = _events.Starts, Loops = _events.Loops, Dones = _events.Dones, NoFacade = _events.NoFacade, Storms = _events.Storms,
+            Steps = _objects, Twice = _skipped, Idle = _idle, World = _census.WorldSteps, Held = _census.WorldStepsHeld, Ungated = _census.UngatedWalks, SkinOnly = _skinOnly, Skinned = _skinned, FoldSkips = _foldSkipped,
+            Gusts = _gusts, Folds = HitFeed.Folds,
         };
 
         /// <summary>The rows of what happened since the last call; a kind that says what it said before is left out by the caller.</summary>
@@ -60,6 +64,9 @@ public static unsafe partial class DbAnim
             yield return ("looks", Moving(live, "l", Looks, all));
             yield return ("marks", $"{Marks(SceneDb.Objects, 'o', all)}; {Marks(SceneDb.Parts, 'p', all)}");
             yield return ("steps", $"{string.Join(' ', _active.Objects.AsSpan(0, _active.Count).ToArray())}; {Moving(live, "f", static i => $"o{i}={(uint)_flags[i]:x}{(_animAt[i] != 0 && _animAt[i] == _serial.SceneFrame[SceneDb.ObjScene[i].Index & 63] ? "" : " not reached")}", all, " ")}");
+            yield return ("beside", $"{Told([("stepped", now.Steps - had.Steps), ("twice", now.Twice - had.Twice), ("idle", now.Idle - had.Idle), ("of the world", now.World - had.World), ("held", now.Held - had.Held), ("ungated", now.Ungated - had.Ungated),
+                ("skin only", now.SkinOnly - had.SkinOnly), ("skinned", now.Skinned - had.Skinned), ("folds", now.Folds - had.Folds), ("left out", now.FoldSkips - had.FoldSkips), ("gusts", now.Gusts - had.Gusts)])}; "
+                + $"{Moving(live, "wake", Wakes, all)}; {Moving(live, "bones", Skins, all)}; {WorldImpulses.WakesForCheck()}; {AlloyWind.GustsForCheck()}");
             yield return ("counts", Told([("runs", now.Runs - had.Runs), ("posed", now.Posed - had.Posed), ("tracks", now.Controllers - had.Controllers), ("fading", now.Crossfades - had.Crossfades), ("dropped", now.Dropped - had.Dropped), ("bezier", now.Bezier - had.Bezier),
                 ("grafts", now.Grafts - had.Grafts), ("light writes", now.LitWrites - had.LitWrites), ("tracks for nobody", now.OffChannel - had.OffChannel), ("light tracks for nobody", now.LitUncarried - had.LitUncarried), ("unbound", now.Unbound - had.Unbound), ("no block", now.NoBlock - had.NoBlock),
                 ("overflows", now.QueueFull - had.QueueFull), ("traced", now.Traced - had.Traced), ("looks", now.LookAts - had.LookAts), ("no head", now.NoHead - had.NoHead), ("solved", now.Solved - had.Solved), ("dispatched", now.Dispatched - had.Dispatched),
@@ -125,6 +132,24 @@ public static unsafe partial class DbAnim
                 said.Add($"p{p - first} emits {ForCheck.F(block[DbEmitterChannels.ChannelOf(Ctl.EmBirthRate)].X)} {ForCheck.Bits<Vector4, float>(block, default)}");
             }
             return said.Count == 0 ? "" : $"o{i} {(said.Count <= 6 ? string.Join(", ", said) : $"{said.Count} {TexRegistry.OracleHost.Digest(string.Join('\n', said))}: {said[0]}")}";
+        }
+
+        /// <summary>Where an object was when it last blew on the grass and parted the mist.</summary>
+        private static string Wakes(int i)
+        {
+            bool blows = (SceneDb.ObjSeamFlags[i] & (uint)SeamFlag.Wind) != 0 && SceneDb.ObjSeamPrevPos[i].X != SceneDb.NoPrevPos, parts = SceneDb.ObjMistPrev[i].X != SceneDb.NoPrevPos;
+            return !blows && !parts ? "" : $"o{i}{(blows ? $" blew at {ForCheck.V(SceneDb.ObjSeamPrevPos[i])}" : "")}{(parts ? $" walked at {ForCheck.V(SceneDb.ObjMistPrev[i])}" : "")}";
+        }
+
+        /// <summary>The bones its skins are drawn with.</summary>
+        private static string Skins(int i)
+        {
+            int first = SceneDb.ObjPartFirst[i], n = _hasSkin[i] ? SceneDb.ObjPartCount[i] : 0;
+            var said = new List<string>();
+            for (int p = first; p < first + n; p++)
+                if (SceneDb.PartBoneBase[p] is >= 0 and int at)
+                    said.Add($"p{p - first} {ForCheck.Bits<Matrix4x4, float>((ReadOnlySpan<Matrix4x4>)AlloyRenderer.DbBoneStage(at / BoneCount), default)}");
+            return said.Count == 0 ? "" : $"o{i} {string.Join(' ', said)}";
         }
 
         private static string Looks(int i)

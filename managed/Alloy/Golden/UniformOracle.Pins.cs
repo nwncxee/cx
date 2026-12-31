@@ -160,6 +160,37 @@ internal static unsafe partial class AlloyWind
         p.Hold(_base, v => _base = v, new Vector3(0.6f, 0.8f, 0f));
         p.Fill(_src, i => new RustP18WindSourceRec { Pos = new Vector3(i, 2f * i, 1f), Radius = 4f + i, Life = 0.5f * (i + 1), Strength = 0.3f * (i + 1), Duration = 2f + i });
     }
+
+    /// <summary>No gust yet, and those that come are taken.</summary>
+    internal static void PinsForCheck(UniformPins p)
+    {
+        p.Hold(_count, static v => _count = v, 0);
+        p.Hold(_armed, static v => _armed = v, true);
+        p.Hold(_said, static v => _said = v, true);
+        p.Hold(ViewKnobs.Wind.V, ViewKnobs.Wind.SetTransient, true);
+        p.Fill(_src, static _ => default);
+    }
+
+    internal static string GustsForCheck()
+        => _count == 0 ? "no gust" : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{_count} gusts, the last {_src[_count - 1].Pos.X:R}/{_src[_count - 1].Pos.Y:R}/{_src[_count - 1].Pos.Z:R} of {_src[_count - 1].Life:R} by {_src[_count - 1].Strength:R}");
+}
+
+internal static partial class WorldImpulses
+{
+    /// <summary>Nothing that moved, struck or burst is felt yet.</summary>
+    internal static void PinsForCheck(UniformPins p)
+    {
+        p.Hold(_s, static v => _s = v, new WorldImpulsesState());
+        p.Hold(Enabled.V, Enabled.SetTransient, true);
+        p.Hold(Combat.V, Combat.SetTransient, true);
+    }
+
+    internal static string WakesForCheck()
+    {
+        var from = new Vector4[MaxSlots]; var to = new Vector4[MaxSlots]; var tint = new Vector4[MaxSlots];
+        int n = PackWakes(from, to, tint);
+        return n == 0 ? "no wake" : $"{n} wakes {Db.DbAnim.ForCheck.Bits<Vector4, Vector4>(from.AsSpan(0, n), to.AsSpan(0, n))}";
+    }
 }
 
 internal static unsafe partial class SsaoPassVk

@@ -212,7 +212,7 @@ internal unsafe partial class TransformScript
         return id;
     }
 
-    private DbId Label(string text, DbId scene)
+    private protected DbId Label(string text, DbId scene)
     {
         DbId id = _call.NewText(2);
         ObjectSlots.JoinScene(id, Shell(id), scene, SceneDb.SceneFacade[scene.Index]);

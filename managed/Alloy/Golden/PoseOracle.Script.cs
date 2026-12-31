@@ -37,6 +37,8 @@ internal sealed unsafe partial class PoseScript : TransformScript
         _pins.Hold(DbAnim.ChannelSink, static v => DbAnim.ChannelSink = v, DbEmitterChannels.Write);
         _pins.Hold(Ears.Told, static v => Ears.Told = v, Hears);
         _pins.Hold(Ears.Bends, static v => Ears.Bends = v, false);
+        _pins.Hold(LightmapBake.Hold, static v => LightmapBake.Hold = v, false);
+        WorldImpulses.PinsForCheck(_pins); AlloyWind.PinsForCheck(_pins);
         _pins.Hold(DbAnim.PoseSaid.Once.Now, static v => DbAnim.PoseSaid.Once.Now = v, DbAnim.PoseSaid.Once.Never);
         Ears.Was.Clear();
         _events.Clear(); _then.Clear();
@@ -49,11 +51,28 @@ internal sealed unsafe partial class PoseScript : TransformScript
     private protected override void Row(string name)
     {
         string key = $"{_chapter}: {name}";
-        foreach ((string kind, string what) in _poses.Rows(_said, key)) Tell(kind, key, what);
+        foreach ((string kind, string what) in _poses.Rows(_said, key))
+            if (kind != "beside" || !_inOne) Tell(kind, key, what);
+            else _aside.Add(what);
         Tell("events", key, _events.Count <= 12 ? _events.Count == 0 ? "-" : string.Join(", ", _events) : DbAnim.ForCheck.List([.. _events], null, ", "));
         Tell("answers", key, _answers.Count == 0 ? "-" : string.Join(", ", _answers));
         Tell("said", key, _heard.Count == 0 ? "-" : DbAnim.ForCheck.List([.. _heard.Select(static h => h.Replace('\n', ' ').Replace('\t', ' '))], null, " | "));
         _events.Clear(); _answers.Clear(); _heard.Clear();
+    }
+
+    /// <summary>What a step leaves behind besides a pose, in frames that are one row: a row of its own.</summary>
+    private readonly List<string> _aside = [];
+    private bool _inOne;
+
+    private new void AsOne(string name, Action play)
+    {
+        bool outer = !_inOne;
+        _inOne = true;
+        try { base.AsOne(name, play); }
+        finally { if (outer) _inOne = false; }
+        if (!outer) return;
+        if (_chapter != Tracks) _rows.Add($"aside\t{_chapter}: {name}\t{_aside.Count} frames {TexRegistry.OracleHost.Digest(string.Join('\n', _aside))}");
+        _aside.Clear();
     }
 
     // ---- who listens ----
