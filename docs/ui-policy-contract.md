@@ -1167,7 +1167,8 @@ while the client's cloak option is on, so a doll shows none with it off.
 ## The inventory window's keys
 
 Knobs (all holdable): `inventory.enabled`, `inventory.size`, `inventory.mode`, `inventory.kilograms` (a kilograms tooltip on the weight)
-(`tabbed`/`scrolled`), `inventory.search`, `inventory.dragscroll`, `inventory.dropground`, `inventory.clickgrab`, `inventory.esccontainerfirst`.
+(`tabbed`/`scrolled`), `inventory.search`, `inventory.dragscroll`, `inventory.dropground`, `inventory.clickgrab`, `inventory.movepage` (the
+Move page buttons, the box round items and shift-click on a bag), `inventory.esccontainerfirst`.
 
 Components, each with `.visible` (bool), `.label` (string), `.dx` / `.dy` (design px, the vanilla panel's scale:
 one backpack cell is 33):
@@ -1185,6 +1186,7 @@ one backpack cell is 33):
 | `tabs` | the page tabs |
 | `ac` | the armour class, at the foot of the armour slot |
 | `gold`, `weight` | the bottom-bar texts (`gold.label` / `weight.label` are the unit suffixes) |
+| `movepage` | the backpack's Move page button, between the weight and the gold; a container's is off with the knob `inventory.movepage` |
 | `goldbutton` | the drop-gold button right of the gold (hidden with `gold`; `.label` is its tooltip); it opens the CX amount prompt |
 
 The loot pane (an open container, attached beside the window) takes `inventory.loot.label`: one title for every
@@ -1206,6 +1208,8 @@ double-click or ctrl-click) and `inventory.put` (into it, from the backpack or e
 `inventory.buy` (a store item dragged onto the window: to the backpack cell under it, `255;255` when that is taken or
 the drop is on the frame; `engine` buys it with no confirm, as the stock drop does), and for an open trade
 `inventory.reclaim` (an item dragged off the player's own side of the trade onto the window, placed as a bought one is);
+items moved together are routed one by one, as `move`, `take` or `put`, and out of a bag into a chest as `take` and then
+`put`, each once the one before is answered;
 for `move`, `unequip`, `take`, `put`, `buy` and `reclaim` they are the target cell in the wire's form, the game's own: column, and global row counted from each
 page's bottom -- the backpack's 6-row pages, a container's 5-row ones -- and `take` / `put` name the container as the
 other oid).
