@@ -3,7 +3,7 @@
 use super::super::audit::{FRAMES, KINDS, NAMES};
 use super::super::look::looks;
 use super::*;
-use run_flag::LOOP;
+use run_flag::{ADD_IN, FADE_OUT, LOOP, QUEUED};
 
 /// Three who play, one of them with its eyes on another.
 fn three() -> (Town, [u32; 3]) {
@@ -107,4 +107,79 @@ fn a_walk_that_ends_in_the_middle_of_a_call() {
     (0..40).for_each(|_| t.frame(FRAME));
     assert!(core::mem::take(&mut t.who).len() >= 2, "it passed its mark and began again");
     t.check();
+}
+
+/// A number below `n` of the session's own.
+fn next(t: &mut Town, n: usize) -> usize {
+    t.seed ^= t.seed << 13;
+    t.seed ^= t.seed >> 17;
+    t.seed ^= t.seed << 5;
+    (t.seed >> 3) as usize % n
+}
+
+/// Somebody comes, goes, plays, looks at another, hurries, grows or is dressed in cloth; or a camera takes a row or leaves it.
+fn anything(t: &mut Town) {
+    let (n, what) = (t.who.len(), next(t, 16));
+    if n < 4 || n < 10 && what == 0 {
+        let camera = next(t, 4) == 0;
+        let id = if camera { t.x.make([0.0; 3], 0, false) } else { t.make([n as f32, 0.0, 0.0], 2) };
+        t.who.push(id);
+        return;
+    }
+    let (k, b, a, flags) = (next(t, n), next(t, n), next(t, t.said.len()), [LOOP, 0, ADD_IN, ADD_IN | LOOP, QUEUED, FADE_OUT][next(t, 6)]);
+    let (id, other, w) = (t.who[k], t.who[b], t.w());
+    let i = index(id);
+    let camera = w.x.obj_part_count(i) == 0;
+    match what {
+        1 => {
+            t.who.swap_remove(k);
+            if camera { t.x.drop(id) } else { t.drop(id) }
+        }
+        _ if camera => t.s.moved(&w, i),
+        2 | 3 if w.x.obj_part_count(index(other)) != 0 => {
+            let (head, at, far) = (t.part_id(id, 1), t.part_id(other, 0), next(t, 2) as f32 * 3.0);
+            t.s.look_begin(&w, i, other, head, at, [60.0, 60.0, far]);
+        }
+        4 => t.s.look_end(&w, i),
+        5 => {
+            let to = next(t, 3) as f32;
+            let r = &mut t.s.rows[i];
+            (r.speed_to, r.speed_rate, r.vis_to, r.vis_rate) = (to, 1.0, to, 2.0);
+            t.s.active_add(i);
+        }
+        6 => t.s.scanned(&w, i, a % 2 == 0, a % 3 == 0, 0),
+        7 => t.stop(id),
+        8 => t.acts(Act::Step(id, FRAME)),
+        9 => t.x.goes(id, [k as f32, b as f32, 0.0]),
+        _ => _ = t.play(id, a, flags),
+    }
+}
+
+/// Of a sound session it says nothing, whatever happens in it and in the middle of what.
+#[test]
+fn a_sound_session_has_nothing_wrong_with_it() {
+    let (seeds, frames) = if cfg!(miri) { (2, 12) } else { (200, 120) };
+    for seed in 1..=seeds {
+        let mut t = Town::new(16, 64);
+        t.seed = 0x9E37_79B9u32.wrapping_mul(seed);
+        for k in 0..6 {
+            t.anim(0.25 + k as f32 * 0.25, 0.125 * (k % 3) as f32, &[0.125]);
+        }
+        t.aim = Some((30.0, 10.0));
+        t.game = Some(|t, h| {
+            if matches!(h, Heard::Event(..) | Heard::Aim(_)) && t.deep < 2 && next(t, 4) == 0 {
+                t.deep += 1;
+                anything(t);
+                t.deep -= 1;
+            }
+        });
+        for _ in 0..frames {
+            for _ in 0..next(&mut t, 4) {
+                anything(&mut t);
+            }
+            let dt = [FRAME, 0.25, 0.0][next(&mut t, 3)];
+            t.frame(dt);
+            t.check();
+        }
+    }
 }
