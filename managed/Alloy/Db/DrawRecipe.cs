@@ -126,9 +126,22 @@ internal static unsafe partial class DrawRecipe
 
     /// <summary>On a runtime <c>.mtr</c> swap, <c>MdlNodeTriMesh::CalculateTangentSpaceBasis</c> (@0x457710) does
     /// not re-run: a mesh built without tangents keeps running <c>fslit</c> (color only) unless the swapped material
-    /// binds a custom shader pair (<c>GLRender::RenderVertexData</c> @0x5d0570 / <c>GetShaderByAttributes</c> @0x5cfa40).</summary>
+    /// binds a custom shader pair (<c>GLRender::RenderVertexData</c> @0x5d0570 / <c>GetShaderByAttributes</c> @0x5cfa40),
+    /// which reads every map and draws black in the stock client where it needs the tangents (<see cref="StockDrawsBlack"/>).</summary>
     private static bool SwappedStageReadsMaps(MtrDef mtr, MeshDef mesh)
         => (mtr.ShaderVs.Length != 0 && mtr.ShaderFs.Length != 0) || ModelMaps(mesh);
+
+    /// <summary>Does <paramref name="mtr"/> draw <paramref name="mesh"/> black in the stock client? A named pair runs on any mesh, and
+    /// <c>inc_transform</c> normalizes the vertex tangent as soon as a normal map is bound. A mesh built without
+    /// tangents gives it zero, so the light it works out is no number. A height map alone draws fine there, as seen in the
+    /// client. Alloy takes its frame from the picture's derivatives instead. False while the pair's text is not read.</summary>
+    internal static bool StockDrawsBlack(MtrDef? mtr, MeshDef mesh, bool swapped)
+    {
+        if (mtr == null || mtr.ShaderVs.Length == 0 || mtr.ShaderFs.Length == 0 || ModelMaps(mesh)) return false;
+        if (!swapped && mesh.RenderHintId == 0 && mtr.RenderHint is 2 or 3) return false;   // tangents made as the model loads
+        return States(mtr, NormalRecipeSlot) && MtrFeed.ShaderText(mtr.ShaderFs) is { } text
+               && (CX.Framework.RustHost.P17AcMapSlotBits(text) & 1) != 0;
+    }
 
     /// <summary>Palette slot <paramref name="k"/>'s bindless handle on recipe <paramref name="r"/>, for the
     /// one reader that takes them that way (<see cref="ContentTable.Upload"/>). 0 until the texture is resident.</summary>
@@ -834,7 +847,9 @@ internal static unsafe partial class DrawRecipe
         bool additive = nd.ContentFlags != 0 && mesh.RenderHint.Equals("additive", StringComparison.OrdinalIgnoreCase);
         // Material::GetTexture @0x5c5810: the .mtr's texture wins wherever it states one.
         string under = mtrOverride ? OverrideNameOf(r) : MtrDef.NameOf(mesh);
-        MtrDef? mtr = MaterialRows.Drawn(_refs[r].Model, nd, mesh, under, mtrOverride ? overrideMtr : MtrDef.Of(mesh));
+        MtrDef? own = mtrOverride ? overrideMtr : MtrDef.Of(mesh);
+        MtrDef? mtr = MaterialRows.Drawn(_refs[r].Model, nd, mesh, under, own);
+        MtrParams.NoteStockBlack(own, mesh, _refs[r].Model?.Name ?? "", mtrOverride, Log);
         // any pair the material names runs translated, unless both its halves add nothing to stock
         int feat = ContentPrograms.Register(mtr);
         // sample_framebuffer 2 VFX shaders (refraction/volume spells) are often short-lived: queue their pair

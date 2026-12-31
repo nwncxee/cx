@@ -40,7 +40,7 @@ texture4 mywall01_h
 texture11 mywall01_o
 ```
 
-Bind every map you have. Parallax runs only when `texture4` is bound. A model compiled without tangents draws with `fslit`, which reads no spec, roughness, height or glow map, so keep `renderhint NormalAndSpecMapped` in the material or the model.
+Bind every map you have. Parallax runs only when `texture4` is bound. A model compiled without tangents draws with `fslit`, which reads no spec, roughness, height or glow map, so keep `renderhint NormalAndSpecMapped` in the material or the model. If a script puts this material on a model later, the hint has to be in the material that model ships with, or the game without CX draws it black ([why](mtr-additions.md#how-alloy-shades-stock-materials)).
 
 Leave out `parameter float Roughness` and `parameter float Metallicness` when the maps are bound. A value above 0 replaces what the maps give.
 
