@@ -400,7 +400,7 @@ fn grass_field_spans(side: i32, blades: i32, up: f32) -> vec::Vec<GrassPatchSpan
 /// Grass blades in three cells and a card tuft in the fourth, as the ultra preset scatters them.
 const GRASS_MIXED: GrassCells = GrassCells { prob: [0.3, 0.3, 0.3, 0.1], blade_bits: 0b0111 };
 const GRASS_ULTRA: GrassPlanTerms =
-    GrassPlanTerms { lod: 60.0, lod_min: 0.02, blade_lod: 28.0, snow_thin: 0.0, card_keep: 1.0 / 12.0 };
+    GrassPlanTerms { lod: 60.0, lod_min: 0.02, blade_lod: 28.0, snow_thin: 0.0, tuft_keep: 4.0 };
 
 #[test]
 fn grass_cards_keep_their_region_however_many_blades_are_in_view() {
@@ -433,18 +433,19 @@ fn grass_regions_hold_what_the_scatter_appends() {
         let field = [GrassPatchSpan { blades: 200_000, mat: 0, near, far: near }];
         let mut cards = [0i32; 1];
         let r = grass_plan_regions(&field, &[GRASS_MIXED], &t, &mut cards);
-        // the scatter's own draws, blade by blade: a hashed rank, then a cell, then the card thinning
-        let keep = grass_keep(near, t.lod, t.lod_min) * 1.2;
+        // the scatter's own draws, tuft by tuft: a hashed rank, then a cell, then that cell's own ladder
+        let keep = grass_keep(near, t.lod, t.lod_min);
+        let (tuft, card) = ((keep * t.tuft_keep).min(1.0) * 1.2, keep * 1.2);
         let (mut blades, mut tufts, mut st) = (0, 0, 7u32);
         for j in 0..200_000u32 {
             let rank = ((grass_hash(j.wrapping_mul(0x9e37_79b1)) >> 8) as f32) * (1.0 / 16_777_216.0);
-            if rank > keep || rank > 1.0 - snow_thin {
+            if rank > 1.0 - snow_thin {
                 continue;
             }
             if grass_rnd(&mut st) < shares.0 {
-                blades += 1;
-            } else if grass_rnd(&mut st) < t.card_keep {
-                tufts += 1;
+                blades += i32::from(rank <= tuft);
+            } else {
+                tufts += i32::from(rank <= card);
             }
         }
         let region = r.near + r.far;
@@ -471,13 +472,56 @@ fn grass_regions_survive_a_view_no_radius_fits_and_bad_input() {
     ];
     let r = grass_plan_regions(&bad, &[GRASS_MIXED; 2], &GRASS_ULTRA, &mut cards);
     assert_eq!((r.near, r.far, r.cards, cards), (0, 0, 0, [0, 0]));
-    let nan = GrassPlanTerms { lod: f32::NAN, lod_min: f32::NAN, blade_lod: f32::NAN, snow_thin: f32::NAN, card_keep: f32::NAN };
+    let nan = GrassPlanTerms { lod: f32::NAN, lod_min: f32::NAN, blade_lod: f32::NAN, snow_thin: f32::NAN, tuft_keep: f32::NAN };
     let r = grass_plan_regions(&grass_field_spans(4, 100, 2.0), &[GRASS_MIXED], &nan, &mut cards);
     assert!(r.lod == 0.0 && r.fitted == 0);
 
     // a table that adds up to nothing falls back to cell 0, one past 1 is cut where the draw ends
     assert_eq!(grass_cell_shares(&GrassCells { prob: [0.0; 4], blade_bits: 1 }), (1.0, 0.0));
     assert_eq!(grass_cell_shares(&GrassCells { prob: [1.0, 1.0, 0.0, 0.0], blade_bits: 1 }), (1.0, 0.0));
+}
+
+#[test]
+fn a_tuft_that_thins_inside_stands_further_out_than_a_card() {
+    let field = [GrassPatchSpan { blades: 100_000, mat: 0, near: 90.0, far: 95.0 }];
+    let mut cards = [0i32; 1];
+    let whole = grass_plan_regions(&field, &[GRASS_MIXED], &GrassPlanTerms { tuft_keep: 1.0, ..GRASS_ULTRA }, &mut cards);
+    let (alone, with) = (cards[0], grass_plan_regions(&field, &[GRASS_MIXED], &GRASS_ULTRA, &mut cards));
+    // (60 / 90)^2 of the tufts are left when they go whole, all of them when each has thinned to a quarter first
+    assert!(with.far > whole.far + whole.far / 2, "{} against {}", with.far, whole.far);
+    assert_eq!(cards[0], alone, "the cards keep the ladder's own count");
+}
+
+#[test]
+fn the_map_of_the_ground_follows_the_eye_and_is_drawn_again_as_textures_come_up() {
+    let at = |x: f32, y: f32, z: f32| EnvVec3 { x, y, z };
+    const TEXELS: i32 = 512;
+    let grass_terrain_next = |was: &GrassTerrain, eye: EnvVec3, frame: i32| super::grass_terrain_next(was, eye, frame, TEXELS);
+    let first = grass_terrain_next(&GrassTerrain::default(), at(100.3, 50.1, 7.4), 10).expect("none was drawn");
+    let (half, texel) = (first.side * 0.5, first.side / TEXELS as f32);
+    assert!((first.x + half - 100.3).abs() <= texel && (first.y + half - 50.1).abs() <= texel);
+    assert!(first.z < 7.4 && first.z + first.deep > 7.4 && (first.frame, first.draws) == (10, 1));
+    assert_eq!((first.x / texel).fract(), 0.0, "on the world's own texel grid");
+    assert_eq!(grass_terrain_next(&first, at(110.0, 50.1, 7.4), 11), None, "a step away it does");
+    // due again where it lies, each time after twice as long
+    let mut was = first;
+    let mut waits = vec![];
+    for _ in 0..8 {
+        let n = (1..4000).find(|n| grass_terrain_next(&was, at(103.0, 50.1, 7.4), was.frame + n).is_some()).unwrap();
+        waits.push(n);
+        let next = grass_terrain_next(&was, at(103.0, 50.1, 7.4), was.frame + n).unwrap();
+        assert_eq!((next.x, next.y, next.z), (first.x, first.y, first.z));
+        was = next;
+    }
+    assert_eq!(waits, [30, 60, 120, 240, 480, 960, 960, 960]);
+    // the eye left, sideways and up: at once, and the grass stands inside the new one out to where it ends
+    for eye in [at(120.0, 50.1, 7.4), at(100.3, 30.0, 7.4), at(100.3, 50.1, 30.0)] {
+        let next = grass_terrain_next(&was, eye, was.frame + 1).expect("moved");
+        assert!((next.x + half - eye.x).abs() <= texel && (next.y + half - eye.y).abs() <= texel);
+    }
+    // a frame counter that went back is a new count, and a view with no place asks for nothing
+    assert!(grass_terrain_next(&was, at(103.0, 50.1, 7.4), 3).is_some());
+    assert_eq!(grass_terrain_next(&was, at(f32::NAN, 0.0, 0.0), 3), None);
 }
 
 #[test]

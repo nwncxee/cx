@@ -16,7 +16,7 @@ internal static class Grass
     internal static readonly Knob<float> Density, Far, Wind, Push, WindSpeed, Lod, LodMin, LodWidth, LodHeight, Shade,
                                          CastWidth, PushRadius, PushExtent, CullShrink, CullMax, CullHeight, Edge, RootAo, GTint,
                                          SnowThin, SnowFall, SnowLook, Backlight, Sheen,
-                                         BladeDensity, Width, Clump, BladeLod;
+                                         BladeDensity, Width, Clump, BladeLod, GroundMatch;
     internal static readonly Knob<int> Style, Shadow, Tuft, GViz, HorizonPatches;
     internal static readonly Knob<bool> Cull, VLight;
 
@@ -34,10 +34,12 @@ internal static class Grass
                            help: "Procedural blades draws dense 3D grass colored to match the area; Game textures uses the classic flat grass cards. "
                                + "Flowers stay classic either way.")
                 .AllowServer();
-        Density = G.Slider("density", "Density", 0f, 4f, 0.25f, 2f,
+        GroundMatch = G.Slider("groundmatch", "Match ground color", 0f, 1f, 0.05f, 0.9f,
+                               help: "How much procedural grass takes the color of the ground it grows on. 0 keeps the color of the original grass texture.").AllowServer();
+        Density = G.Slider("density", "Density", 0f, 4f, 0.25f, 3f,
                            help: "Amount of grass per patch compared to the original game. Higher looks fuller; lower improves performance.",
                            changed: GrassField.Rebake)
-                   .Ladder(Quality.Grass, 0.75f, 1.25f, 2f, 3f).AllowServer();
+                   .Ladder(Quality.Grass, 1f, 1.75f, 3f, 4f).AllowServer();
         Far = G.Slider("far", "Draw distance", 0f, 1000f, 10f, 0f, "m",
                        help: "Maximum distance grass appears around you. 0 follows the game's built-in Grass Distance slider.").AllowServer();
         Push = G.Slider("push", "Bend around creatures", 0f, 1f, 0.05f, 0.15f,
@@ -50,8 +52,8 @@ internal static class Grass
                             help: "How many sun shadow ranges include grass blades. Higher casts grass shadows farther away at a higher GPU cost.")
                   .Ladder(Quality.Grass, 0, 1, 1, 2).AllowServer();
         G.Section("Detail");
-        BladeDensity = G.Slider("bladedensity", "Blades per tuft", 1f, 32f, 1f, 8f, tier: Tier.Advanced, changed: GrassField.Rebake,
-                                help: "Number of 3D grass blades generated for each tuft, multiplied by Density. Higher looks thicker at a higher GPU cost.")
+        BladeDensity = G.Slider("bladedensity", "Blades per tuft", 1f, 32f, 1f, 8f, tier: Tier.Advanced,
+                                help: "Number of 3D grass blades in each tuft. Higher looks thicker at a higher GPU cost.")
                         .Ladder(Quality.Grass, 3f, 5f, 8f, 12f).AllowServer();
         Lod = G.Slider("lod", "Full-density distance", 5f, 200f, 1f, 40f, "m", Tier.Advanced,
                        help: "Distance within which every grass blade draws before thinning out smoothly in the distance.")
@@ -59,9 +61,9 @@ internal static class Grass
         BladeLod = G.Slider("bladelod", "Curved-blade distance", 5f, 200f, 1f, 18f, "m", Tier.Advanced,
                             help: "Distance within which 3D grass uses smooth curved blades instead of simpler flat triangles.")
                     .Ladder(Quality.Grass, 8f, 14f, 18f, 28f).AllowServer();
-        Shade = G.Slider("shade", "Full-shading distance", 5f, 200f, 1f, 40f, "m", Tier.Advanced,
+        Shade = G.Slider("shade", "Full-shading distance", 5f, 200f, 1f, 18f, "m", Tier.Advanced,
                          help: "Distance within which grass receives full dynamic lighting and shadows before switching to faster distant shading.")
-                 .Ladder(Quality.Grass, 15f, 25f, 40f, 60f).AllowServer();
+                 .Ladder(Quality.Grass, 8f, 14f, 18f, 28f).AllowServer();
         G.Section("");
         SnowThin = G.Slider("snowthin", "Thinning under snow", 0f, 1f, 0.05f, 0.85f, tier: Tier.ChatOnly,
                             help: "Share of the blades that vanish under full snow cover (the rest stand shorter). 0 keeps a summer meadow.").AllowServer();
@@ -81,15 +83,15 @@ internal static class Grass
         CullMax = G.Slider("cullmax", "Footprint cap", 0f, 20f, 0.5f, 0f, "m", Tier.ChatOnly).AllowServer();
         CullHeight = G.Slider("cullheight", "Footprint height", 0f, 10f, 0.25f, 1.5f, "m", Tier.ChatOnly,
                               help: "Only the lowest part of an object, this tall from its base, clears grass: a tree clears under its trunk, not under its canopy. 0 clears under the whole object.").AllowServer();
-        Tuft = G.Slider("tuft", "Blades per tuft", 1, 8, 1, 3, tier: Tier.ChatOnly).AllowServer();
+        Tuft = G.Slider("tuft", "Cards per tuft", 1, 8, 1, 3, tier: Tier.ChatOnly).AllowServer();
         Edge = G.Slider("edge", "Edge ramp width", 0f, 4f, 0.1f, 2f, tier: Tier.ChatOnly).AllowServer();
-        RootAo = G.Slider("rootao", "Root darkening", 0f, 1f, 0.05f, 0f, tier: Tier.ChatOnly).AllowServer();
-        GTint = G.Slider("gtint", "Ground tint", 0f, 1f, 0.05f, 0.15f, tier: Tier.ChatOnly,
+        RootAo = G.Slider("rootao", "Root darkening", 0f, 1f, 0.05f, 0.5f, tier: Tier.ChatOnly).AllowServer();
+        GTint = G.Slider("gtint", "Ground tint", 0f, 1f, 0.05f, 0.3f, tier: Tier.ChatOnly,
                          help: "Blade fades into the ground colour under its root.").AllowServer();
         Width = G.Slider("width", "Blade width", 0.02f, 0.4f, 0.01f, 0.05f, tier: Tier.ChatOnly,
                          help: "Procedural blade width at the root, relative to its height.").AllowServer();
         Clump = G.Slider("clump", "Clumping", 0f, 1f, 0.05f, 0.5f, tier: Tier.ChatOnly,
-                         help: "Neighbouring procedural blades lean together and share a height, so the field grows in tufts.").AllowServer();
+                         help: "How far patches of procedural grass differ from one another in height and shade. 0 grows an even field.").AllowServer();
         Backlight = G.Slider("backlight", "Backlit glow", 0f, 2f, 0.05f, 0.5f, tier: Tier.ChatOnly,
                              help: "How much low sun shines through the grass when you look toward it.").AllowServer();
         Sheen = G.Slider("sheen", "Sheen", 0f, 1f, 0.05f, 0.1f, tier: Tier.ChatOnly, help: "Specular glint on the grass.").AllowServer();

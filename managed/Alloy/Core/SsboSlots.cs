@@ -29,6 +29,9 @@ internal static class SsboSlots
     /// <summary>The grass scatter's records as the Vulkan grass stages read them by instance, above the rig and the
     /// material table they read beside it.</summary>
     internal const uint GrassInst = 15;
+    /// <summary>What a frame knows of each tuft of blades, beside its record, and the scatter's commands as the dispatch that
+    /// finds it out reads them: on the points of the air and the chart, which no grass stage reads.</summary>
+    internal const uint GrassTuft = 13, GrassCount = 12;
     /// <summary>The precipitation cull's draw commands and its survivors' records, above the light rig the cull reads; the
     /// streak and flake stages read the records alone.</summary>
     internal const uint WxCmd = 14, WxDrops = 15;
@@ -79,6 +82,7 @@ internal static class SsboSlots
         ["CxCullCount"] = CullCount, ["CxCullKey"] = CullKey, ["CxCullRej"] = CullRej, ["CxCullBox"] = CullBox, ["CxReadbackOut"] = ReadbackOut,
         ["CxGatherSrc"] = GatherSrc, ["CxGatherCmd"] = GatherCmd, ["CxGatherCount"] = GatherCount, ["CxCastSphere"] = CastSphere,
         ["CxGrassFaces"] = GrassFaces, ["CxGrassPatches"] = GrassPatches, ["CxGrassOut"] = GrassOut, ["CxGrassCmd"] = GrassCmd, ["CxGrassInst"] = GrassInst,
+        ["CxGrassTuft"] = GrassTuft, ["CxGrassTuftOut"] = GrassTuft, ["CxGrassCount"] = GrassCount,
         ["CxWxCmd"] = WxCmd, ["CxWxDrops"] = WxDrops, ["CxWxDropsOut"] = WxDrops,
         ["CxHaloBuf"] = Halos, ["CxHaloFade"] = HaloFade, ["CxGobGlowBuf"] = Glow, ["CxTrigBuf"] = Trig, ["CxGuiBuf"] = Gui,
         ["CxProbeShOut"] = ProbeSh, ["CxBonePrevBuf"] = BonesPrev, ["CxDanglyPrevBuf"] = DanglyPrev,

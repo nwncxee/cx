@@ -92,7 +92,9 @@ fn spec(id: Id) -> Spec {
 fn broken(id: Id) -> &'static str {
     match id {
         Id::Halos => "halos",
-        Id::GrassBlade | Id::GrassBladeDepth | Id::GrassBladeMotion => "GrassField Vulkan Blades",
+        Id::GrassBlade | Id::GrassBladeFar | Id::GrassBladeDepth | Id::GrassBladeMotion => {
+            "GrassField Vulkan Blades"
+        }
         _ => "GrassField Vulkan Cards",
     }
 }

@@ -12,8 +12,8 @@ namespace CX.Framework;
 /// first frame, and a refusal stands that pass down rather than failing the frame.</summary>
 internal enum ProgId
 {
-    Fullbright, Lit, LitDeferred, LitBlended, LitOitFoliage, Depth, DepthKey, DepthFeat, FullbrightGlow, LitGlow, SkyDome, LitDeferredNoSun, LitDeferredNoSoft, Decal, Water, WaterFluid, FluidObs, SpillFloor, HighlightMask, GlowOcclude, Motion, Grass,
-    GrassBlade, GrassDepth, GrassBladeDepth, GrassMotion, GrassBladeMotion, Glass,
+    Fullbright, Lit, LitDeferred, LitBlended, LitOitFoliage, Depth, DepthKey, DepthFeat, FullbrightGlow, LitGlow, SkyDome, LitDeferredNoSun, LitDeferredNoSoft, Decal, Water, WaterFluid, FluidObs, SpillFloor, GroundColour, HighlightMask, GlowOcclude, Motion, Grass,
+    GrassBlade, GrassBladeFar, GrassDepth, GrassBladeDepth, GrassMotion, GrassBladeMotion, Glass,
 }
 
 /// <summary>The effects' programs, numbered on from <see cref="ProgId"/>. <see cref="ContentLit"/> is no program: the lit

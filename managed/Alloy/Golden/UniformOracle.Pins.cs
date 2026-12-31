@@ -276,6 +276,7 @@ internal static unsafe partial class GrassField
         p.Hold(_vkg.Plan, v => _vkg.Plan = v, new FramePlan(new Vector3(33f, 21f, 9f), 24f, 88f, 5, 3, Grass.Lod.V));
         p.Hold((_pushOriginX, _pushOriginY, _pushPerUnit), v => (_pushOriginX, _pushOriginY, _pushPerUnit) = v, (8.5f, -3.25f, 5.5f));
         p.Hold((_bladeNear, _bladeFar), v => (_bladeNear, _bladeFar) = v, (4000, 9000));
+        p.Hold(_vkg.Terrain, v => _vkg.Terrain = v, new RustP18GrassTerrain { At = new Vector3(-79f, -91f, -39f), Side = 224f, Deep = 96f, Frame = 7, Draws = 2 });
     }
 
     /// <summary>One material of the engine's at <paramref name="list"/>, drawn in card slot 0 with atlas <paramref name="tex"/>.</summary>

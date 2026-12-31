@@ -314,11 +314,11 @@ internal struct RustAlloyGrassTerms : IRustEffect
     /// <summary><see cref="Has"/>: a colour draw's look and light, the velocity's last frame.</summary>
     public const uint Coloured = 1, Moves = 2;
     public Matrix4x4 Vp, CoverVp, SkyVp, PrevVp;
-    public Vector4 Lod, Gust, GustPrev, Look, WxMapXf, WxMapP, CoverLayer, WxEdge, CoverEsm, SkyTerm;
+    public Vector4 Lod, Gust, GustPrev, Look, WxMapXf, WxMapP, CoverLayer, WxEdge, CoverEsm, SkyTerm, TerrainAt;
     public Vector3 PushWindow;
-    public Vector2 Fade, Snow, Jitter, Size;
-    public float Tuft, Width, CastWidth, WindGain, WindSpeed, Edge, PushGain, Shade, RootAo, GroundTint, WxCache;
-    public int VertexLit, Cast, Frame, Segments, GroundOn, SoftEdge, GroundViz, Viz, Lit, Cubes, PrevTime;
+    public Vector2 Fade, Snow, TerrainZ, Jitter, Size;
+    public float Tuft, TuftKeep, Width, CastWidth, WindGain, WindSpeed, Edge, PushGain, Shade, RootAo, GroundTint, WxCache;
+    public int VertexLit, Cast, Frame, Segments, Blades, GroundOn, SoftEdge, GroundViz, Viz, Lit, Cubes, PrevTime;
     public uint Has;
 }
 
@@ -332,7 +332,7 @@ internal struct RustAlloyGrassScatterTerms : IRustEffect
     public Vector3 Eye, PushWindow;
     public Vector2 Fade, Clump;
     public Int2 BladeCap;
-    public float SnowThin, Near, CardKeep;
+    public float SnowThin, Near, TuftKeep;
     /// <summary><c>uClamp</c>: 0 scatters, past it clamps the counts of that many materials.</summary>
     public int Clamp;
 

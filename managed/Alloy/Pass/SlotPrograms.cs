@@ -180,7 +180,7 @@ internal static class SlotPrograms
         VkProgramText gl = RustHost.ProgText(id, embeddedOnly, quiet: log == null, out bool fellBack);
         if (fellBack)
             AlloyRenderer.NotePassShaderFallback(id == (uint)ProgEffect.Halos ? "halos"
-                : (ProgId)id is ProgId.GrassBlade or ProgId.GrassBladeDepth or ProgId.GrassBladeMotion ? "GrassField Vulkan Blades" : "GrassField Vulkan Cards");
+                : (ProgId)id is ProgId.GrassBlade or ProgId.GrassBladeFar or ProgId.GrassBladeDepth or ProgId.GrassBladeMotion ? "GrassField Vulkan Blades" : "GrassField Vulkan Cards");
         return gl;
     }
 

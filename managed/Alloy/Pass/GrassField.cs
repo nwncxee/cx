@@ -27,8 +27,8 @@ internal static unsafe partial class GrassField
     private const int MaxFaces = 262_144;
     /// <summary>Floats per resident face: <c>vec4 (a, first blade)</c>, <c>vec4 (b, seed)</c>, <c>vec4 (c, blades)</c>,
     /// the integers as their float bit patterns.</summary>
-    /// <summary>Blades one patch may carry. A patch over it has every face's count scaled down (and the period
-    /// line says so); under it, a big patch is split across up to <see cref="MaxSplit"/> workgroups.</summary>
+    /// <summary>Records one patch may carry, tufts of blades and cards alike. A patch over it has every face's count scaled down
+    /// (and the period line says so); under it, a big patch is split across up to <see cref="MaxSplit"/> workgroups.</summary>
     internal const int MaxPatchBlades = 1 << 18;
     /// <summary>Workgroups one patch may be split across, and the blades each is sized for.</summary>
     private const int MaxSplit = 64, SplitBlades = 2048;
@@ -43,6 +43,8 @@ internal static unsafe partial class GrassField
     private const int Cmds = 2 + Slots;
     /// <summary>Procedural blade strip pairs: 2 near (5 vertices), 1 far (a single triangle).</summary>
     private const int NearSegments = 2, FarSegments = 1;
+    /// <summary>Words the frame keeps of a tuft beside its record (<c>CX_TUFT_RECV</c>, <c>cx_grasstuft.glsl</c>).</summary>
+    internal const int TuftWords = 8;
     /// <summary>Floats per drawn record: the card stage's two instance vec4s plus the ground's normal.</summary>
     private const int InstFloats = 12;
     /// <summary>vec4s per material in the shared table (<c>cx_gbladebuf.glsl</c>'s <c>CX_GRASS_MATV</c>).</summary>
@@ -104,7 +106,7 @@ internal static unsafe partial class GrassField
 
     private static readonly Patch[] _patches = new Patch[MaxPatches];
     private static int _patchCount, _faceCount;
-    private static long _bladesResident;
+    private static long _tuftsResident;
     private static int _prepGen = -1, _seen;
     /// <summary>CPU-side face stream. Allocated once, cold: the draw path never allocates.</summary>
     private static GrassFace[]? _faces;
@@ -244,7 +246,7 @@ internal static unsafe partial class GrassField
         ForgetDb();
         _scatter.Epoch++;
         _patchCount = 0;
-        _faceCount = 0; _bladesResident = 0;
+        _faceCount = 0; _tuftsResident = 0;
         _vkg.FacesSent = 0;
         Array.Fill(_cls, default);
         _drawnGen = -1;
@@ -296,8 +298,8 @@ internal static unsafe partial class GrassField
         float height = info.Height;
         if (!(height > 0f)) { _refused++; return p; }
 
-        // procedural blades are thin: they take the blade multiplier, and the scatter thins a card cell back out
-        float per = Grass.Density.V * BladeMul;
+        // one record a card of the art's, or a tuft of blades in its place: how many blades it has is the vertex stage's
+        float per = Grass.Density.V;
         long want = 0;
         for (int f = 0; f < faces; f++) want += BladesForFace(blades[f], per);
         // a patch past the cap keeps its shape at a lower density
@@ -311,7 +313,7 @@ internal static unsafe partial class GrassField
                 _dumped++;
                 _log?.Info($"GrassField: [face] mat={mat} density={info.Density:F3} height={height:F2} "
                            + $"area={Vector3.Cross(b0 - a0, c0 - a0).Length() * 0.5f:F3} blades={blades[f]} "
-                           + $"per={Grass.Density.V * BladeMul:F3} src=db");
+                           + $"per={per:F3} src=db");
             }
         int first = _faceCount, total = 0;
         Vector3 min = new(float.MaxValue), max = new(float.MinValue);
@@ -332,14 +334,14 @@ internal static unsafe partial class GrassField
             max = Vector3.Max(max, Vector3.Max(a, Vector3.Max(b, c)));
         }
         if (total == 0) { _refused++; return p; }
-        // Padded by what a blade occupies around its root: its lean and far widening each way, its full
-        // height (and the ladder's growth) up.
-        min -= new Vector3(height, height, 0f);
-        max += new Vector3(height, height, height * 1.5f);
+        // Padded by what a tuft occupies around its root: its reach, its lean and far widening each way, its full
+        // height (its patch's and the ladder's growth in it) up.
+        min -= new Vector3(height * 1.25f, height * 1.25f, 0f);
+        max += new Vector3(height * 1.25f, height * 1.25f, height * 2f);
 
         _patches[p] = new Patch { Min = min, Max = max, Mat = mat, First = first, Count = _faceCount - first,
                                   Blades = total, Seen = _frame };
-        _bladesResident += total;
+        _tuftsResident += total;
         _baked++;
         return p;
     }
@@ -432,9 +434,9 @@ internal static unsafe partial class GrassField
         _visible += n;
         Span<int> cards = stackalloc int[MaxGrassMaterials];
         float lod = Regions(ps.Spans.AsSpan(0, n), live, bits, cards);
-        // keep(NEAREST point of the patch), so it is never smaller than the keep any blade of the patch
-        // computes for itself: the scatter rejects on it before the blade's own test closes the gap
-        for (int i = 0; i < n; i++) _visTable[i].Keep = Keep(ps.Dist[i], lod);
+        // keep(NEAREST point of the patch), so it is never smaller than the keep any tuft of the patch
+        // computes for itself: the scatter rejects on it before the tuft's own test closes the gap
+        for (int i = 0; i < n; i++) _visTable[i].Keep = MathF.Min(Keep(ps.Dist[i], lod) * TuftKeep, 1f);
         f = new FramePlan(eye, nearDist, farDist, (int)Math.Clamp((most + SplitBlades - 1) / SplitBlades, 1, MaxSplit),
                           WriteMaterials(live, cards, bits), lod);
         return n;
@@ -455,7 +457,7 @@ internal static unsafe partial class GrassField
             Span<float> prob = info.IsNull ? default : info.Prob;
             cells[m] = info.IsNull ? default : new RustP18GrassCells { Prob = new Vector4(prob[0], prob[1], prob[2], prob[3]), BladeBits = (uint)bits[m] };
         }
-        var t = new RustP18GrassPlanTerms { Lod = Grass.Lod.V, LodMin = Grass.LodMin.V, BladeLod = Grass.BladeLod.V, SnowThin = SnowThinNow(), CardKeep = CardKeep };
+        var t = new RustP18GrassPlanTerms { Lod = Grass.Lod.V, LodMin = Grass.LodMin.V, BladeLod = Grass.BladeLod.V, SnowThin = SnowThinNow(), TuftKeep = TuftKeep };
         RustP18GrassRegions r = RustHost.P18EnvGrassPlanRegions(spans, cells, in t, cards);
         (_bladeNear, _bladeFar) = (r.Near, r.Far);
         _reserved += (long)r.Near + r.Far + r.Cards;
@@ -463,11 +465,13 @@ internal static unsafe partial class GrassField
         return r.Lod;
     }
 
-    /// <summary>The procedural blade multiplier the bake applies: 1 under the texture style.</summary>
-    private static float BladeMul => Grass.Style.V == Grass.StyleBlades ? Grass.BladeDensity.V : 1f;
+    /// <summary>The blades of a procedural tuft, and those it is down to when tufts begin to go whole. The vertex stage makes
+    /// the first three one broad and two tall.</summary>
+    private static int Blades => Math.Max((int)Grass.BladeDensity.V, 1);
+    private const int LastBlades = 3;
 
-    /// <summary>The share of card-cell blades the scatter keeps: the blade multiplier, thinned back out.</summary>
-    private static float CardKeep => 1f / MathF.Max(BladeMul, 1f);
+    /// <summary>How many times the ladder's keep a tuft stands by, having thinned inside first: 1 under the texture style.</summary>
+    private static float TuftKeep => Grass.Style.V == Grass.StyleBlades ? (float)Blades / Math.Min(Blades, LastBlades) : 1f;
 
     /// <summary>Lay the frame's regions out -- near blades, far blades, then a card slot per material with
     /// <paramref name="cards"/> records to draw -- and fill the material table. Returns one past the highest
@@ -510,13 +514,13 @@ internal static unsafe partial class GrassField
         return top;
     }
 
-    /// <summary>The frame's indirect commands before the scatter appends: each draw's vertex count and its region's
-    /// first record, every instance count zero.</summary>
+    /// <summary>The frame's indirect commands before the scatter appends: each draw's vertex count (a near tuft is one strip, its
+    /// blades joined by the first and last vertex of each doubled, and a far one a triangle a blade) and its region's first record, every instance count zero.</summary>
     private static void FillCommands(uint* cmd)
     {
         for (int c = 0; c < Cmds; c++)
         {
-            cmd[c * 4] = (uint)(c == 0 ? 2 * NearSegments + 1 : c == 1 ? 2 * FarSegments + 1 : TemplateVerts);
+            cmd[c * 4] = (uint)(c == 0 ? Blades * (2 * NearSegments + 3) : c == 1 ? Blades * (2 * FarSegments + 1) : TemplateVerts);
             cmd[c * 4 + 1] = 0; cmd[c * 4 + 2] = 0;
             cmd[c * 4 + 3] = (uint)(c == 0 ? 0 : c == 1 ? _bladeNear : c - 2 < _slotCount ? _slotBase[c - 2] : 0);
         }
@@ -531,7 +535,7 @@ internal static unsafe partial class GrassField
         {
             Lod = new Vector4(p.Lod, Grass.LodMin.V, Grass.LodWidth.V, Grass.LodHeight.V), Eye = p.Eye, PushWindow = PushWindow,
             Fade = new Vector2(p.Near, p.Far), Clump = new Vector2(ClumpCell, Grass.Clump.V), BladeCap = new Int2(_bladeNear, _bladeFar),
-            SnowThin = SnowThinNow(), Near = Grass.BladeLod.V, CardKeep = CardKeep,
+            SnowThin = SnowThinNow(), Near = Grass.BladeLod.V, TuftKeep = TuftKeep,
         };
         Frustum(in vp, t.Planes);
         return t;
@@ -540,8 +544,8 @@ internal static unsafe partial class GrassField
     /// <summary>The push field's world origin, and its uv a world unit.</summary>
     private static Vector3 PushWindow => new(_pushOriginX, _pushOriginY, _pushPerUnit / PushRes);
 
-    /// <summary>World size of a clump cell: procedural blades inside one share a lean and a height.</summary>
-    private const float ClumpCell = 0.6f;
+    /// <summary>World size of a patch of tufts of like height and shade.</summary>
+    private const float ClumpCell = 3.2f;
 
     /// <summary>Distance from a point to the FARTHEST point of the box.</summary>
     internal static float BoxFar(Vector3 min, Vector3 max, Vector3 p)
@@ -559,6 +563,8 @@ internal static unsafe partial class GrassField
         t.Has = RustAlloyGrassTerms.Coloured;
         (t.Shade, t.RootAo, t.GroundTint) = (Grass.Shade.V, Grass.RootAo.V, Grass.GTint.V);
         (t.Viz, t.Lit) = (AlloyRenderer._lightViz, lightingOn ? 1 : 0);
+        RustP18GrassTerrain map = _vkg.Terrain;
+        if (map.Draws > 0) (t.TerrainAt, t.TerrainZ) = (new Vector4(map.At.X, map.At.Y, 1f / map.Side, Grass.GroundMatch.V), new Vector2(map.At.Z, map.Deep));
         t.Look = new Vector4(Grass.Backlight.V, Grass.Sheen.V, Weather.WetShown, Weather.WetDark.V);
         if (cards) (t.SoftEdge, t.GroundViz) = (soft ? 1 : 0, Grass.GViz.V);
         Weather.GrassTerms(ref t);
@@ -601,7 +607,7 @@ internal static unsafe partial class GrassField
         FramePlan p = _vkg.Plan;
         return new RustAlloyGrassTerms
         {
-            Vp = vp, Tuft = Grass.Tuft.V, Width = Grass.Width.V, CastWidth = Grass.CastWidth.V, VertexLit = vlit ? 1 : 0,
+            Vp = vp, Tuft = Grass.Tuft.V, TuftKeep = TuftKeep, Blades = Blades, Width = Grass.Width.V, CastWidth = Grass.CastWidth.V, VertexLit = vlit ? 1 : 0,
             // the snow on the ground (Weather's integrator) thins the field by rank and winters the survivors
             Snow = new Vector2(SnowThinNow(), Weather.Snow * Grass.SnowLook.V),
             Fade = new Vector2(p.Near, p.Far), Frame = !still && PostChain.TaaOn ? AlloyRenderer.FrameSeq & 63 : 0,
@@ -669,9 +675,9 @@ internal static unsafe partial class GrassField
            $"cull {(Grass.Cull.V ? $"on shrink {Grass.CullShrink.V:0.##} height {Grass.CullHeight.V:0.##}u" + (Grass.CullMax.V > 0f ? $" max {Grass.CullMax.V:0.#}u" : "") : "off")} " +
            $"lod {Grass.Lod.V:0.#}u min {Grass.LodMin.V:0.###} w{Grass.LodWidth.V:0.##} h{Grass.LodHeight.V:0.##} shade {Grass.Shade.V:0.#}u tuft {Grass.Tuft.V:0} vlight {(Grass.VLight.V ? 1 : 0)} shadow {Grass.Shadow.V} castwidth {Grass.CastWidth.V:0.#} rootao {Grass.RootAo.V:0.##} gtint {Grass.GTint.V:0.##} far {(Grass.Far.V > 0f ? $"{Grass.Far.V:0.#}u" : "engine")} maxpatches {Grass.HorizonPatches.V} " +
            $"({_pushers} displacing, {_cullers} culling, {_reticles} non-solid skipped) " +
-           $"style {(Grass.Style.V == Grass.StyleBlades ? $"blades x{Grass.BladeDensity.V:0} width {Grass.Width.V:0.##} clump {Grass.Clump.V:0.##} detail {Grass.BladeLod.V:0}u" : "textures")} " +
+           $"style {(Grass.Style.V == Grass.StyleBlades ? $"tufts of {Blades} width {Grass.Width.V:0.##} clump {Grass.Clump.V:0.##} groundmatch {Grass.GroundMatch.V:0.##} detail {Grass.BladeLod.V:0}u" : "textures")} " +
            $"backlight {Grass.Backlight.V:0.##} sheen {Grass.Sheen.V:0.##} " +
-           $"({_patchCount} patches, {_faceCount} faces / {_bladesResident} blades resident)";
+           $"({_patchCount} patches, {_faceCount} faces / {_tuftsResident} tufts resident)";
 
     // ---- diagnostics -------------------------------------------------------------------------
 
@@ -684,12 +690,12 @@ internal static unsafe partial class GrassField
         if (!Grass.Enabled.V) return "no grass (/grass enabled 0)";
         if (_down.Failed) return "no grass (Alloy program unavailable)";
         if (_frames == 0) return "grass idle";
-        return $"grass {_patchCount} patches / {_faceCount} faces / {_bladesResident} blades resident, " +
+        return $"grass {_patchCount} patches / {_faceCount} faces / {_tuftsResident} tufts resident, " +
                $"{(float)_visible / _frames:F0} patches drawn + {(float)_culled / _frames:F0} culled per frame, " +
                $"{(float)_reserved / _frames:F0} records reserved, {_baked} baked" + DbNote() +
-               (_thinned == 0 ? "" : $", {_thinned} patches thinned to {MaxPatchBlades} blades") +
+               (_thinned == 0 ? "" : $", {_thinned} patches thinned to {MaxPatchBlades} tufts") +
                (_slotsOver == 0 ? "" : $", {_slotsOver} MATERIAL-FRAMES PAST THE {Slots} DRAW SLOTS (not drawn)") +
-               (_fitted == 0 ? "" : $", {_fitted} FRAMES THINNED TO THE {RecordCap} RECORD CAP (full density to {_vkg.Plan.Lod:F0} of {Grass.Lod.V:F0}u) -- lower /grass density or bladedensity") +
+               (_fitted == 0 ? "" : $", {_fitted} FRAMES THINNED TO THE {RecordCap} RECORD CAP (full density to {_vkg.Plan.Lod:F0} of {Grass.Lod.V:F0}u) -- lower /grass density") +
                // A refusal is invisible in every other number here -- the patch is present and empty, so
                // "0 blades" and "the area has no grass" read identically without it.
                (_refused == 0 ? "" : $", {_refused} LISTS REFUSED (no faces, no height, or a material index " +
