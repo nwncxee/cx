@@ -693,12 +693,14 @@ internal sealed partial class InventoryWindow
 
                 acts.Clear();
                 w.MouseButton(true, 1, Cx(0), Cy(0), 0x100); w.MouseButton(false, 1, Cx(0), Cy(0), 0x100);   // not-an-offset: KMOD_LALT
-                check.Expect(acts.Count == 0, "fast-trade click mode: Alt+click never sells");
+                check.Expect(acts.Count == 0 && !w.Carrying && w._sort.HomeCount == 1, $"fast-trade click mode: Alt+click locks and never sells ({w._sort.HomeCount} locked)");
+                w._sort.HomeCount = 0;
 
                 m.Items[0].Container = true;
                 acts.Clear();
                 w.MouseButton(true, 1, Cx(0), Cy(0), 0); w.MouseButton(false, 1, Cx(0), Cy(0), 0);
                 check.Expect(acts.Count == 0, "fast-trade click mode: single-clicking a bag/container never sells it");
+                w.CancelGestures();
                 m.Items[0].Container = false;
 
                 acts.Clear();

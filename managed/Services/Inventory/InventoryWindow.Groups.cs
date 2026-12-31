@@ -198,7 +198,8 @@ internal sealed partial class InventoryWindow
 
     // ---- the box ----
 
-    /// <summary>A press on an empty cell starts a box round items; <see cref="BandEnd"/> picks the ones it touches.</summary>
+    /// <summary>A press on an empty cell, or a drag with Alt from an item, starts a box round items; <see cref="BandEnd"/> picks
+    /// the ones it touches.</summary>
     private void BandStart(InvHit h)
     {
         _band = true; _bandLoot = h.Kind == InvHitKind.LootCell;

@@ -11,7 +11,7 @@ To move items, first pick them up in one of three ways:
 | To pick up | Do this |
 | --- | --- |
 | Everything on a page | Press **Move page**, in the backpack's bottom bar or a container's title bar |
-| Some of a page | Drag a box around the items, starting on an empty cell. Then click or drag one of them |
+| Some of a page | Drag a box around the items, starting on an empty cell. With **Alt** held (the left Alt key), you can start on an item too. Then click or drag one of them |
 | Everything in a closed bag | **Shift+click** the bag |
 
 Then click where they go: a page of the backpack, the open container, or a bag in your backpack. To reach another page first, click its tab or scroll to it. **Escape** or a right click puts them back.
@@ -83,13 +83,15 @@ server has items that look the same and differ in a hidden way, leave this off.
 
 ### Locked places
 
-The quickest way to lock an item is **Alt+click** (the left Alt key). Alt+click it again to unlock it. While a store is open, use the menu instead: Alt+click belongs to the store then.
+The quickest way to lock an item is **Alt+click** (the left Alt key). Alt+click it again to unlock it. This also works while a store is open, and on the empty place of an item that is somewhere else.
+
+Some Linux desktops use Alt with the mouse to move windows. If yours does, Alt+click may not reach the game: change that key in the desktop's settings, or pick **Lock or unlock single items** in the menu.
 
 A locked place has a padlock in its corner. **Sort this page** and **Sort all pages** put no other item there. An item you identify stays the same item, if its page was in view in the inventory window after you logged in and before you identified it.
 
 When the item leaves the backpack, for whatever reason, its place waits for it and shows a faint picture of it. Point at the picture to read the item's name. Sort all pages, or put locked items back, and an item of the same type and name goes there.
 
-**CX does not sell a locked item.** While a store is open, a click, a right-click, a drag onto the store and the sell-several prompt all leave it alone and tell you why, wherever the item is in your backpack or on your character. To sell it, unlock it first. You can still drop it, trade it or give it away.
+**CX does not sell a locked item.** While a store is open, a click, a right-click, a drag onto the store and the sell-several prompt all leave it alone and tell you why, wherever the item is in your backpack or on your character. To sell it, Alt+click its place first. You can still drop it, trade it or give it away.
 
 The game does not know about locked places, so something you pick up can still land in one. The next sort moves it out.
 

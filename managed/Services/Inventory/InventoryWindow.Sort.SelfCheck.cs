@@ -312,14 +312,21 @@ internal sealed partial class InventoryWindow
         w.CancelGrab();
         check.Expect(both == "106 109" && Locked() == "109" && saved == 3 && !lifted, $"Alt+click locks one item ({both}; {Locked()}; saved {saved}, lifted {lifted})");
 
-        // Given a store open, where Alt+click picks up what a plain click would sell
-        // When the player Alt+clicks the potion
-        // Then it is not locked
+        // Given a store open to which a plain click sells
+        // When the player Alt+clicks the potion, and does so again at once, with a shaking hand, letting go of Alt first
+        // Then it is locked and unlocked; nothing is sold, used or picked up
+        string mode = Store.StoreKnobs.QuickSell.V;
         w.StoreOpen = static () => true;
+        Store.StoreKnobs.QuickSell.Set(Store.StoreKnobs.QuickSellClick);
+        b.Acts.Clear();
         GroupClick(b, b.Cx(4), b.Cy(0), SdlKeymod.LAlt);
-        w.CancelGrab();
+        string trading = Locked();
+        w.MouseButton(true, 1, b.Cx(4), b.Cy(0), SdlKeymod.LAlt, clicks: 2); w.MouseMove(b.Cx(4) + 2f, b.Cy(0));
+        w.MouseButton(false, 1, b.Cx(4) + 2f, b.Cy(0), 0);
+        Store.StoreKnobs.QuickSell.Set(mode);
         w.StoreOpen = static () => false;
-        check.Expect(Locked() == "109" && saved == 3, $"a store keeps Alt+click ({Locked()}, saved {saved})");
+        check.Expect(trading == "106 109" && Locked() == "109" && saved == 5 && b.Acts.Count == 0 && !w.Carrying,
+                     $"Alt+click locks and unlocks with a store open ({trading}; {Locked()}; saved {saved}; {Said(b.Acts)})");
 
         // Given the belt locked where it is
         // When the player sorts the page
@@ -349,7 +356,7 @@ internal sealed partial class InventoryWindow
         GroupClick(b, b.Cx(0), b.Cy(0));
         bool lifts = w.StickyDragging;
         w.CancelGrab();
-        check.Expect(label == DoneText && singles == "101" && saved == 5 && !lifted && ended && lifts,
+        check.Expect(label == DoneText && singles == "101" && saved == 7 && !lifted && ended && lifts,
                      $"clicks lock items one by one until Escape ('{label}', {singles}, saved {saved}, lifted {lifted}, ended {ended}, lifts {lifts})");
 
         // Given the menu's row picked again
@@ -359,6 +366,19 @@ internal sealed partial class InventoryWindow
         b.Acts.Clear();
         SortClick(b);
         check.Expect(!w.Locking && b.Acts.Count == 0, $"the button ends it (locking {w.Locking}, {b.Acts.Count} acts)");
+
+        // Given the locked sword dragged away from its place
+        // When the player drags a box with Alt from that place to the helmet, and then Alt+clicks the place
+        // Then the box only picks the helmet, and the click gives the place up
+        ref InvItem sword = ref w.Model.Items[w.Model.Find(Sword)];
+        (sword.X, sword.Y) = (8, 0);
+        w.Model.Epoch++;
+        w.MouseButton(true, 1, b.Cx(0), b.Cy(1), SdlKeymod.LAlt); w.MouseMove(b.Cx(1), b.Cy(1));
+        w.MouseButton(false, 1, b.Cx(1), b.Cy(1), SdlKeymod.LAlt);
+        string boxed = Locked();
+        int picked = w._pickedCount;
+        GroupClick(b, b.Cx(0), b.Cy(1), SdlKeymod.LAlt);
+        check.Expect(boxed == "101" && picked == 1 && Locked() == "", $"Alt+click gives up an empty place ({boxed}, picked {picked}; '{Locked()}')");
     }
 
     /// <summary>The menu says what the page is and holds, picked items lock alone, and what a character set reads back.

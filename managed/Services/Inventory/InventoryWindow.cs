@@ -672,14 +672,17 @@ internal sealed partial class InventoryWindow
                 Mover.Grab(px, py, 0);
                 return true;
         }
-        if (h.Kind == InvHitKind.Cell && LocksAt(oid, mods)) { ToggleLock(h, oid); return true; }
+        // With Alt the release decides: a click locks, a drag is a box, so neither may happen on the press.
+        bool locks = h.Kind == InvHitKind.Cell && LocksAt(mods);
+        if (locks && (Locking || !GroupsOn)) { ToggleLock(h, oid); return true; }
         if (oid == InventoryModel.Invalid)
         {
-            _pickedCount = 0;
+            _pickedCount = 0; _pressMods = mods;
             if (GroupsOn && !Targeting() && h.Kind is InvHitKind.Cell or InvHitKind.LootCell) BandStart(h);
             return true;
         }
         bool loot = h.Kind == InvHitKind.LootCell;
+        if (locks) { mods = SdlKeymod.LAlt; clicks = 1; }   // not a split, a quick move or a double-click too
 
         if ((mods & (SdlKeymod.Shift | SdlKeymod.Ctrl)) != 0)
         {
@@ -721,7 +724,7 @@ internal sealed partial class InventoryWindow
             return true;
         }
         if (GroupsOn && h.Kind == InvHitKind.Cell && (mods & SdlKeymod.Shift) != 0 && Info(oid).Container) { LiftBag(oid); return true; }
-        _pressedPicked = GroupsOn && h.Kind != InvHitKind.Slot && PickedAt(loot, Info(oid));
+        _pressedPicked = GroupsOn && h.Kind != InvHitKind.Slot && (mods & SdlKeymod.LAlt) == 0 && PickedAt(loot, Info(oid));
         if (!_pressedPicked) _pickedCount = 0;
 
         RustHost.InvGrabPressLeft(ref _grab, onItem: true, sameItem: false, clicks: clicks);
@@ -750,6 +753,13 @@ internal sealed partial class InventoryWindow
             && (MathF.Abs(px - _pressX) > DragSlop * S || MathF.Abs(py - _pressY) > DragSlop * S))
         {
             if (_pressedPicked) { LiftPicked(_pressX, _pressY, byDrag: true); return true; }
+            if (GroupsOn && _dragFromSlot < 0 && (_pressMods & SdlKeymod.LAlt) != 0)
+            {
+                CancelGrab();
+                BandStart(HitTest(_pressX, _pressY));
+                BandTo(px, py);
+                return true;
+            }
             RustHost.InvGrabMotion(ref _grab, crossedSlop: true, isGhost: Info(_dragOid).Ghost);
             SyncSticky();
         }
@@ -852,7 +862,7 @@ internal sealed partial class InventoryWindow
         if (Mover.Active) { Mover.Release(px, py); return true; }
         if (_scrolling) { _scrolling = false; return true; }
         if (_lootScrolling) { _lootScrolling = false; return true; }
-        if (_band) { BandEnd(); return true; }
+        if (_band) { BandEnd(); if (LocksAt(_pressMods)) UnlockWaiting(); return true; }
         if (_heldByDrag)
         {
             InvHit held = HitTest(px, py);
@@ -860,10 +870,17 @@ internal sealed partial class InventoryWindow
             CancelHold();
             return true;
         }
-        int effMods = _pressMods | mods;
+        int pressMods = _pressMods, effMods = pressMods | mods;
         _pressMods = 0;
         if (_grab.Phase == RustHost.InvGrabPressed)
         {
+            if (!_dragFromLoot && _dragFromSlot < 0 && LocksAt(pressMods))
+            {
+                uint oid = _dragOid;
+                CancelGrab();
+                ToggleLock(default, oid);
+                return true;
+            }
             _lastClickOid = _dragOid;
             bool quickSellHandled = TryQuickSellClick(px, py, effMods);
             if (_pressedPicked && ClickGrab && !quickSellHandled) { LiftPicked(px, py, byDrag: false); return true; }
