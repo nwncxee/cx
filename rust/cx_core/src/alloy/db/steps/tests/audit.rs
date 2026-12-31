@@ -85,3 +85,22 @@ fn a_look_that_has_only_begun_waits() {
     t.s.audit_all(&w);
     assert_eq!(t.audited(), [(1, 1)]);
 }
+
+/// What is being told of is held by the telling as well, and that is no fault.
+#[test]
+fn a_walk_that_ends_in_the_middle_of_a_call() {
+    let (mut t, all) = three();
+    let b = t.anim(0.5, 0.0, &[0.25]);
+    t.play(all[1], b, LOOP);
+    t.game = Some(|t, h| {
+        if let Heard::Event(..) = h {
+            let w = t.w();
+            t.s.audit_all(&w);
+            assert_eq!(t.audited(), NOTHING);
+            t.who.push(1);
+        }
+    });
+    (0..40).for_each(|_| t.frame(FRAME));
+    assert!(core::mem::take(&mut t.who).len() >= 2, "it passed its mark and began again");
+    t.check();
+}

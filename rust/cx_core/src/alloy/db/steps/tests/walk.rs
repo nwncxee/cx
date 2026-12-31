@@ -544,6 +544,7 @@ fn who_is_seen_from_afar_moves_there_too() {
 /// Who has nothing to correct changes nothing of what is drawn, and costs no second look at the matrices unless there is cloth to read them.
 #[test]
 fn a_layer_that_rests_is_as_one_that_says_no() {
+    const FRAMES: usize = if cfg!(miri) { 5 } else { 24 };
     let play = |rests: bool, cloth: u8| {
         let mut t = Town::new(16, 64);
         let (a, b) = (t.anim(4.0, 0.0, &[]), t.anim(1.5, 0.25, &[]));
@@ -554,18 +555,24 @@ fn a_layer_that_rests_is_as_one_that_says_no() {
         t.s.head.layer = if rests { layer::RESTS } else { layer::ASKS };
         t.play(id, a, LOOP | NO_FADE_IN);
         let mut seen = vec![];
-        let mut at_cloth = vec![];
-        for frame in 0..24 {
-            if frame == 9 {
+        // how often it was composed when the cloth was hung on it, and by the end of that frame
+        t.game = Some(|t, h| {
+            if let Heard::Cloth(id) = h {
+                let n = t.composed(id);
+                t.who.push(n as u32);
+            }
+        });
+        let mut by_the_end = vec![];
+        for frame in 0..FRAMES {
+            if frame == FRAMES / 3 {
                 t.play(id, b, LOOP);
             }
-            t.taken();
             t.frame(FRAME * (1 + frame % 3) as f32);
-            at_cloth.extend(t.taken().into_iter().filter(|h| matches!(h, Heard::Cloth(_))));
+            by_the_end.push(t.composed(id) as u32);
             seen.push([t.x.at(id), t.x.at(sword)].map(|at| at.map(f32::to_bits)));
         }
         t.check();
-        assert_eq!(at_cloth.len(), 24 * usize::from(cloth));
+        assert_eq!(core::mem::take(&mut t.who), if cloth == 0 { vec![] } else { by_the_end }, "cloth hangs on matrices of its own step");
         (seen, t.composed(id))
     };
     for cloth in [0, 1] {

@@ -184,3 +184,19 @@ fn a_kept_way_is_as_one_made_anew() {
         assert!(k.takes() <= k.bytes(), "{} of {}", k.takes(), k.bytes());
     }
 }
+
+/// Each track has its own ways, in whatever order they are asked for.
+#[test]
+fn ways_of_two_tracks_are_two() {
+    let times = [0.0, 1.0, 2.0];
+    let spin = |by: f32| -> Vec<f32> { (0..3).flat_map(|k| [0.0, 0.0, (by * k as f32).sin(), (by * k as f32).cos()]).collect() };
+    let (one, other) = (keys(track(CTL_ORIENTATION, 4, &times, &spin(0.2))), keys(track(CTL_ORIENTATION, 4, &times, &spin(0.7))));
+    let mut both = Keys { tracks: vec![one.tracks[0], Track { at: one.floats.len() as u32, ..other.tracks[0] }], floats: [&*one.floats, &*other.floats].concat(), ..Keys::default() };
+    let mut alone = [one, other];
+    for t in [1.5, 0.25, 0.75, 1.25] {
+        for k in [1, 0] {
+            assert_eq!(both.turn::<Std>(k, t, false), alone[k].turn::<Std>(0, t, false), "track {k} at {t}");
+        }
+    }
+    assert_eq!(both.ways.len(), 6);
+}
