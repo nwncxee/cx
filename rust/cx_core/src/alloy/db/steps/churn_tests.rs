@@ -51,11 +51,16 @@ enum Act {
     Stop(usize),
     Drop(usize),
     Step(usize, f32),
+    /// Many at once, each for itself, and then one that takes the place of what they lie over.
+    Pile { who: usize, a: usize, flags: i32, n: usize },
 }
 
 const FLAGS: [i32; 10] = [
     LOOP, LOOP | NO_FADE_IN, FADE_OUT, FADE_OUT | NO_FADE_IN, LOOP | INHERIT_TIME, ADD_IN, ADD_IN | FADE_OUT | NO_FADE_IN, LOOP | QUEUED, FADE_OUT | QUEUED | NO_REUSE, FADE_NOW,
 ];
+
+/// How they are piled up: over each other, some that end soon under some that wait for them, or in line.
+const PILES: [[i32; 2]; 3] = [[ADD_IN | LOOP | NO_REUSE; 2], [ADD_IN | FADE_OUT | NO_FADE_IN | NO_REUSE, ADD_IN | QUEUED | FADE_OUT | NO_REUSE], [QUEUED | FADE_OUT | NO_REUSE, QUEUED | LOOP | NO_REUSE]];
 
 fn act(d: &mut Dice, crowd: usize, anims: usize) -> Act {
     let who = d.roll(crowd.max(1));
@@ -64,6 +69,7 @@ fn act(d: &mut Dice, crowd: usize, anims: usize) -> Act {
         4 => Act::Stop(who),
         5 => Act::Drop(who),
         6 => Act::Step(who, d.roll(16) as f32 * TICK),
+        7 if d.roll(6) == 0 => Act::Pile { who, a: d.roll(anims), flags: d.roll(PILES.len()) as i32, n: 4 + d.roll(2 * MAX_RUNS) },
         _ => Act::Nothing,
     }
 }
@@ -80,6 +86,8 @@ struct Model {
     active: Vec<u32>,
     heard: Vec<(u32, usize, i32)>,
     deep: usize,
+    /// How many made room.
+    full: i32,
 }
 
 impl Model {
@@ -126,6 +134,15 @@ impl Model {
                 self.of.get_mut(&id).expect("it lives").1 = false;
                 self.step(id, dt);
             }
+            Act::Pile { who, a, flags, n } => {
+                for j in 0..n {
+                    let Some(&id) = self.who.get(who) else { return };
+                    self.play(id, (a + j) % self.said.len(), PILES[flags as usize][j % 2], 1.0);
+                }
+                if let Some(&id) = self.who.get(who) {
+                    self.play(id, a, LOOP | NO_REUSE, 1.0);
+                }
+            }
         }
     }
 
@@ -158,23 +175,47 @@ impl Model {
             None => {}
         }
         let runs = self.runs(id);
-        if runs.len() == MAX_RUNS {
+        let mut k = if flags & ADD_IN != 0 { 0 } else { runs.iter().position(|r| r.flags & ADD_IN == 0 && (flags & QUEUED != 0 || r.flags & QUEUED == 0)).unwrap_or(runs.len()) };
+        let over = k < runs.len();
+        if flags & INHERIT_TIME != 0 && over {
+            new.time = runs[k].time;
+        }
+        let ends = flags & (ADD_IN | QUEUED) == 0 && !(flags & INHERIT_TIME != 0 && over);
+        // room is made among those that it does not end
+        let (mut begins, mut gone) = (None, None);
+        if runs.len() == MAX_RUNS && !(ends && over) {
             let goes = runs.iter().rposition(|r| r.flags & ADD_IN != 0).unwrap_or(MAX_RUNS - 1);
-            runs.remove(goes);
+            let old = runs.remove(goes);
+            gone = Some(old.a);
+            if old.flags & QUEUED == 0
+                && goes > 0
+                && runs[goes - 1].flags & QUEUED != 0
+            {
+                runs[goes - 1].flags &= !QUEUED;
+                begins = Some(runs[goes - 1].a);
+            }
+            k -= usize::from(goes < k);
+            self.full += 1;
         }
-        let k = if flags & ADD_IN != 0 { 0 } else { runs.iter().position(|r| r.flags & ADD_IN == 0 && (flags & QUEUED != 0 || r.flags & QUEUED == 0)).unwrap_or(runs.len()) };
-        runs.insert(k, new);
-        if flags & INHERIT_TIME != 0 && k + 1 < runs.len() {
-            runs[k].time = runs[k + 1].time;
-            return self.steps(id);
-        }
+        self.runs(id).insert(k, new);
         self.steps(id);
-        if flags & (ADD_IN | QUEUED) != 0 {
+        if let Some(b) = begins {
+            self.event(id, b, EVENT_START);
+        }
+        let still = |m: &mut Self| m.lives(id) && m.runs(id).get(k).is_some_and(|r| r.a == a);
+        if let Some(old) = gone {
+            self.event(id, old, EVENT_DONE);
+            if !still(self) {
+                return;
+            }
+        }
+        if !ends {
             return;
         }
-        while flags & INHERIT_TIME == 0 && self.runs(id).len() > k + 1 {
+        while self.runs(id).len() > k + 1 {
             let old = self.runs(id).remove(k + 1).a;
-            if !self.event(id, old, EVENT_DONE) || self.runs(id).get(k).is_none_or(|r| r.a != a) {
+            self.event(id, old, EVENT_DONE);
+            if !still(self) {
                 return;
             }
         }
@@ -337,10 +378,20 @@ fn does(t: &mut Town, act: Act) {
             t.s.rows[index(id)].anim_at = 0;
             t.step(id, dt);
         }
+        Act::Pile { who, a, flags, n } => {
+            for j in 0..n {
+                let Some(&id) = t.who.get(who) else { return };
+                t.play_as(id, (a + j) % t.said.len(), PILES[flags as usize][j % 2], 1.0, 0.0);
+            }
+            if let Some(&id) = t.who.get(who) {
+                t.play_as(id, a, LOOP | NO_REUSE, 1.0, 0.0);
+            }
+        }
     }
 }
 
-fn session(seed: u32, frames: usize) -> usize {
+/// How much the game heard, how many made room, and how many had a long block at one time.
+fn session(seed: u32, frames: usize) -> (usize, i32, usize) {
     let mut d = Dice(seed);
     let most = if cfg!(miri) { 5 } else { 12 };
     let mut t = Town::new(most + 2, 4 * most);
@@ -350,7 +401,7 @@ fn session(seed: u32, frames: usize) -> usize {
         let marks: Vec<f32> = (0..d.roll(4)).map(|_| d.roll(140) as f32 * TICK).collect();
         t.anim((8 + d.roll(120)) as f32 * TICK, [0.0, 0.25, 0.5, 1.0][d.roll(4)], &marks);
     }
-    let mut m = Model { seed, said: t.said.clone(), who: Vec::new(), of: Default::default(), active: Vec::new(), heard: Vec::new(), deep: 0 };
+    let mut m = Model { seed, said: t.said.clone(), who: Vec::new(), of: Default::default(), active: Vec::new(), heard: Vec::new(), deep: 0, full: 0 };
     let mut n = 0;
     for frame in 0..frames {
         while m.who.len() < 2 || m.who.len() < most && d.roll(8) == 0 {
@@ -377,7 +428,7 @@ fn session(seed: u32, frames: usize) -> usize {
         assert_eq!(heard, m.heard[n..], "what the game heard in frame {frame} of {seed}");
         let quiet = n == m.heard.len();
         n = m.heard.len();
-        assert_eq!(t.events, n);
+        assert_eq!((t.events, t.s.head.queue_full), (n, m.full));
         assert_eq!(t.who, m.who);
         for &id in &m.who {
             let is: Vec<Runs> = t.runs(id).into_iter().enumerate().map(|(k, a)| (a, *t.run(id, k))).map(|(a, r)| Runs { a, flags: r.flags, rate: r.rate, prev: r.prev, time: r.time, blend: r.blend, fade: r.fade, done: r.done != 0 }).collect();
@@ -403,7 +454,7 @@ fn session(seed: u32, frames: usize) -> usize {
     }
     t.check();
     assert_eq!((t.s.clips.users(), t.s.active.len()), (0, 0));
-    n
+    (n, m.full, t.s.runs.long.block_high)
 }
 
 #[test]
@@ -412,8 +463,12 @@ fn a_long_session_is_as_the_model_tells_it() {
         session(5, 12);
         return;
     }
-    let n: usize = (1..800).map(|seed| session(seed * 7919, 500)).sum();
-    assert!(n > 300_000, "{n} events");
+    let (mut n, mut full, mut long) = (0, 0, 0);
+    for seed in 1..800 {
+        let of = session(seed * 7919, 500);
+        (n, full, long) = (n + of.0, full + of.1, long.max(of.2));
+    }
+    assert!(n > 300_000 && full > 1000 && long > 2, "{n} events, {full} made room, {long} with more than eight");
 }
 
 /// An animation that plays for a day is as far as one that began just now.

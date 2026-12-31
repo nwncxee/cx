@@ -395,7 +395,7 @@ impl Steps {
     }
 
     /// Run `k` waits no more, if it did: what it plays.
-    fn unqueue(&mut self, i: usize, k: usize) -> Option<i32> {
+    pub(super) fn unqueue(&mut self, i: usize, k: usize) -> Option<i32> {
         let s = self.slot(i, k);
         let r = self.runs.get_mut(s).filter(|r| k < MAX && r.flags & run_flag::QUEUED != 0)?;
         r.flags &= !run_flag::QUEUED;

@@ -1453,7 +1453,7 @@ public static unsafe partial class DbAnim
             crowd[k] = Subject(m, scene, out _);
             PlayAnimation(crowd[k], "wave", 1f, RunFlags.NoFadeIn, 0f);
         }
-        check.Expect(_noBlock == beforeNoBlock && _steps.Head->RunsN >= count * MaxRuns
+        check.Expect(_noBlock == beforeNoBlock && _steps.Head->RunsN >= count * BlockRuns
                      && !crowd[count - 1].IsNull && _block[crowd[count - 1].Index] >= InitialBlocks,
                      $"run pool did not double seamlessly past {InitialBlocks} blocks (held {count}, len {_steps.Head->RunsN})");
         for (int k = 0; k < count; k++) if (!crowd[k].IsNull) Drop(crowd[k]);

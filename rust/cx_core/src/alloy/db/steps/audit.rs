@@ -86,7 +86,7 @@ impl Steps {
         if r.active_at != 0 {
             wrong(Kind::Listed, self.active.get(r.active_at as usize - 1) != Some(&(i as u32)));
         }
-        let whole = n <= MAX_RUNS && (n == 0) == (r.block_at == 0) && self.pool.block_of[i] == r.block_at as i32 - 1 && self.pool.run_n[i] == r.run_n;
+        let whole = n <= MAX_RUNS && (n == 0) == (r.block_at == 0) && self.runs.has(i) == (r.block_at, r.run_n);
         wrong(Kind::Blocks, !whole);
         if !w.x.objects().live_at(i) {
             wrong(Kind::Gone, n != 0 || r.block_at != 0 || r.look != 0 || r.active_at != 0);

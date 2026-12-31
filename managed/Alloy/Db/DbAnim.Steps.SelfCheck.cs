@@ -90,7 +90,8 @@ public static unsafe partial class DbAnim
         }
     }
 
-    /// <summary>Whoever is told to walk walks, whatever lies over it: the oldest add-in makes room. The engine's list has no end.</summary>
+    /// <summary>Whoever is told to walk walks, whatever lies over it, and nothing is lost before an object has as many as it can: then the oldest
+    /// add-in makes room. The engine's list has no end.</summary>
     private static void WalksUnderAddIns(Checker check)
     {
         DbId scene = SceneDb.Scenes.Alloc();
@@ -103,14 +104,19 @@ public static unsafe partial class DbAnim
         try
         {
             PlayAnimation(other, "wave", 1f, RunFlags.Loop | RunFlags.NoFadeIn, 0f);
-            for (int k = 0; k < MaxRuns; k++) PlayAnimation(obj, "wave", 1f + k, RunFlags.Loop | RunFlags.AddIn | RunFlags.NoReuse, 0f);
+            for (int k = 0; k < BlockRuns; k++) PlayAnimation(obj, "wave", 1f + k, RunFlags.Loop | RunFlags.AddIn | RunFlags.NoReuse, 0f);
+            int block = _block[obj.Index];
+            PlayAnimation(obj, "wave", 1f + BlockRuns, RunFlags.Loop | RunFlags.AddIn | RunFlags.NoReuse, 0f);
+            check.Expect(_runN[obj.Index] == BlockRuns + 1 && _block[obj.Index] != block && _rRate[Slot(obj.Index, 0)] == 1f + BlockRuns && _rRate[Slot(obj.Index, BlockRuns)] == 1f && _queueFull == full,
+                         $"one more than a block has room for has a longer one ({_runN[obj.Index]} in {_block[obj.Index]}, not {block})");
+            for (int k = BlockRuns + 1; k < MaxRuns; k++) PlayAnimation(obj, "wave", 1f + k, RunFlags.Loop | RunFlags.AddIn | RunFlags.NoReuse, 0f);
             check.Expect(_runN[obj.Index] == MaxRuns && _queueFull == full, $"as many add-ins as there is room for ({_runN[obj.Index]}) push nobody out ({_queueFull - full})");
             PlayAnimation(obj, "wave", 0.5f, RunFlags.Loop | RunFlags.NoFadeIn | RunFlags.NoReuse, 0f);
             int last = Slot(obj.Index, MaxRuns - 1);
             check.Expect(_runN[obj.Index] == MaxRuns && _rRate[last] == 0.5f && (_rFlags[last] & RunFlags.AddIn) == 0 && _rRate[last - 1] == 2f && _queueFull == full + 1,
                          $"a walk under them plays, and the oldest of them is gone (speeds {_rRate[last]} and {_rRate[last - 1]}, {_queueFull - full} counted)");
-            PlayAnimation(obj, "wave", 9f, RunFlags.Loop | RunFlags.AddIn | RunFlags.NoReuse, 0f);
-            check.Expect(_rRate[Slot(obj.Index, 0)] == 9f && _rRate[last] == 0.5f && _rRate[last - 1] == 3f, "...and goes on when one more is laid over it");
+            PlayAnimation(obj, "wave", 99f, RunFlags.Loop | RunFlags.AddIn | RunFlags.NoReuse, 0f);
+            check.Expect(_rRate[Slot(obj.Index, 0)] == 99f && _rRate[last] == 0.5f && _rRate[last - 1] == 3f, "...and goes on when one more is laid over it");
             float was = _rTime[last];
             Animate(scene, 0.0625f);
             check.Expect(MathF.Abs(_rTime[last] - was - 0.03125f) < 1e-5f, $"...and it moves ({was} to {_rTime[last]})");

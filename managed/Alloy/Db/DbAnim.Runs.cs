@@ -11,7 +11,7 @@ namespace CX.Alloy.Db;
 /// dominates: each lerps into the columns the run before it left, with no pose buffer.</para></summary>
 public static unsafe partial class DbAnim
 {
-    private static int Slot(int i, int k) => _block[i] * MaxRuns + k;
+    private static int Slot(int i, int k) => _block[i] * BlockRuns + k;
 
     /// <summary>Has every run on <paramref name="obj"/> finished blending in, so its light values are the
     /// animation's own and not a point on the ramp? A queued run is skipped; a fading-out run or one below

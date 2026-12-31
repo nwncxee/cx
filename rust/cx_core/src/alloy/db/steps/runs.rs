@@ -1,4 +1,4 @@
-//! The animations of each object: up to eight, the newest first, in a block of its own.
+//! The animations of each object, the newest first, in a block of its own: of eight, and of sixty-four from the ninth on.
 
 use alloc::vec::Vec;
 use core::ops::{Deref, DerefMut};
@@ -7,12 +7,20 @@ use super::{Lent, Steps, World, ask, flag};
 use crate::alloy::db::anim::anim_rebind_time;
 use crate::alloy::db::kept::Kept;
 use crate::alloy::db::posing::dirty;
+use crate::anim::runs::RunBlockPool;
 
-/// The game stacks two as a rule: a pose, and the one that fades out of it.
-pub const MAX_RUNS: usize = 8;
+/// The runs of a short block. The game stacks two as a rule: a pose, and the one that fades out of it.
+pub const BLOCK: usize = 8;
 
-/// Blocks there is room for at first.
-const FIRST: usize = if cfg!(miri) { 2 } else { 512 };
+/// The runs of a long block, which is as many as an object can have. The game's own list has no end, but it takes one that plays already out
+/// before it puts it in again, and one that is played once goes by itself: only so many different ones over each other, or in line, fill this.
+pub const MAX_RUNS: usize = if cfg!(miri) { 16 } else { 64 };
+
+/// The short blocks that lie where a long one would: room is made for so many at once.
+const GROUP: usize = MAX_RUNS / BLOCK;
+
+/// Groups there is room for at first.
+const FIRST: usize = if cfg!(miri) { 1 } else { 64 };
 
 /// `RunFlags`, the bits the game plays an animation with.
 pub mod run_flag {
@@ -70,33 +78,60 @@ pub struct Play {
     pub scale: f32,
 }
 
-/// The runs of all blocks.
+/// The runs of all blocks, and who has which.
 pub(super) struct Runs {
     now: Lent<Run>,
     /// What it was before it grew: a run that C# holds on to is still there.
     was: Vec<Lent<Run>>,
-    most: usize,
+    /// Most objects have a short block. The long ones have no rows before somebody needs one.
+    pub(super) short: RunBlockPool,
+    pub(super) long: RunBlockPool,
+    /// Which group the short blocks lie in, eight by eight, and which one each long block is.
+    short_in: Vec<u32>,
+    long_in: Vec<u32>,
 }
 
 impl Runs {
     pub(super) fn new(objects: usize) -> Self {
         let most = objects.max(1);
-        Self { now: Kept::all(Run::NONE, FIRST.min(most) * MAX_RUNS), was: Vec::new(), most }
+        Self {
+            now: Kept::all(Run::NONE, FIRST.min(most.div_ceil(GROUP)) * MAX_RUNS), was: Vec::new(), short: RunBlockPool::new(objects, most, BLOCK as u8), long: RunBlockPool::new(0, most, MAX_RUNS as u8),
+            short_in: Vec::new(), long_in: Vec::new(),
+        }
     }
 
-    /// Room for `blocks` blocks.
-    fn grow(&mut self, blocks: usize) -> bool {
-        let mut cap = self.now.len() / MAX_RUNS;
-        if blocks <= cap {
-            return false;
+    /// Who has the block of object `i`, or would give it one.
+    fn pool(&mut self, i: usize) -> &mut RunBlockPool {
+        if self.long.block_of(i) >= 0 { &mut self.long } else { &mut self.short }
+    }
+
+    /// Which place the block of object `i` has, in short blocks and from 1, and how many runs are in it; 0 when it has none.
+    pub(super) fn has(&self, i: usize) -> (u32, u8) {
+        if let Ok(b) = usize::try_from(self.long.block_of(i)) {
+            return (self.long_in[b] * GROUP as u32 + 1, self.long.run_count(i));
         }
-        while cap < blocks && cap < self.most {
-            cap = (cap * 2).min(self.most);
+        let at = usize::try_from(self.short.block_of(i)).map_or(0, |b| self.short_in[b / GROUP] * GROUP as u32 + (b % GROUP) as u32 + 1);
+        (at, self.short.run_count(i))
+    }
+
+    /// Room for all blocks that are handed out.
+    fn fits(&mut self) {
+        let mut groups = (self.short_in.len() + self.long_in.len()) as u32;
+        for (of, blocks) in [(&mut self.short_in, self.short.block_high.div_ceil(GROUP)), (&mut self.long_in, self.long.block_high)] {
+            while of.len() < blocks {
+                of.push(groups);
+                groups += 1;
+            }
         }
-        let mut more = Kept::all(Run::NONE, cap * MAX_RUNS);
-        more[..self.now.len()].copy_from_slice(&self.now);
-        self.was.push(core::mem::replace(&mut self.now, more));
-        true
+        let mut cap = self.now.len();
+        while cap < groups as usize * MAX_RUNS {
+            cap *= 2;
+        }
+        if cap > self.now.len() {
+            let mut more = Kept::all(Run::NONE, cap);
+            more[..self.now.len()].copy_from_slice(&self.now);
+            self.was.push(core::mem::replace(&mut self.now, more));
+        }
     }
 
     pub(super) fn lent(&self) -> *mut Run {
@@ -121,7 +156,7 @@ impl Steps {
     /// Where run `k` of object `i` lies. Whoever asks knows that the object has it.
     #[inline(always)]
     pub(super) fn slot(&self, i: usize, k: usize) -> usize {
-        (self.rows[i].block_at as usize).wrapping_sub(1).wrapping_mul(MAX_RUNS).wrapping_add(k)
+        (self.rows[i].block_at as usize).wrapping_sub(1).wrapping_mul(BLOCK).wrapping_add(k)
     }
 
     /// States an animation: see [`super::clips::Clips::state`].
@@ -148,7 +183,7 @@ impl Steps {
             self.runs[s] = Run::NONE;
         }
         self.playing -= usize::from(self.rows[i].run_n);
-        self.pool.give_block(i);
+        self.runs.pool(i).give_block(i);
         let r = &mut self.rows[i];
         (r.run_n, r.block_at) = (0, 0);
     }
@@ -156,7 +191,7 @@ impl Steps {
     /// Takes run `k` of object `i` out. The newest is still the first.
     pub(super) fn take_out(&mut self, i: usize, k: usize) {
         let from = self.slot(i, 0);
-        let out = self.pool.remove(i, k);
+        let out = self.runs.pool(i).remove(i, k);
         if out.ok == 0 {
             return;
         }
@@ -178,26 +213,15 @@ impl Steps {
         self.head.dropped += 1;
     }
 
-    /// Puts `run` on object `i` as its `k`th. Where it is, or nothing when it is refused. When there are eight the oldest that only adds to the
-    /// others makes room, or the oldest of all when each stands for itself: whoever is told to walk walks, whatever lies over it.
-    fn put_in(&mut self, w: &World, i: usize, mut k: usize, run: Run) -> Option<usize> {
-        let n = usize::from(self.rows[i].run_n);
-        if n == MAX_RUNS {
-            let goes = (0..n).rev().find(|&k| self.runs[self.slot(i, k)].flags & run_flag::ADD_IN != 0).unwrap_or(n - 1);
-            self.take_out(i, goes);
-            k -= usize::from(goes < k);
-            self.head.queue_full += 1;
-        }
-        let out = self.pool.insert(i, k);
-        if out.ok == 0 {
+    /// Puts `run` on object `i` as its `k`th. Where it is, or nothing when it is refused. The block of the object has room, or there is a longer one.
+    fn put_in(&mut self, w: &World, i: usize, k: usize, run: Run) -> Option<usize> {
+        let full = usize::from(self.rows[i].run_n) == BLOCK && self.runs.long.block_of(i) < 0;
+        let out = (!full || self.lengthen(i)).then(|| self.runs.pool(i).insert(i, k)).filter(|out| out.ok != 0);
+        let Some(out) = out else {
             self.head.no_block += 1;
             return None;
-        }
-        if self.runs.grow(out.block as usize + 1) {
-            (self.head.runs, self.head.runs_n) = (self.runs.lent(), self.runs.len() as i32);
-        }
-        let r = &mut self.rows[i];
-        (r.run_n, r.block_at) = (out.new_n, out.block as u32 + 1);
+        };
+        self.placed(i);
         let (from, at) = (self.slot(i, 0), usize::from(out.insert_at));
         self.runs.copy_within(from + at..from + usize::from(out.old_n), from + at + 1);
         self.runs[from + at] = run;
@@ -206,6 +230,47 @@ impl Steps {
         w.p.flag(i, flag::POSE_OWED);
         self.active_add(i);
         Some(at)
+    }
+
+    /// The row of object `i` says where its block is, and there is room for it.
+    fn placed(&mut self, i: usize) {
+        self.runs.fits();
+        (self.head.runs, self.head.runs_n) = (self.runs.lent(), self.runs.len() as i32);
+        (self.rows[i].block_at, self.rows[i].run_n) = self.runs.has(i);
+    }
+
+    /// Object `i`, whose short block is full, has a long one from now on, until nothing runs on it. Whether there was one.
+    #[cold]
+    fn lengthen(&mut self, i: usize) -> bool {
+        if self.runs.long.block_of.is_empty() {
+            self.runs.long = RunBlockPool::new(self.rows.len(), self.rows.len(), MAX_RUNS as u8);
+        }
+        let from = self.slot(i, 0);
+        if self.runs.long.take_block(i) < 0 {
+            return false;
+        }
+        self.runs.long.run_n[i] = BLOCK as u8;
+        self.placed(i);
+        let to = self.slot(i, 0);
+        self.runs.copy_within(from..from + BLOCK, to);
+        self.runs[from..from + BLOCK].fill(Run::NONE);
+        self.runs.short.give_block(i);
+        true
+    }
+
+    /// Makes room on object `i`, which has as many as it can have: the oldest that only adds to the others goes, or the oldest of all when each
+    /// stands for itself. Which one it was, what it plays, which is held, and what waited for it and begins now, or -1: that would wait forever.
+    #[cold]
+    fn make_room(&mut self, i: usize) -> (usize, i32, i32) {
+        let n = usize::from(self.rows[i].run_n);
+        let k = (0..n).rev().find(|&k| self.runs[self.slot(i, k)].flags & run_flag::ADD_IN != 0).unwrap_or(n - 1);
+        let gone = self.runs[self.slot(i, k)];
+        self.clips.hold(gone.clip);
+        // who waits for one that waits itself waits for the one below that from now on
+        let next = k.checked_sub(1).filter(|_| gone.flags & run_flag::QUEUED == 0).and_then(|k| self.unqueue(i, k));
+        self.drop_run(i, k);
+        self.head.queue_full += 1;
+        (k, gone.clip, next.unwrap_or(-1))
     }
 
     /// Whether the `k`th of object `id` is still the one that was `clip`: the game may have played, stopped or destroyed something meanwhile, and a
@@ -246,19 +311,23 @@ pub(super) struct Playing {
     pub clip: i32,
     /// One that is done and is being told of.
     pub old: i32,
+    /// It ends nobody, and nobody hears that it begins.
+    quiet: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum At {
     Begins,
     Ends,
+    /// What waited for one that made room has begun.
+    Room,
     Evicts,
     Begun,
 }
 
 impl Playing {
     pub(super) fn new(id: u32, of: Play) -> Self {
-        Self { id, of, at: At::Begins, k: 0, clip: -1, old: -1 }
+        Self { id, of, at: At::Begins, k: 0, clip: -1, old: -1, quiet: false }
     }
 }
 
@@ -313,30 +382,40 @@ impl Steps {
                         }
                     }
                     run.prev = run.time;
+                    let n = usize::from(self.rows[i].run_n);
+                    let inherits = flags & run_flag::INHERIT_TIME != 0;
+                    if inherits && k < n {
+                        run.time = self.runs[self.slot(i, k)].time;
+                    }
+                    j.quiet = flags & (run_flag::ADD_IN | run_flag::QUEUED) != 0 || inherits && k < n;
+                    // the first of those that it ends goes before it comes: room is only made when it is full after that as well
+                    let (mut ends, mut next) = (-1, -1);
+                    if n == MAX_RUNS && !j.quiet && k < n {
+                        ends = self.runs[self.slot(i, k)].clip;
+                        self.clips.hold(ends);
+                        self.drop_run(i, k);
+                    } else if n == MAX_RUNS {
+                        let gone;
+                        (gone, ends, next) = self.make_room(i);
+                        k -= usize::from(gone < k);
+                    }
+                    j.old = ends;
                     let Some(k) = self.put_in(w, i, k, run) else { return Ok(0) };
                     j.k = k;
                     self.head.traced += i32::from(flags & run_flag::TRACE != 0);
                     self.moved(w, i);
                     w.p.mark_object(i, dirty::ANIM);
-                    if flags & run_flag::INHERIT_TIME == 0 {
-                        if flags & (run_flag::ADD_IN | run_flag::QUEUED) != 0 {
-                            return Ok(1);
-                        }
-                        j.at = At::Evicts;
-                        continue;
+                    j.at = if ends >= 0 { At::Room } else { At::Evicts };
+                    if next >= 0 {
+                        self.event(w, j.id, next, super::EVENT_START)?;
                     }
-                    if k + 1 < usize::from(self.rows[i].run_n) {
-                        let s = self.slot(i, k);
-                        self.runs[s].time = self.runs[s + 1].time;
-                        return Ok(1);
-                    }
-                    if flags & (run_flag::ADD_IN | run_flag::QUEUED) != 0 {
-                        return Ok(1);
-                    }
-                    j.at = At::Begun;
-                    self.event(w, j.id, j.clip, super::EVENT_START)?;
+                }
+                At::Room => {
+                    j.at = At::Evicts;
+                    self.event(w, j.id, j.old, super::EVENT_DONE)?;
                 }
                 // each that is older ends, and says so before the next does; the game may do anything while it hears of it
+                At::Evicts if j.quiet => return Ok(1),
                 At::Evicts => {
                     if j.old >= 0 {
                         self.clips.let_go(core::mem::replace(&mut j.old, -1));

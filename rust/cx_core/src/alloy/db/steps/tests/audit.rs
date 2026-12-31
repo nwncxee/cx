@@ -3,7 +3,7 @@
 use super::super::audit::{FRAMES, KINDS, NAMES};
 use super::super::look::looks;
 use super::*;
-use run_flag::{ADD_IN, FADE_OUT, LOOP, QUEUED};
+use run_flag::{ADD_IN, FADE_OUT, LOOP, NO_REUSE, QUEUED};
 
 /// Three who play, one of them with its eyes on another.
 fn three() -> (Town, [u32; 3]) {
@@ -151,6 +151,11 @@ fn anything(t: &mut Town) {
         7 => t.stop(id),
         8 => t.acts(Act::Step(id, FRAME)),
         9 => t.x.goes(id, [k as f32, b as f32, 0.0]),
+        10 if a == 0 => {
+            for _ in 0..4 + next(t, MAX_RUNS) {
+                t.play(id, b % t.said.len(), flags | NO_REUSE | [ADD_IN, QUEUED][b % 2]);
+            }
+        }
         _ => _ = t.play(id, a, flags),
     }
 }
@@ -159,6 +164,7 @@ fn anything(t: &mut Town) {
 #[test]
 fn a_sound_session_has_nothing_wrong_with_it() {
     let (seeds, frames) = if cfg!(miri) { (2, 12) } else { (200, 120) };
+    let (mut full, mut long) = (0, 0);
     for seed in 1..=seeds {
         let mut t = Town::new(16, 64);
         t.seed = 0x9E37_79B9u32.wrapping_mul(seed);
@@ -181,5 +187,7 @@ fn a_sound_session_has_nothing_wrong_with_it() {
             t.frame(dt);
             t.check();
         }
+        (full, long) = (full + t.s.head.queue_full, long.max(t.s.runs.long.block_high));
     }
+    assert!(cfg!(miri) || full > 100 && long > 2, "{full} made room, and {long} had more than eight");
 }

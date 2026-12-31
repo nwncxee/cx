@@ -69,10 +69,10 @@ public static unsafe partial class DbAnim
 {
     /// <summary>Run blocks there is room for at first, and at most: a block each for those that ANIMATE at one instant, in memory that doubles on demand.</summary>
     private const int InitialBlocks = 512, MaxBlocks = SceneDb.MaxObjects;
-    /// <summary>Runs one object may stack. The engine's queue is unbounded; two is the common depth (a pose and
-    /// the one fading out of it) and add-ins take the rest. One too many drops the oldest ADD-IN, or the oldest of
-    /// all when there is none, so that whoever is told to walk walks; it is counted and said once -- never a quiet hole.</summary>
-    private const int MaxRuns = 8;
+    /// <summary>The runs of a block, and how many one object may stack. The engine's queue is unbounded; two is the common depth (a pose and
+    /// the one fading out of it), and from the ninth on an object has the room of eight blocks. Where even that is full the oldest ADD-IN makes
+    /// room, or the oldest of all when there is none, as if it had ended; it is counted and said once -- never a quiet hole.</summary>
+    private const int BlockRuns = 8, MaxRuns = 64;
     /// <summary>The attach chain's runaway guard, and the depth the dependency walk descends.</summary>
     private const int MaxAttach = 8, MaxDepth = 64;
     /// <summary>The engine's <c>sprintf</c> buffer for a lifecycle event name.</summary>
@@ -497,7 +497,7 @@ public static unsafe partial class DbAnim
                  + $" | {RatePeriod(frames)}"
                  + $" | {_gusts} moved-object gust(s)";
         if (_unbound != 0) s += $", {_unbound} UNBOUND animation node(s) -- no part of that name";
-        if (_queueFull != 0) s += $", {_queueFull} queue overflow(s) -- oldest add-in dropped";
+        if (_queueFull != 0) s += $", {_queueFull} queue overflow(s) -- an animation ended early to make room for a newer one";
         if (_noBlock != 0) s += $", {_noBlock} REFUSED play(s) -- no run block left";
         if (_traced != 0) s += $", {_traced} trace-flagged run(s) (no DB trace channel)";
         if (_uvMorphs != 0) s += $", {_uvMorphs} uv morph(s)";

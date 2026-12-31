@@ -15,7 +15,6 @@ use alloc::vec::Vec;
 use super::kept::Kept;
 use super::piece_links::Walk as Pieces;
 use super::transforms::{Nought, One, Rows, V3, flag, mark};
-use crate::anim::runs::RunBlockPool;
 
 mod audit;
 mod clips;
@@ -30,7 +29,7 @@ pub use clips::Clip;
 pub use job::Input;
 pub use look::{Look, looks};
 pub use rate::Rate;
-pub use runs::{MAX_RUNS, Play, Run, run_flag};
+pub use runs::{BLOCK, MAX_RUNS, Play, Run, run_flag};
 pub use world::World;
 
 /// What the step reads of an object before anything else, in one cache line.
@@ -240,7 +239,6 @@ pub struct Steps {
     looks: Rows<Look>,
     rate: One<Rate>,
     passes: Rows<i32>,
-    pool: RunBlockPool,
     runs: runs::Runs,
     clips: clips::Clips,
     /// How many animations run on all objects together.
@@ -284,7 +282,6 @@ impl Steps {
             looks: Rows::new(objects),
             rate: One::new(Rate::NEW),
             passes: Rows::new(scenes),
-            pool: RunBlockPool::new(objects, objects.max(1), MAX_RUNS as u8),
             runs,
             clips: clips::Clips::default(),
             playing: 0,

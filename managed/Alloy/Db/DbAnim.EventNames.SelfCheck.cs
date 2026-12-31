@@ -44,7 +44,7 @@ public static unsafe partial class DbAnim
             }
             rows = _steps.Head->ClipsN;
             check.Expect(missed == 0, $"each of {All} animations is heard, but {missed} were not: {wrong}");
-            check.Expect(rows <= Kept + MaxRuns * 64, $"they take no more rows than are kept and in use: {rows}");
+            check.Expect(rows <= Kept + BlockRuns * 64, $"they take no more rows than are kept and in use: {rows}");
             check.Expect(GetAnimation(other, "wave", out _, out _) == token && Str(start) == "startwave",
                 $"one that played all the while keeps its handle and the names it was heard by, not `{Str(start)}`");
         }

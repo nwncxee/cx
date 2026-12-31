@@ -332,7 +332,8 @@ public static unsafe partial class DbAnim
         {
             _fullSaid.Queue = true;
             _log?.Always($"DbAnim: an object was told to play more than {MaxRuns} animations at once -- the oldest ADD-IN "
-                       + "was dropped for the newest (without one, the oldest of all), and nobody hears of its end. "
+                       + "ended early to make room for the newest (without one, the oldest of all). The game heard of its end, and "
+                       + "what waited for it began. "
                        + "Counted on [dbanim] as queue overflow(s).");
         }
     }
