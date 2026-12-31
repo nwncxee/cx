@@ -51,7 +51,7 @@ internal sealed partial class InventoryWindow
                 InventoryWindow w = _b.W;
                 w.BagView(out int first, out int last);
                 if (w.Model.Want(first, last, _b.Now, 0) is int want and >= 0) { w.Model.Ask(want, _b.Now); w.Model.Arrived(want); }
-                if (w.Open) w.Tick(); else w.SettleGroups();
+                if (w.Open) w.Tick(); else w.Settle();
             }
         }
 

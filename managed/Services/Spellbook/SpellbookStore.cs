@@ -116,11 +116,11 @@ internal static class SpellbookStore
         if (!PlayerIdentity.IsVaultKey(charKey) || !PlayerIdentity.HasCharacter(nameKey)) return;
         string from = IdentityKey(nameKey), to = IdentityKey(charKey);
         string mark = to + "." + from;
-        if (BagGet(SpellbookKnobs.Migrated, mark) != null) return;
+        if (SpellbookKnobs.Migrated.Get(mark) != null) return;
         KnobBag[] bags = MigratedBags();
         if (!Array.Exists(bags, bag => Array.Exists(bag.Pairs, kv => OwnedBy(kv.Key, bag.Prefix + "." + from)))) return;
         foreach (KnobBag bag in bags) CopyMissing(bag, to, from);
-        BagSet(SpellbookKnobs.Migrated, mark, "1");
+        SpellbookKnobs.Migrated.Set(mark, "1");
         _st.Adoptions++;
     }
 
@@ -137,7 +137,7 @@ internal static class SpellbookStore
         string host = StripPort(srv);
         string chr = charKey[(sep + PlayerIdentity.Sep.Length)..];
         if (host.Length == srv.Length || string.IsNullOrWhiteSpace(chr)) return;
-        if (BagGet(SpellbookKnobs.Migrated, id) != null) return;
+        if (SpellbookKnobs.Migrated.Get(id) != null) return;
 
         var legacy = new List<string>();
         string own = LegacyIdentityKey(charKey);
@@ -164,7 +164,7 @@ internal static class SpellbookStore
         foreach (KnobBag bag in MigratedBags())
             foreach (string from in legacy)
                 CopyMissing(bag, id, from);
-        BagSet(SpellbookKnobs.Migrated, id, "1");
+        SpellbookKnobs.Migrated.Set(id, "1");
     }
 
     private static KnobBag[] MigratedBags() => new[]
@@ -221,50 +221,7 @@ internal static class SpellbookStore
 
     private static string Prefix(string charKey) => IdentityKey(charKey) + ".";
 
-    // ---- KnobBag helpers (KnobBag exposes Pairs + Replace; keys inside bag include bag.Prefix) ----
-
-    private static string? BagGet(KnobBag bag, string subKey)
-    {
-        string full = bag.Prefix + "." + subKey;
-        foreach (var kv in bag.Pairs)
-            if (string.Equals(kv.Key, full, StringComparison.OrdinalIgnoreCase))
-                return kv.Value;
-        return null;
-    }
-
-    private static void BagSet(KnobBag bag, string subKey, string value)
-    {
-        string full = bag.Prefix + "." + subKey;
-        var list = new List<KeyValuePair<string, string>>(bag.Pairs.Length + 1);
-        bool replaced = false;
-        foreach (var kv in bag.Pairs)
-        {
-            if (string.Equals(kv.Key, full, StringComparison.OrdinalIgnoreCase))
-            {
-                list.Add(new KeyValuePair<string, string>(full, value));
-                replaced = true;
-            }
-            else
-            {
-                list.Add(kv);
-            }
-        }
-        if (!replaced) list.Add(new KeyValuePair<string, string>(full, value));
-        bag.Replace(list);
-    }
-
-    private static void BagRemove(KnobBag bag, string subKey)
-    {
-        string full = bag.Prefix + "." + subKey;
-        var list = new List<KeyValuePair<string, string>>(bag.Pairs.Length);
-        bool removed = false;
-        foreach (var kv in bag.Pairs)
-        {
-            if (string.Equals(kv.Key, full, StringComparison.OrdinalIgnoreCase)) removed = true;
-            else list.Add(kv);
-        }
-        if (removed) bag.Replace(list);
-    }
+    // ---- KnobBag helpers (keys inside a bag include bag.Prefix) ----
 
     private static List<string> BagSubKeysWithPrefix(KnobBag bag, string subPrefix)
     {
@@ -288,13 +245,13 @@ internal static class SpellbookStore
         int cap = Math.Max(CodecBufSize, entries.Length * 20);
         byte[] buf = new byte[cap];
         int n = RustHost.SpellEncodeLoadout(entries, buf);
-        BagSet(SpellbookKnobs.MemLoadouts, key, Encoding.ASCII.GetString(buf, 0, n));
+        SpellbookKnobs.MemLoadouts.Set(key, Encoding.ASCII.GetString(buf, 0, n));
     }
 
     internal static int LoadMemLoadout(string charKey, byte classId, string name, Span<CxLoadoutEntry> dst)
     {
         string key = $"{IdentityKey(charKey)}.c{classId}.{SafeKey(name)}";
-        string? raw = BagGet(SpellbookKnobs.MemLoadouts, key);
+        string? raw = SpellbookKnobs.MemLoadouts.Get(key);
         if (string.IsNullOrEmpty(raw)) return 0;
         byte[] bytes = Encoding.ASCII.GetBytes(raw);
         return RustHost.SpellDecodeLoadout(bytes, dst);
@@ -303,7 +260,7 @@ internal static class SpellbookStore
     internal static void DeleteMemLoadout(string charKey, byte classId, string name)
     {
         string key = $"{IdentityKey(charKey)}.c{classId}.{SafeKey(name)}";
-        BagRemove(SpellbookKnobs.MemLoadouts, key);
+        SpellbookKnobs.MemLoadouts.Remove(key);
     }
 
     // ---- Multi-Page Spell Radial Profiles ----
@@ -374,7 +331,7 @@ internal static class SpellbookStore
         string key = Prefix(charKey) + SafeKey(profile);
         Span<byte> buf = stackalloc byte[CodecBufSize];
         int n = RustHost.SpellEncodeRadial(slots, buf);
-        BagSet(SpellbookKnobs.RadialProfiles, key, Encoding.ASCII.GetString(buf[..n]));
+        SpellbookKnobs.RadialProfiles.Set(key, Encoding.ASCII.GetString(buf[..n]));
         var sb = new StringBuilder();
         for (int i = 0; i < MaxRadialPages; i++)
         {
@@ -384,7 +341,7 @@ internal static class SpellbookStore
                 : DefaultPageNames[i];
             sb.Append(pn);
         }
-        BagSet(SpellbookKnobs.RadialPages, key, sb.ToString());
+        SpellbookKnobs.RadialPages.Set(key, sb.ToString());
     }
 
     internal static int LoadRadialProfile(string charKey, string profile, Span<CxRadialSlotEntry> dst, string[] pageNamesOut)
@@ -396,14 +353,14 @@ internal static class SpellbookStore
             pageNamesOut[i] = DefaultPageNames[i];
 
         string key = identityKey + "." + SafeKey(profile);
-        string? pnames = BagGet(SpellbookKnobs.RadialPages, key);
+        string? pnames = SpellbookKnobs.RadialPages.Get(key);
         if (!string.IsNullOrEmpty(pnames))
         {
             string[] parts = pnames.Split('|');
             for (int i = 0; i < Math.Min(parts.Length, pageNamesOut.Length); i++)
                 if (!string.IsNullOrWhiteSpace(parts[i])) pageNamesOut[i] = parts[i].Trim();
         }
-        string? raw = BagGet(SpellbookKnobs.RadialProfiles, key);
+        string? raw = SpellbookKnobs.RadialProfiles.Get(key);
         if (string.IsNullOrEmpty(raw)) return 0;
         byte[] bytes = Encoding.ASCII.GetBytes(raw);
         return RustHost.SpellDecodeRadial(bytes, dst);
@@ -411,20 +368,20 @@ internal static class SpellbookStore
 
     internal static string LoadActiveProfile(string charKey)
     {
-        string? name = BagGet(SpellbookKnobs.RadialPages, IdentityKey(charKey));
+        string? name = SpellbookKnobs.RadialPages.Get(IdentityKey(charKey));
         return string.IsNullOrWhiteSpace(name) ? "default" : SafeKey(name, 24);
     }
 
     internal static void SaveActiveProfile(string charKey, string profile)
     {
-        BagSet(SpellbookKnobs.RadialPages, IdentityKey(charKey), SafeKey(profile, 24));
+        SpellbookKnobs.RadialPages.Set(IdentityKey(charKey), SafeKey(profile, 24));
     }
 
     internal static void DeleteRadialProfile(string charKey, string profile)
     {
         string key = Prefix(charKey) + SafeKey(profile);
-        BagRemove(SpellbookKnobs.RadialProfiles, key);
-        BagRemove(SpellbookKnobs.RadialPages, key);
+        SpellbookKnobs.RadialProfiles.Remove(key);
+        SpellbookKnobs.RadialPages.Remove(key);
     }
 
     internal static bool RenameRadialProfile(string charKey, string oldProfile, string newProfile,
@@ -448,41 +405,41 @@ internal static class SpellbookStore
     {
         Span<byte> buf = stackalloc byte[CodecBufSize];
         int n = RustHost.SpellEncodeBuffSeq(steps, buf);
-        BagSet(SpellbookKnobs.BuffSeqs, Prefix(charKey) + SafeKey(name), n == 0 ? EmptySeq : Encoding.ASCII.GetString(buf[..n]));
+        SpellbookKnobs.BuffSeqs.Set(Prefix(charKey) + SafeKey(name), n == 0 ? EmptySeq : Encoding.ASCII.GetString(buf[..n]));
     }
 
     internal static int LoadBuffSeq(string charKey, string name, Span<CxBuffStep> dst)
     {
-        string? raw = BagGet(SpellbookKnobs.BuffSeqs, Prefix(charKey) + SafeKey(name));
+        string? raw = SpellbookKnobs.BuffSeqs.Get(Prefix(charKey) + SafeKey(name));
         if (string.IsNullOrEmpty(raw)) return 0;
         return RustHost.SpellDecodeBuffSeq(Encoding.ASCII.GetBytes(raw), dst);
     }
 
     internal static void DeleteBuffSeq(string charKey, string name)
     {
-        BagRemove(SpellbookKnobs.BuffSeqs, Prefix(charKey) + SafeKey(name));
-        BagRemove(SpellbookKnobs.BuffKeys, Prefix(charKey) + SafeKey(name));
+        SpellbookKnobs.BuffSeqs.Remove(Prefix(charKey) + SafeKey(name));
+        SpellbookKnobs.BuffKeys.Remove(Prefix(charKey) + SafeKey(name));
     }
 
     /// <summary>The key or chord that runs sequence <paramref name="name"/>, as <see cref="KeyNames.ParseChord"/>
     /// reads it, or "" when it has none.</summary>
     internal static string LoadBuffKey(string charKey, string name)
-        => BagGet(SpellbookKnobs.BuffKeys, Prefix(charKey) + SafeKey(name)) ?? "";
+        => SpellbookKnobs.BuffKeys.Get(Prefix(charKey) + SafeKey(name)) ?? "";
 
     internal static void SaveBuffKey(string charKey, string name, string chord)
     {
-        if (chord.Length == 0) BagRemove(SpellbookKnobs.BuffKeys, Prefix(charKey) + SafeKey(name));
-        else BagSet(SpellbookKnobs.BuffKeys, Prefix(charKey) + SafeKey(name), chord);
+        if (chord.Length == 0) SpellbookKnobs.BuffKeys.Remove(Prefix(charKey) + SafeKey(name));
+        else SpellbookKnobs.BuffKeys.Set(Prefix(charKey) + SafeKey(name), chord);
     }
 
     /// <summary>The sequence the Buffs tab last had selected, or "" when none was saved.</summary>
     internal static string LoadActiveBuffSeq(string charKey)
-        => BagGet(SpellbookKnobs.BuffActive, IdentityKey(charKey)) ?? "";
+        => SpellbookKnobs.BuffActive.Get(IdentityKey(charKey)) ?? "";
 
     internal static void SaveActiveBuffSeq(string charKey, string name)
     {
-        if (name.Length == 0) BagRemove(SpellbookKnobs.BuffActive, IdentityKey(charKey));
-        else BagSet(SpellbookKnobs.BuffActive, IdentityKey(charKey), SafeKey(name));
+        if (name.Length == 0) SpellbookKnobs.BuffActive.Remove(IdentityKey(charKey));
+        else SpellbookKnobs.BuffActive.Set(IdentityKey(charKey), SafeKey(name));
     }
 
     // ---- Quickcast Exclusions (for Sorcerers/casters hiding adventure-irrelevant spells) ----
@@ -490,7 +447,7 @@ internal static class SpellbookStore
     internal static void LoadExclusions(string charKey, HashSet<uint> dst)
     {
         dst.Clear();
-        string? raw = BagGet(SpellbookKnobs.Exclusions, IdentityKey(charKey));
+        string? raw = SpellbookKnobs.Exclusions.Get(IdentityKey(charKey));
         if (string.IsNullOrEmpty(raw)) return;
         int cap = Math.Max(64, raw.Length / 2 + 1);
         Span<uint> buf = cap <= 256 ? stackalloc uint[cap] : new uint[cap];
@@ -514,9 +471,9 @@ internal static class SpellbookStore
     internal static void SaveExclusions(string charKey, HashSet<uint> set)
     {
         string key = IdentityKey(charKey);
-        if (set.Count == 0) { BagRemove(SpellbookKnobs.Exclusions, key); return; }
+        if (set.Count == 0) { SpellbookKnobs.Exclusions.Remove(key); return; }
         uint[] arr = new uint[set.Count];
         set.CopyTo(arr);
-        BagSet(SpellbookKnobs.Exclusions, key, RustHost.SpellEncodeExclusions(arr));
+        SpellbookKnobs.Exclusions.Set(key, RustHost.SpellEncodeExclusions(arr));
     }
 }

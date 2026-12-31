@@ -24,7 +24,7 @@ while [ $# -gt 0 ]; do
 done
 # Centres at the harness's 1280x720, scale 1 (the window's top at y 128, the loot pane beside it): the bag in the backpack's
 # bottom left corner, the two Move page buttons, tabs II and III, and the middle cells of a backpack and a chest page.
-bag="493,527" lootmove="963,139" packmove="634,577" tab2="808,411" tab3="808,444" packmid="576,444" lootmid="947,240"
+bag="493,527" lootmove="963,139" packmove="602,577" tab2="808,411" tab3="808,444" packmid="576,444" lootmid="947,240"
 click() { echo "move:$1;sleep:300;click:$1"; }
 opened="waitlog:inv. loot open:60000;sleep:1500"
 openbag="$(click "$bag");sleep:80;click:$bag;$opened"

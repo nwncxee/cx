@@ -11,11 +11,13 @@ namespace CX.Services.Inventory;
 internal static class InventoryKnobs
 {
     internal static readonly KnobGroup G;
-    internal static readonly Knob<bool> Enabled, DragDrop, Search, Kilograms, AboveNui, Placed, TakeAll, MovePage, DragScroll, ClickGrab, EscClosesContainerFirst;
+    internal static readonly Knob<bool> Enabled, DragDrop, Search, Kilograms, AboveNui, Placed, TakeAll, MovePage, Sort, DragScroll, ClickGrab, EscClosesContainerFirst;
     internal static readonly Knob<string> Mode;
     internal static readonly Knob<float> Size, Opacity, MovePace, X, Y;
     internal static readonly TextStyle Text;
     internal static readonly WindowPlacement Placement;
+    /// <summary>What each character locked and set the pages to (<see cref="InventorySort"/>).</summary>
+    internal static readonly KnobBag Places;
 
     /// <summary>The <see cref="Mode"/> values: vanilla page tabs, or one view scrolling through every page.</summary>
     internal const string ModeTabbed = "tabbed", ModeScrolled = "scrolled";
@@ -48,8 +50,12 @@ internal static class InventoryKnobs
         MovePage = G.Toggle("movepage", "Move several items at once", true,
                             help: "Adds a Move page button to the backpack and open containers, and lets you drag a box around items. What you pick up keeps its layout where you put it down: another page, a container, or a bag in your backpack.",
                             changed: InventoryService.Relayout).AllowServer();
+        Sort = G.Toggle("sort", "Sort button", true,
+                        help: "Adds a Sort button to the backpack. Its menu sorts one page or all of them, locks items in their places so that they come back to them, and sets what each page is for. Alt+click locks a single item.",
+                        changed: InventoryService.Relayout).AllowServer();
         MovePace = G.Slider("movepace", "Wait between moves", 0.5f, 5f, 0.1f, 0.5f, " s",
-                            help: "On a server, the least time between two requests while Move page or Take all works through many items. Move page waits longer by itself when the server is slow to answer. Single player does not wait.").AllowServer();
+                            help: "On a server, the least time between two requests while Sort, Move page or Take all works through many items. They wait longer by themselves when the server is slow to answer. Single player does not wait.").AllowServer();
+        Places = G.Bag("lock");
         DragScroll = G.Toggle("dragscroll", "Auto-scroll while dragging", false,
                               help: "In Scroll mode, holding a dragged item near the top or bottom edge scrolls the inventory automatically.",
                               changed: InventoryService.Relayout).AllowServer();

@@ -8,7 +8,7 @@ use crate::engine::engine_gen::SymId;
 use crate::engine::engine_gen::fns;
 use crate::engine::engine_gen::views::{CClientExoApp, CGuiPanel, CNWRules, CTlkTable, CTwoDimArrays};
 use crate::engine::symbols;
-use crate::platform::native::{fixed_text_bytes, read_exo_bytes};
+use crate::platform::native::{OwnedExoString, fixed_text_bytes, read_exo_bytes};
 
 /// Bytes one cached text holds (UTF-8, cut at a character boundary).
 pub const TEXT_BYTES: usize = 64;
@@ -45,6 +45,22 @@ pub fn two_dim_arrays() -> CTwoDimArrays {
     }
     // SAFETY: live rules object.
     CTwoDimArrays::new(unsafe { CNWRules::new(r).two_dim_arrays() })
+}
+
+/// The cached 2DA `name` of `arrays`, for reading at once, since the cache may let it go later: 0 when there is none by that
+/// name, None before the rules load.
+pub fn cached_2da(arrays: &CTwoDimArrays, name: &[u8]) -> Option<isize> {
+    let get = fns::two_dim_get_cached2_da().filter(|_| arrays.ptr != 0)?;
+    let name = OwnedExoString::new(name);
+    // SAFETY: a live table set, and a name that outlives the call.
+    let table = unsafe { get(arrays.ptr, name.as_isize(), 0) };
+    if cfg!(target_os = "windows") {
+        // Win64 TwoDimGetCached2DA destroys its by-value CExoString copy.
+        name.drop_shell_only();
+    } else {
+        drop(name);
+    }
+    Some(table)
 }
 
 /// `CTlkTable`, or 0 before it loads.

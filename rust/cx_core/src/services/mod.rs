@@ -54,6 +54,8 @@ pub mod sshsig;
 pub mod store;
 #[cfg(not(verus_keep_ghost))]
 pub mod transfer;
+#[cfg(not(verus_keep_ghost))]
+pub mod arrange;
 pub mod update_notice;
 #[cfg(not(verus_keep_ghost))]
 pub mod workshop;

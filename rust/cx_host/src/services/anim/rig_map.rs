@@ -15,6 +15,7 @@ use crate::engine::engine_gen::{LayoutId, SymId, fns};
 use crate::runtime::game_gate;
 use crate::runtime::log;
 use crate::platform::native::{OwnedExoString, destroy_exo_string, read_exo_bytes};
+use crate::services::hud::hud_panel::cached_2da;
 use crate::services::{read_trampoline, store_opt_fn};
 use crate::engine::symbols::resolve_sym;
 use crate::platform::sync::SpinMutex;
@@ -256,16 +257,7 @@ fn load_rows_if_needed(s: &mut RigMapState) -> Option<()> {
         s.rows = Some(BTreeMap::new());
         return Some(());
     }
-    let arrays = two_dim_arrays(s.rules_sym)?;
-    let get_2da = fns::two_dim_get_cached2_da()?;
-    let name = OwnedExoString::new(b"cx_rig");
-    let table = unsafe { get_2da(arrays.ptr, name.as_isize(), 0) };
-    if cfg!(target_os = "windows") {
-        // Win64 TwoDimGetCached2DA destroys its by-value CExoString copy.
-        name.drop_shell_only();
-    } else {
-        drop(name);
-    }
+    let table = cached_2da(&two_dim_arrays(s.rules_sym)?, b"cx_rig")?;
 
     let mut rows = BTreeMap::new();
     let count = if table == 0 {

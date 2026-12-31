@@ -1,0 +1,89 @@
+using CX.Framework;
+using CX.Services.Spellbook;
+using CX.Ui;
+
+namespace CX.Services.Inventory;
+
+/// <summary>The Sort button's menu, and the places and page roles each character saved (<see cref="InventoryKnobs.Places"/>),
+/// filed under the server's host and the character as the spellbook's are.</summary>
+internal static class InventorySort
+{
+    private const string HomesKey = ".at", RolesKey = ".pages", NoRoles = "0.0.0.0.0.0";
+
+    private sealed class SortMenuState
+    {
+        public readonly ContextMenu Menu = new();
+        public Window? Win;
+        public ExtenderLog? Log;
+        public InventoryWindow? Inv;
+        /// <summary>The character the window's places are of, empty while none is known.</summary>
+        public string Who = "";
+    }
+
+    private static readonly SortMenuState _s = new();
+
+    internal static void Init(ExtenderLog log, InventoryWindow inv)
+    {
+        _s.Log = log;
+        _s.Inv = inv;
+        inv.SortSaved = static () => { if (_s.Inv is { } w) Save(_s.Who, w.HomesText, w.RolesText); };
+        _s.Win = new Window(0, 0, 0, 0)
+        {
+            Layer = UiLayer.Popup,
+            Focusable = false,
+            CapturesPointer = true,
+            DropUnderGui = Native.ModalPanelUp,
+            DrawContent = static () => { if (_s.Menu.Open) _s.Menu.Draw(_s.Log, TextRig.ViewportW, TextRig.ViewportH); },
+            OnMouseButton = static (down, btn, x, y) => !Native.ModalPanelUp() && _s.Menu.MouseButton(down, btn, x, y),
+            OnMouseMotion = static (x, y) => !Native.ModalPanelUp() && _s.Menu.MouseMove(x, y),
+            OnMouseWheel = static dy => !Native.ModalPanelUp() && _s.Menu.MouseWheel(dy),
+            OnKey = static (k, m) => !Native.ModalPanelUp() && _s.Menu.Key(k, m),
+            HitTestOverride = static (_, _) => _s.Menu.Open && !Native.ModalPanelUp(),
+        };
+    }
+
+    internal static void OpenMenu(int x, int y)
+    {
+        if (_s.Win is not Window win || _s.Inv is not { } inv) return;
+        if (!_s.Menu.OpenAt(inv.SortMenu(), x, y, TextRig.ViewportW, TextRig.ViewportH, inv.PickSort,
+                            static (level, row, tag) => _s.Menu.OpenChild(level, row, _s.Inv!.SortSubmenu(tag)), OnClosed)) return;
+        win.SuppressChords = true;
+        UiHost.BringToFront(win);
+    }
+
+    /// <summary>The inventory closed: so does its menu.</summary>
+    internal static void CloseMenu() { if (_s.Menu.Open) _s.Menu.Close(); }
+
+    private static void OnClosed()
+    {
+        if (_s.Win is Window win) win.SuppressChords = false;
+    }
+
+    /// <summary>The window opens: read what this character saved, when it is another than last time.</summary>
+    internal static void Load()
+    {
+        string key = PlayerIdentity.Key();
+        string who = string.IsNullOrWhiteSpace(key) ? "" : SpellbookStore.HostIdentityKey(key);
+        if (who == _s.Who || _s.Inv is not { } inv) return;
+        _s.Who = who;
+        (string homes, string roles) = Saved(who);
+        inv.LoadSort(homes, roles);
+    }
+
+    internal static (string Homes, string Roles) Saved(string who)
+        => who.Length == 0 ? ("", "") : (InventoryKnobs.Places.Get(who + HomesKey) ?? "", InventoryKnobs.Places.Get(who + RolesKey) ?? "");
+
+    /// <summary>Keep what <paramref name="who"/> set; a character who set nothing keeps no line.</summary>
+    internal static void Save(string who, string homes, string roles)
+    {
+        if (who.Length == 0) return;
+        Keep(who + HomesKey, homes);
+        Keep(who + RolesKey, roles == NoRoles ? "" : roles);
+    }
+
+    private static void Keep(string key, string value)
+    {
+        if (value.Length == 0) InventoryKnobs.Places.Remove(key);
+        else if (InventoryKnobs.Places.Get(key) != value) InventoryKnobs.Places.Set(key, value);
+    }
+}

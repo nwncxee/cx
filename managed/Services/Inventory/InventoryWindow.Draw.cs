@@ -243,6 +243,7 @@ internal sealed partial class InventoryWindow
                 StackCount(gridOver, small, it, ix + iw, iy + ih, s);
                 if (PickedShown(loot: false, it)) Outline(gridOver, ix, iy, ix + iw, iy + ih, Accent2);
             }
+            EmitHomes(gridOver, s);
         }
         if (skin != null)
         {
@@ -288,6 +289,8 @@ internal sealed partial class InventoryWindow
             string label = MoveLabel(loot: false, _movePage.Label, out bool on);
             TextButton(under, skin, small, label, Sx(_movePage.X0), Sy(_movePage.Y0), Sx(_movePage.X1), Sy(_movePage.Y1), on);
         }
+        if (_sortButton.On)
+            TextButton(under, skin, small, SortLabel(_sortButton.Label), Sx(_sortButton.X0), Sy(_sortButton.Y0), Sx(_sortButton.X1), Sy(_sortButton.Y1), Sorting || Locking);
         if (_gold.On)
         {
             if (_goldFor != Model.Gold) { _goldFor = Model.Gold; _goldText = $"{Model.Gold:N0} {_gold.Label}"; }
@@ -305,7 +308,9 @@ internal sealed partial class InventoryWindow
 
         n = EmitLoot(under, lootUnder, lootOver, skin, text, small, icons, n);
         EmitOver(over, gridOver, lootOver, small);
-        return EmitGroups(over, gridOver, lootOver, icons, n);
+        n = EmitGroups(over, gridOver, lootOver, icons, n);
+        EmitTaken(over, text, small);
+        return n;
     }
 
     /// <summary>A close button over the rect: the NUI X inside the frame's border (brighter when hot), or a flat "x" on the

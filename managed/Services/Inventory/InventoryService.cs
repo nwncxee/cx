@@ -97,6 +97,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
         _inv.StoreTipOf = Store.StoreService.SellTooltipLine;
         _inv.EngineDragging = Quickbar.QuickbarNative.EngineDragging;
         _inv.Mover.SnapNeighbours = true;
+        InventorySort.Init(log, _inv);
         TargetFire.SetCover(static (out IntPtr obj) => InventoryNative.Cover(_inv, out obj));
         ServerPolicy.AllowKnobs(InventoryKnobs.G.Name + ".");
         _window = NewWindow();
@@ -251,6 +252,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
     {
         _scale.OpenedByServer = GuiPanels.OpenedOverDisable(GuiPanel.Inventory);
         _warmup.Abort();
+        InventorySort.Load();
         _layoutDirty = true;
         _scale.PositionDirty = true;
         _skin.Rearm();
@@ -308,6 +310,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
     private static void Close(bool notify)
     {
         bool wasOpen = _inv.Open;
+        InventorySort.CloseMenu();
         _inv.Hide();
         if (wasOpen && GameGate.InGame) UiSound.PlayClose();
         SyncKeyboard();
@@ -371,6 +374,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
                 _inv.MarkPending(a);
                 return;
             case InvActKind.Refresh: Refresh(); return;
+            case InvActKind.SortMenu: InventorySort.OpenMenu(a.X, a.Y); return;
             case InvActKind.SellMulti:
                 if (ServerPolicy.Route("inventory.sell") == PolicyRoute.Deny)
                 {
@@ -519,7 +523,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
     private static void Draw()
     {
         if (!GameGate.InModule) { _inv.WornUnsent(); _warmup.Reset(); InventoryNative.ResetLabels(); }
-        if (!_inv.Open) { WarmupTick(); if (GameGate.InGame) _inv.SettleGroups(); return; }
+        if (!_inv.Open) { WarmupTick(); if (GameGate.InGame) _inv.Settle(); return; }
         if (!GameGate.InGame) { Close(notify: false); return; }
         if (_masterOff) { _masterOff = false; Close(notify: true); return; }
         IntPtr panel = InventoryNative.MyPanel();
