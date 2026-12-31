@@ -8,7 +8,7 @@ namespace CX.Services.Inventory;
 internal sealed partial class InventoryWindow
 {
     /// <summary>The Move page button's design width, and the backpack one's left edge: between the weight and the gold.</summary>
-    private const float MoveW = 62f, MoveX0 = 148f;
+    private const float MoveW = 62f, MoveX0 = 116f;
     private const string MovePageText = "Move page";
     private const string MovePageTip = "Pick up everything on this page. Then click where it goes: another page, an open container, or a bag in your backpack. Items keep their places.";
     private const string MoveStopTip = "Items are being moved one at a time. Click to stop.";

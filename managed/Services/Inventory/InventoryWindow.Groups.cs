@@ -97,6 +97,7 @@ internal sealed partial class InventoryWindow
 
     private bool OnTheMove(uint oid)
     {
+        if (_sort.Run is { Phase: RustHost.InvSortRuns, Current: >= 0 and int at } && _sort.Items[at].Oid == oid) return true;
         foreach (ItemGroup g in _moving) if (g.Has(oid)) return true;
         return false;
     }
@@ -319,6 +320,7 @@ internal sealed partial class InventoryWindow
         g.Landing = PlaceHeld(g, t);
         if (t.No != null) { Refuse(t.No); return; }
         if (g.Landing == 0) { Refuse("None of them fit there."); return; }
+        if (Sorting) { Refuse(ItemsOnTheWay); return; }
         if (g.From.Oid == t.To.Oid && g.Items[0].ToX == g.Items[0].X && g.Items[0].ToY == g.Items[0].Y) { CancelHold(); return; }
         g.To = t.To; g.ToPage = t.Page; g.ToOpened = t.To.InPack ? 0 : Loot.OpenedAt;
         CancelHold();
@@ -345,8 +347,13 @@ internal sealed partial class InventoryWindow
     }
 
     /// <summary>Per frame while the window is closed: see the move in flight through, so that an item on its way through the
-    /// backpack goes back to its bag.</summary>
-    public void SettleGroups() => MoveGroups(Clock());
+    /// backpack goes back to its bag, and a sort knows its last one was answered.</summary>
+    public void Settle()
+    {
+        long now = Clock();
+        MoveGroups(now);
+        SortTick(now);
+    }
 
     /// <summary>What stands in the way of the rest of a group, null for nothing.</summary>
     private string? Blocked(ItemGroup g)

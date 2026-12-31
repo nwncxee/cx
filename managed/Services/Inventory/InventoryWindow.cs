@@ -10,7 +10,7 @@ namespace CX.Services.Inventory;
 
 /// <summary>What the player asked the inventory to do; the service turns each into an engine send (or a
 /// <see cref="ServerPolicy"/> route).</summary>
-internal enum InvActKind { Equip, Unequip, Move, Merge, Split, Drop, Use, Radial, Close, Refused, Gold, Take, Put, CloseLoot, Target, Aim, Buy, Sell, SellMulti, Refresh, Reclaim }
+internal enum InvActKind { Equip, Unequip, Move, Merge, Split, Drop, Use, Radial, Close, Refused, Gold, Take, Put, CloseLoot, Target, Aim, Buy, Sell, SellMulti, Refresh, Reclaim, SortMenu }
 
 /// <summary>One request out of the window. <see cref="Mask"/>: an equip-slot bitmask (a Drop's source slot, 0 from the
 /// backpack); <see cref="X"/>/<see cref="Y"/>: a cell (global row; <see cref="InventoryWindow.AutoCell"/> when the server
@@ -24,7 +24,7 @@ internal readonly record struct InvAction(InvActKind Kind, uint Oid = 0, uint Ma
 internal readonly record struct InvIcon(uint Oid, float X, float Y, float W, float H, float Alpha, int CellsW, int CellsH, int Clip);
 
 /// <summary>What a point in the window is. The <c>Loot*</c> kinds are the loot pane's.</summary>
-internal enum InvHitKind { None, Title, Close, Search, SearchClear, Tab, Scroll, Cell, Slot, Gold, Chrome, Loot, LootTitle, LootClose, LootTakeAll, LootCell, LootScroll, Refresh, MovePage, LootMovePage }
+internal enum InvHitKind { None, Title, Close, Search, SearchClear, Tab, Scroll, Cell, Slot, Gold, Chrome, Loot, LootTitle, LootClose, LootTakeAll, LootCell, LootScroll, Refresh, MovePage, LootMovePage, Sort }
 
 internal readonly record struct InvHit(InvHitKind Kind, int Index = -1, int X = -1, int Y = -1);
 
@@ -146,7 +146,7 @@ internal sealed partial class InventoryWindow
 
     // ---- components (design rects before scale; policy-adjusted) ----
     private struct Box { public float X0, Y0, X1, Y1; public bool On; public string Label; }
-    private Box _title, _close, _refresh, _search, _equip, _grid, _tabs, _scroll, _ac, _gold, _goldButton, _weight, _movePage;
+    private Box _title, _close, _refresh, _search, _equip, _grid, _tabs, _scroll, _ac, _gold, _goldButton, _weight, _movePage, _sortButton;
     private static readonly int Chest = Array.FindIndex(InventoryModel.Slots, d => d.Id == "chest");
     private readonly Box[] _slots = new Box[InventoryModel.Slots.Length];
 
@@ -220,6 +220,7 @@ internal sealed partial class InventoryWindow
         CancelGrab();
         CancelHold();
         StopGroups();
+        StopSort();
         _band = _pressedPicked = false; _pickedCount = 0;
         _scrolling = _lootScrolling = _passedRight = false; _ownedButtons = 0; SearchFocused = false; _tip.Cut();
         Mover.Cancel();
@@ -262,6 +263,7 @@ internal sealed partial class InventoryWindow
         SearchOn = search && ServerPolicy.Bool("inventory.search.visible", true);
         TakeAllOn = InventoryKnobs.TakeAll.V && !ReadOnly;
         GroupsOn = InventoryKnobs.MovePage.V && !ReadOnly;
+        SortOn = InventoryKnobs.Sort.V && !ReadOnly;
         DragScroll = InventoryKnobs.DragScroll.V;
         ClickGrab = InventoryKnobs.ClickGrab.V;
         if (ReadOnly || (!ClickGrab && StickyDragging)) CancelGrab();
@@ -301,6 +303,8 @@ internal sealed partial class InventoryWindow
         _goldButton.On &= _gold.On;
         _movePage = Comp("movepage", MoveX0, barY, MoveX0 + MoveW, barY + BarH, MovePageText);
         _movePage.On &= GroupsOn;
+        _sortButton = Comp("sort", SortX0, barY, SortX0 + SortW, barY + BarH, SortText);
+        _sortButton.On &= SortOn;
 
         float fitW = Loot.Open ? _wDesign + LootWDesign : _wDesign;
         float fit = Math.Min(vw > 0 ? (vw - 8f) / fitW : scale, vh > 0 ? (vh - 8f) / _hDesign : scale);
@@ -382,6 +386,7 @@ internal sealed partial class InventoryWindow
         if (In(_title, px, py)) return new(InvHitKind.Title);
         if (In(_goldButton, px, py)) return new(InvHitKind.Gold);
         if (In(_movePage, px, py)) return new(InvHitKind.MovePage);
+        if (In(_sortButton, px, py)) return new(InvHitKind.Sort);
         for (int i = 0; i < _slots.Length; i++) if (In(_slots[i], px, py)) return new(InvHitKind.Slot, i);
         if (In(_grid, px, py))
             return new(InvHitKind.Cell, -1, Math.Min(InventoryModel.Cols - 1, (int)((px - Sx(_grid.X0)) / (Cell * S))),
@@ -412,7 +417,7 @@ internal sealed partial class InventoryWindow
     private bool _wornSent;
 
     /// <summary>A new login: the worn slots wait for the server again, and no bag's contents are known.</summary>
-    public void WornUnsent() { _wornSent = false; _bags.Clear(); _moving.Clear(); CancelHold(); }
+    public void WornUnsent() { _wornSent = false; _bags.Clear(); _moving.Clear(); ForgetSort(); CancelHold(); }
 
     /// <summary>Whether the server has sent the worn slots this module session.</summary>
     public bool WornSent => _wornSent;
@@ -467,15 +472,17 @@ internal sealed partial class InventoryWindow
         if (Model.BackpackChanged(out bool equipChanged))
         {
             if (equipChanged) RefreshBackpackForEquip();
-            else if (!GroupsMoving) Model.Stale(now);
+            else if (!GroupsMoving && !Sorting) Model.Stale(now);
         }
         if (Loot.Open)
         {
-            if (_lootEpoch >= 0 && _lootEpoch != Loot.Epoch && !GroupsMoving) Model.Stale(now);
+            if (_lootEpoch >= 0 && _lootEpoch != Loot.Epoch && !GroupsMoving && !Sorting) Model.Stale(now);
             _lootEpoch = Loot.Epoch;
         }
         else _lootEpoch = -1;
         GroupsTick(now);
+        SortTick(now);
+        MeetTick();
         TakeAllTick(now);
         SearchPagesTick();
         LootTick(dt);
@@ -632,6 +639,7 @@ internal sealed partial class InventoryWindow
             case InvHitKind.LootTakeAll: StartTakeAll(); return true;
             case InvHitKind.Refresh: PressRefresh(); return true;
             case InvHitKind.MovePage or InvHitKind.LootMovePage: PressMovePage(h.Kind == InvHitKind.LootMovePage); return true;
+            case InvHitKind.Sort: PressSort(px, py); return true;
             case InvHitKind.Search: SearchFocused = true; return true;
             case InvHitKind.SearchClear: PressSearchClear(); return true;
             case InvHitKind.Tab: if (h.Index != Page) UiSound.PlaySelect(); SetPage(h.Index); return true;
@@ -757,7 +765,7 @@ internal sealed partial class InventoryWindow
     }
 
     /// <summary>Keys: typing into a focused search box; Ctrl+F focuses it; Esc closes (or clears and leaves the box,
-    /// or ends a drag or a group's moves, or closes the open container, as its X does);
+    /// or ends a drag, a group's moves or a sort, or closes the open container, as its X does);
     /// PageUp/PageDown turn a page. <paramref name="mods"/> is the SDL modifier state. Returns consumed.</summary>
     public bool Key(uint key, int mods = 0)
     {
@@ -765,7 +773,7 @@ internal sealed partial class InventoryWindow
         if (key == KeyEscape && Targeting() && !SearchFocused) return false;
         if (key == KeyEscape)
         {
-            if (CancelGrab() || CancelHold() || StopGroups()) return true;
+            if (CancelGrab() || CancelHold() || StopGroups() || StopSort()) return true;
             if (_band || _pickedCount > 0) { _band = false; _pickedCount = 0; return true; }
             if (SearchFocused) { Search = ""; SearchFocused = false; return true; }
             if (LootShown && InventoryKnobs.EscClosesContainerFirst.V) { Act?.Invoke(new InvAction(InvActKind.CloseLoot, Other: Loot.Oid)); return true; }
@@ -1118,6 +1126,12 @@ internal sealed partial class InventoryWindow
             _tip.Hover(say, say, px, py, py + 16f * S);
             return;
         }
+        if (h.Kind == InvHitKind.Sort)
+        {
+            string say = Sorting ? SortStopTip : SortTip;
+            _tip.Hover(say, say, px, py, py + 16f * S);
+            return;
+        }
         if (h.Kind == InvHitKind.Gold) { _tip.Hover(_goldButton.Label, _goldButton.Label, px, py, py + 16f * S); return; }
         if (InventoryKnobs.Kilograms.V && In(_weight, px, py))
         {
@@ -1165,8 +1179,8 @@ internal sealed partial class InventoryWindow
     /// page (asked for next): a move's or a buy's target, the loot page a take empties, the stack a merge grows, the page a
     /// use, split, drop, aim, target or radial changes. An item the server places or removes itself (a Take it picks the cell
     /// for, the new half of a split, a store's buy, a container use, radial or target script) may touch any page, so every
-    /// other backpack page goes stale. A group's moves name every cell they change, so while they run only the page they go
-    /// to is asked for, and the others once at the end (<see cref="EndGroup"/>).</summary>
+    /// other backpack page goes stale. A group's moves and a sort's name every cell they change, so while they run only the page they go
+    /// to is asked for, and the others once at the end (<see cref="EndGroup"/>, <see cref="EndSort"/>).</summary>
     private void Touch(in InvAction a)
     {
         long now = Clock();

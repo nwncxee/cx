@@ -1,4 +1,5 @@
 pub mod action_queue;
+pub mod arrange;
 pub mod chat;
 pub mod chat_place;
 pub mod chatlog;

@@ -48,6 +48,9 @@ pub const STEP_DONE: u8 = 2;
 pub const STEP_STOPPED: u8 = 3;
 pub const STEP_LIFT: u8 = 4;
 pub const STEP_BACK: u8 = 5;
+/// What a sort (`super::arrange`) asks for besides: a page streamed; the items as they are now, and a new plan.
+pub const STEP_PAGE: u8 = 6;
+pub const STEP_PLAN: u8 = 7;
 
 /// `GroupRun.leg`: the item's last move is in flight; its move out into the backpack is; it is in the backpack and goes on;
 /// it is there and goes back; its move back is in flight.

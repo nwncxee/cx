@@ -35,3 +35,44 @@ CX asks the server to move one item, waits for the answer, and then asks for the
 As when you move an item by hand, each move interrupts what your character is doing. Spells are the exception: the items wait until your character has finished casting.
 
 Turn all of this off with `inventory.movepage`. A server can hold this setting, and can refuse the moves themselves.
+
+## Sorting the backpack
+
+Press **Sort** in the backpack's bottom bar to open its menu:
+
+| Entry | What it does |
+| --- | --- |
+| Sort this page | Packs the items of this page from its top left corner. If the page is full, an item may wait on another page for a moment |
+| Sort all pages | Packs all pages, and fills the first ones first |
+| Put locked items back | Brings every locked item back to its place, and moves other items only to make room for it |
+| Lock this page's items in their places | Each item keeps the cells it is in now. To lock only some items, drag a box around them first |
+| Unlock this page's places, Unlock every place | Gives the locked places up |
+| Page I is for | Sets which kinds of item the page takes when you sort all pages |
+
+A sort puts tall items first, then wide ones, and groups items of the same size by kind and name.
+
+### Locked places
+
+A locked place has a small mark in its corner, and an outline while it is empty. **Sort this page** and **Sort all pages** put no other item there. If you use up, sell or put on the item, its place waits. Sort all pages, or put locked items back, and an item of the same type and name goes there. An item you identify stays the same item, if its page was in view in the inventory window after you logged in and before you identified it.
+
+The game does not know about locked places, so something you pick up can still land in one. The next sort moves it out.
+
+You can move a locked item by hand. Its place stays locked until you unlock it, or lock another item over it.
+
+### What a page is for
+
+A page takes **anything** at first. You can tick one or more kinds instead: armor and clothing, weapons, potions and scrolls, jewelry and wands, or everything else. Items of a kind go to the pages for that kind first, and to the pages for anything when those are full. A page for one kind takes no other.
+
+Set a page to **Leave it alone** and **Sort all pages** does not touch it. **Sort this page** still sorts it if you ask for that, and a locked item still goes back to it.
+
+Locked places and page settings are saved for each character and server.
+
+### Room and time
+
+A sort needs some free space to move items around. If there is none, it does as much as it can and tells you. Free a few cells and sort again.
+
+Like the group moves above, a sort asks the server to move one item at a time, on a server at most two a second, and each move interrupts your character. It sends only the moves that are needed, so sorting a tidy backpack again moves nothing. A messy backpack of 60 items can take around a minute on a server. The window turns to the page it is working on, and the button shows how far it is.
+
+Press the button again, press **Escape** or close the window to stop. What has moved stays moved, so an item may be left waiting on another page. Sort all pages to bring it back in order.
+
+Turn the button off with `inventory.sort`. A server can hold this setting too.

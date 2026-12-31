@@ -209,7 +209,7 @@ internal sealed partial class InventoryWindow
     {
         if (TakingHere) return;
         UiSound.PlayButton();
-        if (GroupsMoving) { Refuse("Wait until the items on their way have moved."); return; }
+        if (GroupsMoving || Sorting) { Refuse(ItemsOnTheWay); return; }
         _takeFrom = Loot.Oid; _takeOpened = Loot.OpenedAt; _takeOid = InventoryModel.Invalid; _taken = 0; _takeNext = 0;
         TakeAllTick(Clock());
     }

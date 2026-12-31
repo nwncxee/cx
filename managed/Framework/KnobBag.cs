@@ -51,6 +51,27 @@ public sealed class KnobBag
         if (Group.Registered) KnobFile.Arm();
     }
 
+    /// <summary>The value under <paramref name="subKey"/> (the key past the bag's prefix and a dot), null for none.</summary>
+    public string? Get(string subKey)
+    {
+        lock (_pairs) return _pairs.GetValueOrDefault(Prefix + "." + subKey);
+    }
+
+    /// <summary>Set one value and keep the others; arms the writer.</summary>
+    public void Set(string subKey, string value)
+    {
+        lock (_pairs) _pairs[Prefix + "." + subKey] = value;
+        if (Group.Registered) KnobFile.Arm();
+    }
+
+    /// <summary>Drop one value; arms the writer when there was one.</summary>
+    public void Remove(string subKey)
+    {
+        bool had;
+        lock (_pairs) had = _pairs.Remove(Prefix + "." + subKey);
+        if (had && Group.Registered) KnobFile.Arm();
+    }
+
     /// <summary>Compares against <paramref name="saved"/>; restores silently without arming the writer and names any drift.</summary>
     internal string? RestoreIfChanged(KeyValuePair<string, string>[] saved)
     {
