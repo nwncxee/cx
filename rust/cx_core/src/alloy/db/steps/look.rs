@@ -17,10 +17,11 @@ pub mod looks {
 #[derive(Clone, Copy, Debug, Default)]
 #[repr(C)]
 pub struct Look {
-    /// At which part of whom, and which part turns.
+    /// At which part of whom, and which part turns, each by its id: a row is handed on when the tree it is in goes. When the other has another
+    /// tree, C# is asked for the part of the same name.
     pub target: u32,
-    pub at: i32,
-    pub head: i32,
+    pub at: u32,
+    pub head: u32,
     /// How far it turns at most, in degrees, and how far away the other may be, 0 for any distance.
     pub yaw_limit: f32,
     pub pitch_limit: f32,
@@ -42,14 +43,14 @@ impl Steps {
     }
 
     /// Part `head` of object `i` follows part `at` of `target` from now on. It begins as it is turned now, or as it was if a look is still under way.
-    pub fn look_begin(&mut self, w: &World, i: usize, target: u32, head: i32, at: i32, limits: [f32; 3]) {
+    pub fn look_begin(&mut self, w: &World, i: usize, target: u32, head: u32, at: u32, limits: [f32; 3]) {
         let to = lookat_sanitize_limits(limits[0], limits[1], limits[2]);
         let goes_on = self.rows[i].look == looks::ACTIVE;
         let l = &mut self.looks[i];
         (l.target, l.at, l.head) = (target, at, head);
         (l.yaw_limit, l.pitch_limit, l.max_dist) = (to.yaw_limit, to.pitch_limit, to.max_dist);
         if !goes_on {
-            l.rot = w.p.part_rot(usize::try_from(head).unwrap_or(usize::MAX));
+            l.rot = w.x.part_of_id(head).map_or([0.0, 0.0, 0.0, 1.0], |p| w.p.part_rot(p));
         }
         l.weight = 1.0;
         self.rows[i].look = looks::ACTIVE;
@@ -70,7 +71,7 @@ impl Steps {
 
     fn looks_on(&mut self, w: &World, i: usize, dt: f32) -> Result<(), i32> {
         let l = &mut self.looks[i];
-        let head = w.x.live_part(l.head);
+        let head = w.x.part_of_id(l.head);
         if self.rows[i].look & looks::ENDING != 0 {
             let f = lookat_fade_step(l.weight, dt);
             l.weight = f.weight;
@@ -91,27 +92,37 @@ impl Steps {
             sqrt_f32(d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
         };
         let gone = !w.x.lives(l.target) || l.max_dist > 0.0 && far(w.x.obj_pos(super::world::index(l.target)), w.x.obj_pos(i)) > l.max_dist;
-        if gone || head.is_none() || w.x.live_part(l.at).is_none() {
+        let (false, Some(head)) = (gone, head) else {
             self.rows[i].look |= looks::ENDING;
             return Ok(());
-        }
+        };
         self.head.look_ats += 1;
         if core::mem::take(&mut l.aimed) != 0 {
             let to = (l.aim_yaw, l.aim_pitch);
             self.look_to(w, i, to, dt);
             return Ok(());
         }
-        (self.head.ask.id, self.head.ask.which, self.head.ask.clip) = (w.x.objects().id_at(i), l.at, l.head);
+        (self.head.ask.id, self.head.ask.which, self.head.ask.clip) = (w.x.objects().id_at(i), w.x.part_of_id(l.at).map_or(-1, |p| p as i32), head as i32);
         Err(ask::AIM)
     }
 
+    /// C# has said where to turn, or that there is no such part any more, which ends it.
+    pub(super) fn aimed(&mut self, w: &World, i: usize, dt: f32) {
+        let a = self.head.ask;
+        if a.yes != 0 {
+            self.look_to(w, i, (a.yaw, a.pitch), dt);
+        } else if self.rows[i].look == looks::ACTIVE && w.x.part_of_id(self.looks[i].at).is_none() {
+            self.rows[i].look |= looks::ENDING;
+        }
+    }
+
     /// The head of object `i` turns towards `yaw` and `pitch`.
-    pub(super) fn look_to(&mut self, w: &World, i: usize, (yaw, pitch): (f32, f32), dt: f32) {
+    fn look_to(&mut self, w: &World, i: usize, (yaw, pitch): (f32, f32), dt: f32) {
         let l = &mut self.looks[i];
         let [x, y, z, r] = l.rot;
         let q = lookat_step_rot(QuatXyzw { x, y, z, w: r }, yaw, pitch, l.yaw_limit, l.pitch_limit, lookat_ease(dt));
         l.rot = [q.x, q.y, q.z, q.w];
-        let Some(head) = w.x.live_part(l.head) else { return };
+        let Some(head) = w.x.part_of_id(l.head) else { return };
         w.p.put_rot(head, l.rot);
         w.p.mark_part(head, dirty::ANIM);
         self.moved(w, i);

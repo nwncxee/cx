@@ -13,7 +13,7 @@ fn two() -> (Town, u32, u32) {
 }
 
 fn looks_at(t: &mut Town, id: u32, other: u32, far: f32) {
-    let (head, at, w) = (t.x.part(id, 1) as i32, t.x.part(other, 0) as i32, t.w());
+    let (head, at, w) = (t.part_id(id, 1), t.part_id(other, 0), t.w());
     t.s.look_begin(&w, index(id), other, head, at, [60.0, 40.0, far]);
     t.s.moved(&w, index(id));
 }
@@ -59,7 +59,7 @@ fn it_is_over_when_the_other_is_gone_or_too_far() {
     t.drop(other);
     // its part is somebody else's now
     let next = t.make([0.0; 3], 1);
-    assert_eq!(t.x.part(next, 0) as i32, t.s.looks[index(id)].at);
+    assert_eq!((t.x.part(next, 0), t.part_id(next, 0) == t.s.looks[index(id)].at), (index(t.s.looks[index(id)].at), false));
     t.taken();
     t.frame(FRAME);
     assert!(t.taken().is_empty() && t.s.rows[index(id)].look & looks::ENDING != 0);
@@ -71,6 +71,31 @@ fn it_is_over_when_the_other_is_gone_or_too_far() {
     t.x.goes(other, [0.0, 7.0, 0.0]);
     t.frame(FRAME);
     assert!(t.s.rows[index(id)].look & looks::ENDING != 0);
+}
+
+/// Whom it looks at has other clothes on, and the part it looked at is a stranger's: it asks for the part by its name, and is over when there is none.
+#[test]
+fn it_does_not_follow_a_stranger_who_has_the_part_now() {
+    let (mut t, id, other) = two();
+    t.frame(FRAME);
+    let at = index(t.s.looks[index(id)].at);
+    t.dresses(other);
+    t.taken();
+    let next = t.make([9.0, 0.0, 0.0], 1);
+    assert_eq!((t.x.part(next, 0), t.lives(other)), (at, true));
+    for heard in [vec![Heard::Finds(id)], vec![Heard::Aim(id)]] {
+        t.frame(FRAME);
+        assert_eq!((t.taken(), t.s.rows[index(id)].look, t.s.looks[index(id)].at), (heard, looks::ACTIVE, t.part_id(other, 0)));
+    }
+    t.dresses(other);
+    t.aim = None;
+    let was = turned(&t, id);
+    t.frame(FRAME);
+    assert_eq!((t.taken(), turned(&t, id)), (vec![Heard::Finds(id)], was));
+    assert!(t.s.rows[index(id)].look & looks::ENDING != 0);
+    t.frame(FRAME);
+    assert!(t.taken().is_empty());
+    t.check();
 }
 
 /// Where to turn may be said beforehand, for one step.

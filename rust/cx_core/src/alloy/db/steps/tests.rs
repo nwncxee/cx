@@ -30,6 +30,8 @@ pub(super) enum Heard {
     After(u32),
     Cloth(u32),
     Aim(u32),
+    /// The same of one whose part is gone.
+    Finds(u32),
     Stitch(u32),
     Lines(u32),
     Told(i32, usize),
@@ -160,6 +162,24 @@ impl Town {
         self.s.scanned(&w, i, false, false, 0);
         self.s.moved(&w, i);
         id
+    }
+
+    pub(super) fn part_id(&self, id: u32, k: usize) -> u32 {
+        self.x.w.parts().id_at(self.x.part(id, k))
+    }
+
+    /// Object `id` has another tree, as when somebody changes clothes, and what it had is free for the next.
+    pub(super) fn dresses(&mut self, id: u32) {
+        let (i, w) = (index(id), self.x.w);
+        let n = w.obj_part_count(i) as usize;
+        // SAFETY: nobody else has the tables.
+        let first = unsafe {
+            let first = (*w.parts).alloc_run(n).expect("room for its parts");
+            (*w.parts).free_run(w.obj_part_first(i) as usize, |_| false);
+            first
+        };
+        self.x.set(w.obj_part_first, i, first as i32);
+        self.s.look_clear(i);
     }
 
     /// As C# does when an object is destroyed.
@@ -317,6 +337,7 @@ impl Town {
             ask::BEFORE => Heard::Before(a.id),
             ask::AFTER => Heard::After(a.id),
             ask::CLOTH => Heard::Cloth(a.id),
+            ask::AIM if a.which < 0 => Heard::Finds(a.id),
             ask::AIM => Heard::Aim(a.id),
             ask::STITCH => Heard::Stitch(a.id),
             ask::LINES => Heard::Lines(a.id),
@@ -339,6 +360,9 @@ impl Town {
         }
         if let Some(game) = self.game {
             game(self, is);
+        }
+        if what == ask::AIM && a.which < 0 && self.aim.is_some() {
+            self.s.looks[index(a.id)].at = self.part_id(self.s.looks[index(a.id)].target, 0);
         }
         let to = &mut self.s.head.ask;
         to.yes = i32::from(match what {

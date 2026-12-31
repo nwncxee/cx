@@ -456,6 +456,21 @@ public static unsafe partial class DbAnim
             LookAtClear(obj.Index);
         }
 
+        // Whom it looks at has other clothes on, and the part it held is nobody's or a stranger's: the one of the same name takes its place.
+        LookAtBegin(obj, target, "leaf", "leaf", 60f, 30f, 0f);
+        ref StepLook look = ref _looks[obj.Index];
+        DbId leafNow = look.At;
+        DbId dead = DbId.Make(leafNow.Index, leafNow.Gen + 1);
+        look.At = dead;
+        LookAtStep(obj, 0.05f);
+        check.Expect(look.At == leafNow && _stepRows[obj.Index].Look == StepLooks.Active, $"a look goes on at the part of the same name ({look.At.Value:X}, want {leafNow.Value:X})");
+        LookAtBegin(obj, target, "leaf", "mid", 60f, 30f, 0f);
+        SceneDb.ObjModel[target.Index] = null;
+        look.At = dead;
+        LookAtStep(obj, 0.05f);
+        check.Expect(_stepRows[obj.Index].Look == (StepLooks.Active | StepLooks.Ending), "...and is over when there is none");
+        LookAtClear(obj.Index);
+
         Drop(target);
         Drop(obj);
         SceneDb.Scenes.Free(scene);

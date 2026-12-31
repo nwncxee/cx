@@ -273,7 +273,7 @@ pub unsafe extern "C" fn cxrs_steps_look_clear(t: *mut Stepper, i: i32) {
 
 /// See [`Steps::look_begin`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_steps_look_begin(t: *mut Stepper, i: i32, target: u32, head: i32, at: i32, yaw: f32, pitch: f32, dist: f32) {
+pub unsafe extern "C" fn cxrs_steps_look_begin(t: *mut Stepper, i: i32, target: u32, head: u32, at: u32, yaw: f32, pitch: f32, dist: f32) {
     // SAFETY: the module's.
     let t = unsafe { &mut *t };
     if let Some(i) = t.row(i) {
@@ -393,7 +393,7 @@ mod tests {
                 cxrs_steps_active(t, i, 1);
                 cxrs_steps_active(t, i, 0);
                 cxrs_steps_rebind(t, i, i, i, 1.0);
-                cxrs_steps_look_begin(t, i, man, i, i, 1.0, 1.0, 0.0);
+                cxrs_steps_look_begin(t, i, man, i as u32, i as u32, 1.0, 1.0, 0.0);
                 cxrs_steps_look_end(t, i);
                 cxrs_steps_look_clear(t, i);
                 cxrs_steps_pass(t, i);
@@ -443,7 +443,8 @@ mod tests {
             cxrs_steps_rebind(t, me, 0, -1, 1.0);
             assert_eq!(((*view.rows.add(m)).run_n, cxrs_steps_is_settled(t, me)), (0, 1));
 
-            cxrs_steps_look_begin(t, me, man, first as i32, first as i32 + 1, 30.0, 30.0, 0.0);
+            let of = |k: usize| (*parts).id_at(first + k);
+            cxrs_steps_look_begin(t, me, man, of(0), of(1), 30.0, 30.0, 0.0);
             assert_eq!(cxrs_steps_part(t, man, 0.1, part::LOOK), ask::AIM);
             ((*h).ask.yes, (*h).ask.yaw) = (1, 20.0);
             assert_eq!((cxrs_steps_answered(t), (*h).out), (ask::NOTHING, 1));

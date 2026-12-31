@@ -127,8 +127,8 @@ fn a_step_asks_in_the_games_order() {
     t.creature(id);
     t.play(id, a, LOOP | NO_FADE_IN);
     t.s.head.layer = layer::ASKS;
-    let (w, other, p) = (t.w(), t.make([1.0, 0.0, 0.0], 1), t.x.part(id, 1) as i32);
-    let at = t.x.part(other, 0) as i32;
+    let (w, other, p) = (t.w(), t.make([1.0, 0.0, 0.0], 1), t.part_id(id, 1));
+    let at = t.part_id(other, 0);
     let r = &mut t.s.rows[index(id)];
     (r.behaves, r.dangly, r.stitch) = (1, 1, 1);
     t.s.look_begin(&w, index(id), other, p, at, [60.0, 60.0, 0.0]);

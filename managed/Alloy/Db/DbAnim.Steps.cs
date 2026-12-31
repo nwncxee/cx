@@ -102,8 +102,7 @@ public static unsafe partial class DbAnim
     [StructLayout(LayoutKind.Sequential)]
     private struct StepLook
     {
-        public DbId Target;
-        public int At, Head;
+        public DbId Target, At, Head;
         public float YawLimit, PitchLimit, MaxDist;
         /// <summary>Where the eased head is: the generated track's first key, carried between steps.</summary>
         public Quaternion Rot;
@@ -197,7 +196,7 @@ public static unsafe partial class DbAnim
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_steps_scanned(IntPtr t, int i, byte dangly, byte skin, StepLight light);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_steps_pass(IntPtr t, int scene);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_steps_look_clear(IntPtr t, int i);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_steps_look_begin(IntPtr t, int i, DbId target, int head, int at, float yaw, float pitch, float dist);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_steps_look_begin(IntPtr t, int i, DbId target, DbId head, DbId at, float yaw, float pitch, float dist);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_steps_look_end(IntPtr t, int i);
 
     private static IntPtr OpenSteps(IntPtr xforms, IntPtr poser, out StepView view)

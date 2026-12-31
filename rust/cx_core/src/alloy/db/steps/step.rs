@@ -244,10 +244,7 @@ impl Steps {
                     j.at = At::Looked;
                 }
                 At::Aimed => {
-                    let a = self.head.ask;
-                    if a.yes != 0 {
-                        self.look_to(w, i, (a.yaw, a.pitch), j.dt);
-                    }
+                    self.aimed(w, i, j.dt);
                     j.at = At::Looked;
                 }
                 At::Looked => {

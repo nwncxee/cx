@@ -160,7 +160,7 @@ public static unsafe partial class DbAnim
         {
             ref StepLook s = ref _looks[i];
             StepLooks on = _stepRows[i].Look;
-            return on == StepLooks.None ? "" : $"o{i} by part {s.Head - SceneDb.ObjPartFirst[i]} at o{s.Target.Index}.{s.Target.Gen}{((on & StepLooks.Ending) != 0 ? " ending" : "")} {ForCheck.Q(s.Rot)} x{ForCheck.F(s.Weight)} within {ForCheck.F(s.YawLimit)}/{ForCheck.F(s.PitchLimit)}/{ForCheck.F(s.MaxDist)}{(s.Aimed != 0 ? $" aimed {ForCheck.F(s.AimYaw)}/{ForCheck.F(s.AimPitch)}" : "")}";
+            return on == StepLooks.None ? "" : $"o{i} by part {s.Head.Index - SceneDb.ObjPartFirst[i]} at o{s.Target.Index}.{s.Target.Gen}{((on & StepLooks.Ending) != 0 ? " ending" : "")} {ForCheck.Q(s.Rot)} x{ForCheck.F(s.Weight)} within {ForCheck.F(s.YawLimit)}/{ForCheck.F(s.PitchLimit)}/{ForCheck.F(s.MaxDist)}{(s.Aimed != 0 ? $" aimed {ForCheck.F(s.AimYaw)}/{ForCheck.F(s.AimPitch)}" : "")}";
         }
 
         private static string Marks(DbTable t, char who, Action<string>? all)

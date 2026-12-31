@@ -150,6 +150,12 @@ impl World {
         usize::try_from(p).ok().filter(|&p| p < self.part_count && self.parts().live_at(p))
     }
 
+    /// The row of the part `id` names, while that is the part it named.
+    #[inline(always)]
+    pub fn part_of_id(&self, id: u32) -> Option<usize> {
+        self.parts().valid(id).then_some(index(id)).filter(|&p| p < self.part_count)
+    }
+
     /// The rows of the parts of object `i`.
     #[inline(always)]
     pub fn parts_of(&self, i: usize) -> core::ops::Range<usize> {

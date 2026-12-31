@@ -11,7 +11,14 @@ namespace CX.Alloy.Db;
 /// time, so the head eases dt/0.25 of the way, measured in the head part's PARENT frame.</summary>
 public static unsafe partial class DbAnim
 {
-    private static void LookAtClear(int i) => cxrs_steps_look_clear(_stepper, i);
+    private static void LookAtClear(int i)
+    {
+        cxrs_steps_look_clear(_stepper, i);
+        _lookedAt.Remove(i);
+    }
+
+    /// <summary>What the part that somebody looks at is called, by who looks, so that it is found again when whom it belongs to has other clothes on.</summary>
+    private static readonly System.Collections.Generic.Dictionary<int, string> _lookedAt = [];
 
     private static void LookAtBegin(DbId obj, DbId target, string? ownPart, string? targetPart,
                                    float yawLimitDeg, float pitchLimitDeg, float maxDistance)
@@ -34,7 +41,8 @@ public static unsafe partial class DbAnim
     {
         // The engine returns without building anything when either part is missing, and so does this.
         if (head < 0 || at < 0) { _lookAtNoHead++; return; }
-        cxrs_steps_look_begin(_stepper, obj.Index, target, head, at, yawLimitDeg, pitchLimitDeg, maxDistance);
+        _lookedAt[obj.Index] = SceneDb.PartModel[at]!.Nodes[SceneDb.PartNode[at]].Name;
+        cxrs_steps_look_begin(_stepper, obj.Index, target, SceneDb.Parts.IdAt(head), SceneDb.Parts.IdAt(at), yawLimitDeg, pitchLimitDeg, maxDistance);
     }
 
     /// <summary>The engine holds the head where it is and fades the run out; the animation's own pose takes it back.</summary>
@@ -46,10 +54,17 @@ public static unsafe partial class DbAnim
     private static int _lookAtNoHead;
 
     /// <summary>Where the head, part <paramref name="head"/> of object <paramref name="i"/>, is to be turned to so that it looks at part
-    /// <paramref name="at"/>, in the frame its local rotation lives in.</summary>
+    /// <paramref name="at"/>, in the frame its local rotation lives in. When that part is gone (-1), for whom it was of is another model now, it is
+    /// the one of the same name; nowhere when there is none.</summary>
     private static bool Aims(int i, int head, int at, out float yaw, out float pitch)
     {
         yaw = pitch = 0f;
+        if (at < 0)
+        {
+            at = PartByName(_looks[i].Target, _lookedAt.GetValueOrDefault(i));
+            if (at < 0) return false;
+            _looks[i].At = SceneDb.Parts.IdAt(at);
+        }
         return ParentInv(i, head, out Matrix4x4 upInv)
             && Angles(Vector3.Transform(Translation(SceneDb.PartWorld[at]), upInv) - SceneDb.PartPos[head], out yaw, out pitch);
     }
@@ -73,8 +88,7 @@ public static unsafe partial class DbAnim
         yaw = pitch = 0f;
         if (!SceneDb.Objects.Valid(obj)) return false;
         ref StepLook s = ref _looks[obj.Index];
-        if (!LookingAt(obj) || (uint)s.Head >= (uint)SceneDb.MaxParts || !SceneDb.Parts.LiveAt(s.Head)
-            || !ParentInv(obj.Index, s.Head, out Matrix4x4 inv)) return false;
+        if (!LookingAt(obj) || !SceneDb.Parts.Valid(s.Head) || !ParentInv(obj.Index, s.Head.Index, out Matrix4x4 inv)) return false;
         return Angles(Vector3.TransformNormal(worldDir, inv), out yaw, out pitch);
     }
 
