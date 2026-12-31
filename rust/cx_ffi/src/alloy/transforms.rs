@@ -14,8 +14,8 @@ use crate::{laid_out, layout};
 
 /// The step, and the scene it goes over.
 pub struct Transforms {
-    of: Xforms,
-    world: World,
+    pub(super) of: Xforms,
+    pub(super) world: World,
 }
 
 /// The lamps a view may be lit by: `n` places and reaches, how far from `focus` one may be.

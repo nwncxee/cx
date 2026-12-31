@@ -104,6 +104,7 @@ pub mod tex_owned;
 pub mod tex_work;
 pub mod textures;
 pub mod posing;
+pub mod steps;
 pub mod transforms;
 pub mod uniform_grid;
 pub mod warm;

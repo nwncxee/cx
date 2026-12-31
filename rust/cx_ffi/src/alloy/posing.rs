@@ -13,7 +13,7 @@ use cx_host::services::alloy::posing::live;
 use crate::{laid_out, layout};
 
 /// What C# took its sine and its kin from.
-struct C;
+pub(super) struct C;
 
 #[cfg(not(miri))]
 impl Maths for C {
@@ -58,8 +58,8 @@ impl Maths for C {
 
 /// The step, and the scene it goes over.
 pub struct Poser {
-    of: Posing,
-    world: World,
+    pub(super) of: Posing,
+    pub(super) world: World,
 }
 
 /// Every struct of this ABI, as `DbAnim.OpenPosing` measures it.
