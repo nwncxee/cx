@@ -1,0 +1,82 @@
+using System;
+using CX.Alloy.Mdl;
+using CX.Framework;
+
+namespace CX.Alloy.Db;
+
+public static unsafe partial class DbAnim
+{
+    /// <summary>What a step asks here on its way, and what becomes of one that ends in the middle. Oracle: what the stand-ins were called with and
+    /// answered, and the columns after it.</summary>
+    private static void StepAnswers(Checker check)
+    {
+        DbId scene = SceneDb.Scenes.Alloc();
+        SceneDb.SceneIsWorld[scene.Index] = true;
+        SetSceneGate(scene, true);
+        ModelDef heir = Chain();
+        heir.Super = Chain();
+        heir.Anims = [];
+        heir.AnimScale = 2.5f;
+        DbId obj = Subject(Chain(), scene, out _), child = Subject(heir, scene, out _);
+        SceneDb.ObjFlags[obj.Index] |= ObjFlag.Creature;
+        var before = PoseBefore;
+        var after = PoseAfter;
+        try
+        {
+            PlayAnimation(obj, "wave", 1f, RunFlags.Loop | RunFlags.NoFadeIn, 0f);
+            Animate(scene, 0.125f);
+            PoseAfter = &LayerQuiet;
+
+            // the corrections are taken back by as much time as the step takes, and what that wrote is composed
+            PoseBefore = &LayerNotes;
+            _layerNoted.Answers = true;
+            Animate(scene, 0.0625f);
+            check.Expect(_layerNoted.Dt == 0.0625f, $"the pose layer hears of the step's own time ({_layerNoted.Dt})");
+            int composed = ComposeCount[obj.Index];
+            (_rRate[Slot(obj.Index, 0)], _layerNoted.Answers) = (0f, false);
+            Animate(scene, 0.0625f); Settle();
+            int still = ComposeCount[obj.Index] - composed;
+            _layerNoted.Answers = true;
+            Animate(scene, 0.0625f); Settle();
+            check.Expect(ComposeCount[obj.Index] - composed - still > still, $"...and has whom it wrote to composed ({still} composed when it wrote nothing, {ComposeCount[obj.Index] - composed - still} when it did)");
+            _rRate[Slot(obj.Index, 0)] = 1f;
+
+            // one that throws ends the walk it is in, and the next is none the worse for it
+            PoseBefore = &LayerThrows;
+            bool threw = false;
+            try { Animate(scene, 0.0625f); }
+            catch (InvalidOperationException) { threw = true; }
+            PoseBefore = null;
+            check.Expect(threw && _steps.Head->Depth == 0, $"what throws in a step leaves nothing under way ({_steps.Head->Depth} left)");
+            float was = _rTime[Slot(obj.Index, 0)];
+            Animate(scene, 0.0625f);
+            check.Expect(MathF.Abs(_rTime[Slot(obj.Index, 0)] - was - 0.0625f) < 1e-4f, "...and the next step goes on from there");
+            check.Expect(StepsAuditedNow().Length == 0, $"...with nobody forgotten, not{StepsAudited()}");
+
+            // what is inherited is played at the heir's scale, also when it is found again
+            PlayAnimation(child, "wave", 1f, RunFlags.Loop, 0f);
+            float scale = _rPosScale[Slot(child.Index, 0)];
+            RebindActiveRuns(child);
+            check.Expect(scale != 1f && _rPosScale[Slot(child.Index, 0)] == scale, $"an animation that is bound anew keeps its scale ({_rPosScale[Slot(child.Index, 0)]}, want {scale})");
+
+            // whoever goes looks at nobody
+            LookAtBegin(child, obj, "leaf", "leaf", 60f, 30f, 0f);
+            int row = child.Index;
+            Drop(child);
+            check.Expect(_stepRows[row].Look == StepLooks.None && StepsAuditedNow().Length == 0, $"an object that is gone neither plays nor looks, not{StepsAudited()}");
+        }
+        finally
+        {
+            PoseBefore = before;
+            PoseAfter = after;
+            Drop(obj);
+            SetSceneGate(scene, false);
+            SceneDb.Scenes.Free(scene);
+        }
+    }
+
+    private sealed class LayerNoteState { internal float Dt; internal bool Answers; }
+    private static readonly LayerNoteState _layerNoted = new();
+    private static bool LayerNotes(DbId obj, float dt) { _layerNoted.Dt = dt; return _layerNoted.Answers; }
+    private static bool LayerThrows(DbId obj, float dt) => throw new InvalidOperationException("a check");
+}
