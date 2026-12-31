@@ -222,6 +222,7 @@ impl Steps {
 
     /// The frame's end: see [`crate::alloy::db::transforms::Xforms::settle`].
     pub fn settle<M: Maths>(&mut self, w: &World, interface: f32) -> i32 {
+        self.audit(w);
         self.begin();
         self.jobs.push(Job::Skins(Skinning::NEW));
         let asks = w.xf().settle(&w.x, interface);

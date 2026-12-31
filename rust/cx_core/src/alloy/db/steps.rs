@@ -17,6 +17,7 @@ use super::piece_links::Walk as Pieces;
 use super::transforms::{Nought, One, Rows, V3, flag, mark};
 use crate::anim::runs::RunBlockPool;
 
+mod audit;
 mod clips;
 mod job;
 mod look;
@@ -27,7 +28,7 @@ mod world;
 
 pub use clips::Clip;
 pub use job::Input;
-pub use look::Look;
+pub use look::{Look, looks};
 pub use rate::Rate;
 pub use runs::{MAX_RUNS, Play, Run, run_flag};
 pub use world::World;
@@ -242,6 +243,8 @@ pub struct Steps {
     pool: RunBlockPool,
     runs: runs::Runs,
     clips: clips::Clips,
+    /// How many animations run on all objects together.
+    playing: usize,
     /// Who has something to do, in no order that means anything but that it is the same each time.
     active: Vec<u32>,
     /// How far the list of marked objects was gone through, and how often it had been taken then.
@@ -260,6 +263,7 @@ pub struct Steps {
     hits: Vec<u32>,
     /// Something was told that has to be heard before anybody is composed again.
     urgent: bool,
+    audit: audit::Audit,
 }
 
 // SAFETY: the pointers in its head are to its own memory, and nothing in it is shared.
@@ -283,6 +287,7 @@ impl Steps {
             pool: RunBlockPool::new(objects, objects.max(1), MAX_RUNS as u8),
             runs,
             clips: clips::Clips::default(),
+            playing: 0,
             active: Vec::with_capacity(256),
             dirty_to: 0,
             dirty_takes: -1,
@@ -294,6 +299,7 @@ impl Steps {
             wait: Wait::Own,
             hits: Vec::with_capacity(64),
             urgent: false,
+            audit: audit::Audit::default(),
         }
     }
 
@@ -354,8 +360,12 @@ impl Steps {
     /// An animation, a behaviour, a look, a ramp, cloth or skins to sew: what a step does something about whether the object moved or not.
     #[inline(always)]
     fn has_work(&self, i: usize) -> bool {
+        self.rows[i].look != 0 || self.works_besides_looking(i)
+    }
+
+    fn works_besides_looking(&self, i: usize) -> bool {
         let r = &self.rows[i];
-        u32::from(r.run_n) | u32::from(r.behaves) | u32::from(r.look) | u32::from(r.dangly) | u32::from(r.stitch) != 0 || !(r.speed_rate <= 0.0) || !(r.vis_rate <= 0.0)
+        u32::from(r.run_n) | u32::from(r.behaves) | u32::from(r.dangly) | u32::from(r.stitch) != 0 || !(r.speed_rate <= 0.0) || !(r.vis_rate <= 0.0)
     }
 
     /// Whether a step of object `i` would do nothing. That it moved is no reason: it is composed off the list of marks.

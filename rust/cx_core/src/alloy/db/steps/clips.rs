@@ -33,6 +33,8 @@ pub struct Clips {
     oldest: Option<u32>,
     newest: Option<u32>,
     unheld: usize,
+    /// By how many all of them are held.
+    held: usize,
 }
 
 impl Clips {
@@ -76,15 +78,20 @@ impl Clips {
     pub(super) fn hold(&mut self, c: i32) {
         let Some(r) = self.get_mut(c) else { return };
         r.users += 1;
-        if r.users == 1 {
+        let first = r.users == 1;
+        self.held += 1;
+        if first {
             self.unlink(c as u32);
         }
     }
 
     pub(super) fn let_go(&mut self, c: i32) {
         let Some(r) = self.get_mut(c) else { return };
-        r.users = r.users.saturating_sub(1);
-        if r.users == 0 && r.older == NONE && r.newer == NONE && self.newest != Some(c as u32) {
+        let last = r.users == 1;
+        let one = u32::from(r.users != 0);
+        r.users -= one;
+        self.held -= one as usize;
+        if last {
             self.link(c as u32);
         }
     }
@@ -112,6 +119,10 @@ impl Clips {
             None => self.newest = (older != NONE).then_some(older),
         }
         self.unheld -= 1;
+    }
+
+    pub(super) fn held(&self) -> usize {
+        self.held
     }
 
     #[cfg(test)]

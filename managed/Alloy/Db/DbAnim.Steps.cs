@@ -186,6 +186,8 @@ public static unsafe partial class DbAnim
     [DllImport("cxrs")] private static extern int cxrs_steps_clip(IntPtr t, int row, float length, float trans, float* times, int n);
     [DllImport("cxrs")] private static extern void cxrs_steps_stop(IntPtr t, int i);
     [DllImport("cxrs")] private static extern void cxrs_steps_rebind(IntPtr t, int i, int k, int clip, float scale);
+    [DllImport("cxrs")] private static extern void cxrs_steps_audit(IntPtr t);
+    [DllImport("cxrs")] private static extern int cxrs_steps_audited(IntPtr t, int k, byte** name, int* len);
     [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_steps_is_settled(IntPtr t, int i);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_steps_moved(IntPtr t, int i);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_steps_active(IntPtr t, int i, byte on);
@@ -333,6 +335,21 @@ public static unsafe partial class DbAnim
                        + "dropped (its pose contribution is gone). Counted on [dbanim] as queue overflow(s).");
         }
     }
+
+    /// <summary>What the last whole walk through the objects found that plays and is not stepped, or is held by nobody who plays it, by kind; the
+    /// kinds it found none of are left out. Every eighth frame's end looks at a share of them, and 4096 frames at all of them.</summary>
+    internal static string StepsAudited()
+    {
+        var said = new System.Text.StringBuilder();
+        byte* name;
+        int len;
+        for (int k = 0, found; (found = cxrs_steps_audited(_stepper, k, &name, &len)) >= 0; k++)
+            if (found != 0) said.Append(said.Length == 0 ? " " : ", ").Append(System.Text.Encoding.UTF8.GetString(name, len)).Append(' ').Append(found);
+        return said.ToString();
+    }
+
+    /// <summary>As <see cref="StepsAudited"/>, of all of them as they are now, for a check.</summary>
+    internal static string StepsAuditedNow() { cxrs_steps_audit(_stepper); return StepsAudited(); }
 
     // ---- the animations that run, whom Rust knows by their rows ----
 

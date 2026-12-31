@@ -147,6 +147,7 @@ impl Steps {
             self.clips.let_go(self.runs[s].clip);
             self.runs[s] = Run::NONE;
         }
+        self.playing -= usize::from(self.rows[i].run_n);
         self.pool.give_block(i);
         let r = &mut self.rows[i];
         (r.run_n, r.block_at) = (0, 0);
@@ -165,6 +166,7 @@ impl Steps {
         self.runs[from + n - 1] = Run::NONE;
         let r = &mut self.rows[i];
         r.run_n = out.new_n;
+        self.playing -= 1;
         if out.freed_block >= 0 {
             r.block_at = 0;
         }
@@ -190,6 +192,7 @@ impl Steps {
             let last = self.slot(i, n - 1);
             self.clips.let_go(self.runs[last].clip);
             self.runs[last] = Run::NONE;
+            self.playing -= 1;
         }
         let out = self.pool.insert(i, k);
         if out.ok == 0 {
@@ -206,6 +209,7 @@ impl Steps {
         self.runs.copy_within(from + at..from + usize::from(out.old_n), from + at + 1);
         self.runs[from + at] = run;
         self.clips.hold(run.clip);
+        self.playing += usize::from(out.new_n) - usize::from(out.old_n);
         w.p.flag(i, flag::POSE_OWED);
         self.active_add(i);
         Some(at)

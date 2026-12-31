@@ -11,6 +11,7 @@ use crate::alloy::db::transforms::tests::Stage as MoveStage;
 use crate::alloy::db::transforms::{CREATURE, WIND};
 use super::world::index;
 
+mod audit;
 mod gate;
 mod look;
 mod runs;
@@ -411,6 +412,11 @@ impl Town {
         self.p.w.part_pos(self.x.part(id, 0))[2]
     }
 
+    /// What the audit found, by the place of each kind.
+    pub(super) fn audited(&self) -> Vec<(usize, i32)> {
+        (0..).map_while(|k| Some((k, self.s.audited(k)?.1))).filter(|k| k.1 != 0).collect()
+    }
+
     /// Nothing is held that nobody plays, and nobody is stepped or has a block who has none.
     pub(super) fn check(&mut self) {
         let mut plays = BTreeMap::<i32, u32>::new();
@@ -427,6 +433,10 @@ impl Town {
             assert_eq!(users, plays.get(&(k as i32)).copied().unwrap_or(0), "clip {k} is held by who plays it");
         }
         assert_eq!(self.s.clips.users(), plays.values().sum::<u32>() as usize);
+        assert_eq!((self.s.clips.held(), self.s.playing), (self.s.clips.users(), self.s.clips.users()));
+        let w = self.w();
+        self.s.audit_all(&w);
+        assert_eq!(self.audited(), []);
         assert_eq!(self.s.clips.unheld(), self.s.clips.len() - plays.len());
         assert!(self.s.jobs.is_empty() && self.s.hits.is_empty() && self.s.head.depth == 0 && self.s.wait == Wait::Own, "nothing is under way");
         assert_eq!(self.s.active.iter().filter(|&&i| self.s.rows[i as usize].active_at == 0).count(), 0);

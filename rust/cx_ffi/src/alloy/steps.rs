@@ -271,6 +271,26 @@ pub unsafe extern "C" fn cxrs_steps_look_clear(t: *mut Stepper, i: i32) {
     }
 }
 
+/// Looks at every object at once, for a check: see [`Steps::audit_all`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_steps_audit(t: *mut Stepper) {
+    // SAFETY: the module's.
+    let t = unsafe { &mut *t };
+    t.of.audit_all(&t.world);
+}
+
+/// How many of the `k`th kind the last whole walk found, below 0 past the last, and what that is called: see [`Steps::audited`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_steps_audited(t: *const Stepper, k: i32, name: *mut *const u8, len: *mut i32) -> i32 {
+    // SAFETY: the module's; `name` and `len` have room for one each.
+    unsafe {
+        let Some((called, found)) = usize::try_from(k).ok().and_then(|k| (*t).of.audited(k)) else { return -1 };
+        name.write(called.as_ptr());
+        len.write(called.len() as i32);
+        found
+    }
+}
+
 /// See [`Steps::look_begin`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_steps_look_begin(t: *mut Stepper, i: i32, target: u32, head: u32, at: u32, yaw: f32, pitch: f32, dist: f32) {
@@ -449,6 +469,9 @@ mod tests {
             ((*h).ask.yes, (*h).ask.yaw) = (1, 20.0);
             assert_eq!((cxrs_steps_answered(t), (*h).out), (ask::NOTHING, 1));
             assert!((*x.part_rot.add(first))[2] != 0.0, "the head turned");
+            let (mut called, mut len) = (null(), 0);
+            cxrs_steps_audit(t);
+            assert_eq!((-1..=7).map(|k| cxrs_steps_audited(t, k, &mut called, &mut len)).collect::<Vec<_>>(), [-1, 0, 0, 0, 0, 0, 0, 0, -1]);
             cxrs_steps_look_end(t, me);
             assert_eq!((*view.rows.add(m)).look, 3);
             cxrs_steps_look_clear(t, me);
