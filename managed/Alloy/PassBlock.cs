@@ -61,6 +61,7 @@ internal struct PassBlock
     [FieldOffset(AlloyRenderer.PbFullModel)] public float FullModel;
     [FieldOffset(AlloyRenderer.PbSunPenum)] public float SunPenum;
     [FieldOffset(AlloyRenderer.PbSearchTaps)] public float SearchTaps;
+    [FieldOffset(AlloyRenderer.PbAmbWrap)] public float AmbWrap;
     [FieldOffset(AlloyRenderer.PbBorderBox)] public Vector4 BorderBox;
     [FieldOffset(AlloyRenderer.PbBorderColor)] public Vector4 BorderColor;
     [FieldOffset(AlloyRenderer.PbTile)] public Vector4 Tile;

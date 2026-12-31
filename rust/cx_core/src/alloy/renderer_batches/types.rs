@@ -428,6 +428,8 @@ pub const PB_SUN_PENUM: usize = 3616;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const PB_SEARCH_TAPS: usize = 3620;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const PB_AMB_WRAP: usize = 3624;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const PB_BORDER_BOX: usize = 3632;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const PB_BORDER_COLOR: usize = 3648;
@@ -737,7 +739,7 @@ pub struct Vec4Pod {
     pub w: f32,
 }
 
-/// Scalar/vector inputs for bulk `FillPassBlock` (216 bytes, align 4, zero gaps).
+/// Scalar/vector inputs for bulk `FillPassBlock` (220 bytes, align 4, zero gaps).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub struct PassBlockFillIn {
@@ -775,6 +777,7 @@ pub struct PassBlockFillIn {
     pub area_extent_y: f32,
     pub far_dist: f32,
     pub srgb_gamma: f32,
+    pub ambient_wrap: f32,
     pub frame_seq: i32,
     pub cascade_count: i32,
     pub cube_count: i32,

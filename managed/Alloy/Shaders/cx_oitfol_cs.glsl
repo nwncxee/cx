@@ -454,8 +454,7 @@ void main()
     vec3 specLight = sunSpec * CxLoopSpec(CxSpecLobe(N, V, uAreaDir, rough, spec), N, V, uAreaDir) + pointSpec;
     vec3 diffuse = sun + sunSss + point;
 
-    float ambDir = mix(0.15, 1.0, sunRaw);
-    vec3 ambShape = vec3(ambDir);
+    vec3 ambShape = vec3(mix(1.0 - uAmbWrap, 1.0, sunRaw));
     if (uMaterial.y > 0.0 && uProbeMips > 0.0)
         ambShape = mix(ambShape, max(CxAmbientShape(N), vec3(0.15)), uMaterial.y);
     float skyView = CxSkyView(worldPos, N);

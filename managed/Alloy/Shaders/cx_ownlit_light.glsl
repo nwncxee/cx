@@ -174,13 +174,12 @@
         specLight += CxFilmStatics(vWorld, N, V, vDepth, cxCoat, cxCoatRough, onMover) * dirOcc;
 #endif
     vec3 diffuse = (sun + sunSss + point) * dirOcc;
-    // the 0.15 ambient floor and the sun-facing wrap are a content lighting fork's term, NOT stock: stock's
-    // ambient is flat, AmbientLight *= materialFrontAmbient (inc_lighting.shd:512). The height map's
-    // occlusion scales the AMBIENT, which is the term it is actually occluding
+    // stock's ambient is flat, AmbientLight *= materialFrontAmbient (inc_lighting.shd:512); light.ambientwrap
+    // takes some of it off the side turned from the sun, the look of one content lighting fork, 0 as shipped.
+    // The height map's occlusion scales the AMBIENT, which is the term it is actually occluding
     // ADR 0026 (light.ambientdir): the probe gives that ambient a direction -- sky above, ground below --
-    // at the authored level; the stock wrap's 0.15 stays the floor. Never during the capture itself.
-    float ambDir = mix(0.15, 1.0, sunRaw);
-    vec3 ambShape = vec3(ambDir);
+    // at the authored level, never under 0.15 of it. Never during the capture itself.
+    vec3 ambShape = vec3(mix(1.0 - uAmbWrap, 1.0, sunRaw));
     if (uMaterial.y > 0.0 && uCapture != 1 && uProbeMips > 0.0)
         ambShape = mix(ambShape, max(CxAmbientShape(N), vec3(0.15)), uMaterial.y);
     // Ng, the GEOMETRIC normal: a normal map must not move where the sky lookup lands, and a back face

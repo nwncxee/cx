@@ -73,6 +73,19 @@ internal static class RendererContract
     /// silently compiles the baked receiver's whole walk back into a blade of grass.</summary>
     private static bool LightLiteSet => LightLiteHeads.All(h => ShaderSource.Get(h).Contains("#define CX_LIGHT_LITE 1"));
 
+    /// <summary>Every stage that lights a surface by the area ambient takes the shaded side's loss from
+    /// <c>light.ambientwrap</c>, none from a constant of its own.</summary>
+    private static bool AmbientFlat
+    {
+        get
+        {
+            foreach (string f in ShaderSource.Files)
+                if (ShaderSource.Get(f).Contains("mix(0.15, 1.0,")) return false;
+            return new[] { "cx_ownlit_light.glsl", "cx_ownlit_glow.glsl", "cx_oitfol_cs.glsl", "cx_glass.glsl", "cx_part_vmain.glsl" }
+                .All(f => ShaderSource.Get(f).Contains("mix(1.0 - uAmbWrap, 1.0, "));
+        }
+    }
+
     /// <summary>The <c>CxPass</c> contract, off-device. <see cref="AlloyRenderer"/>'s <c>Pb*</c> offsets
     /// against a std140 layout computed from the GLSL declaration itself -- a member moved in the file and not
     /// in C# stages every term after it into its neighbour, silently -- then every embedded stage through
@@ -99,6 +112,7 @@ internal static class RendererContract
             ("uBounds", AlloyRenderer.PbBounds), ("uShBudget", AlloyRenderer.PbShBudget),
             ("uLightFloor", AlloyRenderer.PbLightFloor), ("uFullModel", AlloyRenderer.PbFullModel),
             ("uSunPenum", AlloyRenderer.PbSunPenum), ("uSearchTaps", AlloyRenderer.PbSearchTaps),
+            ("uAmbWrap", AlloyRenderer.PbAmbWrap),
             ("uBorderBox", AlloyRenderer.PbBorderBox), ("uBorderColor", AlloyRenderer.PbBorderColor),
             ("uCloudMap", AlloyRenderer.PbShadeMap), ("uCloudSlope", AlloyRenderer.PbShadeSlope), ("uCloudShade", AlloyRenderer.PbShade),
             ("uLocalDynNear", AlloyRenderer.PbDynNear) };
@@ -232,7 +246,7 @@ internal static class RendererContract
                   && OwnedLitFsMain.Contains("CxBorderHaze(lit, cxBorderHaze)")
                   && OwnedLitFsMain.Contains("vec3 orm = CxMapOrm(slots, uv, tapDx, tapDy, uAoMapOff, occl);")
                   && OwnedLitFsMain.Contains("occl *= mix(orm.r, 1.0, off);")
-                  && OwnedLitFsMain.Contains("float ambDir = mix(0.15, 1.0, sunRaw);")
+                  && OwnedLitFsMain.Contains("vec3 ambShape = vec3(mix(1.0 - uAmbWrap, 1.0, sunRaw));")
                   && OwnedLitFsMain.Contains("+ cxAmbWalk) * matAmbient * occl;")
                   && OwnedVs.Contains("uDrawBase + gl_DrawID") && OwnedLitVs.Contains("uDrawBase + gl_DrawID")
                   // #242: ...and every one of them reaches its record THROUGH the draw-to-slot index. The
@@ -304,9 +318,9 @@ internal static class RendererContract
                   && ShaderSource.Get("cx_deferred_cs.glsl").Contains("cxFragNormal = (g.flags & CX_GB_NORMALMAP) != 0u;")
                   && ShaderSource.Get("cx_moverdebt.glsl").Contains("cxFragNormal = (g.flags & CX_GB_NORMALMAP) != 0u;")
                   && ShaderSource.Get("cx_defshadow_cs.glsl").Contains("cxFragNormal = (g.flags & CX_GB_NORMALMAP) != 0u;")
-                  // ...while the ambient hemisphere keeps the RAW dot -- the hemisphere is Alloy's (stock's
-                  // ambient is flat), and wrapping it would move every surface's shade side.
-                  && OwnedLitFsMain.Contains("mix(0.15, 1.0, sunRaw)")
+                  // ...while the ambient takes the RAW dot, and only as far as light.ambientwrap asks: stock's
+                  // ambient is flat, so a constant here darkens the shade side of every character for everyone.
+                  && AmbientFlat
                   // ...and the fullbright stage must DECODE for the scene: #132 made the target linear,
                   // so a stage that passed its display-space texel through would be wrong by a gamma
                   // wherever the engine is not drawing beside it.
