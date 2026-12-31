@@ -7,7 +7,8 @@ use super::curve::{Bend, Turn, bends, segment, turn_at, turns};
 use super::tracks::Track;
 use crate::alloy::db::anim::{anim_bezier_f32, anim_controller_holds};
 use crate::alloy::db::transforms::{Quat, V3};
-use crate::alloy::sims::anim_behavior::{anim_key_sample, anim_slerp};
+use crate::alloy::db::anim::CTL_ORIENTATION;
+use crate::alloy::sims::anim_behavior::{SlerpWay, anim_key_sample};
 use crate::alloy::sims::types::QuatWxyz;
 
 /// The tracks of an animation with their keys: `floats` has the times of each and its values behind them.
@@ -18,6 +19,8 @@ pub struct Keys {
     /// The curves of the tracks that were asked for one, by [`Track::curve`].
     pub bends: Vec<Bend>,
     pub turns: Vec<Turn>,
+    /// Between which two keys of a turn it goes how, by [`Track::straight`], for those that go straight.
+    pub ways: Vec<SlerpWay>,
 }
 
 /// Where a time falls among the keys.
@@ -28,19 +31,19 @@ enum At {
     Between(usize, f32),
 }
 
-/// [`Track::curve`] of a track that has none yet.
+/// [`Track::curve`] and [`Track::straight`] of a track that has none yet.
 pub const UNASKED: u32 = u32::MAX;
 
 impl Keys {
     /// What they take with every curve that may be asked for.
     pub fn bytes(&self) -> usize {
-        size_of_val(&*self.tracks) + size_of_val(&*self.floats) + self.on_curves(3) * size_of::<Bend>() + self.on_curves(4) * size_of::<Turn>()
+        size_of_val(&*self.tracks) + size_of_val(&*self.floats) + self.on_curves(3) * size_of::<Bend>() + self.on_curves(4) * size_of::<Turn>() + self.on_ways() * size_of::<SlerpWay>()
     }
 
     /// What they take now.
     #[cfg(test)]
     pub fn takes(&self) -> usize {
-        size_of_val(&*self.tracks) + size_of_val(&*self.floats) + self.bends.capacity() * size_of::<Bend>() + self.turns.capacity() * size_of::<Turn>()
+        size_of_val(&*self.tracks) + size_of_val(&*self.floats) + self.bends.capacity() * size_of::<Bend>() + self.turns.capacity() * size_of::<Turn>() + self.ways.capacity() * size_of::<SlerpWay>()
     }
 
     fn times(&self, c: &Track) -> &[f32] {
@@ -168,12 +171,19 @@ impl Keys {
                 return turn_at::<M>(times, keys, a, &mut self.turns[first..], t);
             }
         }
-        let v = self.values(&c);
-        match Self::find(self.times(&c), st, t) {
+        let at = Self::find(self.times(&c), st, t);
+        let first = if matches!(at, At::Between(..)) { self.straight(k) } else { 0 };
+        let v = &self.floats[c.at as usize + c.n as usize..][..c.values as usize];
+        match at {
             At::Key(k) => v4(v, k),
             At::Between(k, a) => {
                 let q = |k: usize| QuatWxyz { w: v[k + 3], x: v[k], y: v[k + 1], z: v[k + 2] };
-                let r = anim_slerp(q(k), q(k + st), a);
+                let (from, to) = (q(k), q(k + st));
+                let way = &mut self.ways[first + k / st];
+                if *way == SlerpWay::UNMADE {
+                    *way = SlerpWay::of(from, to);
+                }
+                let r = way.at(from, to, a);
                 [r.x, r.y, r.z, r.w]
             }
         }
@@ -182,6 +192,30 @@ impl Keys {
     /// The keys of all tracks of `wide` numbers that a curve goes through.
     fn on_curves(&self, wide: i32) -> usize {
         self.tracks.iter().filter(|t| t.curves(wide)).map(|t| t.n as usize).sum()
+    }
+
+    fn on_ways(&self) -> usize {
+        self.tracks.iter().filter(|t| t.goes_straight()).map(|t| t.n as usize).sum()
+    }
+
+    /// Where the ways of track `k` begin, which are made one by one.
+    #[inline(always)]
+    fn straight(&mut self, k: usize) -> usize {
+        match self.tracks[k].straight {
+            UNASKED => self.makes_room(k),
+            first => first as usize,
+        }
+    }
+
+    #[inline(never)]
+    fn makes_room(&mut self, k: usize) -> usize {
+        if self.ways.capacity() == 0 {
+            self.ways.reserve_exact(self.on_ways());
+        }
+        let first = self.ways.len();
+        self.ways.resize(first + self.tracks[k].n as usize, SlerpWay::UNMADE);
+        self.tracks[k].straight = first as u32;
+        first
     }
 
     /// Where the curve of track `k` begins, which is made when it is first asked for.
@@ -228,5 +262,11 @@ impl Track {
     #[inline(always)]
     fn curves(&self, wide: i32) -> bool {
         self.bezier == 0 && self.n >= 3 && self.columns == wide
+    }
+
+    /// Whether it may be a turn that is blended from key to key.
+    #[inline(always)]
+    fn goes_straight(&self) -> bool {
+        self.kind == CTL_ORIENTATION && self.n >= 2 && self.columns >= 4
     }
 }

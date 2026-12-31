@@ -44,6 +44,7 @@ pub struct Track {
     /// Where its times lie, its values behind them.
     pub at: u32,
     pub curve: u32,
+    pub straight: u32,
     pub bezier: u8,
     /// It is not the same at every key.
     pub varies: u8,
@@ -331,7 +332,7 @@ impl Tracks {
             let (times, values) = (of(t.times, t.times_n), of(t.values, t.values_n));
             keys.tracks.push(Track {
                 kind: t.kind, columns: t.columns.max(0), n: times.len() as u32, values: values.len() as u32, at: keys.floats.len() as u32,
-                curve: UNASKED, bezier: t.bezier, varies: t.varies,
+                curve: UNASKED, straight: UNASKED, bezier: t.bezier, varies: t.varies,
             });
             keys.floats.extend_from_slice(times);
             keys.floats.extend_from_slice(values);
