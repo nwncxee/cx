@@ -519,7 +519,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
     private static void Draw()
     {
         if (!GameGate.InModule) { _inv.WornUnsent(); _warmup.Reset(); InventoryNative.ResetLabels(); }
-        if (!_inv.Open) { WarmupTick(); return; }
+        if (!_inv.Open) { WarmupTick(); if (GameGate.InGame) _inv.SettleGroups(); return; }
         if (!GameGate.InGame) { Close(notify: false); return; }
         if (_masterOff) { _masterOff = false; Close(notify: true); return; }
         IntPtr panel = InventoryNative.MyPanel();
@@ -529,7 +529,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
 
         long now = System.Diagnostics.Stopwatch.GetTimestamp();
         bool modal = Native.ModalPanelUp();
-        if (modal && _inv.Dragging) _inv.CancelGestures();
+        if (modal && (_inv.Dragging || _inv.MidGesture)) _inv.CancelGestures();
         if (_scale.ModalWas && !modal) _inv.Model.Stale(now);
         _scale.ModalWas = modal;
         InventoryNative.ServerEvents(out int serverPanelSeq, out int serverPanelPage, out int externalSeq);
@@ -564,6 +564,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
             LootStream(panel, now);
         }
         _inv.ApplyPending();
+        if (_inv.Holding && RustHost.UiMouseState(out int mx, out int my)) _inv.PointerAt(mx, my);
         _inv.Tick();
         InventoryNative.RefreshLabels(_inv.Model);
         _inv.RefreshSearch();

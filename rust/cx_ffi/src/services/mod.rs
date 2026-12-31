@@ -13,4 +13,5 @@ pub mod service_tails;
 pub mod sound;
 pub mod spellbook;
 pub mod store;
+pub mod transfer;
 pub mod workshop;

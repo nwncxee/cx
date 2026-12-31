@@ -47,6 +47,11 @@ internal sealed partial class InventoryWindow
         Suite(log, "InventoryWindow.PageRetrySelfCheck.LootRetry", LootRetry);
         Suite(log, "InventoryWindow.PageRetrySelfCheck.UnusableAndLayout", UnusableAndLayout);
         Suite(log, "InventoryWindow.ClickGrabSelfCheck", ClickGrabCheck);
+        Suite(log, "InventoryWindow.GroupsSelfCheck.Pages", GroupPages);
+        Suite(log, "InventoryWindow.GroupsSelfCheck.Bags", GroupBags);
+        Suite(log, "InventoryWindow.GroupsSelfCheck.Ends", GroupEnds);
+        Suite(log, "InventoryWindow.GroupsSelfCheck.Cuts", GroupCuts);
+        Suite(log, "InventoryWindow.GroupsSelfCheck.Picks", GroupPicks);
         Suite(log, "InventoryWindow.SearchSelfCheck.Clear", SearchClears);
         Suite(log, "InventoryWindow.SearchSelfCheck.ContainerPages", SearchLoadsPages);
         Suite(log, "InventoryWindow.SearchSelfCheck.FirstMatch", SearchFindsMatch);
@@ -882,10 +887,12 @@ internal sealed partial class InventoryWindow
             check.Expect(turned == 1 && paged.Count == 2 && paged[1].A.Oid == Loot0 + 9,
                          $"page 0 emptied, Take all asks for page 1 and takes from it once it arrives (asked {turned}, {Said(b.Acts)})");
 
-            // Given the Take all button is switched off
+            // Given the Take all button is switched off, and Move page, which would take its place
             // When the player presses where it would be, closes and reopens the window, and switches it back on
             // Then nothing is taken while it is off, and the button takes again once it is on
+            bool movePage = InventoryKnobs.MovePage.V;
             InventoryKnobs.TakeAll.Set(false);
+            InventoryKnobs.MovePage.SetTransient(false);
             w.Layout(1f, false, true, 4000, 4000);
             Chest(2);
             float wx = w.X, px = w.X + w.W + 203f * w.S, py = w.Y + 12f * w.S;
@@ -895,6 +902,7 @@ internal sealed partial class InventoryWindow
             bool dragged = w.X != wx;
             w.X = wx;
             w.Hide(); w.Show();
+            InventoryKnobs.MovePage.SetTransient(movePage);
             InventoryKnobs.TakeAll.Set(true);
             w.Layout(1f, false, true, 4000, 4000);
             Chest(2);

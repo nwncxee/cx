@@ -33,7 +33,9 @@ internal sealed partial class InventoryWindow
 
     /// <summary>The Take all button's design span in the loot title bar, left of the close button.</summary>
     private const float TakeAllX1 = LootWDesign - Pad - CloseW - Gap, TakeAllX0 = TakeAllX1 - 60f;
-    /// <summary>Take all's pace: no two takes closer than a player clicking.</summary>
+    /// <summary>The loot Move page button's design span, left of Take all or in its place.</summary>
+    private float LootMoveX1 => TakeAllOn ? TakeAllX0 - TabGap : TakeAllX1;
+    /// <summary>Take all's least pace: no two takes closer than a player clicking. <see cref="MovePace"/> can ask for more.</summary>
     private const float TakePaceSec = 0.5f;
     /// <summary>How long Take all waits on the server's confirmation of a take before it stops.</summary>
     private const float TakeWaitSec = 3f;
@@ -70,7 +72,8 @@ internal sealed partial class InventoryWindow
         {
             if (dy < 2f || dy >= 2f + CloseW) return new(InvHitKind.LootTitle);
             if (dx >= LootWDesign - Pad - CloseW && dx < LootWDesign - Pad) return new(InvHitKind.LootClose);
-            return TakeAllOn && dx >= TakeAllX0 && dx < TakeAllX1 ? new(InvHitKind.LootTakeAll) : new(InvHitKind.LootTitle);
+            if (TakeAllOn && dx >= TakeAllX0 && dx < TakeAllX1) return new(InvHitKind.LootTakeAll);
+            return GroupsOn && dx >= LootMoveX1 - MoveW && dx < LootMoveX1 ? new(InvHitKind.LootMovePage) : new(InvHitKind.LootTitle);
         }
         if (dy >= LootGridY && dy < LootGridY + LootViewRows * Cell)
         {
@@ -120,7 +123,7 @@ internal sealed partial class InventoryWindow
     private void LootTick(float dt)
     {
         if (!LootShown) return;
-        if (DragScroll && Dragging && _mx >= Lx(Pad) && _mx < Lx(Pad + LootGridW))
+        if (DragScroll && Carrying && _mx >= Lx(Pad) && _mx < Lx(Pad + LootGridW))
         {
             float edge = Cell * S / 2f, gy0 = Ly(LootGridY), gy1 = Ly(LootGridY + LootViewRows * Cell);
             int run = _my >= gy0 && _my < gy0 + edge ? -1 : _my > gy1 - edge && _my < gy1 ? 1 : 0;
@@ -206,6 +209,7 @@ internal sealed partial class InventoryWindow
     {
         if (TakingHere) return;
         UiSound.PlayButton();
+        if (GroupsMoving) { Refuse("Wait until the items on their way have moved."); return; }
         _takeFrom = Loot.Oid; _takeOpened = Loot.OpenedAt; _takeOid = InventoryModel.Invalid; _taken = 0; _takeNext = 0;
         TakeAllTick(Clock());
     }
@@ -235,7 +239,7 @@ internal sealed partial class InventoryWindow
             return;
         }
         if (BackpackFull(Loot.Items[next].W, Loot.Items[next].H)) { TakeAllStopped(); return; }
-        _takeOid = Loot.Items[next].Oid; _takeSentAt = now; _takeNext = now + (long)(TakePaceSec * freq);
+        _takeOid = Loot.Items[next].Oid; _takeSentAt = now; _takeNext = now + (long)(Math.Max(TakePaceSec, MovePace() / 1000.0) * freq);
         TakeAuto(_takeOid);
     }
 
@@ -325,6 +329,11 @@ internal sealed partial class InventoryWindow
             TextButton(under, skin, small, TakeAllText, tx0, Ly(2f), Lx(TakeAllX1), Ly(2f + CloseW), _takeFrom != InventoryModel.Invalid);
             bx0 = tx0;
         }
+        if (GroupsOn)
+        {
+            bx0 = Lx(LootMoveX1 - MoveW);
+            TextButton(under, skin, small, MoveLabel(loot: true, MovePageText, out bool on), bx0, Ly(2f), Lx(LootMoveX1), Ly(2f + CloseW), on);
+        }
         string title = LootTitle();
         UiText.Draw(under, text, title, Lx(Pad), y0 + (TitleH * s - lh) / 2f + text.Ascent, Tx, bx0 - 2f * s);
 
@@ -364,6 +373,7 @@ internal sealed partial class InventoryWindow
             if (ItemTint(it) is uint tint and not 0) Fill(lu, ix + 1f, iy + 1f, ix + iw, iy + ih, tint, 0.32f);
             icons[n++] = new InvIcon(it.Oid, ix, iy, iw, ih, ItemAlpha(it), it.W, it.H, ClipLoot);
             StackCount(lo, small, it, ix + iw, iy + ih, s);
+            if (PickedShown(loot: true, it)) Outline(lo, ix, iy, ix + iw, iy + ih, Accent2);
         }
         for (int p = first / LootModel.Rows; p <= last / LootModel.Rows; p++)
             if (Loot.Blank(p)) PageLoader(lo, p * LootModel.Rows, LootModel.Rows, _lootTop, LootViewRows, gx0, gx1, gy0, s);
@@ -383,11 +393,7 @@ internal sealed partial class InventoryWindow
             InvAction? a = LootDrop(h, describe: false);
             Footprint(h, LootModel.Cols, LootModel.Rows, out int x, out int y);
             if (a is { Kind: InvActKind.Merge }) { int u = Loot.ItemAt(h.X, h.Y); x = Loot.Items[u].X; y = Loot.Items[u].Y; }
-            ChromeCol col = a is { Kind: InvActKind.Refused } ? Warn : Ok;
-            for (int dy = 0; dy < _dragH; dy++)
-                for (int dx = 0; dx < _dragW; dx++)
-                    if (x + dx < LootModel.Cols && (y + dy) / LootModel.Rows == y / LootModel.Rows && LootCellRect(x + dx, y + dy, out float cx0, out float cy0))
-                        Fill(lo, cx0 + 1f, cy0 + 1f, cx0 + Cell * s, cy0 + Cell * s, col, 0.35f);
+            CellsFill(loot: true, lo, x, y, _dragW, _dragH, y / LootModel.Rows, a is { Kind: InvActKind.Refused } ? Warn : Ok);
             return;
         }
         if (Loot.ItemAt(h.X, h.Y) is int i and >= 0 && LootCellRect(Loot.Items[i].X, Loot.Items[i].Y, out float ix, out float iy, Loot.Items[i].H))

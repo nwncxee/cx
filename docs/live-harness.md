@@ -372,6 +372,11 @@ purse and in the chest.
 and types that name in the search box. The server must send every page; `found.png` shows the item scrolled into view, and
 `cleared.png` the box after a click on its clear button.
 
+`inventory_group_regression.sh` runs the showcase `invgroup`, a chest of ten items of several sizes and an empty magic
+bag. The keys move the chest's page into the closed bag, out of it into the chest, to the backpack's second and third
+pages, and back. The server must answer every move, refuse none, and count the items in the chest, the bag or the
+backpack each time. NWScript cannot read an item's cell, so the layout is in the screenshots.
+
 ## Deferred walk A/B (`tools/live/deferred_walk_*.sh`)
 
 The deferred lights walk's live examples, each against main 65203c28. `--base DIR` is a checkout of that commit

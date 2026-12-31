@@ -52,6 +52,8 @@ pub mod quickcast_island;
 pub mod spellbook;
 pub mod sshsig;
 pub mod store;
+#[cfg(not(verus_keep_ghost))]
+pub mod transfer;
 pub mod update_notice;
 #[cfg(not(verus_keep_ghost))]
 pub mod workshop;

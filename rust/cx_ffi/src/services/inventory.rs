@@ -42,7 +42,7 @@ unsafe fn const_slice_or_empty<'a, T>(ptr: *const T, len: usize) -> &'a [T] {
 }
 
 #[inline]
-unsafe fn checked_inv_rects<'a>(ptr: *const InvRect, count: usize) -> Option<&'a [InvRect]> {
+pub(super) unsafe fn checked_inv_rects<'a>(ptr: *const InvRect, count: usize) -> Option<&'a [InvRect]> {
     if count == 0 {
         return Some(&[]);
     }

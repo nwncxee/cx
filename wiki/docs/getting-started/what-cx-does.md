@@ -22,7 +22,7 @@ CX faithfully keeps the stock interface working while adding quality-of-life imp
 - [Chatbox](chatbox.md) that starts as the game's own chat and adds tabs, filters, more windows and voice commands
 - Quickbar (multi-row layouts: stacked, side by side, or loose independent bars, each horizontal or vertical, with hover keybinding)
 - Conversation window
-- Inventory window (its search box also looks through every page of an open container)
+- [Inventory window](inventory.md) that moves whole pages between your backpack, bags and chests with their layout kept, and searches every page of an open container
 - [Spellbook replacer, NWN2-style Quickcast widget, and multi-page Spell Radial](spellbook.md)
 - [Examine windows](examine.md) that stay open, compare two items, and let you copy their text
 - [Area map replacer & persistent MMO-style minimap](map.md)
