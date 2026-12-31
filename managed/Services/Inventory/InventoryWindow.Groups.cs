@@ -67,7 +67,7 @@ internal sealed partial class InventoryWindow
     /// <summary>The server's answer to the move in flight, and the least time between two moves in ms; the self-check sets its
     /// own.</summary>
     public Func<byte> MoveAnswer = RustHost.InvMoveAnswer;
-    public Func<long> MovePace = RustHost.InvMovePaceMs;
+    public Func<long> MovePace = static () => RustHost.InvMovePaceMs((long)(InventoryKnobs.MovePace.V * 1000f));
 
     private ItemGroup? _held;
     /// <summary>The held group hangs on the pressed button, and is put down by its release.</summary>

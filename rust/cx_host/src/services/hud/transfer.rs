@@ -41,9 +41,13 @@ pub fn observe_inbound_packet(bytes: &[u8]) {
     crate::runtime::log::global_info(&alloc::format!("[inv] move of 0x{oid:x} answered {answer}"));
 }
 
-/// The least time between two moves: that of the other server requests CX makes in a row (`trade_pace_ms`).
-pub fn move_pace_ms() -> i64 {
-    super::store::trade_pace_ms()
+/// The least time between two moves, when `inventory.movepace` asks for `asked_ms`: never less than that of the other server
+/// requests CX makes in a row (`trade_pace_ms`), and none at all where that is none, on the player's own machine.
+pub fn move_pace_ms(asked_ms: i64) -> i64 {
+    match super::store::trade_pace_ms() {
+        0 => 0,
+        least => least.max(asked_ms),
+    }
 }
 
 #[cfg(test)]

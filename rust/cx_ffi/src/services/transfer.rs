@@ -139,8 +139,8 @@ pub extern "C" fn cxrs_inv_move_answer() -> u8 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_inv_move_pace_ms() -> i64 {
-    host::move_pace_ms()
+pub extern "C" fn cxrs_inv_move_pace_ms(asked_ms: i64) -> i64 {
+    host::move_pace_ms(asked_ms)
 }
 
 #[cfg(test)]

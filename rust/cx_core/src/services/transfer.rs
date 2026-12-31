@@ -71,6 +71,20 @@ pub const MOVE_WAIT_MS: i64 = 20_000;
 /// How long a confirmed move waits to show in the grid it went to before it is taken to have joined a stack there.
 pub const MOVE_SHOW_MS: i64 = 1_000;
 
+/// The longest [`rest`].
+const REST_MAX_MS: i64 = 5_000;
+
+/// The move sent at `sent_at_ms` is over: leave the server alone for twice as long as it took, once (`rested`), so that the
+/// queues of many players slow down together with a server that is behind. Nothing without a pace, which is the player's own
+/// machine.
+pub fn rest(rested: &mut u8, next_at_ms: &mut i64, sent_at_ms: i64, now_ms: i64, pace_ms: i64) {
+    if *rested == 0 && pace_ms > 0 {
+        let ms = now_ms.saturating_sub(sent_at_ms).saturating_mul(2).clamp(0, REST_MAX_MS);
+        *next_at_ms = (*next_at_ms).max(now_ms.saturating_add(ms));
+    }
+    *rested = 1;
+}
+
 /// `CNWMessage` major of the inventory messages, and the minors that answer a `RepositoryMove`.
 const MSG_MAJOR_INVENTORY: u8 = 0x0c;
 const MSG_INV_REPOSITORY_MOVE: u8 = 0x09;
@@ -214,7 +228,9 @@ pub struct GroupRun {
     pub moved: i32,
     /// `NOTE_*` bits, about the item that was current before the step.
     pub note: u8,
-    pub _pad: [u8; 3],
+    /// The rest after the server's answer is counted in `next_at_ms`.
+    pub rested: u8,
+    pub _pad: [u8; 2],
     pub sent_at_ms: i64,
     pub next_at_ms: i64,
 }
@@ -243,6 +259,7 @@ impl GroupRun {
         self.leg = leg;
         self.sent_at_ms = now_ms;
         self.next_at_ms = now_ms.saturating_add(pace_ms.max(0));
+        self.rested = 0;
     }
 
     /// The item in flight ended as `state`; false when the server never answered.
@@ -375,9 +392,13 @@ impl GroupRun {
             return (STEP_WAIT, -1);
         }
         if self.current >= 0 && (self.current as usize) < items.len() {
+            if answer != ANSWER_NONE {
+                rest(&mut self.rested, &mut self.next_at_ms, self.sent_at_ms, now_ms, pace_ms);
+            }
             if let Some(asked) = self.step_current(items, self.current as usize, src, dst, same, answer, now_ms, pace_ms) {
                 return asked;
             }
+            rest(&mut self.rested, &mut self.next_at_ms, self.sent_at_ms, now_ms, pace_ms);
         }
         if now_ms < self.next_at_ms {
             return (STEP_WAIT, -1);
@@ -389,6 +410,11 @@ impl GroupRun {
             }
             if src.seen && find(src.rects, it.oid).is_none() {
                 items[i].state = ITEM_GONE;
+                continue;
+            }
+            if same && find(dst.rects, it.oid).is_some_and(|r| (r.x, r.y) == (it.to_x, it.to_y)) {
+                items[i].state = ITEM_MOVED;
+                self.moved += 1;
                 continue;
             }
             let ignore = if same { it.oid } else { INVALID_OID };
@@ -670,6 +696,17 @@ mod tests {
     }
 
     #[test]
+    fn a_group_put_down_where_it_stands_asks_for_nothing() {
+        let pack = [rect(1, 0, 0, 1, 1), rect(2, 4, 3, 2, 2)];
+        let mut g = group(&pack, 6, 0);
+        let hold = GroupHold { from_cols: 10, from_rows: 6, ..GroupHold::default() };
+        assert_eq!(place_group(&mut g, &hold, Some((0, 0)), &view(&pack, PACK, 6), 0, true), 2);
+        let mut server = Server { dst: pack.to_vec(), dst_size: PACK, same: true, ..Server::default() };
+        let (run, end, sends) = server.run(&mut g, 3, 500, true);
+        assert_eq!((end, run.moved, sends), (STEP_DONE, 2, vec![]));
+    }
+
+    #[test]
     fn a_run_does_what_the_preview_showed_for_any_layout() {
         let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
         let (mut landed, mut stayed) = (0, 0);
@@ -688,9 +725,10 @@ mod tests {
             let lands = place_group(&mut g, &hold, over, &view(&dst, to, 2), rng.below(2), same);
             let shown = cells(&g);
             let mut server = Server { src, dst: dst.clone(), dst_size: to, same, ..Server::default() };
-            let (run, end, sends) = server.run(&mut g, 1 + rng.below(20) as i64, 500, true);
+            let lag = 1 + rng.below(20) as i64;
+            let (run, end, sends) = server.run(&mut g, lag, 500, true);
             assert_eq!((end, run.moved, server.strayed), (STEP_DONE, lands, 0), "round {round}");
-            assert!(sends.windows(2).all(|w| w[1] - w[0] >= 500));
+            assert!(sends.windows(2).all(|w| w[1] - w[0] >= 500.max(3 * 16 * lag)), "it rests twice as long as the server took");
             for (oid, x, y, state) in shown {
                 let now = server.dst.iter().find(|r| r.oid == oid).map(|r| (r.x, r.y));
                 match state {

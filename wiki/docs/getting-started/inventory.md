@@ -30,7 +30,7 @@ An item stays where it was if its place on the other side is taken or lies outsi
 
 ### How long it takes
 
-CX asks the server to move one item, waits for the answer, and then asks for the next. On a server that is at most two items a second. In single player it is as fast as the game answers. The button shows how far it is. Press it again, or press **Escape**, to stop. What has moved stays moved.
+CX asks the server to move one item, waits for the answer, and then asks for the next. On a server that is at most two items a second, and fewer when the server is slow to answer. A server can ask for a longer wait (`inventory.movepace`), and so can you. In single player it is as fast as the game answers. The button shows how far it is. Press it again, or press **Escape**, to stop. What has moved stays moved.
 
 As when you move an item by hand, each move interrupts what your character is doing. Spells are the exception: the items wait until your character has finished casting.
 

@@ -40,7 +40,7 @@ internal struct RustGroupRun
     public int Current, Moved;
     /// <summary>What the last step learned of the item that was current before it.</summary>
     public byte Note;
-    private byte _p0, _p1, _p2;
+    private byte _rested, _p0, _p1;
     public long SentAtMs, NextAtMs;
 }
 
@@ -100,7 +100,7 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_inv_move_answer();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern long cxrs_inv_move_pace_ms();
+    private static extern long cxrs_inv_move_pace_ms(long askedMs);
 
     private static RustGridArg Arg(in GroupGrid g, RustInvRect* rects) => new()
     {
@@ -157,6 +157,7 @@ public static unsafe partial class RustHost
     /// <summary>Listen for the server's answer to a move of <paramref name="oid"/>, before it is sent.</summary>
     internal static void InvMoveWatch(uint oid) => cxrs_inv_move_watch(oid);
     internal static byte InvMoveAnswer() => cxrs_inv_move_answer();
-    /// <summary>The least time between two moves: half a second against a remote server, none in single player.</summary>
-    internal static long InvMovePaceMs() => cxrs_inv_move_pace_ms();
+    /// <summary>The least time between two moves when <paramref name="askedMs"/> is asked for: half a second or more against a
+    /// remote server, none in single player.</summary>
+    internal static long InvMovePaceMs(long askedMs) => cxrs_inv_move_pace_ms(askedMs);
 }

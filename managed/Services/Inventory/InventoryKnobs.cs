@@ -13,7 +13,7 @@ internal static class InventoryKnobs
     internal static readonly KnobGroup G;
     internal static readonly Knob<bool> Enabled, DragDrop, Search, Kilograms, AboveNui, Placed, TakeAll, MovePage, DragScroll, ClickGrab, EscClosesContainerFirst;
     internal static readonly Knob<string> Mode;
-    internal static readonly Knob<float> Size, Opacity, X, Y;
+    internal static readonly Knob<float> Size, Opacity, MovePace, X, Y;
     internal static readonly TextStyle Text;
     internal static readonly WindowPlacement Placement;
 
@@ -48,6 +48,8 @@ internal static class InventoryKnobs
         MovePage = G.Toggle("movepage", "Move several items at once", true,
                             help: "Adds a Move page button to the backpack and open containers, and lets you drag a box around items. What you pick up keeps its layout where you put it down: another page, a container, or a bag in your backpack.",
                             changed: InventoryService.Relayout).AllowServer();
+        MovePace = G.Slider("movepace", "Wait between moves", 0.5f, 5f, 0.1f, 0.5f, " s",
+                            help: "On a server, the least time between two requests while Move page or Take all works through many items. Move page waits longer by itself when the server is slow to answer. Single player does not wait.").AllowServer();
         DragScroll = G.Toggle("dragscroll", "Auto-scroll while dragging", false,
                               help: "In Scroll mode, holding a dragged item near the top or bottom edge scrolls the inventory automatically.",
                               changed: InventoryService.Relayout).AllowServer();

@@ -35,7 +35,7 @@ internal sealed partial class InventoryWindow
     private const float TakeAllX1 = LootWDesign - Pad - CloseW - Gap, TakeAllX0 = TakeAllX1 - 60f;
     /// <summary>The loot Move page button's design span, left of Take all or in its place.</summary>
     private float LootMoveX1 => TakeAllOn ? TakeAllX0 - TabGap : TakeAllX1;
-    /// <summary>Take all's pace: no two takes closer than a player clicking.</summary>
+    /// <summary>Take all's least pace: no two takes closer than a player clicking. <see cref="MovePace"/> can ask for more.</summary>
     private const float TakePaceSec = 0.5f;
     /// <summary>How long Take all waits on the server's confirmation of a take before it stops.</summary>
     private const float TakeWaitSec = 3f;
@@ -239,7 +239,7 @@ internal sealed partial class InventoryWindow
             return;
         }
         if (BackpackFull(Loot.Items[next].W, Loot.Items[next].H)) { TakeAllStopped(); return; }
-        _takeOid = Loot.Items[next].Oid; _takeSentAt = now; _takeNext = now + (long)(TakePaceSec * freq);
+        _takeOid = Loot.Items[next].Oid; _takeSentAt = now; _takeNext = now + (long)(Math.Max(TakePaceSec, MovePace() / 1000.0) * freq);
         TakeAuto(_takeOid);
     }
 

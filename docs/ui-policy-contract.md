@@ -1168,7 +1168,13 @@ while the client's cloak option is on, so a doll shows none with it off.
 
 Knobs (all holdable): `inventory.enabled`, `inventory.size`, `inventory.mode`, `inventory.kilograms` (a kilograms tooltip on the weight)
 (`tabbed`/`scrolled`), `inventory.search`, `inventory.dragscroll`, `inventory.dropground`, `inventory.clickgrab`, `inventory.movepage` (the
-Move page buttons, the box round items and shift-click on a bag), `inventory.esccontainerfirst`.
+Move page buttons, the box round items and shift-click on a bag), `inventory.movepace` (seconds, 0.5 to 5: the least time between two
+moves while Move page or Take all works through many items), `inventory.esccontainerfirst`.
+
+Move page sends one move at a time, and never sooner than `inventory.movepace` after the last. Once a move is answered it also waits
+twice as long as the answer took, up to 5 s, so it slows down with a busy server. Hold a higher `inventory.movepace` for a server that
+has many players, hold `inventory.movepage=0` or `inventory.takeall=0` to take a button away, or route `inventory.move`,
+`inventory.take` and `inventory.put` to `deny`.
 
 Components, each with `.visible` (bool), `.label` (string), `.dx` / `.dy` (design px, the vanilla panel's scale:
 one backpack cell is 33):
