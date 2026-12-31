@@ -1,4 +1,6 @@
 using System;
+using System.Numerics;
+using System.Runtime.InteropServices;
 using CX.Alloy.Mdl;
 using CX.Framework;
 
@@ -121,6 +123,107 @@ public static unsafe partial class DbAnim
             Drop(other);
             Drop(obj);
             SetSceneGate(scene, false);
+            SceneDb.Scenes.Free(scene);
+        }
+    }
+
+    /// <summary>What the game changes as it hears of an event counts for the rest of the walk, and a step within it that throws ends alone.</summary>
+    private static void InTheMiddleOfAWalk(Checker check, ExtenderLog log)
+    {
+        DbId scene = SceneDb.Scenes.Alloc();
+        SceneDb.SceneIsWorld[scene.Index] = true;
+        SetSceneGate(scene, true);
+        ModelDef m = Chain();
+        DbId other = Subject(m, scene, out _), obj = Subject(m, scene, out _);
+        SceneDb.ObjFlags[other.Index] |= ObjFlag.Creature;
+        var before = PoseBefore;
+        var after = PoseAfter;
+        var rests = Layer.Rests;
+        nint shell = EventShell(check, log, obj, out bool freshTables);
+        try
+        {
+            PoseBefore = null;
+            PoseAfter = null;
+            Layer.Rests = null;
+            PlayAnimation(other, "wave", 1f, RunFlags.Loop | RunFlags.NoFadeIn, 0f);
+            PlayAnimation(obj, "wave", 1f, RunFlags.Loop | RunFlags.NoFadeIn, 0f);
+            byte* any = stackalloc byte[2] { (byte)'*', 0 };
+            Listen(shell, (nint)(delegate* unmanaged<nint, byte*, nint, void>)&OnEventDoes, any);
+
+            // the last who began is the first who is stepped
+            int heard = 0;
+            _eventDoes.What = () => { heard++; PoseBefore = &LayerNotes; };
+            (_layerNoted.Dt, _layerNoted.Answers) = (0f, false);
+            Animate(scene, 0.5f);
+            check.Expect(heard == 1 && _layerNoted.Dt == 0.5f, $"a pose layer that comes in while an event is heard ({heard}) is asked of the next in the same walk ({_layerNoted.Dt})");
+
+            int within = 0, left = 0;
+            bool threw = false;
+            heard = 0;
+            PoseBefore = &LayerThrows;
+            _eventDoes.What = () =>
+            {
+                if (heard++ != 0) return;
+                within = _steps.Head->Depth;
+                try { AnimateObject(other, 0.0625f); }
+                catch (InvalidOperationException) { threw = true; }
+                left = _steps.Head->Depth;
+                PoseBefore = null;
+            };
+            float was = _rTime[Slot(other.Index, 0)];
+            Animate(scene, 1.375f);
+            check.Expect(threw && within > 0 && left == within, $"a step within a step that throws leaves the outer one under way ({left} of {within} jobs)");
+            check.Expect(heard == 2 && _rTime[Slot(obj.Index, 0)] == 1.875f - 1e-5f, $"...which hears of its other marks too ({heard}) and comes to its end ({_rTime[Slot(obj.Index, 0)]})");
+            check.Expect(_steps.Head->Depth == 0 && StepsAuditedNow().Length == 0, $"...with nothing left and nobody forgotten, not{StepsAudited()}");
+            _eventDoes.What = null;
+            Animate(scene, 0.0625f);
+            check.Expect(_rTime[Slot(other.Index, 0)] != was, "...and the other plays on");
+        }
+        finally
+        {
+            _eventDoes.What = null;
+            PoseBefore = before;
+            PoseAfter = after;
+            Layer.Rests = rests;
+            DropEventShell(obj.Index, shell, freshTables);
+            Drop(obj);
+            Drop(other);
+            SetSceneGate(scene, false);
+            SceneDb.Scenes.Free(scene);
+        }
+    }
+
+    private sealed class EventDoesState { internal Action? What; }
+    private static readonly EventDoesState _eventDoes = new();
+    [UnmanagedCallersOnly] private static void OnEventDoes(nint self, byte* name, nint data) => _eventDoes.What?.Invoke();
+
+    /// <summary>Whoever was left without a box by what was told before is not looked at again.</summary>
+    private static void CarriedOutOfReach(Checker check)
+    {
+        DbId scene = SceneDb.Scenes.Alloc(), obj = Subject(Chain(), scene, out int first);
+        int i = obj.Index;
+        (Vector3 lo, Vector3 hi) = (SceneDb.HitPartBMin[first], SceneDb.HitPartBMax[first]);
+        try
+        {
+            HitFeed.NoteObject(obj);
+            (SceneDb.HitPartBMin[first], SceneDb.HitPartBMax[first]) = (-Vector3.One, Vector3.One);
+            var carried = new StepTold { What = Told.Carried, Obj = i };
+            foreach (float none in (float[])[0f, float.NaN])
+            {
+                SceneDb.HitObjSphereR[i] = none;
+                Do(in carried);
+                check.Expect(!(SceneDb.HitObjSphereR[i] > 0f), $"one without a box ({none}) is given none ({SceneDb.HitObjSphereR[i]})");
+            }
+            SceneDb.HitObjSphereR[i] = 0.5f;
+            Do(in carried);
+            check.Expect(MathF.Abs(SceneDb.HitObjSphereR[i] - MathF.Sqrt(3f)) < 1e-4f, $"...and one with a box has it where it is now ({SceneDb.HitObjSphereR[i]})");
+        }
+        finally
+        {
+            (SceneDb.HitPartBMin[first], SceneDb.HitPartBMax[first]) = (Vector3.One, -Vector3.One);
+            HitBounds.Refresh(i);
+            (SceneDb.HitPartBMin[first], SceneDb.HitPartBMax[first]) = (lo, hi);
+            Drop(obj);
             SceneDb.Scenes.Free(scene);
         }
     }

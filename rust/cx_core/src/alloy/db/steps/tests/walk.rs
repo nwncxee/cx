@@ -434,6 +434,33 @@ fn skins_are_laid_in_their_turn() {
     }
 }
 
+/// Of pieces that hang on pieces four are skinned with the body, one below the other, and what hangs on the fourth waits for its own step.
+#[test]
+fn skins_of_pieces_on_pieces() {
+    let mut t = Town::new(16, 64);
+    let body = t.make([0.0; 3], 2);
+    let mut all = vec![body];
+    for k in 0..5 {
+        let piece = t.make([0.0; 3], 2);
+        t.wear(piece, all[k], 1);
+        all.push(piece);
+    }
+    let beside = t.make([0.0; 3], 2);
+    t.wear(beside, all[1], 0);
+    let w = t.w();
+    for id in all.iter().copied().chain([beside]) {
+        t.s.scanned(&w, index(id), false, true, 0);
+    }
+    (0..3).for_each(|_| t.frame(FRAME));
+    t.heard.clear();
+    t.x.goes(body, [1.0, 0.0, 0.0]);
+    let w = t.w();
+    t.s.moved(&w, index(body));
+    t.frame(FRAME);
+    assert_eq!(t.told(told::SKIN), [body, all[1], beside, all[2], all[3], all[4]].map(index));
+    t.check();
+}
+
 /// Whoever is composed outside its step is skinned at the walk's end, each once, and the body whose piece it was.
 #[test]
 fn skins_that_are_owed_are_laid_at_the_end() {
