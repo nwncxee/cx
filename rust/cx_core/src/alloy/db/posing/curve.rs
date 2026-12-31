@@ -25,15 +25,30 @@ pub struct Bend {
     enters: V3,
 }
 
-/// Two keys of a turn, both on the same side, and the two it is bent by. One cache line.
+/// A key of a turn, the two that the way from it to the next is bent by, and what does not hang on how far it is on that way. The next key is the
+/// next one's, on the same side. One cache line.
 #[derive(Clone, Copy, Debug, Default)]
 #[repr(C, align(64))]
 pub struct Turn {
     from: Quat,
-    to: Quat,
     leaves: Quat,
     enters: Quat,
+    /// From key to key, and between the two that bend it.
+    along: Arc,
+    bent: Arc,
 }
+
+/// How far two turns are apart, and one through the sine of that: an arc cosine and a sine that a blend of the two takes each time it is asked.
+/// 0 for two that are so near that the straight line will do, and [`UNMADE`] for a way that nobody was on yet.
+#[derive(Clone, Copy, Debug, Default)]
+#[repr(C)]
+struct Arc {
+    angle: f32,
+    by: f32,
+}
+
+/// [`Turn::along`]'s angle until the way is made. No angle is below 0.
+const UNMADE: f32 = -1.0;
 
 #[inline(always)]
 fn scaled(v: V3, by: f32) -> V3 {
@@ -149,38 +164,61 @@ fn least(a: f32, b: f32) -> f32 {
     if a < b || a.is_nan() { a } else { b }
 }
 
-/// The curve of a turn through `keys`, four numbers for each of `times`, of which there are three or more.
-pub fn turns<M: Maths>(times: &[f32], keys: &[f32], into: &mut Vec<Turn>) {
+/// The keys of a turn, four numbers for each of the times, of which there are three or more: whole, and each on the side of the one before. The
+/// ways between them are made as somebody comes by: an animation that is seen for a moment is on one of them, and each takes several arcs.
+pub fn turns(keys: &[f32], into: &mut Vec<Turn>) {
+    let mut before = STILL;
+    for (k, stated) in keys.as_chunks::<4>().0.iter().enumerate() {
+        let mut from = unit(*stated);
+        if k > 0 && math::dot4(before, from) < 0.0 {
+            from = negated(from);
+        }
+        into.push(Turn { from, along: Arc { angle: UNMADE, by: 0.0 }, ..Turn::default() });
+        before = from;
+    }
+}
+
+/// Makes the way from key `a` to the next, of the keys as they are stated. It takes longer than nothing.
+#[cold]
+#[inline(never)]
+fn make<M: Maths>(times: &[f32], keys: &[f32], a: usize, ways: &mut [Turn; 2]) {
     let n = times.len();
     let stated = |k: usize| -> Quat { [keys[4 * k], keys[4 * k + 1], keys[4 * k + 2], keys[4 * k + 3]] };
     let is_loop = math::abs(math::dot4(stated(0), stated(n - 1))) >= WHOLE;
-    let mut from = unit(stated(0));
-    for a in 0..n - 1 {
-        let mut to = unit(stated(a + 1));
-        if math::dot4(from, to) < 0.0 {
-            to = negated(to);
-        }
-        let mut turn = Turn { from, to, ..Turn::default() };
-        let h = times[a + 1] - times[a];
-        if h > 0.0 {
-            let (back0, back1) = (conjugate(from), conjugate(to));
-            let l = log::<M>(math::turned(back0, to));
-            let ((before, after), (hb, ha)) = (beside(a, n, is_loop), spans(times, a));
-            let even = scaled(l, 1.0 / h);
-            let w0 = match before {
-                Some(b) if hb > SAME_TIME => spin(log::<M>(math::turned(back0, stated(b))), hb, l, h),
-                _ => even,
-            };
-            let w1 = match after {
-                Some(b) if ha > SAME_TIME => spin(l.map(|c| -c), h, log::<M>(math::turned(back1, stated(b))), ha),
-                _ => even,
-            };
-            turn.leaves = math::turned(from, exp::<M>(scaled(math::sub(scaled(w0, h), l), 0.5)));
-            turn.enters = math::turned(to, exp::<M>(scaled(math::sub(l, scaled(w1, h)), 0.5)));
-        }
-        into.push(turn);
-        from = to;
+    let (from, to) = (ways[0].from, ways[1].from);
+    let turn = &mut ways[0];
+    let h = times[a + 1] - times[a];
+    let (back0, back1) = (conjugate(from), conjugate(to));
+    let l = log::<M>(math::turned(back0, to));
+    let ((before, after), (hb, ha)) = (beside(a, n, is_loop), spans(times, a));
+    let even = scaled(l, 1.0 / h);
+    let w0 = match before {
+        Some(b) if hb > SAME_TIME => spin(log::<M>(math::turned(back0, stated(b))), hb, l, h),
+        _ => even,
+    };
+    let w1 = match after {
+        Some(b) if ha > SAME_TIME => spin(l.map(|c| -c), h, log::<M>(math::turned(back1, stated(b))), ha),
+        _ => even,
+    };
+    turn.leaves = math::turned(from, exp::<M>(scaled(math::sub(scaled(w0, h), l), 0.5)));
+    turn.enters = math::turned(to, exp::<M>(scaled(math::sub(l, scaled(w1, h)), 0.5)));
+    // (the next key is on this one's side already)
+    turn.along = arc::<M>(from, &mut { to });
+    turn.bent = arc::<M>(turn.leaves, &mut turn.enters);
+}
+
+/// The way from `a` to `b`, which is put on the same side.
+fn arc<M: Maths>(a: Quat, b: &mut Quat) -> Arc {
+    let mut cos = math::dot4(a, *b);
+    if cos < 0.0 {
+        cos = -cos;
+        *b = negated(*b);
     }
+    if cos > WHOLE {
+        return Arc::default();
+    }
+    let angle = M::acos(cos);
+    Arc { angle, by: 1.0 / M::sin(angle) }
 }
 
 fn conjugate(q: Quat) -> Quat {
@@ -210,29 +248,25 @@ impl Bend {
     }
 }
 
-fn blend<M: Maths>(a: Quat, b: Quat, t: f32) -> Quat {
-    let mut cos = math::dot4(a, b);
-    let mut b = b;
-    if cos < 0.0 {
-        cos = -cos;
-        b = negated(b);
+impl Arc {
+    #[inline(always)]
+    fn at<M: Maths>(self, a: &Quat, b: &Quat, t: f32) -> Quat {
+        let (s0, s1) = if self.angle == 0.0 { (1.0 - t, t) } else { (M::sin((1.0 - t) * self.angle) * self.by, M::sin(t * self.angle) * self.by) };
+        core::array::from_fn(|k| s0 * a[k] + s1 * b[k])
     }
-    let (s0, s1) = if cos > WHOLE {
-        (1.0 - t, t)
-    } else {
-        let omega = M::acos(cos);
-        let inv = 1.0 / M::sin(omega);
-        (M::sin((1.0 - t) * omega) * inv, M::sin(t * omega) * inv)
-    };
-    core::array::from_fn(|k| s0 * a[k] + s1 * b[k])
 }
 
-impl Turn {
-    /// The turn at `u` of the way.
-    #[inline(always)]
-    pub fn at<M: Maths>(&self, u: f32) -> Quat {
-        let a = blend::<M>(self.from, self.to, u);
-        let b = blend::<M>(self.leaves, self.enters, u);
-        unit(blend::<M>(a, b, 2.0 * u * (1.0 - u)))
+/// The turn at `t`, which lies between key `a` and the next, a later one, of `ways`, the keys that [`turns`] made of `keys`.
+#[inline(always)]
+pub fn turn_at<M: Maths>(times: &[f32], keys: &[f32], a: usize, ways: &mut [Turn], t: f32) -> Quat {
+    let Some(ways) = ways.get_mut(a..).and_then(|w| w.first_chunk_mut::<2>()) else { return STILL };
+    if ways[0].along.angle == UNMADE {
+        make::<M>(times, keys, a, ways);
     }
+    let [k, next] = ways;
+    let u = (t - times[a]) / (times[a + 1] - times[a]);
+    let a = k.along.at::<M>(&k.from, &next.from, u);
+    let mut b = k.bent.at::<M>(&k.leaves, &k.enters, u);
+    let way = arc::<M>(a, &mut b);
+    unit(way.at::<M>(&a, &b, 2.0 * u * (1.0 - u)))
 }

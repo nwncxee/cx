@@ -262,7 +262,7 @@ impl Tracks {
             keys.floats.extend_from_slice(values);
         }
         self.make_room();
-        let curved: usize = keys.tracks.iter().filter(|t| t.bezier == 0 && t.n >= 3).map(|t| (t.n as usize - 1) * size_of::<Turn>()).sum();
+        let curved: usize = keys.tracks.iter().filter(|t| t.bezier == 0 && t.n >= 3).map(|t| t.n as usize * size_of::<Turn>()).sum();
         let anim = Anim { nodes: had.into_boxed_slice(), keys, used: self.now };
         self.bytes += anim.bytes() + curved;
         self.stated += 1;

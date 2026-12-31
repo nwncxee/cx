@@ -3,7 +3,7 @@
 use alloc::vec::Vec;
 
 use super::Maths;
-use super::curve::{Bend, Turn, bends, segment, turns};
+use super::curve::{Bend, Turn, bends, segment, turn_at, turns};
 use super::tracks::Track;
 use crate::alloy::db::anim::{anim_bezier_f32, anim_controller_holds};
 use crate::alloy::db::transforms::{Quat, V3};
@@ -143,18 +143,18 @@ impl Keys {
         }
         let st = c.stride();
         if curved && c.curves(4) {
-            let first = self.turned::<M>(k);
-            let (times, last) = (self.times(&c), c.n as usize - 1);
+            let first = self.turned(k);
+            let (times, keys) = self.floats[c.at as usize..].split_at(c.n as usize);
+            let last = times.len() - 1;
             if !(t > times[0]) {
-                return v4(self.values(&c), 0);
+                return v4(keys, 0);
             }
             if t > times[last] {
-                return v4(self.values(&c), last * 4);
+                return v4(keys, last * 4);
             }
             let a = segment(times, t);
-            let h = times[a + 1] - times[a];
-            if h > 0.0 {
-                return self.turns[first + a].at::<M>((t - times[a]) / h);
+            if times[a + 1] - times[a] > 0.0 {
+                return turn_at::<M>(times, keys, a, &mut self.turns[first..], t);
             }
         }
         let v = self.values(&c);
@@ -168,11 +168,19 @@ impl Keys {
         }
     }
 
+    /// The keys of all tracks of `wide` numbers that a curve goes through.
+    fn on_curves(&self, wide: i32) -> usize {
+        self.tracks.iter().filter(|t| t.curves(wide)).map(|t| t.n as usize).sum()
+    }
+
     /// Where the curve of track `k` begins, which is made when it is first asked for.
     fn bent(&mut self, k: usize) -> usize {
         let c = self.tracks[k];
         if c.curve != UNASKED {
             return c.curve as usize;
+        }
+        if self.bends.capacity() == 0 {
+            self.bends.reserve_exact(self.on_curves(3));
         }
         let first = self.bends.len();
         let (at, n) = (c.at as usize, c.n as usize);
@@ -181,15 +189,18 @@ impl Keys {
         first
     }
 
-    /// As [`Self::bent`], of a turn.
-    fn turned<M: Maths>(&mut self, k: usize) -> usize {
+    /// As [`Self::bent`], of a turn, whose ways are made one by one.
+    fn turned(&mut self, k: usize) -> usize {
         let c = self.tracks[k];
         if c.curve != UNASKED {
             return c.curve as usize;
         }
+        if self.turns.capacity() == 0 {
+            self.turns.reserve_exact(self.on_curves(4));
+        }
         let first = self.turns.len();
-        let (at, n) = (c.at as usize, c.n as usize);
-        turns::<M>(&self.floats[at..at + n], &self.floats[at + n..], &mut self.turns);
+        let at = c.at as usize + c.n as usize;
+        turns(&self.floats[at..at + 4 * c.n as usize], &mut self.turns);
         self.tracks[k].curve = first as u32;
         first
     }

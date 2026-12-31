@@ -39,7 +39,7 @@ fn spun(times: &[f32], by: &[f32], flips: bool) {
         let dot: f32 = (0..4).map(|c| was[c] * is[c]).sum();
         assert!((0..4).all(|c| (was[c] * dot.signum() - is[c]).abs() < 1e-4), "{is:?} for {was:?} at {t}");
     }
-    assert_eq!(k.turns.len(), times.len() - 1, "the curve is made once");
+    assert_eq!(k.turns.len(), times.len(), "the curve is made once");
 }
 
 #[test]
@@ -124,10 +124,10 @@ fn the_curves_do_not_fail_on_any_keys() {
             let values: Vec<f32> = (0..n * 4).map(|k| bad[(k + shift) % bad.len()]).collect();
             let (mut b, mut t) = (vec![], vec![]);
             bends(&times, &values, &mut b);
-            turns::<Std>(&times, &values, &mut t);
-            assert_eq!((b.len(), t.len()), (n - 1, n - 1));
-            for t in &t {
-                let _ = t.at::<Std>(0.5);
+            turns(&values, &mut t);
+            assert_eq!((b.len(), t.len()), (n - 1, n));
+            for a in 0..n {
+                let _ = turn_at::<Std>(&times, &values, a.min(n - 2), &mut t[..], 0.5);
             }
             assert!(segment(&times, 0.5) < n - 1);
         }

@@ -2,7 +2,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::curve::{bends, segment, turns};
+use super::curve::{bends, segment, turn_at, turns};
 use super::sample::{Keys, UNASKED};
 use super::tracks::{NO_REST, Track};
 use super::world::{STATIC, index};
