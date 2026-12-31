@@ -10,14 +10,14 @@ internal sealed partial class InventoryWindow
     /// <summary>The Move page button's design width, and the backpack one's left edge: between the weight and the gold.</summary>
     private const float MoveW = 62f, MoveX0 = 148f;
     private const string MovePageText = "Move page";
-    private const string MovePageTip = "Pick up everything on this page. Then click where it goes: a page, or a bag in your backpack. Items keep their places.";
+    private const string MovePageTip = "Pick up everything on this page. Then click where it goes: another page, an open container, or a bag in your backpack. Items keep their places.";
     private const string MoveStopTip = "Items are being moved one at a time. Click to stop.";
 
     private string _moveText = "", _heldText = "";
     private int _moveFor = -1, _heldFor = -1;
 
     private bool PickedShown(bool loot, in InvItem it) => _band ? _bandLoot == loot && InBand(it, loot ? LootModel.Rows : InventoryModel.Rows)
-                                                                : _pickedCount > 0 && _pickedLoot == loot && Picked(it.Oid);
+                                                                : PickedAt(loot, it);
 
     /// <summary>A Move page button's text: how far the groups on their way are, on the button of the side they come from, else
     /// <paramref name="idle"/>. <paramref name="on"/>: it draws pressed.</summary>
@@ -64,22 +64,12 @@ internal sealed partial class InventoryWindow
         foreach (RustGroupItem it in g.All)
         {
             bool lands = it.State == RustGroupItem.Lands;
-            GroupFill(loot, loot ? lootOver : gridOver, it, t.Page, lands ? Ok : Warn);
+            CellsFill(loot, loot ? lootOver : gridOver, it.ToX, it.ToY, it.W, it.H, t.Page, lands ? Ok : Warn);
             if (!lands || n >= icons.Length) continue;
             if (loot ? LootCellRect(it.ToX, it.ToY, out float x, out float y, it.H) : CellRect(it.ToX, it.ToY, out x, out y, it.H))
                 icons[n++] = new InvIcon(it.Oid, x, y, it.W * c, it.H * c, 0.85f, it.W, it.H, loot ? ClipLoot : ClipGrid);
         }
         return n;
-    }
-
-    /// <summary>The cells of a held item's place that are on page <paramref name="page"/> and in view.</summary>
-    private void GroupFill(bool loot, VertexBatch b, in RustGroupItem it, int page, ChromeCol col)
-    {
-        int cols = loot ? LootModel.Cols : InventoryModel.Cols, rows = loot ? LootModel.Rows : InventoryModel.Rows;
-        for (int y = Math.Max(it.ToY, page * rows); y < Math.Min(it.ToY + it.H, (page + 1) * rows); y++)
-            for (int x = Math.Max(0, it.ToX); x < Math.Min(it.ToX + it.W, cols); x++)
-                if (loot ? LootCellRect(x, y, out float x0, out float y0) : CellRect(x, y, out x0, out y0))
-                    Fill(b, x0 + 1f, y0 + 1f, x0 + Cell * S, y0 + Cell * S, col, 0.35f);
     }
 
     /// <summary>An outline round <paramref name="w"/>x<paramref name="h"/> cells of a page, clipped by the owner to its grid.</summary>

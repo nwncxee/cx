@@ -22,10 +22,13 @@ internal sealed partial class InventoryWindow
     private sealed class ItemGroup
     {
         public readonly RustGroupItem[] Items = new RustGroupItem[RustHost.InvGroupMax];
+        /// <summary>Each item's base item when it stacks, else -1; and that one may have joined a stack in a closed bag.</summary>
+        public readonly int[] Stacks = new int[RustHost.InvGroupMax];
+        public bool Joined;
         public int Count, ToPage, Landing;
-        /// <summary>What cut the group short, "" for nothing; and that the player has been told.</summary>
+        /// <summary>What cut the group short, "" for nothing; and that the player stopped it.</summary>
         public string Why = "";
-        public bool Quiet;
+        public bool Stopped;
         public RustGroupHold Hold;
         public RustGroupRun Run;
         public GroupEnd From, To;
@@ -35,6 +38,8 @@ internal sealed partial class InventoryWindow
         /// <summary>Out of a bag into a chest: the server takes into a chest only what the player holds outside a bag, so
         /// each item goes by way of the backpack.</summary>
         public bool Hop => From.IsBag && !To.InPack && !To.IsBag;
+
+        public void Add(in RustGroupItem it, int stack) { Stacks[Count] = stack; Items[Count++] = it; }
 
         public bool Has(uint oid)
         {
@@ -50,6 +55,8 @@ internal sealed partial class InventoryWindow
     private const float GroupPageSec = 5f;
     private const string BagUnknown = "Open that bag once first, so its free places are known.";
     private const string PolicyDenied = "The server does not allow that here.";
+    /// <summary>How long after a move by hand the open bag is taken to show what came of it.</summary>
+    private const float BagSettleSec = 1f;
 
     /// <summary>Groups can be picked up: <c>inventory.movepage</c> on and the window not read-only.</summary>
     public bool GroupsOn { get; private set; }
@@ -72,6 +79,8 @@ internal sealed partial class InventoryWindow
     private readonly uint[] _picked = new uint[RustHost.InvGroupMax];
     private int _pickedCount, _pickedPage;
     private bool _pickedLoot, _pressedPicked;
+    /// <summary>The button is down on a box or a held group.</summary>
+    public bool MidGesture => _band || _heldByDrag;
     /// <summary>The box being dragged: its page and two corner cells (page rows).</summary>
     private bool _band, _bandLoot;
     private int _bandPage, _bandX0, _bandY0, _bandX1, _bandY1;
@@ -81,6 +90,10 @@ internal sealed partial class InventoryWindow
         for (int i = 0; i < _pickedCount; i++) if (_picked[i] == oid) return true;
         return false;
     }
+
+    /// <summary>One of the picked items, still on the page it was picked on.</summary>
+    private bool PickedAt(bool loot, in InvItem it)
+        => _pickedCount > 0 && _pickedLoot == loot && it.Y / (loot ? LootModel.Rows : InventoryModel.Rows) == _pickedPage && Picked(it.Oid);
 
     private bool OnTheMove(uint oid)
     {
@@ -130,11 +143,11 @@ internal sealed partial class InventoryWindow
         {
             ref InvItem it = ref grid.Items[i];
             if (it.Y / grid.GridRows != page || it.Ghost || !whole && !Picked(it.Oid) || OnTheMove(it.Oid)) continue;
-            g.Items[g.Count++] = new RustGroupItem
+            g.Add(new RustGroupItem
             {
                 Oid = it.Oid, X = it.X, Y = it.Y, W = Math.Max(1, it.W), H = Math.Max(1, it.H),
                 Flags = it.Container ? RustGroupItem.FlagBag : (byte)0,
-            };
+            }, BagMemory.StackOf(it));
         }
         return Hold(g, page, grid.GridCols, grid.GridRows, whole, grabX, grabY, byDrag);
     }
@@ -150,19 +163,21 @@ internal sealed partial class InventoryWindow
         }
         if (!_bags.Knows(bag)) { Refuse(BagUnknown); return; }
         var g = new ItemGroup { From = new GroupEnd(bag, true) };
-        foreach (RustInvRect r in _bags.Of(bag))
-            if (!OnTheMove(r.Oid))
-                g.Items[g.Count++] = new RustGroupItem { Oid = r.Oid, X = r.X, Y = r.Y, W = Math.Max(1, r.W), H = Math.Max(1, r.H) };
+        ReadOnlySpan<RustInvRect> held = _bags.Of(bag);
+        for (int i = 0; i < held.Length; i++)
+            if (!OnTheMove(held[i].Oid))
+                g.Add(new RustGroupItem { Oid = held[i].Oid, X = held[i].X, Y = held[i].Y, W = Math.Max(1, held[i].W), H = Math.Max(1, held[i].H) }, _bags.StackOf(bag, i));
         if (!Hold(g, 0, LootModel.Cols, LootModel.Rows, whole: true, (LootModel.Cols - 1) / 2, (LootModel.Rows - 1) / 2, byDrag: false))
             Refuse("That bag is empty.");
     }
 
     private bool Hold(ItemGroup g, int page, int cols, int rows, bool whole, int grabX, int grabY, bool byDrag)
     {
+        _pickedCount = 0;
         if (g.Count == 0) return false;
-        g.All.Sort(static (a, b) => a.Y != b.Y ? a.Y.CompareTo(b.Y) : a.X.CompareTo(b.X));
+        g.All.Sort(g.Stacks.AsSpan(0, g.Count), static (a, b) => a.Y != b.Y ? a.Y.CompareTo(b.Y) : a.X.CompareTo(b.X));
         g.Hold = new RustGroupHold { FromPage = page, FromCols = cols, FromRows = rows, GrabX = grabX, GrabY = grabY, WholePage = whole ? (byte)1 : (byte)0 };
-        _held = g; _heldByDrag = byDrag; _pickedCount = 0;
+        _held = g; _heldByDrag = byDrag;
         _tip.Cut();
         return true;
     }
@@ -278,7 +293,7 @@ internal sealed partial class InventoryWindow
     private bool View(GroupEnd e, out GroupGrid g)
     {
         if (e.InPack) { g = new GroupGrid(Model.FillRects(), InventoryModel.Cols, InventoryModel.Rows, PageLimit, seen: true, isBag: false); return true; }
-        if (Loot.Open && Loot.Oid == e.Oid)
+        if (LootShown && Loot.Oid == e.Oid)
         {
             g = new GroupGrid(Loot.FillRects(), LootModel.Cols, LootModel.Rows, Loot.Pages, seen: !Loot.IsItem || !Loot.Blank(0), Loot.IsItem);
             return true;
@@ -323,15 +338,32 @@ internal sealed partial class InventoryWindow
     /// first queued group on by at most one item.</summary>
     private void GroupsTick(long now)
     {
-        _bags.Note(Loot);
+        _bags.Note(Loot, now);
+        _bags.Prune(Model);
         if (_held is { } h && (!GroupsOn || Targeting() || !Reachable(h.From, h.FromOpened))) CancelHold();
+        MoveGroups(now);
+    }
+
+    /// <summary>Per frame while the window is closed: see the move in flight through, so that an item on its way through the
+    /// backpack goes back to its bag.</summary>
+    public void SettleGroups() => MoveGroups(Clock());
+
+    /// <summary>What stands in the way of the rest of a group, null for nothing.</summary>
+    private string? Blocked(ItemGroup g)
+        => !GroupsOn ? "moving several items was turned off"
+         : !Reachable(g.From, g.FromOpened) ? Lost(g.From)
+         : !Reachable(g.To, g.ToOpened) ? Lost(g.To) : null;
+
+    private static string Lost(GroupEnd e) => e.IsBag ? "the bag is out of reach" : "the container closed";
+
+    private void MoveGroups(long now)
+    {
         if (_moving.Count == 0) return;
         ItemGroup g = _moving[0];
-        bool from = Reachable(g.From, g.FromOpened), to = Reachable(g.To, g.ToOpened);
-        if (!(GroupsOn && from && to))
+        if (Blocked(g) is { } no)
         {
-            if (!from || !Halt(g)) { EndGroup(g, now, "the container closed"); return; }
-            if (g.Why.Length == 0) g.Why = "the container closed";
+            if (g.Why.Length == 0) g.Why = no;
+            if (!Halt(g)) { EndGroup(g, now, g.Why); return; }
         }
         else if (g.Run.Current < 0 && !PageReady(g))
         {
@@ -340,13 +372,12 @@ internal sealed partial class InventoryWindow
             return;
         }
         g.WaitFrom = 0;
-        View(g.From, out GroupGrid src);
+        if (!View(g.From, out GroupGrid src)) src = new GroupGrid(default, LootModel.Cols, LootModel.Rows, 1, seen: false, isBag: false);
         if (!View(g.To, out GroupGrid dst)) dst = new GroupGrid(default, LootModel.Cols, LootModel.Rows, 1, seen: false, isBag: false);
         int was = g.Run.Current;
-        byte leg = g.Run.Leg, answer = MoveAnswer();
-        byte act = RustHost.InvGroupStep(ref g.Run, g.All, src, dst, same: g.From.Oid == g.To.Oid, answer,
+        byte act = RustHost.InvGroupStep(ref g.Run, g.All, src, dst, same: g.From.Oid == g.To.Oid, MoveAnswer(),
                                          (long)(now * 1000.0 / Stopwatch.Frequency), MovePace(), out int i);
-        if (was >= 0) RememberMove(g, g.Items[was], leg, answer, src.Seen, dst.Seen, ended: g.Run.Current != was);
+        if (g.Run.Note != 0) Remember(g, was, src.Seen, dst.Seen);
         switch (act)
         {
             case RustHost.InvStepSend: SendMove(g, g.Items[i]); break;
@@ -357,13 +388,15 @@ internal sealed partial class InventoryWindow
         }
     }
 
-    /// <summary>Keep what is known of a closed bag right as a move out of it or into it goes through.</summary>
-    private void RememberMove(ItemGroup g, in RustGroupItem it, byte leg, byte answer, bool srcSeen, bool dstSeen, bool ended)
+    /// <summary>Keep what is known of a closed bag right by what the queue learned of item <paramref name="i"/>.</summary>
+    private void Remember(ItemGroup g, int i, bool srcSeen, bool dstSeen)
     {
-        if (!srcSeen && (g.Hop ? leg == RustGroupRun.LegOut && g.Run.Leg == RustGroupRun.LegOn : ended && it.State == RustGroupItem.Moved))
-            _bags.Remove(g.From.Oid, it.Oid);
-        if (!srcSeen && leg == RustGroupRun.LegBack && ended && answer == RustHost.InvAnswerMoved) _bags.Add(g.From.Oid, it, it.X, it.Y);
-        if (!dstSeen && !g.Hop && ended && it.State == RustGroupItem.Moved) _bags.Add(g.To.Oid, it, it.ToX, it.ToY);
+        ref RustGroupItem it = ref g.Items[i];
+        byte note = g.Run.Note;
+        if ((note & RustGroupRun.NoteUnsure) != 0) { _bags.Forget(g.From.Oid); _bags.Forget(g.To.Oid); return; }
+        if (!srcSeen && (note & RustGroupRun.NoteLeft) != 0) _bags.Remove(g.From.Oid, it.Oid);
+        if (!srcSeen && (note & RustGroupRun.NoteBack) != 0) g.Joined |= !_bags.Add(g.From.Oid, it, g.Stacks[i], it.X, it.Y);
+        if (!dstSeen && (note & RustGroupRun.NoteEntered) != 0) g.Joined |= !_bags.Add(g.To.Oid, it, g.Stacks[i], it.ToX, it.ToY);
     }
 
     private void Send(InvActKind kind, uint oid, int x, int y, uint other)
@@ -388,17 +421,17 @@ internal sealed partial class InventoryWindow
         Send(InvActKind.Take, it.Oid, x, y, g.From.Oid);
     }
 
-    /// <summary>Send no more of a group. True while its current item still has to be brought back from the backpack; false when
-    /// there is nothing to wait for.</summary>
+    /// <summary>Send no more of a group. True while a move is still in flight, or its item has to be brought back from the
+    /// backpack; false when there is nothing to wait for.</summary>
     private static bool Halt(ItemGroup g)
     {
-        if (!g.Hop || g.Run.Current < 0) return false;
+        if (g.Run.Current < 0) return false;
         if (g.Run.Halted == 0) RustHost.InvGroupHalt(ref g.Run, g.All);
         return true;
     }
 
     private bool Reachable(GroupEnd e, long opened)
-        => e.InPack || (e.IsBag ? View(e, out _) : Loot.Open && Loot.Oid == e.Oid && Loot.OpenedAt == opened);
+        => e.InPack || (e.IsBag ? View(e, out _) : LootShown && Loot.Oid == e.Oid && Loot.OpenedAt == opened);
 
     /// <summary>The page a group moves to is the one the server streams, so that what it holds is up to date before each move
     /// and the move shows; asked for when it is not. A closed bag has no page to wait for.</summary>
@@ -417,49 +450,45 @@ internal sealed partial class InventoryWindow
     private void EndGroup(ItemGroup g, long now, string why)
     {
         _moving.Remove(g);
-        GroupsStale(now);
-        int stayed = g.Count - g.Run.Moved;
-        if (stayed == 0 || g.Quiet) return;
-        Refuse($"{g.Run.Moved} moved, {stayed} stayed: {(why.Length > 0 ? why : StayedWhy(g))}.");
-    }
-
-    private void GroupsStale(long now)
-    {
+        if (g.Joined) { _bags.Forget(g.From.Oid); _bags.Forget(g.To.Oid); }
         Model.Stale(now);
         if (Loot.Open) Loot.Stale(now);
+        if (g.Stopped) { Refuse($"Stopped: {g.Run.Moved} of {g.Landing} moved."); return; }
+        int stayed = g.Count - g.Run.Moved;
+        if (stayed > 0) Refuse($"{g.Run.Moved} moved, {stayed} stayed: {(why.Length > 0 ? why : StayedWhy(g))}.");
     }
 
     /// <summary>What kept the most items of a finished group from moving.</summary>
     private static string StayedWhy(ItemGroup g)
     {
         int most = 0;
-        string why = "they were moved elsewhere";
+        string why = "moved elsewhere meanwhile";
         void Count(byte state, byte alike, string say)
         {
             int n = 0;
             for (int i = 0; i < g.Count; i++) if (g.Items[i].State == state || g.Items[i].State == alike) n++;
             if (n > most) { most = n; why = say; }
         }
-        Count(RustGroupItem.Taken, RustGroupItem.Taken, "their places are taken");
-        Count(RustGroupItem.Outside, RustGroupItem.Outside, "that page is too small for them");
+        Count(RustGroupItem.Taken, RustGroupItem.Taken, "no free place there");
+        Count(RustGroupItem.Outside, RustGroupItem.Outside, "outside that page");
         Count(RustGroupItem.BagInBag, RustGroupItem.BagInBag, "a bag cannot go inside a bag");
-        Count(RustGroupItem.NoRoom, RustGroupItem.NoRoom, "the backpack has no room to pass them through");
-        Count(RustGroupItem.Refused, RustGroupItem.Silent, "the server refused them");
+        Count(RustGroupItem.NoRoom, RustGroupItem.NoRoom, "no room in the backpack to pass through");
+        Count(RustGroupItem.Refused, RustGroupItem.Refused, "refused by the server");
         return why;
     }
 
-    /// <summary>Stop every group on its way; what has moved stays moved. False when none is.</summary>
+    /// <summary>Stop every group on its way once the move in flight is answered; what has moved stays moved. False when none
+    /// is, or all are stopping already.</summary>
     internal bool StopGroups()
     {
-        int moved = 0, all = 0;
+        int all = 0;
         bool any = false;
-        foreach (ItemGroup g in _moving) { moved += g.Run.Moved; all += g.Landing; any |= !g.Quiet; }
+        foreach (ItemGroup g in _moving) { all += g.Landing; any |= !g.Stopped; }
         if (!any) return false;
-        for (int i = _moving.Count - 1; i >= 0; i--)
-            if (Halt(_moving[i])) _moving[i].Quiet = true;
-            else _moving.RemoveAt(i);
-        GroupsStale(Clock());
-        Refuse($"Stopped: {moved} of {all} moved.");
+        ItemGroup first = _moving[0];
+        _moving.RemoveRange(1, _moving.Count - 1);
+        first.Stopped = true; first.Landing = all;
+        if (!Halt(first)) EndGroup(first, Clock(), "");
         return true;
     }
 

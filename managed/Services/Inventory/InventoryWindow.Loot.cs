@@ -207,8 +207,9 @@ internal sealed partial class InventoryWindow
     /// <summary>Start Take all on the open container; a press while it runs changes nothing.</summary>
     private void StartTakeAll()
     {
-        if (TakingHere || GroupsMoving) return;
+        if (TakingHere) return;
         UiSound.PlayButton();
+        if (GroupsMoving) { Refuse("Wait until the items on their way have moved."); return; }
         _takeFrom = Loot.Oid; _takeOpened = Loot.OpenedAt; _takeOid = InventoryModel.Invalid; _taken = 0; _takeNext = 0;
         TakeAllTick(Clock());
     }
@@ -392,11 +393,7 @@ internal sealed partial class InventoryWindow
             InvAction? a = LootDrop(h, describe: false);
             Footprint(h, LootModel.Cols, LootModel.Rows, out int x, out int y);
             if (a is { Kind: InvActKind.Merge }) { int u = Loot.ItemAt(h.X, h.Y); x = Loot.Items[u].X; y = Loot.Items[u].Y; }
-            ChromeCol col = a is { Kind: InvActKind.Refused } ? Warn : Ok;
-            for (int dy = 0; dy < _dragH; dy++)
-                for (int dx = 0; dx < _dragW; dx++)
-                    if (x + dx < LootModel.Cols && (y + dy) / LootModel.Rows == y / LootModel.Rows && LootCellRect(x + dx, y + dy, out float cx0, out float cy0))
-                        Fill(lo, cx0 + 1f, cy0 + 1f, cx0 + Cell * s, cy0 + Cell * s, col, 0.35f);
+            CellsFill(loot: true, lo, x, y, _dragW, _dragH, y / LootModel.Rows, a is { Kind: InvActKind.Refused } ? Warn : Ok);
             return;
         }
         if (Loot.ItemAt(h.X, h.Y) is int i and >= 0 && LootCellRect(Loot.Items[i].X, Loot.Items[i].Y, out float ix, out float iy, Loot.Items[i].H))

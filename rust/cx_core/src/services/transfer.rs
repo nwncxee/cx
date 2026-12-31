@@ -1,10 +1,11 @@
 //! Moving a group of items between inventory grids with its layout kept: the shift a held group lands at, which of its
-//! items land, and the queue that asks the server for one move at a time (`InventoryWindow.Transfer.cs`).
+//! items land, and the queue that asks the server for one move at a time (`InventoryWindow.Groups.cs`).
 //!
 //! The server puts an item whose cell is taken into the first free one instead, so the check that a cell is free is made
 //! here, against what the grids show at the moment of each send.
 
 use super::inventory::{INVALID_OID, InvRect, MSG_BYTE_STREAM_START, MSG_FRAME_MARKER, fits_grid, rects_overlap};
+use super::store::{MSG_TYPE_BITS, MSG_TYPE_BYTE};
 
 /// The most items one page of either grid holds (a 10x6 backpack page of 1x1 items), rounded up.
 pub const GROUP_MAX: usize = 64;
@@ -56,19 +57,26 @@ const LEG_ON: u8 = 2;
 const LEG_RETURN: u8 = 3;
 const LEG_BACK: u8 = 4;
 
-/// How long a move waits on the server before it counts as unanswered (Take all's `TakeWaitSec`).
-pub const MOVE_WAIT_MS: i64 = 3_000;
+/// `GroupRun.note`: what the last step learned of the item it was about, for whoever keeps track of a closed bag: it has left
+/// the grid it came from; it is back there at its cell; it is in the grid it goes to at its cell; the server never answered,
+/// so it may be in either.
+pub const NOTE_LEFT: u8 = 1;
+pub const NOTE_BACK: u8 = 2;
+pub const NOTE_ENTERED: u8 = 4;
+pub const NOTE_UNSURE: u8 = 8;
+
+/// How long a move waits on the server before the queue gives up. The server puts a move behind whatever the creature is
+/// doing that cannot be interrupted, such as spells queued one after another, and still makes it when their turn is over.
+pub const MOVE_WAIT_MS: i64 = 20_000;
 /// How long a confirmed move waits to show in the grid it went to before it is taken to have joined a stack there.
 pub const MOVE_SHOW_MS: i64 = 1_000;
-/// Unanswered moves in a row after which the queue stops: the server is not listening.
-pub const MAX_SILENT: i32 = 2;
 
 /// `CNWMessage` major of the inventory messages, and the minors that answer a `RepositoryMove`.
 const MSG_MAJOR_INVENTORY: u8 = 0x0c;
 const MSG_INV_REPOSITORY_MOVE: u8 = 0x09;
 const MSG_INV_REPOSITORY_MOVE_CANCEL: u8 = 0x0a;
 /// The type tags a single-player `CNWMessage` opens its byte stream with (`CreateWriteMessage`); a multiplayer one has none.
-const MSG_SP_TAGS: [u8; 2] = [3, 1];
+const MSG_SP_TAGS: [u8; 2] = [MSG_TYPE_BYTE, MSG_TYPE_BITS];
 
 /// One item of a held or moving group. Rows are display rows counted through the pages of its grid.
 #[repr(C)]
@@ -204,11 +212,9 @@ pub struct GroupRun {
     /// The item in flight, -1 for none.
     pub current: i32,
     pub moved: i32,
-    /// Moves the server refused.
-    pub refused: i32,
-    /// Unanswered moves in a row.
-    pub silent: i32,
-    pub _pad2: i32,
+    /// `NOTE_*` bits, about the item that was current before the step.
+    pub note: u8,
+    pub _pad: [u8; 3],
     pub sent_at_ms: i64,
     pub next_at_ms: i64,
 }
@@ -239,18 +245,16 @@ impl GroupRun {
         self.next_at_ms = now_ms.saturating_add(pace_ms.max(0));
     }
 
-    /// The item in flight ended as `state`; false when the server has gone silent.
+    /// The item in flight ended as `state`; false when the server never answered.
     fn finish(&mut self, it: &mut GroupItem, state: u8) -> bool {
         it.state = state;
         self.current = -1;
         self.leg = LEG_LAST;
-        match state {
-            ITEM_MOVED => self.moved += 1,
-            ITEM_REFUSED => self.refused += 1,
-            _ => {}
+        if state == ITEM_MOVED {
+            self.moved += 1;
+            self.note |= NOTE_ENTERED | if self.hop == 0 { NOTE_LEFT } else { 0 };
         }
-        self.silent = if state == ITEM_SILENT { self.silent + 1 } else { 0 };
-        self.silent < MAX_SILENT
+        state != ITEM_SILENT
     }
 
     /// How the move in flight ended, None while the server has not finished it.
@@ -296,6 +300,7 @@ impl GroupRun {
             LEG_OUT => match answer {
                 ANSWER_MOVED => {
                     self.leg = LEG_ON;
+                    self.note = NOTE_LEFT;
                     return WAIT;
                 }
                 ANSWER_REFUSED => ITEM_NO_ROOM,
@@ -327,6 +332,11 @@ impl GroupRun {
                 if answer == ANSWER_NONE && !late {
                     return WAIT;
                 }
+                self.note = match answer {
+                    ANSWER_MOVED => NOTE_BACK,
+                    ANSWER_NONE => NOTE_UNSURE,
+                    _ => 0,
+                };
                 items[i].state
             }
             _ => match self.settled(&items[i], src, dst, same, answer, now_ms) {
@@ -342,6 +352,7 @@ impl GroupRun {
         if self.finish(&mut items[i], ended) {
             return None;
         }
+        self.note = NOTE_UNSURE;
         self.running = 0;
         Some((STEP_STOPPED, -1))
     }
@@ -359,6 +370,7 @@ impl GroupRun {
         now_ms: i64,
         pace_ms: i64,
     ) -> (u8, i32) {
+        self.note = 0;
         if self.running == 0 {
             return (STEP_WAIT, -1);
         }
@@ -606,6 +618,8 @@ mod tests {
             let mut run = GroupRun::default();
             run.start(self.hop);
             let (mut due, mut answer, mut sends) = (None, ANSWER_NONE, Vec::new());
+            // What the notes alone say each side holds.
+            let (mut src_book, mut dst_book) = (oids(&self.src), oids(&self.dst));
             for frame in 0..60_000i64 {
                 if let Some((at, asked, i)) = due
                     && frame >= at
@@ -617,7 +631,20 @@ mod tests {
                 let from = if self.same { self.dst_size } else { BAG };
                 let dst = GridView { seen: dst_seen, ..view(&self.dst, self.dst_size, 6) };
                 let now = frame * 16;
-                match run.step(items, &view(src, from, 6), &dst, self.same, answer, now, pace) {
+                let was = run.current;
+                let step = run.step(items, &view(src, from, 6), &dst, self.same, answer, now, pace);
+                assert!(was >= 0 || run.note == 0);
+                if run.note & NOTE_LEFT != 0 {
+                    src_book.retain(|&oid| oid != items[was as usize].oid);
+                }
+                if run.note & NOTE_BACK != 0 {
+                    src_book.push(items[was as usize].oid);
+                }
+                if run.note & NOTE_ENTERED != 0 {
+                    dst_book.push(items[was as usize].oid);
+                }
+                assert_eq!(run.note & NOTE_UNSURE != 0, step.0 == STEP_STOPPED);
+                match step {
                     (asked @ (STEP_SEND | STEP_LIFT | STEP_BACK), i) => {
                         assert!(due.is_none(), "one move in flight");
                         due = Some((frame + lag, asked, i as usize));
@@ -628,7 +655,14 @@ mod tests {
                         }
                     }
                     (STEP_WAIT, _) => {}
-                    (end, _) => return (run, end, sends),
+                    (end, _) => {
+                        if !self.same && !self.deaf {
+                            src_book.sort_unstable();
+                            dst_book.sort_unstable();
+                            assert_eq!((src_book, dst_book), (oids(&self.src), oids(&self.dst)), "the notes tell where everything is");
+                        }
+                        return (run, end, sends);
+                    }
                 }
             }
             panic!("the queue never ended");
@@ -678,14 +712,26 @@ mod tests {
         place_group(&mut g, &whole(BAG, 0), None, &view(&[], BAG, 1), 0, false);
         let mut server = Server { src: src.clone(), dst_size: BAG, cursed: vec![2, 4], ..Server::default() };
         let (run, end, sends) = server.run(&mut g, 3, 100, true);
-        assert_eq!((end, run.moved, run.refused, sends.len()), (STEP_DONE, 3, 2, 5));
+        assert_eq!((end, run.moved, sends.len()), (STEP_DONE, 3, 5));
+        assert_eq!((g[1].state, g[3].state), (ITEM_REFUSED, ITEM_REFUSED));
         assert!(sends[4] < 1_000, "a refusal is not waited out");
 
         let mut g = group(&src, 5, 0);
         place_group(&mut g, &whole(BAG, 0), None, &view(&[], BAG, 1), 0, false);
         let mut server = Server { src, dst_size: BAG, deaf: true, ..Server::default() };
         let (run, end, sends) = server.run(&mut g, 3, 100, true);
-        assert_eq!((end, run.moved, sends.len()), (STEP_STOPPED, 0, MAX_SILENT as usize));
+        assert_eq!((end, run.moved, sends.len()), (STEP_STOPPED, 0, 1), "one move is out, and no other is sent after it");
+    }
+
+    #[test]
+    fn a_halt_sees_the_move_in_flight_through() {
+        let src: Vec<InvRect> = (0..4).map(|k| rect(1 + k, k as i32, 0, 1, 1)).collect();
+        let mut g = group(&src, 5, 0);
+        place_group(&mut g, &whole(BAG, 0), None, &view(&[], BAG, 1), 0, false);
+        let mut server = Server { src, dst_size: BAG, halt_at: 2, ..Server::default() };
+        let (run, end, sends) = server.run(&mut g, 30, 0, false);
+        assert_eq!((end, run.moved, sends.len()), (STEP_DONE, 2, 2));
+        assert_eq!((g[2].state, server.dst.len()), (ITEM_HALTED, 2));
     }
 
     #[test]
@@ -751,7 +797,7 @@ mod tests {
         let (mut server, mut g) = through(1);
         server.cursed = vec![2];
         let (run, end, _) = server.run(&mut g, 2, 0, true);
-        assert_eq!((end, run.moved, run.refused), (STEP_DONE, 2, 1));
+        assert_eq!((end, run.moved, g[1].state), (STEP_DONE, 2, ITEM_REFUSED));
         assert_eq!((oids(&server.dst), server.src.clone(), server.pack.len()), (vec![1, 3], vec![rect(2, 2, 1, 1, 1)], 0));
 
         // Halted as the second item is lifted out (the third send).

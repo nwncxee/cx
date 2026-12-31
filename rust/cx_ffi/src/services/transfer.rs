@@ -156,7 +156,7 @@ mod tests {
     fn abi_struct_sizes_and_alignments() {
         assert_eq!((size_of::<GroupItem>(), align_of::<GroupItem>()), (32, 4));
         assert_eq!((size_of::<GroupHold>(), align_of::<GroupHold>()), (24, 4));
-        assert_eq!((size_of::<GroupRun>(), align_of::<GroupRun>()), (40, 8));
+        assert_eq!((size_of::<GroupRun>(), align_of::<GroupRun>()), (32, 8));
         assert_eq!((size_of::<GridArg>(), align_of::<GridArg>()), (32, 8));
     }
 

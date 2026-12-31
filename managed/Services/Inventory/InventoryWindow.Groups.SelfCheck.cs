@@ -51,7 +51,7 @@ internal sealed partial class InventoryWindow
                 InventoryWindow w = _b.W;
                 w.BagView(out int first, out int last);
                 if (w.Model.Want(first, last, _b.Now, 0) is int want and >= 0) { w.Model.Ask(want, _b.Now); w.Model.Arrived(want); }
-                w.Tick();
+                if (w.Open) w.Tick(); else w.SettleGroups();
             }
         }
 
@@ -157,7 +157,7 @@ internal sealed partial class InventoryWindow
         GroupClick(b, w.W + LootMoveAt, 12f);
         GroupClick(b, b.Cx(3), b.Cy(2));
         server.Run(4f);
-        check.Expect(server.Moves() == "Take:603@6,4>500" && w.Loot.Count == 2 && server.Said() == "1 moved, 2 stayed: their places are taken.",
+        check.Expect(server.Moves() == "Take:603@6,4>500" && w.Loot.Count == 2 && server.Said() == "1 moved, 2 stayed: no free place there.",
                      $"items whose places are taken stay ({server.Moves()}; '{server.Said()}')");
 
         // Given a held page
@@ -220,7 +220,7 @@ internal sealed partial class InventoryWindow
         GroupClick(b, w.W + LootMoveAt, 12f);
         GroupClick(b, b.Cx(5), b.Cy(0));
         server.Run(4f);
-        check.Expect(server.Moves() == "Put:602@3,0>6b Put:603@6,4>6b" && w.Loot.Count == 1 && server.Said() == "2 moved, 1 stayed: their places are taken.",
+        check.Expect(server.Moves() == "Put:602@3,0>6b Put:603@6,4>6b" && w.Loot.Count == 1 && server.Said() == "2 moved, 1 stayed: no free place there.",
                      $"a closed bag takes what fits beside what it held ({server.Moves()}; '{server.Said()}')");
 
         // Given that bag, closed, now with the gem, the shield and the ring
@@ -259,6 +259,142 @@ internal sealed partial class InventoryWindow
                      $"a chest closed midway sends the item in the backpack home (out {out1}; {server.Moves()}; {w._bags.Of(Bag).Length} in the bag; '{server.Said()}')");
     }
 
+    /// <summary>The bag, open and then closed by the chest opening, holds <paramref name="items"/>.</summary>
+    private static void GroupBag(Bench b, params InvItem[] items)
+    {
+        LootModel l = b.W.Loot;
+        l.Reset(Bag, b.Now); l.IsItem = true; l.Fresh[0] = true;
+        items.CopyTo(l.Items, 0);
+        l.Count = items.Length;
+        b.W.Tick();
+        GroupChest(b);
+    }
+
+    /// <summary>A move cut short in flight: what is known of a closed bag stays right, or the bag is forgotten. Oracle: where
+    /// the stand-in server left each item.</summary>
+    private static void GroupCuts(Checker check, Bench b)
+    {
+        InventoryWindow w = b.W;
+        var server = new GroupServer(b);
+        var gem = new InvItem { Oid = Gem, X = 1, Y = 1, W = 1, H = 1 };
+        var potions = new InvItem { Oid = Gem, X = 6, Y = 0, W = 1, H = 1, BaseId = 49, Stackable = true, Stack = 5 };
+        void Pack() { GroupClick(b, w.W + LootMoveAt, 12f); GroupClick(b, b.Cx(5), b.Cy(0)); }
+
+        // Given a chest's page on its way into a closed bag, its first item not answered yet
+        // When the player presses Escape
+        // Then that item is seen into the bag, no other follows, and a second Escape is free to close the chest
+        GroupBag(b);
+        Pack();
+        server.Run(0.05f);
+        bool esc = w.Key(0x1B), again = w.StopGroups();   // not-an-offset: SDLK_ESCAPE
+        server.Run(2f);
+        check.Expect(esc && !again && server.Sent.Count == 1 && w._bags.Of(Bag).Length == 1 && w._bags.Of(Bag)[0].Oid == Mail && server.Said() == "Stopped: 1 of 3 moved.",
+                     $"a stop sees the move in flight through (esc {esc}, again {again}; {server.Moves()}; {w._bags.Of(Bag).Length} in the bag; '{server.Said()}')");
+
+        // Given a group of a closed bag on its way into a chest, one item in the backpack
+        // When the inventory window closes
+        // Then that item still goes back to its place in the bag
+        GroupBag(b, gem);
+        w.Loot.Count = 0;
+        server.Clear();
+        GroupClick(b, b.Cx(5), b.Cy(0), SdlKeymod.Shift);
+        GroupClick(b, GroupLootX(b, 3), GroupLootY(2));
+        server.Run(0.3f);
+        bool out1 = w.Model.Find(Gem) >= 0;
+        w.Hide();
+        server.Run(2f);
+        check.Expect(out1 && server.Moves(InvActKind.Put) == "Put:c9@1,1>6b" && w._bags.Of(Bag).Length == 1 && w.Model.Find(Gem) < 0 && !w.GroupsMoving,
+                     $"a closed window still sends the item home (out {out1}; {server.Moves()}; {w._bags.Of(Bag).Length} in the bag)");
+        w.Show();
+
+        // Given a closed bag with a stack of potions, and a chest with more of the same
+        // When the chest's page goes into the bag
+        // Then the bag has to be opened again: the server may have made one stack of the two
+        GroupBag(b, potions);
+        w.Loot.Items[0] = potions with { Oid = Ring, X = 0 }; w.Loot.Count = 1;
+        server.Clear();
+        Pack();
+        server.Run(2f);
+        check.Expect(server.Moves() == "Put:603@0,0>6b" && !w._bags.Knows(Bag), $"a stack that may have joined another leaves the bag unknown ({server.Moves()})");
+
+        // Given a bag whose contents are known, and an open one
+        // When the player moves an item into it by hand and it closes at once, and later when it stays open
+        // Then it is not known at first, and known again once it has shown what came of the move
+        GroupBag(b, gem);
+        bool before = w._bags.Knows(Bag);
+        w.Loot.Reset(Bag, b.Now); w.Loot.IsItem = true; w.Loot.Fresh[0] = true; w.Loot.Count = 0;
+        w.MarkPending(new InvAction(InvActKind.Put, Belt, X: 0, Y: 0, Other: Bag));
+        w.Tick();
+        bool at = w._bags.Knows(Bag);
+        server.Run(1.2f);
+        check.Expect(before && !at && w._bags.Knows(Bag), $"a move by hand leaves an open bag unknown until it settles (before {before}, at once {at}, later {w._bags.Knows(Bag)})");
+
+        // Given a known bag
+        // When it leaves the backpack
+        // Then it is not known any more
+        w.Loot.Reset(InventoryModel.Invalid, b.Now);
+        int i = w.Model.Find(Bag);
+        InvItem bag = w.Model.Items[i];
+        w.Model.Items[i] = w.Model.Items[--w.Model.Count]; w.Model.Epoch++;
+        w.Tick();
+        w.Model.Items[w.Model.Count++] = bag; w.Model.Epoch++;
+        check.Expect(!w._bags.Knows(Bag), "a bag that left the backpack is not known when it comes back");
+
+        // Given a server that never answers
+        // When a page goes into a closed bag
+        // Then the queue gives up, and the bag has to be opened again
+        GroupBag(b, gem);
+        w.Loot.Count = 1; w.Loot.Items[0] = new InvItem { Oid = Ring, X = 6, Y = 4, W = 1, H = 1 };
+        server.Clear();
+        server.Deaf = true;
+        Pack();
+        server.Run(22f);
+        check.Expect(server.Sent.Count == 1 && !w.GroupsMoving && !w._bags.Knows(Bag), $"an unanswered move leaves the bag unknown ({server.Sent.Count} sent)");
+    }
+
+    /// <summary>Items picked with a box: only where they were picked, and only until Escape. Oracle: the stock drag, which moves
+    /// the one item under the pointer.</summary>
+    private static void GroupPicks(Checker check, Bench b)
+    {
+        InventoryWindow w = b.W;
+        void Box()
+        {
+            w.MouseButton(true, 1, b.Cx(8), b.Cy(0), 0);
+            w.MouseMove(b.Cx(4), b.Cy(0)); w.MouseButton(false, 1, b.Cx(4), b.Cy(0), 0);
+        }
+
+        // Given three items picked with a box, one of which has since gone into the open chest
+        // When the player drags that one
+        // Then it alone moves, and the others stay
+        GroupChest(b);
+        Box();
+        int picked = w._pickedCount, at = w.Model.Find(Potion);
+        w.Loot.Items[0] = w.Model.Items[at] with { X = 0, Y = 0 }; w.Loot.Count = 1;
+        w.Model.Items[at] = w.Model.Items[--w.Model.Count];
+        b.Drag(GroupLootX(b, 0), GroupLootY(0), b.Cx(4), b.Cy(3));
+        check.Expect(picked == 3 && !w.Holding && b.Acts.Count == 1 && b.Acts[0] is { Kind: InvActKind.Take, Oid: Potion },
+                     $"a picked item that moved on drags alone (picked {picked}; {Said(b.Acts)})");
+
+        // Given a worn helmet that was picked with a box while it was in the backpack
+        // When the player drags it off its slot
+        // Then it is taken off, and nothing else moves
+        Box();
+        w._picked[w._pickedCount++] = WornHelm;
+        b.Drag(b.SlotX("head"), b.SlotY("head"), b.Cx(8), b.Cy(3));
+        check.Expect(b.Acts.Count == 1 && b.Acts[0] is { Kind: InvActKind.Unequip, Oid: WornHelm }, $"a worn item drags alone ({Said(b.Acts)})");
+
+        // Given a box being dragged beside an open chest
+        // When the player presses Escape
+        // Then the box ends with nothing picked, and the chest and the window stay open
+        b.Acts.Clear();
+        w.MouseButton(true, 1, b.Cx(9), b.Cy(5), 0);
+        w.MouseMove(b.Cx(4), b.Cy(0));
+        bool mid = w.MidGesture, esc = w.Key(0x1B);   // not-an-offset: SDLK_ESCAPE
+        w.MouseButton(false, 1, b.Cx(4), b.Cy(0), 0);
+        check.Expect(mid && esc && !w.MidGesture && w._pickedCount == 0 && w.Open && w.LootShown && b.Acts.Count == 0,
+                     $"Escape ends the box alone (mid {mid}, esc {esc}; {Said(b.Acts)})");
+    }
+
     /// <summary>What ends or refuses a group's moves. Oracle: the server's own rules, as each Given states them.</summary>
     private static void GroupEnds(Checker check, Bench b)
     {
@@ -273,7 +409,7 @@ internal sealed partial class InventoryWindow
         server.Refuses.Add(Shield);
         MoveChest(1);
         server.Run(4f);
-        check.Expect(server.Sent.Count == 3 && w.Loot.Count == 1 && server.Said() == "2 moved, 1 stayed: the server refused them.",
+        check.Expect(server.Sent.Count == 3 && w.Loot.Count == 1 && server.Said() == "2 moved, 1 stayed: refused by the server.",
                      $"a refused item does not hold up the rest ({server.Moves()}; '{server.Said()}')");
         server.Refuses.Clear();
 
@@ -303,14 +439,16 @@ internal sealed partial class InventoryWindow
 
         // Given a server that answers nothing
         // When a page moves
-        // Then the queue gives up after two moves rather than sending the rest
+        // Then the queue gives up after one move rather than sending the rest
         GroupChest(b);
         server.Clear();
         server.Deaf = true;
         MoveChest(4);
+        server.Run(15f);
+        bool waits = w.GroupsMoving;
         server.Run(10f);
-        check.Expect(server.Sent.Count == 2 && !w.GroupsMoving && server.Said().EndsWith("the server does not answer."),
-                     $"an unanswering server is asked twice ({server.Sent.Count} sent; '{server.Said()}')");
+        check.Expect(waits && server.Sent.Count == 1 && !w.GroupsMoving && server.Said().EndsWith("the server does not answer."),
+                     $"an unanswering server is asked once (waits {waits}; {server.Sent.Count} sent; '{server.Said()}')");
         server.Deaf = false;
 
         // Given a held page

@@ -9,7 +9,7 @@
 # Given a chest with ten items of several sizes, an empty bag opened once, and the CX inventory
 # When the player presses Move page and clicks the bag, shift-clicks the bag and clicks the chest, moves the page to the
 #   backpack's second page, that page to the third, and the third back to the chest
-# Then the server moves all ten items each time, to the cells the window named, and refuses none
+# Then the server moves all ten items each time and refuses none (the screenshots show the layout, which NWScript cannot read)
 set -u
 # shellcheck disable=SC2016 # each check is a condition check() evals
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"

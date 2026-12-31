@@ -459,15 +459,20 @@ internal sealed partial class InventoryWindow
         }
     }
 
-    /// <summary>The <paramref name="w"/>x<paramref name="h"/> cells from (<paramref name="x"/>, global <paramref name="y"/>) that
-    /// are in view and on that page, filled <paramref name="col"/>: where a dragged item lands.</summary>
+    /// <summary>Where a dragged item lands in the backpack, filled <paramref name="col"/>.</summary>
     private void FootprintFill(VertexBatch gridOver, int x, int y, int w, int h, ChromeCol col)
+        => CellsFill(loot: false, gridOver, x, y, w, h, y / InventoryModel.Rows, col);
+
+    /// <summary>The <paramref name="w"/>x<paramref name="h"/> cells from (<paramref name="x"/>, global <paramref name="y"/>) that
+    /// are in view and on page <paramref name="page"/> of the backpack or the open container, filled <paramref name="col"/>.</summary>
+    private void CellsFill(bool loot, VertexBatch b, int x, int y, int w, int h, int page, ChromeCol col)
     {
-        float s = S;
-        for (int dy = 0; dy < h; dy++)
-            for (int dx = 0; dx < w; dx++)
-                if (x + dx < InventoryModel.Cols && CellRect(x + dx, y + dy, out float cx0, out float cy0) && (y + dy) / InventoryModel.Rows == y / InventoryModel.Rows)
-                    Fill(gridOver, cx0 + 1f, cy0 + 1f, cx0 + Cell * s, cy0 + Cell * s, col, 0.35f);
+        int cols = loot ? LootModel.Cols : InventoryModel.Cols, rows = loot ? LootModel.Rows : InventoryModel.Rows;
+        float c = Cell * S;
+        for (int cy = Math.Max(y, page * rows); cy < Math.Min(y + h, (page + 1) * rows); cy++)
+            for (int cx = Math.Max(0, x); cx < Math.Min(x + w, cols); cx++)
+                if (loot ? LootCellRect(cx, cy, out float x0, out float y0) : CellRect(cx, cy, out x0, out y0))
+                    Fill(b, x0 + 1f, y0 + 1f, x0 + c, y0 + c, col, 0.35f);
     }
 
     /// <summary>The item tooltip, into a batch of its own that the service draws in the popup band, over NUI and every window.</summary>

@@ -50,6 +50,8 @@ internal sealed partial class InventoryWindow
         Suite(log, "InventoryWindow.GroupsSelfCheck.Pages", GroupPages);
         Suite(log, "InventoryWindow.GroupsSelfCheck.Bags", GroupBags);
         Suite(log, "InventoryWindow.GroupsSelfCheck.Ends", GroupEnds);
+        Suite(log, "InventoryWindow.GroupsSelfCheck.Cuts", GroupCuts);
+        Suite(log, "InventoryWindow.GroupsSelfCheck.Picks", GroupPicks);
         Suite(log, "InventoryWindow.SearchSelfCheck.Clear", SearchClears);
         Suite(log, "InventoryWindow.SearchSelfCheck.ContainerPages", SearchLoadsPages);
         Suite(log, "InventoryWindow.SearchSelfCheck.FirstMatch", SearchFindsMatch);

@@ -220,7 +220,6 @@ internal sealed partial class InventoryWindow
         CancelGrab();
         CancelHold();
         StopGroups();
-        _moving.Clear();
         _band = _pressedPicked = false; _pickedCount = 0;
         _scrolling = _lootScrolling = _passedRight = false; _ownedButtons = 0; SearchFocused = false; _tip.Cut();
         Mover.Cancel();
@@ -699,7 +698,7 @@ internal sealed partial class InventoryWindow
             return true;
         }
         if (GroupsOn && h.Kind == InvHitKind.Cell && (mods & SdlKeymod.Shift) != 0 && Info(oid).Container) { LiftBag(oid); return true; }
-        _pressedPicked = GroupsOn && Picked(oid);
+        _pressedPicked = GroupsOn && h.Kind != InvHitKind.Slot && PickedAt(loot, Info(oid));
         if (!_pressedPicked) _pickedCount = 0;
 
         RustHost.InvGrabPressLeft(ref _grab, onItem: true, sameItem: false, clicks: clicks);
@@ -767,7 +766,7 @@ internal sealed partial class InventoryWindow
         if (key == KeyEscape)
         {
             if (CancelGrab() || CancelHold() || StopGroups()) return true;
-            if (_pickedCount > 0) { _pickedCount = 0; return true; }
+            if (_band || _pickedCount > 0) { _band = false; _pickedCount = 0; return true; }
             if (SearchFocused) { Search = ""; SearchFocused = false; return true; }
             if (LootShown && InventoryKnobs.EscClosesContainerFirst.V) { Act?.Invoke(new InvAction(InvActKind.CloseLoot, Other: Loot.Oid)); return true; }
             Act?.Invoke(new InvAction(InvActKind.Close));
@@ -1171,8 +1170,15 @@ internal sealed partial class InventoryWindow
     private void Touch(in InvAction a)
     {
         long now = Clock();
-        if (a.Other != 0 && a.X == AutoCell && a.Kind is InvActKind.Put or InvActKind.Unequip) _bags.Forget(a.Other);
         if (OnTheMove(a.Oid)) return;
+        if (a.Kind is InvActKind.Take or InvActKind.Put or InvActKind.Merge or InvActKind.Split or InvActKind.Equip or InvActKind.Unequip
+                   or InvActKind.Drop or InvActKind.Sell or InvActKind.SellMulti)
+        {
+            // By hand, the server's to place: a bag it takes from or puts into, and a bag that itself goes, is not known any more.
+            _bags.Forget(a.Oid);
+            _bags.Forget(a.Other);
+            if (LootShown) _bags.Forget(Loot.Oid, now + (long)(BagSettleSec * Stopwatch.Frequency));
+        }
         switch (a.Kind)
         {
             case InvActKind.Move or InvActKind.Unequip or InvActKind.Take or InvActKind.Put when a.X == AutoCell:

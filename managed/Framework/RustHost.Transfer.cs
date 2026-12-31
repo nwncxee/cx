@@ -28,17 +28,19 @@ internal struct RustGroupHold
     private byte _p0, _p1, _p2;
 }
 
-/// <summary>The queue that moves a group, one move in flight. <see cref="Hop"/>: each item goes by way of the backpack, and
-/// <see cref="Leg"/> says how far the current one is.</summary>
+/// <summary>The queue that moves a group, one move in flight. <see cref="Hop"/>: each item goes by way of the backpack.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustGroupRun
 {
-    /// <summary><see cref="Leg"/>: on its way out into the backpack; there, to go on; on its way back into its bag.</summary>
-    public const byte LegOut = 1, LegOn = 2, LegBack = 4;
+    /// <summary><see cref="Note"/> bits: it left the grid it came from; it is back there; it is in the one it goes to; the
+    /// server never answered, so it may be in either.</summary>
+    public const byte NoteLeft = 1, NoteBack = 2, NoteEntered = 4, NoteUnsure = 8;
 
     public byte Running, Hop, Leg, Halted;
-    public int Current, Moved, Refused, Silent;
-    private int _p3;
+    public int Current, Moved;
+    /// <summary>What the last step learned of the item that was current before it.</summary>
+    public byte Note;
+    private byte _p0, _p1, _p2;
     public long SentAtMs, NextAtMs;
 }
 
@@ -70,9 +72,9 @@ public static unsafe partial class RustHost
 {
     /// <summary>The most items a group holds (<c>GROUP_MAX</c>).</summary>
     internal const int InvGroupMax = 64;
-    /// <summary>What a queue step asks for: nothing; an item sent to its place; the end; the end, the server not answering; an
+    /// <summary>What a queue step asks for, 0 for nothing: an item sent to its place; the end; the end, the server not answering; an
     /// item put anywhere in the backpack; an item put back where it was in its bag.</summary>
-    internal const byte InvStepWait = 0, InvStepSend = 1, InvStepDone = 2, InvStepStopped = 3, InvStepLift = 4, InvStepBack = 5;
+    internal const byte InvStepSend = 1, InvStepDone = 2, InvStepStopped = 3, InvStepLift = 4, InvStepBack = 5;
     /// <summary>The server's answer to the move in flight.</summary>
     internal const byte InvAnswerNone = 0, InvAnswerMoved = 1, InvAnswerRefused = 2;
 
