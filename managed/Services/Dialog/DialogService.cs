@@ -185,6 +185,7 @@ public sealed unsafe partial class DialogService : IExtenderService
         OnSoftClose = (nuint)(delegate* unmanaged[Cdecl]<void>)&OnRustSoftClose,
         OnEntry = (nuint)(delegate* unmanaged[Cdecl]<nint, byte*, nuint, uint, uint, void>)&OnRustShowEntry,
         OnReplies = (nuint)(delegate* unmanaged[Cdecl]<nint, int, nint, nint, int, uint, int, void>)&OnRustShowReplies,
+        OnLeave = (nuint)(delegate* unmanaged[Cdecl]<void>)&OnRustLeave,
     };
 
     public void Initialize(ExtenderLog log, HookService hooks)
@@ -240,6 +241,13 @@ public sealed unsafe partial class DialogService : IExtenderService
     {
         try { SoftClose(); }
         catch (System.Exception e) { _log?.Info($"[dialog] soft-close fault: {e.Message}"); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void OnRustLeave()
+    {
+        try { Leave(); }
+        catch (System.Exception e) { _log?.Info($"[dialog] leave fault: {e.Message}"); }
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
@@ -553,7 +561,7 @@ public sealed unsafe partial class DialogService : IExtenderService
         RustDialogKeyAction act = RustHost.DialogClassifyKey(_visible, _open, sdlKey, (mods & SdlKeymod.Ctrl) != 0);
         switch (act.Kind)
         {
-            case 1: if (_open) SendEscape(); SoftClose(); return true;
+            case 1: Leave(); return true;
             case 2: Copy(); return true;
             case 3: return true;
             case 4: Select(act.ReplyDisplayIndex); return true;
@@ -822,6 +830,14 @@ public sealed unsafe partial class DialogService : IExtenderService
             lock (_built.Sync) text = _npcText;
         }
         SelectableText.Copy(text);   // framework clipboard capability; no-op on empty / unresolved symbol
+    }
+
+    /// <summary>Leave the conversation as the stock panel's Escape does, for the key and for a store that opens:
+    /// its escape reply unless a pick is still unanswered, then the window fades out.</summary>
+    private static void Leave()
+    {
+        if (_open) SendEscape();
+        SoftClose();
     }
 
     /// <summary>The stock panel's Escape: the node's first reply on a continue node, else the abort reply; End Dialog
@@ -1631,6 +1647,7 @@ public sealed unsafe partial class DialogService : IExtenderService
 
         log.Info(check.Ok ? "DialogService.SelfCheck: passed" : "DialogService.SelfCheck: FAILED");
         EscapeSelfCheck(log);
+        StoreSelfCheck(log);
         EscapeApprovedExamples(log);
         RebuildConcurrencySelfCheck(log);
     }

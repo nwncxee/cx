@@ -2899,6 +2899,10 @@ internal static unsafe class SymbolMap
     /// <summary><c>CClientExoApp::GetWorldStore()</c> @0x6371e0 (Windows rva 0x6ac320): the client's active <c>CNWCStore*</c>.</summary>
     [Fn("CNWCStore(CClientExoApp this)")]
     public const string GetWorldStore = "_ZN13CClientExoApp13GetWorldStoreEv";
+    /// <summary><c>CNWCStore::InitializeStorePanel()</c> @0x80b9c0 (Windows rva 0x8418f0): makes and shows the store panel, once
+    /// per opening. It first runs <c>ResetGuiState(0x800)</c> twice, which deactivates the top popups, the stock dialog among them.</summary>
+    [Fn("void(CNWCStore this)")]
+    public const string StoreInitializePanel = "_ZN9CNWCStore20InitializeStorePanelEv";
     /// <summary><c>CClientExoApp::GetOtherInventoryPanel()</c> @0x637ca0 (Windows rva 0x6abfd0): henchman/associate inventory panel.</summary>
     [Fn("CPanelInventory(CClientExoApp this)")]
     public const string GetOtherInventoryPanel = "_ZN13CClientExoApp22GetOtherInventoryPanelEv";
@@ -4220,6 +4224,7 @@ internal static unsafe class SymbolMap
         [ActiveStorePanel]       = At(),   // OnDeactivate zeroes it, then the store's +0x178 and panel +0x170 (Linux +0x198, +0x190)
         [StoreMouseoverInventoryItem] = At(), // TLK 61619, the 33-char name cut, markup +0x17c/+0x180, cap +0x18c, label +0x468
         [GetWorldStore]          = At(),   // called by HandleMouseoverInventoryItem, HandleMouseoverStoreItem, and OnDeactivate
+        [StoreInitializePanel]   = At(),   // news the panel into +0x170 when null, ResetGuiState(0x800) twice (rva 0x6fa7b0), as Linux
         [GetOtherInventoryPanel] = At(),   // called by RadialMenuItemBuy, HandleInventorySingleClick, and OnActivate
         [StoreIsRestrictedBuyItem] = At(), // called by HandleMouseoverInventoryItem (rva 0x97bc20)
         [StoreBoxSingleClick]    = At(),   // CGuiStoreInvBox::HandleInventorySingleClick: calls RequestBuy (rva 0x882cc0)

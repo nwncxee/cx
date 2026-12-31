@@ -536,6 +536,7 @@ global using unsafe SendStoreRequestSellFn = delegate* unmanaged<nint, uint, voi
 global using unsafe SendStoreRequestBuyFn = delegate* unmanaged<nint, uint, byte, byte, uint, void>;
 global using unsafe StoreMouseoverInventoryItemFn = delegate* unmanaged<nint, uint, void>;
 global using unsafe GetWorldStoreFn = delegate* unmanaged<nint, nint>;
+global using unsafe StoreInitializePanelFn = delegate* unmanaged<nint, void>;
 global using unsafe GetOtherInventoryPanelFn = delegate* unmanaged<nint, nint>;
 global using unsafe StoreIsRestrictedBuyItemFn = delegate* unmanaged<nint, int, int>;
 global using unsafe StoreBoxSingleClickFn = delegate* unmanaged<nint, nint, int>;
@@ -3259,6 +3260,8 @@ public readonly unsafe partial struct CNWCStore(IntPtr ptr)
     public ref int Open => ref *(int*)(Ptr + EngineLayout.StoreOpen);
     /// <inheritdoc cref="EngineLayout.StoreGold"/>
     public ref int StoreGold => ref *(int*)(Ptr + EngineLayout.StoreGold);
+    /// <inheritdoc cref="SymbolMap.StoreInitializePanel"/>
+    public void StoreInitializePanel() => EngineFn.StoreInitializePanel(Ptr);
     /// <inheritdoc cref="SymbolMap.StoreIsRestrictedBuyItem"/>
     public int StoreIsRestrictedBuyItem(int baseItem) => EngineFn.StoreIsRestrictedBuyItem(Ptr, baseItem);
     /// <inheritdoc cref="EngineLayout.StorePanel"/>
@@ -7768,6 +7771,10 @@ public static unsafe class EngineFn
     private static bool _GetWorldStoreDone;
     /// <inheritdoc cref="SymbolMap.GetWorldStore"/>
     public static GetWorldStoreFn GetWorldStore => (GetWorldStoreFn)(_GetWorldStoreDone ? _GetWorldStore : Resolve(ref _GetWorldStore, ref _GetWorldStoreDone, SymbolMap.GetWorldStore));
+    private static IntPtr _StoreInitializePanel;
+    private static bool _StoreInitializePanelDone;
+    /// <inheritdoc cref="SymbolMap.StoreInitializePanel"/>
+    public static StoreInitializePanelFn StoreInitializePanel => (StoreInitializePanelFn)(_StoreInitializePanelDone ? _StoreInitializePanel : Resolve(ref _StoreInitializePanel, ref _StoreInitializePanelDone, SymbolMap.StoreInitializePanel));
     private static IntPtr _GetOtherInventoryPanel;
     private static bool _GetOtherInventoryPanelDone;
     /// <inheritdoc cref="SymbolMap.GetOtherInventoryPanel"/>
@@ -11512,6 +11519,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.GetWorldStore"/>; returns the slot holding the next layer, or null.</summary>
     public static GetWorldStoreFn* ChainGetWorldStore(this HookService h, GetWorldStoreFn handler, int priority) =>
         (GetWorldStoreFn*)h.Chain(SymbolMap.GetWorldStore, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.StoreInitializePanel"/>; returns the original, or null.</summary>
+    public static StoreInitializePanelFn InstallStoreInitializePanel(this HookService h, StoreInitializePanelFn handler) =>
+        (StoreInitializePanelFn)h.Install(SymbolMap.StoreInitializePanel, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.StoreInitializePanel"/>; returns the slot holding the next layer, or null.</summary>
+    public static StoreInitializePanelFn* ChainStoreInitializePanel(this HookService h, StoreInitializePanelFn handler, int priority) =>
+        (StoreInitializePanelFn*)h.Chain(SymbolMap.StoreInitializePanel, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.GetOtherInventoryPanel"/>; returns the original, or null.</summary>
     public static GetOtherInventoryPanelFn InstallGetOtherInventoryPanel(this HookService h, GetOtherInventoryPanelFn handler) =>
         (GetOtherInventoryPanelFn)h.Install(SymbolMap.GetOtherInventoryPanel, (IntPtr)handler);

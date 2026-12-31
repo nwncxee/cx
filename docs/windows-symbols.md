@@ -106,6 +106,7 @@ deriving anything — required, or the RVAs point into a different build.
 | `CGuiInGame::ShowDialogReplies` | `0x6fb8e0` | minor-2 branch; body writes `panel+0x134` and `panel+0xbc0` (Linux `+0x144` / `+0xd08`) then `FixDialogSize` |
 | `CGuiInGame::ShowReplyChosen` | `0x6fbbc0` | minor-3 branch; **destroys its by-value `CExoString` at the tail** -- the skip must too |
 | `CNWCMessage::SendPlayerToServerDialog_Reply` | `0x7bbc50` | caller of SendPlayerToServerMessage with major `0x14` minor `3`; `CreateWriteMessage(9)`, OBJECTID + DWORD + BYTE + DWORD |
+| `CNWCStore::InitializeStorePanel` | `0x8418f0` | sits 0x60 above the mapped `GetIsRestrictedBuyItem` (`0x841890`); makes the panel at `store+0x170` (Linux `+0x190`), calls `CGuiInGame::ResetGuiState` (`0x6fa7b0`) twice with `0x800`, then the exported `CGuiPanel::Activate`; two callers, as on Linux |
 | `CClientExoApp::GetGameObject` | `0x6abb60` | forwarder to `Internal::GetGameObject` `0x6d81f0`; the Dialog handler calls it with `GetPlayerCreature()+0xdc` exactly like Linux |
 | `CNWCCreature::SpawnHitVisuals` | `0x80bb10` | its own log tag `"SpawnHitVisuals"` @`0x140e47eb8`, 5 refs all inside it; by-value `Vector` and `CExoString` arrive as pointers (CX-158 §3.1, §6) |
 | `CGuiInGame::ToggleMap` | `0x6fc5a0` | CX Map: callee of `HandleMapButton` (`0x6f8640`) and `PopUpGuiPanel` case 2 (`0x6f9c40`); checks `GetGuiPanelIsDisabled(2, 0x7f000000)`, manages `this+0xb8`, sends `NotifyServerAboutGuiEvent(8)` |

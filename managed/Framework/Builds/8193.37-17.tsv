@@ -1580,6 +1580,7 @@ offset	CNWCStore	storeGold	0x1b0	0x190	# StoreGold
 offset	CNWCItem	stolen	0x1e4	0x1c4	# ItemStolen
 offset	CNWCItem	cost	0x2a0	0x280	# ItemCost
 rva	_ZN13CClientExoApp13GetWorldStoreEv	0x6ac320	# GetWorldStore
+rva	_ZN9CNWCStore20InitializeStorePanelEv	0x8418f0	# StoreInitializePanel
 rva	_ZN13CClientExoApp22GetOtherInventoryPanelEv	0x6abfd0	# GetOtherInventoryPanel
 rva	_ZN9CNWCStore22GetIsRestrictedBuyItemEi	0x841890	# StoreIsRestrictedBuyItem
 rva	_ZN15CGuiStoreInvBox26HandleInventorySingleClickEP8CNWCItem	0x97bb90	# StoreBoxSingleClick

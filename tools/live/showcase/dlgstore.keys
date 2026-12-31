@@ -1,0 +1,1 @@
+sleep:16000;shot:@SHOTS@/1-line.png;sleep:12000;shot:@SHOTS@/2-replies.png;sleep:7000;shot:@SHOTS@/3-store.png;sleep:6000

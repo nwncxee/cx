@@ -4380,6 +4380,7 @@ pub enum SymId {
     ActiveStorePanel,
     StoreMouseoverInventoryItem,
     GetWorldStore,
+    StoreInitializePanel,
     GetOtherInventoryPanel,
     StoreIsRestrictedBuyItem,
     StoreBoxSingleClick,
@@ -4529,7 +4530,7 @@ pub enum SymId {
     FeedbackHitCheck,
 }
 
-pub const SYM_META: [SymMeta; 830] = [
+pub const SYM_META: [SymMeta; 831] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -5213,6 +5214,7 @@ pub const SYM_META: [SymMeta; 830] = [
     SymMeta { const_name: "ActiveStorePanel", linux_name: "_ZN11CPanelStore19s_pActiveStorePanelE", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "StoreMouseoverInventoryItem", linux_name: "_ZN11CPanelStore28HandleMouseoverInventoryItemEj", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "GetWorldStore", linux_name: "_ZN13CClientExoApp13GetWorldStoreEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "StoreInitializePanel", linux_name: "_ZN9CNWCStore20InitializeStorePanelEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "GetOtherInventoryPanel", linux_name: "_ZN13CClientExoApp22GetOtherInventoryPanelEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "StoreIsRestrictedBuyItem", linux_name: "_ZN9CNWCStore22GetIsRestrictedBuyItemEi", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "StoreBoxSingleClick", linux_name: "_ZN15CGuiStoreInvBox26HandleInventorySingleClickEP8CNWCItem", win: WinSpec::At, linux_anchored: false, unique_key: true },
@@ -5363,7 +5365,7 @@ pub const SYM_META: [SymMeta; 830] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 830;
+    pub const COUNT: usize = 831;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -6052,6 +6054,7 @@ impl SymId {
             "_ZN11CPanelStore19s_pActiveStorePanelE" => Some(Self::ActiveStorePanel),
             "_ZN11CPanelStore28HandleMouseoverInventoryItemEj" => Some(Self::StoreMouseoverInventoryItem),
             "_ZN13CClientExoApp13GetWorldStoreEv" => Some(Self::GetWorldStore),
+            "_ZN9CNWCStore20InitializeStorePanelEv" => Some(Self::StoreInitializePanel),
             "_ZN13CClientExoApp22GetOtherInventoryPanelEv" => Some(Self::GetOtherInventoryPanel),
             "_ZN9CNWCStore22GetIsRestrictedBuyItemEi" => Some(Self::StoreIsRestrictedBuyItem),
             "_ZN15CGuiStoreInvBox26HandleInventorySingleClickEP8CNWCItem" => Some(Self::StoreBoxSingleClick),
@@ -6886,6 +6889,7 @@ impl SymId {
             "ActiveStorePanel" => Some(Self::ActiveStorePanel),
             "StoreMouseoverInventoryItem" => Some(Self::StoreMouseoverInventoryItem),
             "GetWorldStore" => Some(Self::GetWorldStore),
+            "StoreInitializePanel" => Some(Self::StoreInitializePanel),
             "GetOtherInventoryPanel" => Some(Self::GetOtherInventoryPanel),
             "StoreIsRestrictedBuyItem" => Some(Self::StoreIsRestrictedBuyItem),
             "StoreBoxSingleClick" => Some(Self::StoreBoxSingleClick),
@@ -15849,6 +15853,10 @@ pub mod views {
         #[inline]
         pub unsafe fn set_store_gold(&self, val: i32) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::StoreGold)) as *mut i32, val) };
+        }
+        #[inline]
+        pub unsafe fn store_initialize_panel(&self) {
+            if let Some(f) = super::fns::store_initialize_panel() { unsafe { f(self.ptr) } }
         }
         #[inline]
         pub unsafe fn store_is_restricted_buy_item(&self, base_item: i32) -> Option<i32> {
@@ -26928,6 +26936,12 @@ pub mod fns {
         let p = crate::engine::symbols::resolve_sym(super::SymId::GetWorldStore);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GetWorldStoreFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type StoreInitializePanelFn = unsafe extern "C" fn(isize) -> ();
+    #[inline]
+    pub fn store_initialize_panel() -> Option<StoreInitializePanelFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::StoreInitializePanel);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), StoreInitializePanelFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type GetOtherInventoryPanelFn = unsafe extern "C" fn(isize) -> isize;
     #[inline]
     pub fn get_other_inventory_panel() -> Option<GetOtherInventoryPanelFn> {
@@ -31459,6 +31473,13 @@ impl crate::runtime::hooks::HookManager {
     }
     pub unsafe fn chain_get_world_store(&mut self, handler: fns::GetWorldStoreFn, priority: i32) -> *mut fns::GetWorldStoreFn {
         self.chain_sym(SymId::GetWorldStore, handler as *const () as usize as isize, priority) as *mut fns::GetWorldStoreFn
+    }
+    pub unsafe fn install_store_initialize_panel(&mut self, handler: fns::StoreInitializePanelFn) -> Option<fns::StoreInitializePanelFn> {
+        let t = self.install_sym(SymId::StoreInitializePanel, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StoreInitializePanelFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_store_initialize_panel(&mut self, handler: fns::StoreInitializePanelFn, priority: i32) -> *mut fns::StoreInitializePanelFn {
+        self.chain_sym(SymId::StoreInitializePanel, handler as *const () as usize as isize, priority) as *mut fns::StoreInitializePanelFn
     }
     pub unsafe fn install_get_other_inventory_panel(&mut self, handler: fns::GetOtherInventoryPanelFn) -> Option<fns::GetOtherInventoryPanelFn> {
         let t = self.install_sym(SymId::GetOtherInventoryPanel, handler as *const () as usize as isize);

@@ -1321,6 +1321,11 @@ pub unsafe extern "C" fn cxrs_dialog_dispatch_show_entry(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_dialog_dispatch_store_opening(store: isize) {
+    unsafe { dialog::dispatch_store_opening(store) }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_dialog_dispatch_show_replies(
     self_ptr: isize,
     num_replies: i32,
@@ -1556,7 +1561,7 @@ mod tests {
         assert_eq!(size_of::<EscapeAction>(), 8);
         assert_eq!(size_of::<DialogKeyAction>(), 8);
         assert_eq!(size_of::<DialogAnimState>(), 32);
-        assert_eq!(size_of::<DialogCallbacks>(), 6 * size_of::<usize>());
+        assert_eq!(size_of::<DialogCallbacks>(), 7 * size_of::<usize>());
 
         let font = b"FNT_FLOATY_SMAL";
         assert_eq!(unsafe { cxrs_combat_text_is_damage_font(font.as_ptr(), font.len()) }, 1);

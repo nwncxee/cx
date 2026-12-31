@@ -1,6 +1,7 @@
 //! Pure-Rust NPC dialog hooks (`ShowDialogEntry`, `ShowDialogReplies`, `ShowReplyChosen`,
-//! `CloseDialog`, `ForceDialogVisible`), stock-panel handover checks, reply sending, and
-//! portrait resolution (`managed/Services/Dialog/DialogService.cs`).
+//! `CloseDialog`, `ForceDialogVisible`), the store that ends a conversation (`StoreInitializePanel`),
+//! stock-panel handover checks, reply sending, and portrait resolution
+//! (`managed/Services/Dialog/DialogService.cs`).
 
 use alloc::format;
 use core::ffi::c_void;
@@ -12,6 +13,7 @@ use crate::engine::client_api;
 use crate::engine::engine_gen::SymId;
 use crate::engine::engine_gen::fns::{
     CloseDialogFn, ForceDialogVisibleFn, ShowDialogEntryFn, ShowDialogRepliesFn, ShowReplyChosenFn,
+    StoreInitializePanelFn,
 };
 use crate::engine::engine_gen::views::{CClientExoApp, CGuiInGame, CNWCObject};
 use crate::runtime::knobs::KnobRef;
@@ -29,6 +31,7 @@ pub const EXO_STRING_STRIDE: usize = 16;
 pub type ConvOpenedCb = unsafe extern "C" fn(dialog_id: u32);
 pub type BoolQueryCb = unsafe extern "C" fn() -> u8;
 pub type SoftCloseCb = unsafe extern "C" fn();
+pub type LeaveCb = unsafe extern "C" fn();
 pub type EntryCb = unsafe extern "C" fn(
     self_ptr: isize,
     text_ptr: *const u8,
@@ -56,6 +59,7 @@ pub struct DialogCallbacks {
     pub on_soft_close: usize,
     pub on_entry: usize,
     pub on_replies: usize,
+    pub on_leave: usize,
 }
 
 static K_ENABLED: KnobRef = KnobRef::new(b"dialog.enabled");
@@ -68,6 +72,7 @@ static REPLIES_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CHOSEN_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CLOSE_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static FORCE_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static STORE_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
 static CB_CONV_OPENED: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CB_HAS_ATLAS: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
@@ -75,6 +80,7 @@ static CB_IS_VISIBLE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CB_SOFT_CLOSE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CB_ENTRY: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CB_REPLIES: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static CB_LEAVE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
 const REQUIRED_SYMS: &[SymId] = &[
     SymId::ShowDialogEntry,
@@ -134,6 +140,16 @@ pub fn register_callbacks(cbs: DialogCallbacks) {
     store_opt_fn(&CB_REPLIES, unsafe {
         addr_to_opt_fn::<RepliesCb>(cbs.on_replies)
     });
+    store_opt_fn(&CB_LEAVE, unsafe {
+        addr_to_opt_fn::<LeaveCb>(cbs.on_leave)
+    });
+}
+
+/// Whether CX's own conversation window is up.
+fn window_up() -> bool {
+    unsafe { read_trampoline::<BoolQueryCb>(&CB_IS_VISIBLE) }
+        .map(|f| unsafe { f() } != 0)
+        .unwrap_or(false)
 }
 
 /// Whether the vanilla stock dialog panel currently owns the conversation.
@@ -176,7 +192,12 @@ pub unsafe fn dispatch_show_replies(
     }
 }
 
-/// Install the 5 dialog hooks (`ForceDialogVisible` is optional).
+/// Directly run the `StoreInitializePanel` hook body (used by off-device `StoreSelfCheck`).
+pub unsafe fn dispatch_store_opening(store: isize) {
+    unsafe { on_store_opening(store) }
+}
+
+/// Install the dialog hooks (`ForceDialogVisible` and `StoreInitializePanel` are optional).
 pub fn init(ctx: &mut HostContext<'_>, cbs: DialogCallbacks) -> bool {
     register_callbacks(cbs);
 
@@ -231,6 +252,15 @@ pub fn init(ctx: &mut HostContext<'_>, cbs: DialogCallbacks) -> bool {
             on_force_visible as *const () as usize as isize,
         ),
     );
+    if !store_trampoline(
+        &STORE_ORIG,
+        ctx.hooks.install_sym(
+            SymId::StoreInitializePanel,
+            on_store_opening as *const () as usize as isize,
+        ),
+    ) {
+        ctx.log.info("DialogService: store hook not installed -- a conversation stays open beside a store");
+    }
 
     if crate::engine::engine_gen::fns::send_dialog_reply().is_some() {
         ctx.log.info(
@@ -364,10 +394,7 @@ unsafe extern "C" fn on_show_entry(
             ));
         }
         ENGINE_OWNS.store(true, Ordering::Release);
-        let visible = unsafe { read_trampoline::<BoolQueryCb>(&CB_IS_VISIBLE) }
-            .map(|f| unsafe { f() } != 0)
-            .unwrap_or(false);
-        if visible
+        if window_up()
             && let Some(sc) = unsafe { read_trampoline::<SoftCloseCb>(&CB_SOFT_CLOSE) }
         {
             unsafe { sc() };
@@ -441,6 +468,10 @@ unsafe extern "C" fn on_show_replies(
         };
     }
 
+    // As stock with no panel: replies to a line the player has left (a store opened on it) bring nothing back.
+    if !window_up() {
+        return 0;
+    }
     if let Some(cb) = unsafe { read_trampoline::<RepliesCb>(&CB_REPLIES) } {
         unsafe {
             cb(
@@ -482,6 +513,22 @@ unsafe extern "C" fn on_close_dialog(self_ptr: isize) {
     }
 }
 
+/// A store is about to open. Stock's `InitializeStorePanel` first runs `ResetGuiState(0x800)` twice, which
+/// deactivates the top popups; its dialog panel is one, and answers with its escape reply and closes. CX's
+/// window is on no such list, so it leaves the conversation here.
+unsafe extern "C" fn on_store_opening(store: isize) {
+    if !ENGINE_OWNS.load(Ordering::Acquire)
+        && window_up()
+        && let Some(leave) = unsafe { read_trampoline::<LeaveCb>(&CB_LEAVE) }
+    {
+        crate::runtime::log::global_info("[dialog] a store opens -- leaving the conversation");
+        unsafe { leave() };
+    }
+    if let Some(orig) = unsafe { read_trampoline::<StoreInitializePanelFn>(&STORE_ORIG) } {
+        unsafe { orig(store) };
+    }
+}
+
 unsafe extern "C" fn on_force_visible(self_ptr: isize, duration: f32) -> i64 {
     if ENGINE_OWNS.load(Ordering::Acquire)
         && let Some(orig) = unsafe { read_trampoline::<ForceDialogVisibleFn>(&FORCE_ORIG) }
@@ -494,11 +541,17 @@ unsafe extern "C" fn on_force_visible(self_ptr: isize, duration: f32) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::sync::SpinMutex;
     use core::sync::atomic::AtomicU32;
 
     static OPENED_ID: AtomicU32 = AtomicU32::new(0);
     static SOFT_CLOSES: AtomicU32 = AtomicU32::new(0);
     static CLOSE_ORIG_CALLS: AtomicU32 = AtomicU32::new(0);
+    static VISIBLE: AtomicBool = AtomicBool::new(false);
+    static LEAVES: AtomicU32 = AtomicU32::new(0);
+    static REPLIES: AtomicU32 = AtomicU32::new(0);
+    static STORES: AtomicU32 = AtomicU32::new(0);
+    static TEST_LOCK: SpinMutex<()> = SpinMutex::new(());
 
     unsafe extern "C" fn fake_conv_opened(id: u32) {
         OPENED_ID.store(id, Ordering::SeqCst);
@@ -512,8 +565,67 @@ mod tests {
         CLOSE_ORIG_CALLS.fetch_add(1, Ordering::SeqCst);
     }
 
+    unsafe extern "C" fn fake_visible() -> u8 {
+        u8::from(VISIBLE.load(Ordering::SeqCst))
+    }
+
+    /// Leaves as the managed window does: it is down once this returns.
+    unsafe extern "C" fn fake_leave() {
+        LEAVES.fetch_add(1, Ordering::SeqCst);
+        VISIBLE.store(false, Ordering::SeqCst);
+    }
+
+    unsafe extern "C" fn fake_replies(_: isize, _: i32, _: isize, _: isize, _: i32, _: u32, _: i32) {
+        REPLIES.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// The conversation is left before the store's own panel opens.
+    unsafe extern "C" fn fake_store_orig(_store: isize) {
+        assert!(!VISIBLE.load(Ordering::SeqCst));
+        STORES.fetch_add(1, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn a_store_leaves_the_conversation_once_and_late_replies_stay_out() {
+        let _guard = TEST_LOCK.lock();
+        store_opt_fn(&CB_IS_VISIBLE, Some(fake_visible as BoolQueryCb));
+        store_opt_fn(&CB_LEAVE, Some(fake_leave as LeaveCb));
+        store_opt_fn(&CB_REPLIES, Some(fake_replies as RepliesCb));
+        store_opt_fn(&STORE_ORIG, Some(fake_store_orig as StoreInitializePanelFn));
+        let seen = || {
+            (
+                LEAVES.load(Ordering::SeqCst),
+                REPLIES.load(Ordering::SeqCst),
+                STORES.load(Ordering::SeqCst),
+            )
+        };
+
+        set_engine_owns(false);
+        VISIBLE.store(true, Ordering::SeqCst);
+        unsafe { on_show_replies(0, 2, 0, 0, 0, 7, 0) };
+        assert_eq!(seen(), (0, 1, 0), "replies reach a window that is up");
+        unsafe { on_store_opening(0) };
+        assert_eq!(seen(), (1, 1, 1), "the store leaves the conversation and opens");
+        unsafe { on_show_replies(0, 2, 0, 0, 0, 7, 0) };
+        assert_eq!(seen(), (1, 1, 1), "replies after it bring nothing back");
+        unsafe { on_store_opening(0) };
+        assert_eq!(seen(), (1, 1, 2), "a store with no conversation only opens");
+
+        // The stock panel closes itself inside the original.
+        set_engine_owns(true);
+        unsafe { on_store_opening(0) };
+        assert_eq!(seen(), (1, 1, 3), "the stock panel's conversation is left to stock");
+
+        set_engine_owns(false);
+        store_opt_fn::<BoolQueryCb>(&CB_IS_VISIBLE, None);
+        store_opt_fn::<LeaveCb>(&CB_LEAVE, None);
+        store_opt_fn::<RepliesCb>(&CB_REPLIES, None);
+        store_opt_fn::<StoreInitializePanelFn>(&STORE_ORIG, None);
+    }
+
     #[test]
     fn null_gui_and_close_dialog_call_through() {
+        let _guard = TEST_LOCK.lock();
         assert_eq!(paint_blocked_reason(0, true), PaintBlockReason::NoGui);
         let mut buf = [0u8; 32];
         assert_eq!(resolve_portrait(1, &mut buf), 0);

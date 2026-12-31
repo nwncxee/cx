@@ -95,6 +95,7 @@ internal struct RustDialogCallbacks
     public nuint OnSoftClose;
     public nuint OnEntry;
     public nuint OnReplies;
+    public nuint OnLeave;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -908,6 +909,9 @@ public static unsafe partial class RustHost
     private static extern long cxrs_dialog_dispatch_show_entry(nint self, nint text, uint dialogId, uint speakerId);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_dialog_dispatch_store_opening(nint store);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern long cxrs_dialog_dispatch_show_replies(
         nint self, int numReplies, nint replies, nint indices, int numOldReplies, uint pageId, int continueFlag);
 
@@ -948,6 +952,8 @@ public static unsafe partial class RustHost
 
     internal static long DialogDispatchShowEntry(nint self, nint text, uint dialogId, uint speakerId)
         => cxrs_dialog_dispatch_show_entry(self, text, dialogId, speakerId);
+
+    internal static void DialogDispatchStoreOpening(nint store) => cxrs_dialog_dispatch_store_opening(store);
 
     internal static long DialogDispatchShowReplies(
         nint self, int numReplies, nint replies, nint indices, int numOldReplies, uint pageId, int continueFlag)
