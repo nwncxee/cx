@@ -239,6 +239,7 @@ internal static unsafe class TexStream
     [UnmanagedCallersOnly]
     private static int OnLoadArea(IntPtr area, IntPtr camera, IntPtr loadscreen)
     {
+        MtrFeed.AreaLoads(NwSyncReader.ContentEdge);
         if (!_armed) return (*_loadAreaSlot)(area, camera, loadscreen);
         if (_t.Active) Report("a new area load began before the last drained");
         // Ordering: a session's first area drains before the first Alloy frame would swap the decoder slots.

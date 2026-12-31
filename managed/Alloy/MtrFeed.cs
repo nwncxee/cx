@@ -56,6 +56,16 @@ internal static unsafe class MtrFeed
     /// landing is a change <see cref="OverrideReset"/> carries to everything built from the name.</summary>
     private static readonly HashSet<string> _early = new(StringComparer.OrdinalIgnoreCase);
 
+    private sealed class ContentState
+    {
+        /// <summary>No area of this module has loaded yet: what the cache holds was answered at the main menu, or on
+        /// the way in, where the module's haks may not have been there.</summary>
+        public bool BeforeFirstArea = true;
+        /// <summary><see cref="NwSyncReader.ContentEdge"/> as the last area load saw it.</summary>
+        public long Edge;
+    }
+    private static readonly ContentState _content = new();
+
     private static ExtenderLog? _log;
     private static bool _armed;
     internal static bool Armed => _armed;
@@ -481,18 +491,39 @@ internal static unsafe class MtrFeed
         }
     }
 
+    /// <summary>GAME thread, at <c>LoadArea</c>'s entry, before any of the area's models is asked for: with the first
+    /// area of a module, or once <paramref name="contentEdge"/> (<see cref="NwSyncReader.ContentEdge"/>) has moved, every
+    /// remembered answer goes. A mod turned on or off at the main menu has its materials read again there, where a
+    /// server's content is not mounted, and "no such file" would otherwise hold for the server's own <c>.mtr</c>s. What was
+    /// asked early or landed late stays queued, so what is drawn already still gets its material.</summary>
+    internal static void AreaLoads(long contentEdge)
+    {
+        ContentState c = _content;
+        if (!_armed || (!c.BeforeFirstArea && c.Edge == contentEdge)) return;
+        (c.BeforeFirstArea, c.Edge) = (false, contentEdge);
+        lock (Gate) ForgetAnswers();
+        MtrDef.Forget();
+    }
+
+    /// <summary>Under <see cref="Gate"/>: drop every answer, and any a worker is still reading.</summary>
+    private static void ForgetAnswers()
+    {
+        _worker.Gen++;
+        _hint.Clear();
+        _bytes.Clear();
+        _shd.Clear();
+        _matShaders.ByMat.Clear();
+    }
+
     /// <summary>The module edge: the next module's materials come from its own haks and NWSync manifest, so every
     /// remembered answer (a stock <c>.mtr</c>, or "absent") goes.</summary>
     internal static void ModuleEdge()
     {
+        _content.BeforeFirstArea = true;
         lock (Gate)
         {
-            _worker.Gen++;
+            ForgetAnswers();
             _worker.Late.Clear();
-            _hint.Clear();
-            _bytes.Clear();
-            _shd.Clear();
-            _matShaders.ByMat.Clear();
             _want.Clear();
             _queued.Clear();
             _early.Clear();
