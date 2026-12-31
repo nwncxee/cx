@@ -40,7 +40,7 @@ NWNCX:EE is not affiliated with or endorsed by Beamdog.
 ## Install
 
 Download the zip for your system from the
-[releases page](https://github.com/nwncxee/cx/releases).
+[releases page](https://github.com/nwncxee/cx/releases/latest).
 
 ### Windows
 
