@@ -32,6 +32,9 @@
 # does: a row that moves with it is a fault. To take the new rows, copy `actual.tsv` of the folder the failure names under this head.
 #
 # Changed since: a batch says that one of its draws is wet or bloody (stained), as BatchOracle.tsv says.
+#
+# Changed on purpose: a part that fades before the camera keeps casting, so nobody is told that it stopped or began again. Only
+# `seats told` moved, and the digests that hold it.
 answers	what a part is: eighteen meshes on six kinds of object, one in a panel, frame 1	wrote 87: seated 87 released 0 rewritten 0, static parts 79
 order	what a part is: eighteen meshes on six kinds of object, one in a panel, frame 1	87: (87 9387b08e 12 65 .. 78), runs 0-0 0-75 75-81 81-82 82-87, movers (34 c0785cef 12 82 .. 78), skinned -, 82 lit
 visible	what a part is: eighteen meshes on six kinds of object, one in a panel, frame 1	built from the order: - | (75 da0e0bd9 12 65 .. 45) | 22 39 24 41 23 40 | 51 | 8 25 42 61 78
@@ -540,7 +543,7 @@ route	each way a part changes: faded, frame 1	replayed: b0@0.25 b2@0.25 b4@0.25 
 batches	each way a part changes: faded, frame 1	b v0 f0 0/1 wash 2: 3 5 | b v0 f0 0/1: 0 2 4 | b v0 f0 0/1 wash 3: 1
 ends	each way a part changes: faded, frame 1	3 batches of 6: cut-outs from 0, to coverage from 0, blended from 0, decals to 0, order-free 0-3, water from 3, glows from 3; spread 20 0 0 0.70710677; sources from 0; 0 moved
 counts	each way a part changes: faded, frame 1	in view 1, fade 3, keyhole asked 4, of gobs 4, blended cut blend 1
-seats told	each way a part changes: faded, frame 1	casts -0 -2 -4; fades +0 +2 +4; kept out 2:waits/1 4:waits/1
+seats told	each way a part changes: faded, frame 1	fades +0 +2 +4; kept out 2:waits/1 4:waits/1
 answers	each way a part changes: faded, frame 2	wrote 0: seated 0 released 0 rewritten 0
 ends	each way a part changes: faded, frame 2	3 batches of 6: cut-outs from 0, to coverage from 0, blended from 0, decals to 0, order-free 0-3, water from 3, glows from 3; spread 20 0 0 0.70710677; the sources stand; 0 moved
 seats told	each way a part changes: faded, frame 2	kept out 2:waits/1 4:waits/1
@@ -550,7 +553,7 @@ route	each way a part changes: faded no more, frame 1	replayed: o0 o2 o4 b1
 batches	each way a part changes: faded no more, frame 1	o v0 f0 0/1: 0 2 4 | b v0 f0 0/1 wash 2: 3 5 | b v0 f0 0/1 wash 3: 1
 ends	each way a part changes: faded no more, frame 1	3 batches of 6: cut-outs from 1, to coverage from 1, blended from 1, decals to 1, order-free 1-3, water from 3, glows from 3; spread 20 0 0 0.70710677; sources from 0; 0 moved
 counts	each way a part changes: faded no more, frame 1	in view 1, keyhole asked 4, of gobs 4
-seats told	each way a part changes: faded no more, frame 1	casts +0 +2 +4; fades -0 -2 -4; kept out 2:waits/1 4:waits/1
+seats told	each way a part changes: faded no more, frame 1	fades -0 -2 -4; kept out 2:waits/1 4:waits/1
 answers	each way a part changes: faded no more, frame 2	wrote 0: seated 0 released 0 rewritten 0
 ends	each way a part changes: faded no more, frame 2	3 batches of 6: cut-outs from 1, to coverage from 1, blended from 1, decals to 1, order-free 1-3, water from 3, glows from 3; spread 20 0 0 0.70710677; the sources stand; 0 moved
 seats told	each way a part changes: faded no more, frame 2	kept out 2:waits/1 4:waits/1
@@ -768,11 +771,11 @@ left out	many ways at once: a dozen, frame 3	drawn though out of view 6 7 26 28;
 batches	many ways at once: a dozen, frame 3	o v0 f0 0/1: 2 4 6 8 14 16 22 24 | o v0 f0 0/1: 0 10 12 18 20 26 28 | b v0 f0 0/1 wash 2: 3 5 7 9 15 17 23 25 | b v0 f0 0/1 wash 3: 1 11 13 19 21
 ends	many ways at once: a dozen, frame 3	4 batches of 28: cut-outs from 2, to coverage from 2, blended from 2, decals to 2, order-free 2-4, water from 4, glows from 4; spread 66 4 1 0.70710677; sources from 28; 0 moved
 counts	many ways at once: a dozen, frame 3	in view 5, out 2, keyhole asked 12, of gobs 20
-digest	many ways at once: cached	c19e7f4b
-digest	many ways at once: by distance	1b1f944c
-digest	many ways at once: in view alone	74658235
-digest	many ways at once: in view, by distance	8bae7178
-digest	many ways at once: every seat	601daa00
+digest	many ways at once: cached	6bffba0f
+digest	many ways at once: by distance	e5582526
+digest	many ways at once: in view alone	f032389b
+digest	many ways at once: in view, by distance	9f7634c8
+digest	many ways at once: every seat	b1412b96
 answers	many ways at once: the last of them, frame 1	wrote 0: seated 0 released 0 rewritten 0
 answers	many ways at once: the last of them, frame 2	wrote 0: seated 0 released 0 rewritten 0
 answers	many ways at once: everything gone	wrote 0: seated 0 released 0 rewritten 0
@@ -1134,7 +1137,7 @@ route	much glass: some fade, frame 1	kept anew: (290 6155240e b4 b9 .. a298)
 batches	much glass: some fade, frame 1	b v0 f0 0/1 wash 1 decal: 56 31 51 1 156 231 176 256 126 251 276 6 226 281 26 181 101 151 81 131 76 206 106 201 | b v0 f0 0/1 wash 2: (68 c18189fe 4 9 .. 282) | b v0 f0 0/1 wash 2: 30 100 205 275 | b v0 f0 0/1 wash 4: (136 1b04d63f 14 19 .. 297) | a unlit v0 f0 t2 0/2: (58 b4a14f53 3 8 .. 298)
 ends	much glass: some fade, frame 1	5 batches of 290: cut-outs from 0, to coverage from 0, blended from 0, decals to 1, order-free 1-4, water from 4, glows from 4; spread 57.5 41.5 2 2.828427; sources from 0; 0 moved
 counts	much glass: some fade, frame 1	in view 222, out 10, keyhole asked 232, not lit 58, of gobs 230, blended cut blend 1
-seats told	much glass: some fade, frame 1	casts -30 -65 -100 -135 -170 -205 -240 -275; fades +30 +65 +100 +135 +170 +205 +240 +275; kept out 30:waits/1 100:waits/1 205:waits/1 275:waits/1
+seats told	much glass: some fade, frame 1	fades +30 +65 +100 +135 +170 +205 +240 +275; kept out 30:waits/1 100:waits/1 205:waits/1 275:waits/1
 answers	much glass: some fade, frame 2	wrote 0: seated 0 released 0 rewritten 0
 route	much glass: some fade, frame 2	replayed: (222 ce210abf b56 b31 .. a298)
 ends	much glass: some fade, frame 2	5 batches of 290: cut-outs from 0, to coverage from 0, blended from 0, decals to 1, order-free 1-4, water from 4, glows from 4; spread 57.5 41.5 2 2.828427; the sources stand; 0 moved
@@ -1975,7 +1978,7 @@ left out	odd numbers: fade -Infinity	not explored 20 22 24
 batches	odd numbers: fade -Infinity	c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 2: 5 10 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
 ends	odd numbers: fade -Infinity	7 batches of 23: cut-outs from 0, to coverage from 2, blended from 2, decals to 3, order-free 3-6, water from 6, glows from 6; spread 20 0 0 0.70710677; sources from 0; 0 moved
 counts	odd numbers: fade -Infinity	in view 16, unexplored 3, keyhole asked 19, not lit 4, of gobs 17, blended cut blend 1
-seats told	odd numbers: fade -Infinity	fades +0 +5 +10 +15 +20 +22 +24; kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
+seats told	odd numbers: fade -Infinity	casts +0 +5 +10 +15 +20 +22 +24; fades +0 +5 +10 +15 +20 +22 +24; kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
 answers	odd numbers: fade -Infinity, by distance	wrote 0: seated 0 released 0 rewritten 0
 route	odd numbers: fade -Infinity, by distance	kept anew: c23 c25 c21 b11 b6 b15@-Infinity b19 b17 b16 b2 b0@-Infinity b1 b10@-Infinity b14 b12 b4 b5@-Infinity b9 b7 a3 a8 a13 a18
 batches	odd numbers: fade -Infinity, by distance	c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 4: 15 19 17 16 2 0 1 | b v0 f0 0/1 wash 2: 10 14 12 | b v0 f0 0/1 wash 4: 4 | b v0 f0 0/1 wash 2: 5 9 7 | a unlit v0 f0 t2 0/2: 3 8 13 18
@@ -1987,7 +1990,7 @@ route	odd numbers: dissolve -Infinity	kept anew: (26 bd3899b4 o20d o22d .. a18)
 batches	odd numbers: dissolve -Infinity	o v0 f0 0/1 dis: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 4: 4 19 1 2 16 17 | b v0 f0 0/1 wash 2 dis: 5 10 | b v0 f0 0/1 wash 4 dis: 0 15 | a unlit v0 f0 t2 0/2: 3 8 13 18
 ends	odd numbers: dissolve -Infinity	9 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-8, water from 8, glows from 8; spread 20 0 1 0.70710677; sources from 0; 0 moved
 counts	odd numbers: dissolve -Infinity	in view 16, keyhole asked 22, not lit 4, of gobs 19, blended cut dissolve 1, blended cut blend 2
-seats told	odd numbers: dissolve -Infinity	casts +0 +5 +10 +15 +20 +22 +24; fades -0 -5 -10 -15 -20 -22 -24; kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
+seats told	odd numbers: dissolve -Infinity	fades -0 -5 -10 -15 -20 -22 -24; kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
 answers	odd numbers: dissolve -Infinity, by distance	wrote 0: seated 0 released 0 rewritten 0
 route	odd numbers: dissolve -Infinity, by distance	kept anew: (26 29767785 o20d o22d .. a18)
 batches	odd numbers: dissolve -Infinity, by distance	o v0 f0 0/1 dis: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 4 dis: 15 | b v0 f0 0/1 wash 4: 19 17 16 2 | b v0 f0 0/1 wash 4 dis: 0 | b v0 f0 0/1 wash 4: 1 | b v0 f0 0/1 wash 2 dis: 10 | b v0 f0 0/1 wash 2: 14 12 | b v0 f0 0/1 wash 4: 4 | b v0 f0 0/1 wash 2 dis: 5 | b v0 f0 0/1 wash 2: 9 7 | a unlit v0 f0 t2 0/2: 3 8 13 18
@@ -2077,7 +2080,7 @@ left out	odd numbers: fade -1	not explored 20 22 24
 batches	odd numbers: fade -1	c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 2: 5 10 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
 ends	odd numbers: fade -1	7 batches of 23: cut-outs from 0, to coverage from 2, blended from 2, decals to 3, order-free 3-6, water from 6, glows from 6; spread 20 0 0 0.70710677; sources from 0; 0 moved
 counts	odd numbers: fade -1	in view 16, unexplored 3, keyhole asked 19, not lit 4, of gobs 17, blended cut blend 1
-seats told	odd numbers: fade -1	fades +0 +5 +10 +15 +20 +22 +24; kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
+seats told	odd numbers: fade -1	casts +0 +5 +10 +15 +20 +22 +24; fades +0 +5 +10 +15 +20 +22 +24; kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
 answers	odd numbers: fade -1, by distance	wrote 0: seated 0 released 0 rewritten 0
 route	odd numbers: fade -1, by distance	kept anew: c23 c25 c21 b11 b6 b15@-1 b19 b17 b16 b2 b0@-1 b1 b10@-1 b14 b12 b4 b5@-1 b9 b7 a3 a8 a13 a18
 batches	odd numbers: fade -1, by distance	c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 4: 15 19 17 16 2 0 1 | b v0 f0 0/1 wash 2: 10 14 12 | b v0 f0 0/1 wash 4: 4 | b v0 f0 0/1 wash 2: 5 9 7 | a unlit v0 f0 t2 0/2: 3 8 13 18
@@ -2089,7 +2092,7 @@ route	odd numbers: dissolve -1	kept anew: (26 bd3899b4 o20d o22d .. a18)
 batches	odd numbers: dissolve -1	o v0 f0 0/1 dis: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 4: 4 19 1 2 16 17 | b v0 f0 0/1 wash 2 dis: 5 10 | b v0 f0 0/1 wash 4 dis: 0 15 | a unlit v0 f0 t2 0/2: 3 8 13 18
 ends	odd numbers: dissolve -1	9 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-8, water from 8, glows from 8; spread 20 0 1 0.70710677; sources from 0; 0 moved
 counts	odd numbers: dissolve -1	in view 16, keyhole asked 22, not lit 4, of gobs 19, blended cut dissolve 1, blended cut blend 2
-seats told	odd numbers: dissolve -1	casts +0 +5 +10 +15 +20 +22 +24; fades -0 -5 -10 -15 -20 -22 -24; kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
+seats told	odd numbers: dissolve -1	fades -0 -5 -10 -15 -20 -22 -24; kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
 answers	odd numbers: dissolve -1, by distance	wrote 0: seated 0 released 0 rewritten 0
 route	odd numbers: dissolve -1, by distance	kept anew: (26 29767785 o20d o22d .. a18)
 batches	odd numbers: dissolve -1, by distance	o v0 f0 0/1 dis: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 4 dis: 15 | b v0 f0 0/1 wash 4: 19 17 16 2 | b v0 f0 0/1 wash 4 dis: 0 | b v0 f0 0/1 wash 4: 1 | b v0 f0 0/1 wash 2 dis: 10 | b v0 f0 0/1 wash 2: 14 12 | b v0 f0 0/1 wash 4: 4 | b v0 f0 0/1 wash 2 dis: 5 | b v0 f0 0/1 wash 2: 9 7 | a unlit v0 f0 t2 0/2: 3 8 13 18
@@ -2178,7 +2181,7 @@ left out	odd numbers: fade -0	not explored 20 22 24
 batches	odd numbers: fade -0	c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 2: 5 10 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
 ends	odd numbers: fade -0	7 batches of 23: cut-outs from 0, to coverage from 2, blended from 2, decals to 3, order-free 3-6, water from 6, glows from 6; spread 20 0 0 0.70710677; sources from 0; 0 moved
 counts	odd numbers: fade -0	in view 16, unexplored 3, keyhole asked 19, not lit 4, of gobs 17, blended cut blend 1
-seats told	odd numbers: fade -0	fades +0 +5 +10 +15 +20 +22 +24; kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
+seats told	odd numbers: fade -0	casts +0 +5 +10 +15 +20 +22 +24; fades +0 +5 +10 +15 +20 +22 +24; kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
 answers	odd numbers: fade -0, by distance	wrote 0: seated 0 released 0 rewritten 0
 route	odd numbers: fade -0, by distance	kept anew: c23 c25 c21 b11 b6 b15@-0 b19 b17 b16 b2 b0@-0 b1 b10@-0 b14 b12 b4 b5@-0 b9 b7 a3 a8 a13 a18
 batches	odd numbers: fade -0, by distance	c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 4: 15 19 17 16 2 0 1 | b v0 f0 0/1 wash 2: 10 14 12 | b v0 f0 0/1 wash 4: 4 | b v0 f0 0/1 wash 2: 5 9 7 | a unlit v0 f0 t2 0/2: 3 8 13 18
@@ -2190,7 +2193,7 @@ route	odd numbers: dissolve -0	kept anew: (26 bd3899b4 o20d o22d .. a18)
 batches	odd numbers: dissolve -0	o v0 f0 0/1 dis: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 4: 4 19 1 2 16 17 | b v0 f0 0/1 wash 2 dis: 5 10 | b v0 f0 0/1 wash 4 dis: 0 15 | a unlit v0 f0 t2 0/2: 3 8 13 18
 ends	odd numbers: dissolve -0	9 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-8, water from 8, glows from 8; spread 20 0 1 0.70710677; sources from 0; 0 moved
 counts	odd numbers: dissolve -0	in view 16, keyhole asked 22, not lit 4, of gobs 19, blended cut dissolve 1, blended cut blend 2
-seats told	odd numbers: dissolve -0	casts +0 +5 +10 +15 +20 +22 +24; fades -0 -5 -10 -15 -20 -22 -24; kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
+seats told	odd numbers: dissolve -0	fades -0 -5 -10 -15 -20 -22 -24; kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
 answers	odd numbers: dissolve -0, by distance	wrote 0: seated 0 released 0 rewritten 0
 route	odd numbers: dissolve -0, by distance	kept anew: (26 29767785 o20d o22d .. a18)
 batches	odd numbers: dissolve -0, by distance	o v0 f0 0/1 dis: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 4 dis: 15 | b v0 f0 0/1 wash 4: 19 17 16 2 | b v0 f0 0/1 wash 4 dis: 0 | b v0 f0 0/1 wash 4: 1 | b v0 f0 0/1 wash 2 dis: 10 | b v0 f0 0/1 wash 2: 14 12 | b v0 f0 0/1 wash 4: 4 | b v0 f0 0/1 wash 2 dis: 5 | b v0 f0 0/1 wash 2: 9 7 | a unlit v0 f0 t2 0/2: 3 8 13 18
@@ -2360,7 +2363,7 @@ route	odd numbers: fade 1E-40	kept anew: (26 7091720e c23 c25 .. a18)
 batches	odd numbers: fade 1E-40	c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1: 20 22 24 | b v0 f0 0/1 wash 2: 5 10 | b v0 f0 0/1 wash 4: 4 19 0 1 2 15 16 17 | a unlit v0 f0 t2 0/2: 3 8 13 18
 ends	odd numbers: fade 1E-40	8 batches of 26: cut-outs from 0, to coverage from 2, blended from 2, decals to 3, order-free 3-7, water from 7, glows from 7; spread 20 0 0 0.70710677; sources from 0; 0 moved
 counts	odd numbers: fade 1E-40	in view 18, fade 3, keyhole asked 22, not lit 4, of gobs 19, blended cut blend 2
-seats told	odd numbers: fade 1E-40	casts -0 -5 -10 -15 -20 -22 -24; fades +0 +5 +10 +15 +20 +22 +24; kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
+seats told	odd numbers: fade 1E-40	fades +0 +5 +10 +15 +20 +22 +24; kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
 answers	odd numbers: fade 1E-40, by distance	wrote 0: seated 0 released 0 rewritten 0
 route	odd numbers: fade 1E-40, by distance	kept anew: (26 6bc04ea1 c23 c25 .. a18)
 batches	odd numbers: fade 1E-40, by distance	c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 4: 15 19 17 16 | b v0 f0 0/1: 24 20 | b v0 f0 0/1 wash 4: 2 | b v0 f0 0/1: 22 | b v0 f0 0/1 wash 4: 0 1 | b v0 f0 0/1 wash 2: 10 14 12 | b v0 f0 0/1 wash 4: 4 | b v0 f0 0/1 wash 2: 5 9 7 | a unlit v0 f0 t2 0/2: 3 8 13 18
@@ -2372,7 +2375,7 @@ route	odd numbers: dissolve 1E-40	kept anew: (26 bd3899b4 o20d o22d .. a18)
 batches	odd numbers: dissolve 1E-40	o v0 f0 0/1 dis: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 2: 9 14 7 12 | b v0 f0 0/1 wash 4: 4 19 1 2 16 17 | b v0 f0 0/1 wash 2 dis: 5 10 | b v0 f0 0/1 wash 4 dis: 0 15 | a unlit v0 f0 t2 0/2: 3 8 13 18
 ends	odd numbers: dissolve 1E-40	9 batches of 26: cut-outs from 1, to coverage from 3, blended from 3, decals to 4, order-free 4-8, water from 8, glows from 8; spread 20 0 1 0.70710677; sources from 0; 0 moved
 counts	odd numbers: dissolve 1E-40	in view 16, keyhole asked 22, not lit 4, of gobs 19, blended cut dissolve 1, blended cut blend 2
-seats told	odd numbers: dissolve 1E-40	casts +0 +5 +10 +15 +20 +22 +24; fades -0 -5 -10 -15 -20 -22 -24; kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
+seats told	odd numbers: dissolve 1E-40	fades -0 -5 -10 -15 -20 -22 -24; kept out 5:waits/1 10:waits/1 22:waits/1 24:waits/1
 answers	odd numbers: dissolve 1E-40, by distance	wrote 0: seated 0 released 0 rewritten 0
 route	odd numbers: dissolve 1E-40, by distance	kept anew: (26 29767785 o20d o22d .. a18)
 batches	odd numbers: dissolve 1E-40, by distance	o v0 f0 0/1 dis: 20 22 24 | c v0 f0 0/1 wash 1: 23 25 | c v0 f0 0/1: 21 | b v0 f0 0/1 wash 1 decal: 11 6 | b v0 f0 0/1 wash 4 dis: 15 | b v0 f0 0/1 wash 4: 19 17 16 2 | b v0 f0 0/1 wash 4 dis: 0 | b v0 f0 0/1 wash 4: 1 | b v0 f0 0/1 wash 2 dis: 10 | b v0 f0 0/1 wash 2: 14 12 | b v0 f0 0/1 wash 4: 4 | b v0 f0 0/1 wash 2 dis: 5 | b v0 f0 0/1 wash 2: 9 7 | a unlit v0 f0 t2 0/2: 3 8 13 18
@@ -3318,7 +3321,7 @@ digest	a long session: frame 28	3edd4b28
 digest	a long session: frame 29	4009205a
 digest	a long session: frame 30	1b40b578
 digest	a long session: frame 31	f5e54554
-digest	a long session: frame 32	2a4014c4
+digest	a long session: frame 32	b4e8f1d1
 digest	a long session: frame 33	8f31ad7e
 digest	a long session: frame 34	27fff5a0
 digest	a long session: frame 35	e0f0b6aa
@@ -3395,7 +3398,7 @@ digest	a long session: frame 98	2290c866
 digest	a long session: frame 99	27c8a29c
 answers	a long session: frame 100	wrote 0: seated 0 released 0 rewritten 0
 digest	a long session: frame 101	652f0ed2
-digest	a long session: frame 102	24add53a
+digest	a long session: frame 102	1945f9fb
 digest	a long session: frame 103	6ab62bd9
 digest	a long session: frame 104	e374f631
 digest	a long session: frame 105	a0d97142
@@ -3412,9 +3415,9 @@ digest	a long session: frame 115	a71a2d37
 digest	a long session: frame 116	98ac3c58
 digest	a long session: frame 117	462e8ce9
 digest	a long session: frame 118	c66925e6
-digest	a long session: frame 119	c8f17db9
+digest	a long session: frame 119	73029929
 digest	a long session: frame 120	79348863
-digest	a long session: frame 121	23fe475b
+digest	a long session: frame 121	50ce0627
 digest	a long session: frame 122	a67b1911
 digest	a long session: frame 123	95159cd0
 digest	a long session: frame 124	66766686
@@ -3423,13 +3426,13 @@ route	a long session: frame 125	replayed: (120 57454d19 o40 o96 .. a141)
 ends	a long session: frame 125	27 batches of 139: cut-outs from 3, to coverage from 8, blended from 8, decals to 9, order-free 0-0, water from 24, glows from 26; spread 44 49 4 2.828427; the sources stand; 0 moved
 counts	a long session: frame 125	in view 34, level 2, unexplored 1, fade 18, keyhole asked 109, not lit 11, of gobs 106, cut vao 3, cut dissolve 1, cut blend 2, blended cut blend 15, blended cut decal 1
 digest	a long session: frame 126	bc4e10ea
-digest	a long session: frame 127	8bfb027c
+digest	a long session: frame 127	e300b64e
 digest	a long session: frame 128	008fe8d9
-digest	a long session: frame 129	7998155e
+digest	a long session: frame 129	431e66e0
 digest	a long session: frame 130	073d8371
 digest	a long session: frame 131	85b6649f
 digest	a long session: frame 132	b0f232fe
-digest	a long session: frame 133	91340fd9
+digest	a long session: frame 133	c8cddc11
 digest	a long session: frame 134	90b6d91e
 digest	a long session: frame 135	9156b191
 digest	a long session: frame 136	d1fd44b8
@@ -3443,8 +3446,8 @@ digest	a long session: frame 143	d4307542
 digest	a long session: frame 144	45cad714
 digest	a long session: frame 145	28b41c9a
 digest	a long session: frame 146	f7b3986f
-digest	a long session: frame 147	b360a56e
-digest	a long session: frame 148	7dc9ae07
+digest	a long session: frame 147	30f17767
+digest	a long session: frame 148	17d4e70a
 digest	a long session: frame 149	f62cf526
 answers	a long session: frame 150	wrote 0: seated 0 released 0 rewritten 0
 visible	a long session: frame 150	(53 ecb36d88 4 22 .. 161) | (66 7afc0c7b 48 58 .. 160) | (27 caa1256f 5 30 .. 122) | 69 165 | 8 17 28 44 66 83 100 117 127 140 141 153 162
@@ -3528,8 +3531,8 @@ digest	a long session: frame 216	0c601823
 digest	a long session: frame 217	27c8a29c
 digest	a long session: frame 218	e9b14d68
 digest	a long session: frame 219	82828a5b
-digest	a long session: frame 220	b308c8bd
-digest	a long session: frame 221	b1f437a6
+digest	a long session: frame 220	65323755
+digest	a long session: frame 221	6431189c
 digest	a long session: frame 222	8510c37f
 digest	a long session: frame 223	41ca48b5
 digest	a long session: frame 224	745dc620
@@ -3539,15 +3542,15 @@ route	a long session: frame 225	kept anew: (145 16e45762 o4 o7 .. a176)
 batches	a long session: frame 225	o v0 f0 0/1: 4 7 9 10 11 16 82 85 | o v0 f0 0/1 stained: (25 e9ba30d3 40 123 .. 184) | o v0 f0 0/1 dis: 72 84 86 91 | c v0 f0 0/1 wash 1: 12 13 88 0 54 164 | c v0 f0 0/1 stained: 48 131 49 132 37 120 | c v0 f0 0/1 wash 1 stained: 157 180 158 181 146 169 | c v0 f0 0/1 wash 1 dis: 87 | b v0 f0 0/1 wash 1 decal stained: 75 173 68 5 78 70 110 150 | b v0 f0 0/1 wash 2: 35 60 139 142 3 148 6 62 69 71 76 77 109 111 144 151 | b v0 f0 0/1 wash 2 dis: 73 | b v0 f0 0/1 stained: 81 113 145 168 | b v0 f0 0/1 wash 2 stained: 171 2 14 15 53 74 80 89 112 147 159 160 170 174 182 183 186 | b v0 f0 0/1 wash 3 stained: 50 106 133 | b v0 f0 0/1 wash 4 stained: 67 118 39 95 122 34 38 41 42 51 65 94 97 98 107 114 115 116 121 124 125 134 | b v0 f0 0/1 dis: 55 | b v0 f0 0/1 wash 2 dis: 90 | b v0 f0 0/1 wash 4 dis: 63 64 | w v0 f0 t1 0/1 dis fluid: 165 | a unlit v0 f0 t1 0/2: 8 44 61 66 83 100 117 127 140 141 143 153 176
 ends	a long session: frame 225	19 batches of 145: cut-outs from 3, to coverage from 7, blended from 7, decals to 8, order-free 8-17, water from 17, glows from 18; spread 39.7 53.65 3.5 1.6970563; sources from 0; 0 moved
 counts	a long session: frame 225	in view 159, out 7, level 2, unexplored 2, fade 5, keyhole asked 132, not lit 13, of gobs 86, cut blend 1, blended cut dissolve 2, blended cut blend 6
-seats told	a long session: frame 225	casts -31; fades +31; kept out (25 19b6d562 2:waits/0 14:waits/0 .. 161:out/2)
+seats told	a long session: frame 225	fades +31; kept out (25 19b6d562 2:waits/0 14:waits/0 .. 161:out/2)
 digest	a long session: frame 226	2fee60fc
 digest	a long session: frame 227	135c168e
 digest	a long session: frame 228	c3976cdc
 digest	a long session: frame 229	233d0687
-digest	a long session: frame 230	10ce936e
+digest	a long session: frame 230	bc47f54f
 digest	a long session: frame 231	116d1672
 digest	a long session: frame 232	fd5ff710
-digest	a long session: frame 233	0b9d5d90
+digest	a long session: frame 233	0222b954
 digest	a long session: frame 234	88d5d6a4
 digest	a long session: frame 235	19ebffac
 digest	a long session: frame 236	01574352
@@ -3556,7 +3559,7 @@ digest	a long session: frame 238	73adc9bf
 digest	a long session: frame 239	f3df9794
 digest	a long session: frame 240	662eeb59
 digest	a long session: frame 241	d3f10b0f
-digest	a long session: frame 242	eea6ead0
+digest	a long session: frame 242	16b376ba
 digest	a long session: frame 243	8b7d662c
 digest	a long session: frame 244	d8e460d0
 digest	a long session: frame 245	d5c62500
@@ -3598,7 +3601,7 @@ answers	a long session: frame 275	wrote 0: seated 0 released 0 rewritten 0
 digest	a long session: frame 276	27c8a29c
 digest	a long session: frame 277	5fb9edc6
 digest	a long session: frame 278	5bc2a5fc
-digest	a long session: frame 279	27aae00b
+digest	a long session: frame 279	3ba912ec
 digest	a long session: frame 280	be08d061
 digest	a long session: frame 281	0249da52
 digest	a long session: frame 282	72e250e4
@@ -3620,8 +3623,8 @@ digest	a long session: frame 297	53bca9d7
 digest	a long session: frame 298	96d14544
 digest	a long session: frame 299	d4009f1e
 answers	a long session: frame 300	wrote 0: seated 0 released 0 rewritten 0
-digest	a long session: frame 301	9975cd28
-digest	a long session: frame 302	32268feb
+digest	a long session: frame 301	19c70d1b
+digest	a long session: frame 302	7ad3a7dd
 digest	a long session: frame 303	d7bf9050
 digest	a long session: frame 304	ecaa7220
 digest	a long session: frame 305	93d5f893
@@ -3641,7 +3644,7 @@ digest	a long session: frame 318	542bcfa7
 digest	a long session: frame 319	0046c6cb
 digest	a long session: frame 320	2e3e3f4f
 digest	a long session: frame 321	3d0f3ef6
-digest	a long session: frame 322	1b524a66
+digest	a long session: frame 322	13a51fb6
 digest	a long session: frame 323	d80f7331
 digest	a long session: frame 324	226666a2
 answers	a long session: frame 325	wrote 4: seated 0 released 3 rewritten 1
@@ -3652,7 +3655,7 @@ left out	a long session: frame 325	not explored 36; of another level 1 55 92; se
 batches	a long session: frame 325	o v0 f0 0/1: (25 fbe85627 69 149 .. 206) | o v1 f0 0/1: 34 184 | o v0 f0 0/1 dis: 72 123 84 86 91 126 128 135 182 | c v0 f0 0/1: 131 199 200 61 76 120 142 18 56 57 62 70 71 74 121 124 133 192 193 201 202 207 | c v1 f0 0/1: 81 178 183 | c v0 f0 0/1 wash 1: 157 88 158 54 146 189 53 89 147 159 160 180 185 205 | c v0 f0 0/1 dis: 132 64 65 125 134 | c v0 f0 0/1 wash 1 dis: 87 90 | b v0 f0 0/1 wash 1 decal stained: 5 78 33 110 171 213 150 | b v0 f0 0/1 stained: (30 e9c50654 4 40 .. 140) | b v0 f0 0/1 wash 1 stained: 12 115 13 114 0 175 2 14 15 111 112 164 165 174 | b v0 f0 0/1 wash 2 stained: 35 58 3 148 173 211 6 32 77 109 151 170 214 | b v0 f0 0/1 wash 4 stained: 19 27 67 39 68 95 | b v1 f0 0/1: 179 | b v0 f0 0/1 wash 2 dis: 73 | b v0 f0 0/1 wash 4 dis: 122 | w v0 f0 t1 0/1 fluid: 75 141 188 | a unlit v0 f0 t1 0/2: 8 17 44 59 66 83 100 127 143 144 153 168 195 216
 ends	a long session: frame 325	18 batches of 172: cut-outs from 3, to coverage from 8, blended from 8, decals to 9, order-free 9-16, water from 16, glows from 17; spread 59 47.5 4 2.828427; sources from 0; 0 moved
 counts	a long session: frame 325	in view 199, level 3, unexplored 1, fade 45, keyhole asked 158, not lit 14, of gobs 130, cut vao 4, cut dissolve 2, cut blend 3, blended cut vao 2, blended cut dissolve 1, blended cut blend 7, blended cut decal 1, indexed 205
-seats told	a long session: frame 325	casts -30 -31 -140 -186; fades +140; kept out 34:due/0? 70:due/0? 74:due/0? 78:due/0? 79:due/1 110:due/0? 146:out/2 147:out/2 149:out/2 152:out/2 154:out/2 155:out/2 156:out/2 157:out/2 158:out/2 159:out/2 160:out/2 161:out/2
+seats told	a long session: frame 325	casts -30 -31 -186; fades +140; kept out 34:due/0? 70:due/0? 74:due/0? 78:due/0? 79:due/1 110:due/0? 146:out/2 147:out/2 149:out/2 152:out/2 154:out/2 155:out/2 156:out/2 157:out/2 158:out/2 159:out/2 160:out/2 161:out/2
 digest	a long session: frame 326	8ad16ca4
 digest	a long session: frame 327	a9225ef2
 digest	a long session: frame 328	5f9a156b
@@ -3666,7 +3669,7 @@ digest	a long session: frame 335	94deb104
 digest	a long session: frame 336	1bb40831
 digest	a long session: frame 337	1db0eff8
 digest	a long session: frame 338	febbf323
-digest	a long session: frame 339	d2a4ab7e
+digest	a long session: frame 339	1a954cf2
 digest	a long session: frame 340	a2764f92
 digest	a long session: frame 341	af34e901
 digest	a long session: frame 342	7ba52db5
@@ -3676,7 +3679,7 @@ digest	a long session: frame 345	949b3c2d
 digest	a long session: frame 346	54c58ec2
 digest	a long session: frame 347	27c8a29c
 digest	a long session: frame 348	d4c03d0a
-digest	a long session: frame 349	5b287f8f
+digest	a long session: frame 349	6515f647
 answers	a long session: frame 350	wrote 8: seated 0 released 0 rewritten 8, static parts 4
 visible	a long session: frame 350	(81 3c64ec94 12 24 .. 229) | (88 2afe5922 48 104 .. 223) | (30 05faca85 11 33 .. 122) | 75 111 141 188 | 8 17 20 44 59 66 83 100 127 153 168 205 216 232
 route	a long session: frame 350	kept anew: (167 97a07bfc o140 o1 .. a232)
@@ -3761,7 +3764,7 @@ digest	a long session: frame 411	fc5eec4b
 digest	a long session: frame 412	ad06300a
 digest	a long session: frame 413	7998ed75
 digest	a long session: frame 414	c562bd8f
-digest	a long session: frame 415	9fd0dc43
+digest	a long session: frame 415	12602dc7
 digest	a long session: frame 416	e836b8db
 digest	a long session: frame 417	542b963c
 digest	a long session: frame 418	7c475a1c
@@ -3786,14 +3789,14 @@ digest	a long session: frame 429	a26cfbca
 digest	a long session: frame 430	95e33201
 digest	a long session: frame 431	c6daae6f
 digest	a long session: frame 432	68478846
-digest	a long session: frame 433	4a19aaa6
+digest	a long session: frame 433	318e0736
 digest	a long session: frame 434	5d6926ca
-digest	a long session: frame 435	5176a0ee
+digest	a long session: frame 435	9e855848
 digest	a long session: frame 436	470fd8ec
 digest	a long session: frame 437	3d5daf6d
 digest	a long session: frame 438	c7a2e731
 digest	a long session: frame 439	0e360390
-digest	a long session: frame 440	a8a6fc00
+digest	a long session: frame 440	0ba4a83c
 digest	a long session: frame 441	22ca4de5
 digest	a long session: frame 442	321c08c6
 digest	a long session: frame 443	de1ab3ee
@@ -3801,7 +3804,7 @@ digest	a long session: frame 444	999b966f
 digest	a long session: frame 445	2712b61a
 digest	a long session: frame 446	3cf59fce
 digest	a long session: frame 447	235acf39
-digest	a long session: frame 448	8e74b414
+digest	a long session: frame 448	f468f7a2
 digest	a long session: frame 449	52cfeacc
 answers	a long session: frame 450	wrote 2: seated 0 released 0 rewritten 2, static parts 3
 route	a long session: frame 450	replayed: (210 419b0531 o24 o123 .. a297)
@@ -3861,15 +3864,15 @@ digest	a long session: frame 498	27c8a29c
 digest	a long session: frame 499	27c8a29c
 answers	a long session: frame 500	wrote 0: seated 0 released 0 rewritten 0
 digest	a long session: frame 501	d5e8a5d5
-digest	a long session: frame 502	dcbd0b59
+digest	a long session: frame 502	3375d45f
 digest	a long session: frame 503	a6f21735
 digest	a long session: frame 504	64a45d00
-digest	a long session: frame 505	70b8f83e
+digest	a long session: frame 505	80d49ac9
 digest	a long session: frame 506	0bd2f4f6
 digest	a long session: frame 507	a687b989
 digest	a long session: frame 508	e0dd8ae7
-digest	a long session: frame 509	7254e31f
-digest	a long session: frame 510	99dde572
+digest	a long session: frame 509	86f43120
+digest	a long session: frame 510	2eb475ae
 digest	a long session: frame 511	a9c22099
 digest	a long session: frame 512	185552f7
 digest	a long session: frame 513	9b9e024e
@@ -3877,11 +3880,11 @@ digest	a long session: frame 514	ace1e8be
 digest	a long session: frame 515	3c9fc7b9
 digest	a long session: frame 516	c78b02e8
 digest	a long session: frame 517	3b536aad
-digest	a long session: frame 518	ffefa0cd
+digest	a long session: frame 518	ca5dd223
 digest	a long session: frame 519	b1b06dfb
 digest	a long session: frame 520	5a4fc908
 digest	a long session: frame 521	bcc2dc7a
-digest	a long session: frame 522	cfe651ba
+digest	a long session: frame 522	ce315775
 digest	a long session: frame 523	21dd6e7f
 digest	a long session: frame 524	e59e70a4
 answers	a long session: frame 525	wrote 1: seated 0 released 0 rewritten 1
@@ -3890,7 +3893,7 @@ route	a long session: frame 525	replayed: (175 00d9ee90 o24 o149 .. a297)
 batches	a long session: frame 525	(29 1d5df679 o v0 f0 0/1: (25 7c3fc4aa 12 140 .. 288) | o v1 f0 0/1: 64 67 251 .. a unlit v0 f0 t1 0/2: 8 20 44 59 83 100 153 168 205 216 262 297)
 ends	a long session: frame 525	29 batches of 221: cut-outs from 4, to coverage from 11, blended from 11, decals to 14, order-free 14-25, water from 25, glows from 28; spread 59 59.5 4.5 2.828427; sources from 116; 0 moved
 counts	a long session: frame 525	in view 43, level 3, unexplored 4, fade 55, keyhole asked 163, not lit 12, of gobs 159, cut vao 4, cut dissolve 2, cut blend 4, blended cut vao 2, blended cut dissolve 3, blended cut blend 8
-seats told	a long session: frame 525	casts -142; fades +142; kept out (44 29e47350 0:waits/0 2:waits/0 .. 269:waits/0)
+seats told	a long session: frame 525	fades +142; kept out (44 29e47350 0:waits/0 2:waits/0 .. 269:waits/0)
 digest	a long session: frame 526	03c64f86
 digest	a long session: frame 527	b659b9cd
 digest	a long session: frame 528	065864f1
@@ -3898,7 +3901,7 @@ digest	a long session: frame 529	2e0e2255
 digest	a long session: frame 530	7283f986
 digest	a long session: frame 531	950ae100
 digest	a long session: frame 532	f8676a46
-digest	a long session: frame 533	abc74bce
+digest	a long session: frame 533	aca6f970
 digest	a long session: frame 534	53fdc28e
 digest	a long session: frame 535	d48361db
 digest	a long session: frame 536	49e2985c
@@ -3906,8 +3909,8 @@ digest	a long session: frame 537	848db288
 digest	a long session: frame 538	d86d815c
 digest	a long session: frame 539	f3d93084
 digest	a long session: frame 540	f1e3dbc9
-digest	a long session: frame 541	b48a00ca
-digest	a long session: frame 542	87759309
+digest	a long session: frame 541	daa1f028
+digest	a long session: frame 542	685708d0
 digest	a long session: frame 543	0a71f8fb
 digest	a long session: frame 544	7ece6d42
 digest	a long session: frame 545	148c6ff8
@@ -3985,7 +3988,7 @@ batches	a long session: frame 600	(26 8e9fa823 o v0 f0 0/1: 12 140 258 1 5 6 7 9
 ends	a long session: frame 600	26 batches of 201: cut-outs from 4, to coverage from 11, blended from 11, decals to 13, order-free 13-23, water from 23, glows from 25; spread 59 59.5 4.5 2.828427; sources from 0; 0 moved
 counts	a long session: frame 600	in view 67, out 16, level 6, unexplored 2, fade 48, keyhole asked 190, not lit 11, of gobs 147, cut vao 5, cut dissolve 2, cut blend 4, blended cut vao 2, blended cut dissolve 2, blended cut blend 7, trimmed 9, indexed 236
 seats told	a long session: frame 600	kept out (55 67cf8875 0:waits/0 2:waits/0 .. 305:waits/0)
-digest	a long session: frame 601	7c487ac1
+digest	a long session: frame 601	9d6fd20a
 digest	a long session: frame 602	312e7535
 digest	a long session: frame 603	f4209c6e
 digest	a long session: frame 604	7fc81ff3
@@ -3999,7 +4002,7 @@ digest	a long session: frame 611	3ceb8b8c
 digest	a long session: frame 612	70a56be5
 digest	a long session: frame 613	2e3cd2a8
 digest	a long session: frame 614	6afe2111
-digest	a long session: frame 615	16cfbf51
+digest	a long session: frame 615	46bd89a6
 digest	a long session: frame 616	6624bfe1
 digest	a long session: frame 617	b64b0b1b
 digest	a long session: frame 618	e92fa242
@@ -4025,12 +4028,12 @@ digest	a long session: frame 631	10d5d012
 digest	a long session: frame 632	3c088feb
 digest	a long session: frame 633	e4dd771c
 digest	a long session: frame 634	ae6d29ea
-digest	a long session: frame 635	d197876d
+digest	a long session: frame 635	41a40034
 digest	a long session: frame 636	1ae36393
 digest	a long session: frame 637	640ef682
-digest	a long session: frame 638	2efa838a
+digest	a long session: frame 638	c10daac0
 digest	a long session: frame 639	b8333972
-digest	a long session: frame 640	c21f798f
+digest	a long session: frame 640	47732c4c
 digest	a long session: frame 641	245e92c0
 digest	a long session: frame 642	a66bd3b2
 digest	a long session: frame 643	04478280

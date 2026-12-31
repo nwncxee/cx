@@ -186,9 +186,10 @@ public sealed unsafe partial class CasterPass
                   && AlloyRenderer.OwnedLitVs.Contains("#elif defined(CX_CAST)\n    int id = gl_BaseInstance;")
                   && AlloyRenderer.OwnedLitVs.Contains($"int vi = gl_BaseInstance >> {CasterGather.ViewShift};\n    int id = gl_BaseInstance & 0x3ffff;")
                   && CastMaskFs.Contains("float t = texture(uTex, vUV).a;")
-                  // ...and both dither on the colour pass's blend weight, the record alpha included
+                  // ...and both dither on the colour pass's blend weight, the record alpha included but for the fade before the camera
                   && CastMaskFs.Contains("float a = (uEnvAlpha != 0 ? 1.0 : t) * vAlpha;")
-                  && CastMaskVs.Contains("vAlpha = d.rot.w;") && CastLayerMaskVs.Contains("vAlpha = d.rot.w;")
+                  && CastMaskVs.Contains("vAlpha = CxCastAlpha(d.rot);") && CastLayerMaskVs.Contains("vAlpha = CxCastAlpha(d.rot);")
+                  && AlloyRenderer.OwnedLitFsMain.Contains("float castA = coverage * CxCastAlpha(d.rot);")
                   && CastVs.Contains("gl_BaseInstance") && !CastVs.Contains("gl_DrawID")
                   // ...and the masked stage indexes its record the same way, for the same M4 reason
                   && CastMaskVs.Contains("gl_BaseInstance") && !CastMaskVs.Contains("gl_DrawID")

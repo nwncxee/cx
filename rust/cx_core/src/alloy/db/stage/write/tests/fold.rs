@@ -79,12 +79,13 @@ fn a_pose_that_begins_out_of_view_is_not_culled_by_its_rest() {
 fn a_change_is_sent_with_what_hangs_on_it() {
     type Case = (&'static str, [i32; 3], fn(&mut World));
     // of the records, of the casters and of the bounds: how many entries
-    let cases: [Case; 11] = [
+    let cases: [Case; 12] = [
         ("goes a step", [1, 1, 2], |w| w.full.world[3] = at(4.0)),
         ("goes less than its shadow is baked for", [1, 1, 2], |w| w.full.world[3] = at(3.005)),
         ("goes a hair", [0, 0, 0], |w| w.full.world[3] = at(3.00005)),
         ("fades and still casts", [1, 1, 0], |w| w.full.alpha[3] = 0.5),
-        ("casts no more", [1, 2, 0], |w| w.full.fade[3] = 0.5),
+        ("its tile fades and it still casts", [1, 1, 0], |w| w.full.fade[3] = 0.5),
+        ("casts no more", [1, 2, 0], |w| w.full.alpha[3] = 0.0),
         ("glows", [1, 1, 0], |w| w.full.self_illum[3][2] = 0.9),
         ("another map", [1, 1, 0], |w| w.full.slots[2] = 4),
         ("explored", [1, 0, 0], |w| w.full.reveal[3] = 0.25),
@@ -179,8 +180,8 @@ fn a_slow_turn_is_baked_again_once_it_adds_up() {
     assert_eq!(baked, [1, 1, 1, 5, 5]);
 }
 
-/// Its shadow is as thick as its alpha, and is baked for each step of a fade; but not for one that was not there or is not whole, which
-/// casts nothing.
+/// Its shadow is as thick as its alpha, and is baked for each step of a fade; but not for one that was not there, which cast nothing, nor
+/// while its tile fades before the camera, which leaves the shadow as it is.
 #[test]
 fn who_fades_is_baked_as_one_that_moves() {
     let steps = |by: fn(&mut World, f32), to: [f32; 5]| {
@@ -289,7 +290,7 @@ fn whether_it_casts_is_asked_when_its_key_changes() {
         ("hidden", ALWAYS ^ 1 << 2, false, |w| w.full.visible[3] = 0),
         ("switched off", ALWAYS ^ 1 << 3, false, |w| w.full.enabled[3] = 0),
         ("merged", ALWAYS ^ 1 << 4, false, |w| w.full.merged[3] = 1),
-        ("of a tile that fades in", ALWAYS ^ 1 << 5, false, |w| w.full.fade[3] = 0.5),
+        ("of a tile that fades in", ALWAYS ^ 1 << 5, true, |w| w.full.fade[3] = 0.5),
         ("of nobody seen", ALWAYS ^ 1 << 6 ^ 2 << 7, false, |w| w.full.tint[3][3] = 0.0),
         ("not to be seen", ALWAYS ^ 2 << 7, false, |w| w.full.alpha[3] = 0.0),
         ("half seen", ALWAYS ^ 3 << 7, true, |w| w.full.alpha[3] = 0.5),

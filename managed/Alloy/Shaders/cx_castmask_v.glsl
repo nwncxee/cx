@@ -4,6 +4,7 @@ layout(location = 1) in vec2 aUV;
 #include "cx_drawbuf.glsl"
 #include "cx_featdecl.glsl"
 #include "cx_bone_v.glsl"
+#include "cx_castalpha.glsl"
 uniform mat4 uVP;
 invariant gl_Position;
 out vec2 vUV;
@@ -17,5 +18,5 @@ void main()
     if (bb >= 0) gl_Position = uVP * d.model * (CxSkinMat(bb) * vec4(aPos, 1.0));
     else gl_Position = uVP * d.model * vec4(aPos, 1.0);
     vUV = aUV;
-    vAlpha = d.rot.w;
+    vAlpha = CxCastAlpha(d.rot);
 }

@@ -46,6 +46,7 @@ pub struct Record {
     pub model: [f32; 16],
     pub cos: f32,
     pub sin: f32,
+    /// 1 where the keyhole cuts it, else 0; past them while it fades before the camera, for its shadow (`write::dissolve_word`).
     pub dissolve: f32,
     pub alpha: f32,
     /// The colour, then how far the height map's march starts off the surface.

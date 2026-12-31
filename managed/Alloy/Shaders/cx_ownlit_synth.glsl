@@ -581,7 +581,7 @@ void main()
     coverage = CxHostPost(FragmentColor).a;
 #endif
 #ifdef CX_CAST
-    float castA = coverage * d.rot.w;
+    float castA = coverage * CxCastAlpha(d.rot);
     if (uCastDither > 0)
     {
         if (castA <= 0.0 || CxCastHash(uvec2(gl_FragCoord.xy) / uCastDither) > castA) discard;

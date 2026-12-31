@@ -208,7 +208,7 @@ impl Churn {
             let now = if was < to { was + 1 } else { was - 1 };
             self.alpha[i] = now;
             let part = |a: u8| f32::from(a) / f32::from(WHOLE);
-            if caster_fades(false, 1.0, part(was), part(now)) {
+            if caster_fades(part(was), part(now)) {
                 self.written(i, turn);
             }
             self.touched.push(i as i32);

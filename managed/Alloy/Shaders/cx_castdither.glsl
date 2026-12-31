@@ -9,7 +9,7 @@
 // through there.
 // #363: after the cutout, the stochastic discard on the COLOUR pass's blend weight -- coverage
 // (1 where uEnvAlpha says the diffuse alpha is no blend weight: a mirror's reflectivity, and a hard cut-out,
-// whose mips' alpha only holds the sheet's coverage at the cut) times the record's rot.w --
+// whose mips' alpha only holds the sheet's coverage at the cut) times the shadow's alpha (CxCastAlpha) --
 // in uDither-texel blocks. That is what turns a translucent diffuse, or a half-alpha part, into a
 // partial shadow of the same strength.
 uniform int uDither;

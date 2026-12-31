@@ -36,6 +36,9 @@
 # Changed on purpose: a seat that is told of another recipe, class or content is among those the casters are told to look at, since a list
 # that takes in who came looks at no other. Thirty-four `marked` rows name more seats than before, some of them twice, and six are new for
 # a frame that named the same as the one before it. Nothing is missing from any, and nothing but who was touched moved.
+#
+# Changed on purpose: a part that fades before the camera keeps casting. In `who casts` one that does so stays among the casters, the word
+# of its record that says whether it dissolves holds half its own alpha, for its shadow, and the books count that change of casters less.
 answers	what a part is: eighteen meshes on six kinds of object, frame 1	wrote 102: seated 102 released 0 rewritten 0, static parts 76
 seats	what a part is: eighteen meshes on six kinds of object, frame 1	102 moved c08f017d: 0 part 2 orc_looks:1 recipe 0 Cutout lit casts; .. 101 part 179 orc_looks:18 recipe 16 Cutout lit
 columns	what a part is: eighteen meshes on six kinds of object, frame 1	_oDbPart:7c4e21 _oDbRecipe:b5ec97 _oEntry:9918a9 _oTri:b7af50 _oNode:5bb9e8 _oItem:9918a9 _oPrim:5bb9e8 _oVao:5bb9e8 _oLodBit:c34d26 _oRotBits:5bb9e8 _oCos:1eae4d _oSin:958070 _oMx:7f5d32 _oLit:3b00be _oTexKey:be360e _oGob:5bb9e8 _oTileGob:64307e _oBone:9918a9 _oParam:73b61d _oSlots:3bf4cf _oFeat:e46f22 _oCls:d847c7 _oA2c:5bb9e8 _oBucket:5bb9e8 _oSrc:5bb9e8 _oDst:990107 _oWash:f33660 _oDecal:e13bdf _oNoCull:5bb9e8 _oCx:062b87 _oCy:062b87 _oCz:5a4dd4 _oR:c157f7 _oBx:062b87 _oBy:062b87 _oBz:5a4dd4 _oBr:c157f7 _oBox:ac6158 _oTile:5bb9e8 _oFadeTile:5bb9e8 _oDangly:5bb9e8 _oFading:5bb9e8 _oDpAt:9918a9 _castOk:29f136 _castFaded:5bb9e8 _gate:96228d _recTexStamp:5bb9e8 _recSlotMask:5bb9e8 _dBox:708c5d _dSph:34c193 _dCastSph:bab202 _dCastSlack:5bb9e8 _dData:01348c
@@ -941,45 +944,43 @@ seats	who casts: and on	0 part 2 orc_shade:1 recipe 0 Opaque lit casts
 columns	who casts: and on	_castOk:ad0d42
 books	who casts: and on	high 9 live 9 free 0/0 - set 10 static set 6 grid gen 6 mover gen 3 static keys 6 casters 21 caster list 1 tenancy 9 seated 9 reclassified 9 cast on 16 cast off 10 static churn 6 mover churn 3 static fold 2 static part 8, movers 0 1 2
 answers	who casts: a part fades	wrote 1: seated 0 released 0 rewritten 1, static parts 1
-seats	who casts: a part fades	3 part 6 orc_shade:1 recipe 0 Opaque lit
-columns	who casts: a part fades	_oFading:f5e75d _castOk:843486 _gate:cb6f79 _dData:49bbac
-books	who casts: a part fades	high 9 live 9 free 0/0 - set 10 static set 6 grid gen 6 mover gen 3 static keys 6 casters 21 caster list 1 tenancy 9 seated 9 reclassified 9 cast on 16 cast off 11 static churn 6 mover churn 3 static fold 2 static part 9, movers 0 1 2
+columns	who casts: a part fades	_oFading:f5e75d _gate:cb6f79 _dData:28398e
+books	who casts: a part fades	high 9 live 9 free 0/0 - set 10 static set 6 grid gen 6 mover gen 3 static keys 6 casters 21 caster list 1 tenancy 9 seated 9 reclassified 9 cast on 16 cast off 10 static churn 6 mover churn 3 static fold 2 static part 9, movers 0 1 2
 marked	who casts: a part fades	cull 3 after -, casters 3, touched 3
 answers	who casts: a part half there	wrote 1: seated 0 released 0 rewritten 1, static parts 1
-columns	who casts: a part half there	_castFaded:93369d _gate:da2e22 _dData:cedea9
-books	who casts: a part half there	high 9 live 9 free 0/0 - set 10 static set 6 grid gen 6 mover gen 3 static keys 6 casters 22 caster list 1 tenancy 9 seated 9 reclassified 9 cast on 16 cast off 11 static churn 6 mover churn 3 static fold 2 static part 10, movers 0 1 2
+columns	who casts: a part half there	_castFaded:93369d _gate:da2e22 _dData:451fc3
+books	who casts: a part half there	high 9 live 9 free 0/0 - set 10 static set 6 grid gen 6 mover gen 3 static keys 6 casters 22 caster list 1 tenancy 9 seated 9 reclassified 9 cast on 16 cast off 10 static churn 6 mover churn 3 static fold 2 static part 10, movers 0 1 2
 marked	who casts: a part half there	cull 5 after 3, casters 5, touched 5
 answers	who casts: a part not found yet	wrote 1: seated 0 released 0 rewritten 1, static parts 1
-seats	who casts: a part not found yet	3 part 6 orc_shade:1 recipe 0 Opaque lit casts
-columns	who casts: a part not found yet	_oFading:4edbad _castOk:ad0d42 _dData:1dcc88
-books	who casts: a part not found yet	high 9 live 9 free 0/0 - set 10 static set 6 grid gen 6 mover gen 3 static keys 6 casters 23 caster list 1 tenancy 9 seated 9 reclassified 9 cast on 17 cast off 11 static churn 6 mover churn 3 static fold 2 static part 11, movers 0 1 2
+columns	who casts: a part not found yet	_oFading:4edbad _dData:1dcc88
+books	who casts: a part not found yet	high 9 live 9 free 0/0 - set 10 static set 6 grid gen 6 mover gen 3 static keys 6 casters 22 caster list 1 tenancy 9 seated 9 reclassified 9 cast on 16 cast off 10 static churn 6 mover churn 3 static fold 2 static part 11, movers 0 1 2
 marked	who casts: a part not found yet	cull - after 5, casters -, touched 3
 answers	who casts: a part of an alternate tree	wrote 1: seated 0 released 0 rewritten 1
 marked	who casts: a part of an alternate tree	cull - after -, casters -, touched -
 answers	who casts: the alternate shown	wrote 3: seated 0 released 0 rewritten 3
 seats	who casts: the alternate shown	1 part 3 orc_shade:2 recipe 1 Blended lit wash 4
 columns	who casts: the alternate shown	_castOk:8adaf2
-books	who casts: the alternate shown	high 9 live 9 free 0/0 - set 10 static set 6 grid gen 6 mover gen 3 static keys 6 casters 23 caster list 1 tenancy 9 seated 9 reclassified 9 cast on 17 cast off 12 static churn 6 mover churn 3 static fold 2 static part 11, movers 0 1 2
+books	who casts: the alternate shown	high 9 live 9 free 0/0 - set 10 static set 6 grid gen 6 mover gen 3 static keys 6 casters 22 caster list 1 tenancy 9 seated 9 reclassified 9 cast on 16 cast off 11 static churn 6 mover churn 3 static fold 2 static part 11, movers 0 1 2
 answers	who casts: a part deformed only	wrote 0: seated 0 released 0 rewritten 0
 answers	who casts: a part of a dead object marked	wrote 1: seated 0 released 0 rewritten 1, static parts 1
 columns	who casts: a part of a dead object marked	_gate:c8534c
-books	who casts: a part of a dead object marked	high 9 live 9 free 0/0 - set 10 static set 6 grid gen 6 mover gen 3 static keys 6 casters 23 caster list 1 tenancy 9 seated 9 reclassified 9 cast on 17 cast off 12 static churn 6 mover churn 3 static fold 2 static part 12, movers 0 1 2
+books	who casts: a part of a dead object marked	high 9 live 9 free 0/0 - set 10 static set 6 grid gen 6 mover gen 3 static keys 6 casters 22 caster list 1 tenancy 9 seated 9 reclassified 9 cast on 16 cast off 11 static churn 6 mover churn 3 static fold 2 static part 12, movers 0 1 2
 marked	who casts: a part of a dead object marked	cull 6 after -, casters 6, touched 6
 answers	who casts: each flip collects: hidden	wrote 0: seated 0 released 0 rewritten 0
 seats	who casts: each flip collects: hidden	0 part 2 orc_shade:1 recipe 0 Opaque lit; 2 part 4 orc_shade:3 recipe 2 Opaque lit
 columns	who casts: each flip collects: hidden	_castOk:fa0405
-books	who casts: each flip collects: hidden	high 9 live 9 free 0/0 - set 10 static set 6 grid gen 6 mover gen 3 static keys 6 casters 25 caster list 1 tenancy 9 seated 9 reclassified 9 cast on 17 cast off 14 static churn 6 mover churn 3 static fold 2 static part 12, movers 0 1 2
+books	who casts: each flip collects: hidden	high 9 live 9 free 0/0 - set 10 static set 6 grid gen 6 mover gen 3 static keys 6 casters 24 caster list 1 tenancy 9 seated 9 reclassified 9 cast on 16 cast off 13 static churn 6 mover churn 3 static fold 2 static part 12, movers 0 1 2
 marked	who casts: each flip collects: hidden	cull - after 6, casters -, touched -
 answers	who casts: each flip collects: shown	wrote 0: seated 0 released 0 rewritten 0
 seats	who casts: each flip collects: shown	0 part 2 orc_shade:1 recipe 0 Opaque lit casts; 2 part 4 orc_shade:3 recipe 2 Opaque lit casts
 columns	who casts: each flip collects: shown	_castOk:8adaf2
-books	who casts: each flip collects: shown	high 9 live 9 free 0/0 - set 10 static set 6 grid gen 6 mover gen 3 static keys 6 casters 27 caster list 1 tenancy 9 seated 9 reclassified 9 cast on 19 cast off 14 static churn 6 mover churn 3 static fold 2 static part 12, movers 0 1 2
+books	who casts: each flip collects: shown	high 9 live 9 free 0/0 - set 10 static set 6 grid gen 6 mover gen 3 static keys 6 casters 26 caster list 1 tenancy 9 seated 9 reclassified 9 cast on 18 cast off 13 static churn 6 mover churn 3 static fold 2 static part 12, movers 0 1 2
 marked	who casts: each flip collects: shown	cull - after -, casters -, touched -
 answers	who casts: everything gone	wrote 0: seated 0 released 0 rewritten 0
 seats	who casts: everything gone	0 free; 1 free; 2 free; 3 free; 4 free; 5 free; 6 free; 7 free; 8 free
 columns	who casts: everything gone	_oDbPart:3bd749 _oDbRecipe:3bd749 _oTri:4edbad _castOk:4edbad _dBox:eb55d1
 chains	who casts: everything gone	0: -; 1: -; 2: -
-books	who casts: everything gone	high 9 live 0 free 9/0 0 1 2 3 4 5 6 7 8 set 19 static set 12 grid gen 12 mover gen 6 static keys 15 casters 32 caster list 1 tenancy 9 seated 9 released 9 reclassified 9 cast on 19 cast off 14 static churn 12 mover churn 6 static fold 2 static part 12
+books	who casts: everything gone	high 9 live 0 free 9/0 0 1 2 3 4 5 6 7 8 set 19 static set 12 grid gen 12 mover gen 6 static keys 15 casters 31 caster list 1 tenancy 9 seated 9 released 9 reclassified 9 cast on 18 cast off 13 static churn 12 mover churn 6 static fold 2 static part 12
 marked	who casts: everything gone	cull - after -, casters -, touched -, shadows baked again
 order	who casts: everything gone	0: -, runs 0-0 0-0 0-0 0-0 0-0, movers -
 grids	who casts: everything gone	objects 0 filed 0 movers 0 unboxed in 0 cells, seats 0 filed 0 unboxed in 0; all: objects - seats -; east: objects - seats -; east and a bit: objects - seats -; a slab: objects - seats -
