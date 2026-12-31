@@ -30,6 +30,8 @@ internal static unsafe partial class GrassField
         /// copy: the cascade bake re-draws it next frame, the velocity sweep this frame.</summary>
         public VkFrame Drawn;
         public bool Ground;
+        /// <summary>Where the map of the ground's colour lies as it was last drawn (<c>AlloyRenderer.VkGrassTerrain</c>).</summary>
+        public RustP18GrassTerrain Terrain;
         /// <summary>How many cascades grass casts into, for a check that draws none.</summary>
         public int? CastsForCheck;
     }
@@ -124,6 +126,12 @@ internal static unsafe partial class GrassField
         fixed (uint* c = cmd) FillCommands(c);
     }
 
+    /// <summary>The map of the ground's colour the blades take theirs from, as it was last drawn.</summary>
+    internal static ref RustP18GrassTerrain VkTerrain => ref _vkg.Terrain;
+
+    /// <summary>Does this frame draw blades that take the ground's colour?</summary>
+    internal static bool VkWantsTerrain(in VkFrame f) => Grass.GroundMatch.V > 0f && f.BladeNear + f.BladeFar > 0;
+
     /// <summary>The faces baked since the Vulkan copy was last sent, and where they go in it; marked sent.</summary>
     internal static ReadOnlySpan<byte> VkNewFaces(out long at)
     {
@@ -181,17 +189,18 @@ internal static unsafe partial class GrassField
                   && cards.Contains(corners),
             "the records' binding and stride and the template's corners are the pass's own");
         check.Expect(cards.Contains("vCellUv = aUV;") && blades.Contains("vec3 root = iPos.xyz;"), "the reads stay as GL wrote them");
-        check.Expect(GrassVmain.Contains("#ifndef CX_GRASS_UNLIT\n    if (uVLit != 0)") && BladeVmain.Contains("#ifndef CX_GRASS_UNLIT\n    if (uVLit != 0)"),
+        check.Expect(GrassVmain.Contains("#ifndef CX_GRASS_UNLIT\n    if (uVLit != 0)") && BladeVmain.Contains("#elif !defined(CX_GRASS_UNLIT)\n    if (uVLit != 0)"),
             "both vertex mains compile the light rig out under the unlit define");
         bool unlit = true;
         foreach (ProgId id in (ReadOnlySpan<ProgId>)[ProgId.GrassDepth, ProgId.GrassBladeDepth, ProgId.GrassMotion, ProgId.GrassBladeMotion])
             unlit &= SlotPrograms.Gl(id, null).Vs.Contains("#define CX_GRASS_UNLIT 1\n");
         check.Expect(unlit, "every depth and velocity variant's vertex stage takes the unlit define");
-        // A blade past uShade is still sun-shadowed: its root asks once in the vertex stage, and the fragment
+        // A blade past uShade is still sun-shadowed: its root asks once, a card's in the vertex stage and a tuft's in its dispatch, and the fragment
         // stage falls back to that answer instead of to "lit" (which left a far field bright on shadowed ground).
         const string rootAsk = "    if (dist > CX_GRASS_SHADE_LO * uShade)\n        vSun = CxSunShadow(";
         const string farRead = "vSun, CxGrassRootShade(vDist)) : vSun;";
-        check.Expect(GrassVmain.Contains(rootAsk) && BladeVmain.Contains(rootAsk)
+        check.Expect(GrassVmain.Contains(rootAsk) && BladeVmain.Contains("vSun = felt.x;")
+                  && ShaderSource.Get("cx_grasstuft_c.glsl").Contains(rootAsk.Replace("vSun", "sun", StringComparison.Ordinal))
                   && GrassFsMain.Contains(farRead) && ShaderSource.Get("cx_gblade_fmain.glsl").Contains(farRead),
             "both grass paths shadow a blade past the shading distance from its root");
         log.Info(check.Ok ? "GrassField.VkSelfCheck: passed" : "GrassField.VkSelfCheck: FAILED");

@@ -453,8 +453,8 @@ pub struct GrassCells {
     pub blade_bits: u32,
 }
 
-/// What thins the scatter: the distance ladder, the detailed-blade radius, the share gone under snow, and the
-/// share of card blades kept.
+/// What thins the scatter: the distance ladder, the detailed-blade radius, the share gone under snow, and how many times
+/// the ladder's keep a tuft of blades stands by, having thinned inside first (1 for tufts that only go whole).
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
@@ -463,7 +463,23 @@ pub struct GrassPlanTerms {
     pub lod_min: f32,
     pub blade_lod: f32,
     pub snow_thin: f32,
-    pub card_keep: f32,
+    pub tuft_keep: f32,
+}
+
+/// Where the map of the ground's colour lies (`GrassField.Terrain`): its least corner, the height its lowest value
+/// stands for, the frame it was drawn at and how often since the area came up; `draws == 0` is none.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct GrassTerrain {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    /// Its side and how far up it reaches.
+    pub side: f32,
+    pub deep: f32,
+    pub frame: i32,
+    pub draws: i32,
 }
 
 /// The frame's record regions: the full-density radius they were sized for, the near and far blade regions, the

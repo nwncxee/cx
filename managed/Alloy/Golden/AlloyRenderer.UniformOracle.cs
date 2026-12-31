@@ -417,7 +417,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The programs <see cref="VkStageProgram"/> fills.</summary>
     private static readonly ProgId[] OracleWorldPrograms =
-        [.. VkFramePrograms, ProgId.LitDeferredNoSun, ProgId.LitDeferredNoSoft, ProgId.Decal, ProgId.Water, ProgId.WaterFluid, ProgId.FluidObs, ProgId.SpillFloor, ProgId.GlowOcclude, ProgId.Glass];
+        [.. VkFramePrograms, ProgId.LitDeferredNoSun, ProgId.LitDeferredNoSoft, ProgId.Decal, ProgId.Water, ProgId.WaterFluid, ProgId.FluidObs, ProgId.SpillFloor, ProgId.GroundColour, ProgId.GlowOcclude, ProgId.Glass];
 
     private static void OracleWorld(OracleRun r)
     {

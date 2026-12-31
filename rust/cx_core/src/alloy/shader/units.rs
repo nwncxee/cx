@@ -54,8 +54,8 @@ const WORLD: &[(&str, u32)] = &[
     ("uAoTex", 9),
 ];
 
-/// Over [`WORLD`]: the grass pass's push field, ground copy and moving sun layer.
-const GRASS: &[(&str, u32)] = &[("uPushTex", 10), ("uGround", 9), ("uSunDynShadow", 13)];
+/// Over [`WORLD`]: the grass pass's push field, ground copy, ground colour and moving sun layer.
+const GRASS: &[(&str, u32)] = &[("uPushTex", 10), ("uGround", 9), ("uTerrain", 3), ("uSunDynShadow", 13)];
 
 /// Over [`WORLD`]: the material units a hosted sky declares, `texUnit1` on the map block's first, where a content stage's
 /// sits too, and the engine's noise.

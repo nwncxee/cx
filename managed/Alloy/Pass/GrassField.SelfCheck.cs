@@ -68,7 +68,7 @@ internal static unsafe partial class GrassField
         for (int i = 0; i < field.Length; i++) field[i] = new RustP18GrassPatchSpan { Blades = 28_000, Near = i, Far = i + 14f };
         ReadOnlySpan<RustP18GrassCells> cells = [new RustP18GrassCells { Prob = new Vector4(0.3f, 0.3f, 0.3f, 0.1f), BladeBits = 0b0111 }];
         Span<int> cards = stackalloc int[1];
-        var terms = new RustP18GrassPlanTerms { Lod = 60f, LodMin = 0.02f, BladeLod = 28f, CardKeep = 1f / 12f };
+        var terms = new RustP18GrassPlanTerms { Lod = 60f, LodMin = 0.02f, BladeLod = 28f, TuftKeep = 1f };
         RustP18GrassRegions regions = RustHost.P18EnvGrassPlanRegions(field, cells, in terms, cards);
         check.Expect(regions.Fitted != 0 && regions.Lod < 60f && regions.Lod >= 10f && cards[0] > 0 && regions.Near > 0 && regions.Far > 0
                      && regions.Near + regions.Far + cards[0] <= RecordCap,
@@ -83,6 +83,13 @@ internal static unsafe partial class GrassField
         check.Expect(GrassVs.Contains("layout(location = 4) in vec4 iNrm;") && InstFloats == 12,
           "the card stage reads the scatter's third vec4 as the ground normal");
         check.Expect(ScatterCs.Contains("return max(uLod.y, r * r);"), "the scatter's keep is GrassField.Keep's");
+        // a near tuft is one strip, a far one a list: what a draw asks for is what the vertex stage counts out, blade by blade
+        Span<uint> cmd = stackalloc uint[VkCmds * 4];
+        VkCommands(cmd);
+        check.Expect(BladeVmain.Contains("per = 2u * pairs + 3u") && BladeVmain.Contains("blade = vid / 3u; vid %= 3u;")
+                     && cmd[0] == Blades * (2 * NearSegments + 3) && cmd[4] == Blades * 3 && FarSegments == 1,
+          $"a tuft is {Blades} blades of the vertices the stage reads ({cmd[0]} near, {cmd[4]} far)");
+        check.Expect(ShaderSource.Get("cx_grasstuft.glsl").Contains($"const uint CX_TUFT_RECV = {TuftWords}u;"), "a tuft's stride is GrassField's");
         check.Expect(BoxFar(new Vector3(0f), new Vector3(1f), new Vector3(0f)) == MathF.Sqrt(3f)
                      && BoxFar(new Vector3(0f), new Vector3(1f), new Vector3(2f, 0.5f, 0.5f)) == MathF.Sqrt(4.5f),
           "the far box distance is to the farthest corner -- a patch straddling the blade radius feeds both blade draws");

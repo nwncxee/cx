@@ -419,7 +419,7 @@ public sealed unsafe partial class AlloyRenderer
     private static readonly ProgId[] VkSplicedPrograms =
         [ProgId.LitDeferred, ProgId.Lit, ProgId.Fullbright, ProgId.DepthFeat, ProgId.LitBlended, ProgId.LitOitFoliage, ProgId.LitGlow, ProgId.FullbrightGlow, ProgId.SkyDome,
          ProgId.Decal, ProgId.Water, ProgId.WaterFluid, ProgId.GlowOcclude, ProgId.Glass,
-         ProgId.Grass, ProgId.GrassBlade, ProgId.GrassDepth, ProgId.GrassBladeDepth, ProgId.GrassMotion, ProgId.GrassBladeMotion];
+         ProgId.Grass, ProgId.GrassBlade, ProgId.GrassBladeFar, ProgId.GrassDepth, ProgId.GrassBladeDepth, ProgId.GrassMotion, ProgId.GrassBladeMotion];
 
     /// <summary>The colour bracket's resources on one device, replaced whole with the device.</summary>
     private sealed class VkColourState

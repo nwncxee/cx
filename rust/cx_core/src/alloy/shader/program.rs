@@ -39,11 +39,15 @@ pub enum Id {
     WaterFluid,
     FluidObs,
     SpillFloor,
+    /// The colour of the ground from above, for the grass.
+    GroundColour,
     HighlightMask,
     GlowOcclude,
     Motion,
     Grass,
     GrassBlade,
+    /// The blades past the near ones, a triangle each: lit by their tuft where their vertices are made.
+    GrassBladeFar,
     GrassDepth,
     GrassBladeDepth,
     GrassMotion,
@@ -84,7 +88,7 @@ pub enum Id {
 }
 
 /// Every id, by its number.
-pub const IDS: [Id; 53] = [
+pub const IDS: [Id; 55] = [
     Id::Fullbright,
     Id::Lit,
     Id::LitDeferred,
@@ -103,11 +107,13 @@ pub const IDS: [Id; 53] = [
     Id::WaterFluid,
     Id::FluidObs,
     Id::SpillFloor,
+    Id::GroundColour,
     Id::HighlightMask,
     Id::GlowOcclude,
     Id::Motion,
     Id::Grass,
     Id::GrassBlade,
+    Id::GrassBladeFar,
     Id::GrassDepth,
     Id::GrassBladeDepth,
     Id::GrassMotion,
@@ -231,12 +237,21 @@ pub struct ResolvedText {
 /// Why a velocity program of the grass has no text.
 pub const NO_SWAY: &str = "its vertex stage does not put last frame's blade back (an override without the sway's velocity arm)";
 
+/// Why the far blades have no program of their own: they are drawn with the near ones'.
+pub const NO_FAR: &str = "its stages do not light a blade by its tuft (an override without the far arm)";
+
 /// The bindings `id`'s samplers take by name.
 fn units(id: Id) -> BTreeMap<String, u32> {
     let table = match id {
         Id::CasterDepth | Id::CasterMasked => return [("uTex".into(), 0)].into(),
         Id::IdView => return [("uId".into(), 0)].into(),
-        Id::Grass | Id::GrassBlade | Id::GrassDepth | Id::GrassBladeDepth | Id::GrassMotion | Id::GrassBladeMotion => Units::Grass,
+        Id::Grass
+        | Id::GrassBlade
+        | Id::GrassBladeFar
+        | Id::GrassDepth
+        | Id::GrassBladeDepth
+        | Id::GrassMotion
+        | Id::GrassBladeMotion => Units::Grass,
         Id::Halos => Units::Halo,
         _ => Units::World,
     };
@@ -291,6 +306,8 @@ const PARTICLE: Files = Files("cx_part_v", "cx_part_f");
 const REFLECTS: &str = "CX_UNLIT_ENV 1";
 /// The define a glow-layer twin compiles under.
 const GLOW: &str = "CX_GLOW_WRITE 1";
+/// The define the far blades compile under.
+const FAR: &str = "CX_GRASS_FAR";
 /// The define a velocity program compiles under.
 const MOTION: &str = "CX_MOTION 1";
 /// The define that compiles the per-vertex light rig out of a depth or velocity variant's grass vertex stage, whose fragment
@@ -370,13 +387,15 @@ impl Ctx<'_> {
         tokens::expand(src, self.opts.sizes)
     }
 
-    /// The grass pair, back to the shipped text when an override still encodes to display space. The cards' own text
+    /// The grass pair, back to the shipped text when an override still encodes to display space or draws no tufts. The cards' own text
     /// stands in from the file under their stage's.
     fn grass(&mut self, blades: bool) -> (String, String, bool) {
         let (f, what) = if blades { (BLADES, "GrassField Vulkan Blades") } else { (CARDS, "GrassField Vulkan Cards") };
         let (vs, fs, _) = self.pair(f, what);
         let linear = !fs.contains("CxRevert") && !fs.contains("CxSoftClip");
-        if self.opts.embedded || (linear && (blades || ac_slot_safe(fs.as_bytes(), &[b"uTex"]))) {
+        // a blade stage has to count out its tuft: one written for a blade a record would make one blade of all its vertices
+        let fits = if blades { vs.contains("uBlades") } else { ac_slot_safe(fs.as_bytes(), &[b"uTex"]) };
+        if self.opts.embedded || (linear && fits) {
             return (vs, fs, false);
         }
         let vs = self.own(if blades { BLADES.0 } else { "cx_grass_v" });
@@ -452,8 +471,13 @@ fn stages(id: Id, c: &mut Ctx) -> Result<ResolvedText, &'static str> {
         Id::HighlightMask => fixed(c, "cx_depth_v", "cx_hilitemask_f"),
         Id::Depth => fixed(c, "cx_depth_v", "cx_depth_f"),
         Id::DepthKey => fixed(c, "cx_depthkey_v", "cx_depthkey_f"),
-        Id::FluidObs | Id::SpillFloor => {
-            let (vs, fs) = c.shipped(Files("cx_flobs_v", if id == Id::FluidObs { "cx_flobs_f" } else { "cx_spfloor_f" }));
+        Id::FluidObs | Id::SpillFloor | Id::GroundColour => {
+            let fs = match id {
+                Id::FluidObs => "cx_flobs_f",
+                Id::SpillFloor => "cx_spfloor_f",
+                _ => "cx_ground_f",
+            };
+            let (vs, fs) = c.shipped(Files("cx_flobs_v", fs));
             let fs = bindless(&vs, &fs);
             pair(c.finish(&vs, true), c.finish(&fs, true))
         }
@@ -467,6 +491,14 @@ fn stages(id: Id, c: &mut Ctx) -> Result<ResolvedText, &'static str> {
         Id::Grass | Id::GrassBlade => {
             let (vs, fs, fell_back) = c.grass(id == Id::GrassBlade);
             Ok(ResolvedText { vs: c.finish(&instanced(&vs), true), fs: c.finish(&fs, true), fell_back, ..Default::default() })
+        }
+        Id::GrassBladeFar => {
+            let (vs, fs, fell_back) = c.grass(true);
+            if !(vs.contains(FAR) && fs.contains(FAR)) {
+                return Err(NO_FAR);
+            }
+            let far = |s: &str| define(s, &format!("{FAR} 1"));
+            Ok(ResolvedText { vs: c.finish(&instanced(&far(&vs)), true), fs: c.finish(&far(&fs), true), fell_back, ..Default::default() })
         }
         Id::GrassDepth | Id::GrassBladeDepth | Id::GrassMotion | Id::GrassBladeMotion => {
             let blades = matches!(id, Id::GrassBladeDepth | Id::GrassBladeMotion);

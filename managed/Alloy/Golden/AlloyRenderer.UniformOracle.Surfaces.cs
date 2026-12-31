@@ -18,14 +18,15 @@ public sealed unsafe partial class AlloyRenderer
     private static void OracleSurfaces(OracleRun r)
     {
         VkBackend vk = r.Vk;
-        var g = new VkGrassState { Dev = vk, Mats = OracleBuffer(vk, "grass materials"), Out = OracleBuffer(vk, "grass records"), Patches = OracleBuffer(vk, "grass patches"), Ground = OracleImage(vk, "grass ground") };
-        bool grass = VkGrassEnsure(vk, g, r.Log) && g.Blades != null && g.CardDepth != null && g.BladeDepth != null && g.CardMotion != null && g.BladeMotion != null;
+        var g = new VkGrassState { Dev = vk, Mats = OracleBuffer(vk, "grass materials"), Out = OracleBuffer(vk, "grass records"), Tufts = OracleBuffer(vk, "grass tufts"), Patches = OracleBuffer(vk, "grass patches"), Ground = OracleImage(vk, "grass ground") };
+        bool grass = VkGrassEnsure(vk, g, r.Log) && g.Blades != null && g.BladesFar != null && g.CardDepth != null && g.BladeDepth != null && g.CardMotion != null && g.BladeMotion != null;
         r.To.Check.Expect(grass, "the grass programs build");
         if (grass)
         {
             OracleDispatchPlan(r, "grass scatter", g.Scatter!);
+            OracleDispatchPlan(r, "grass tufts", g.Tuft!);
             foreach ((string name, VkProg? p) in ((string, VkProg?)[])
-                     [("grass cards", g.Cards), ("grass blades", g.Blades), ("grass card depth", g.CardDepth), ("grass blade depth", g.BladeDepth), ("grass card motion", g.CardMotion), ("grass blade motion", g.BladeMotion)])
+                     [("grass cards", g.Cards), ("grass blades", g.Blades), ("grass blades far", g.BladesFar), ("grass card depth", g.CardDepth), ("grass blade depth", g.BladeDepth), ("grass card motion", g.CardMotion), ("grass blade motion", g.BladeMotion)])
                 OraclePlan(r, name, p!);
         }
         var solver = new Dictionary<ProgOwned, VkDefStage>();
@@ -139,6 +140,10 @@ public sealed unsafe partial class AlloyRenderer
                 VkDispatchFrame(in g.Scatter!.Reads, _vkc.Slots, out RustAlloyDispatchFrame frame);
                 RustAlloyGrassScatterTerms t = GrassField.VkScatterTerms(in now);
                 if (!VkGrassScatter(g, in frame, ref t, f & 1, &set, out _)) sat++;
+                VkDispatchFrame(in g.Tuft!.Reads, _vkc.Slots, out frame);
+                var seen = new VkGrassView(GrassDraw.Colour, &now, null, r.Viewport, OracleNear, OracleFar, true, true, soft: false);
+                set = new VkSetRoom(ub, sb, tb, ib)[0];
+                if (!VkGrassTuft(g, in seen, in frame, default, &set, out _)) sat++;
                 VkWorldBegin(WorldKindParticles);
                 (g.Slot[0], g.Tid[0], g.Slot[1], g.Tid[1]) = (0, OracleTexA, 1, OracleTexB);
                 var d = new VkGrassView(GrassDraw.Colour, &now, null, r.Viewport, OracleNear, OracleFar, true, true, soft: false);
@@ -181,15 +186,15 @@ public sealed unsafe partial class AlloyRenderer
     {
         VkColourState c = _vkc;
         Matrix4x4 vp = r.Vp, prev = UniformPins.Mat(3);
-        ReadOnlySpan<BufferBinding> records = [new(SsboSlots.GrassMats, g.Mats), new(SsboSlots.GrassInst, g.Out)];
+        ReadOnlySpan<BufferBinding> records = [new(SsboSlots.GrassMats, g.Mats), new(SsboSlots.GrassInst, g.Out), new(SsboSlots.GrassTuft, g.Tufts)];
         BufferBinding[] storage = records.ToArray();
-        ImageBinding[] own = [new(TextureSlots.GrassPush, g.Push, g.Clamp), new(TextureSlots.GrassGround, st.Full ? g.Ground : c.Tex2D, g.Clamp)];
+        ImageBinding[] own = [new(TextureSlots.GrassPush, g.Push, g.Clamp), new(TextureSlots.GrassGround, st.Full ? g.Ground : c.Tex2D, g.Clamp), new(TextureSlots.GrassTerrain, c.Tex2D, g.Clamp)];
         foreach ((string name, bool cards, GrassDraw kind, VkProg? prog) in ((string, bool, GrassDraw, VkProg?)[])
                  [("cards", true, GrassDraw.Colour, g.Cards), ("blades", false, GrassDraw.Colour, g.Blades), ("card prepass", true, GrassDraw.Prepass, g.CardDepth),
                   ("card shadows", true, GrassDraw.Cast, g.CardDepth), ("blade shadows", false, GrassDraw.Cast, g.BladeDepth),
                   ("card motion", true, GrassDraw.Motion, g.CardMotion), ("blade motion", false, GrassDraw.Motion, g.BladeMotion)])
             foreach (bool far in cards || kind == GrassDraw.Motion ? (bool[])[false] : [false, true])
-                OracleGathered(r, $"grass {name}{(far ? " far" : "")}, {st.Name}", prog!, () =>
+                OracleGathered(r, $"grass {name}{(far ? " far" : "")}, {st.Name}", far && kind == GrassDraw.Colour ? g.BladesFar! : prog!, () =>
                 {
                     Matrix4x4 now = vp, was = prev;
                     var d = new VkGrassView(kind, &now, kind == GrassDraw.Motion ? &was : null, r.Viewport, OracleNear, OracleFar, st.Full, st.Full, soft: st.Full);
@@ -197,6 +202,24 @@ public sealed unsafe partial class AlloyRenderer
                     Span<ImageBinding> cast = stackalloc ImageBinding[CastOwnMax];
                     VkGrassBinds(g, prog!, 1, in d, cards, VkTargets.Forward, -1, default, kind == GrassDraw.Cast ? cast[..VkGrassCastOwn(prog!, g, c, cast)] : own, storage);
                 });
+        {
+            string name = $"grass tufts, {st.Name}";
+            BufferBinding* ub = stackalloc BufferBinding[(int)UboSlots.Budget], sb = stackalloc BufferBinding[(int)SsboSlots.Budget];
+            ImageBinding* tb = stackalloc ImageBinding[(int)VkBackend.SampledSlots], ib = stackalloc ImageBinding[(int)VkBackend.ImageSlots];
+            RustAlloyFogBindSet set = new VkSetRoom(ub, sb, tb, ib)[0];
+            RustAlloyFogBindSet* ps = &set;
+            VkDispatchFrame(in g.Tuft!.Reads, c.Slots, out RustAlloyDispatchFrame frame);
+            RustAlloyStaged at = default;
+            r.To.Taps(name, () =>
+            {
+                Matrix4x4 now = vp;
+                var d = new VkGrassView(GrassDraw.Colour, &now, null, r.Viewport, OracleNear, OracleFar, st.Full, st.Full, soft: st.Full);
+                r.To.Check.Expect(VkGrassTuft(g, in d, in frame, [own[0], own[2]], ps, out at), $"{name} fits the arena");
+            });
+            r.Loose = at.Loose;
+            r.LooseLen = g.Tuft.BlockBytes;
+            r.To.Say("bind", name, OracleBinds(r, set.UniformsFilled, set.StorageFilled, set.SampledFilled, set.ImagesFilled));
+        }
         foreach (int clamp in (int[])[0, 3])
         {
             string name = $"grass scatter{(clamp > 0 ? " clamp" : "")}, {st.Name}";

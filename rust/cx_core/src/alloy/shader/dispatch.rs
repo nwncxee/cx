@@ -80,7 +80,7 @@ pub enum Made {
     /// translation. `define` on top, and `wave` too on a device with wave operations. `ggx`: it takes the prefilter's
     /// level from the push block. `told`: the log says what it declares once it is built.
     Held { define: &'static str, wave: &'static str, ggx: bool, told: bool },
-    /// The grass scatter: shipped, over the grass's units.
+    /// The grass's own dispatches, its scatter and its tufts: shipped, over the grass's units.
     Scatter,
     /// A pair, `file` its fragment stage, that may declare no loose uniform. `open`: content may override either stage.
     Pair { vs: &'static str, open: bool },

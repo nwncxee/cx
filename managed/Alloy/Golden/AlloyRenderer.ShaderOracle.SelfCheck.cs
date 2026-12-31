@@ -93,6 +93,7 @@ public sealed unsafe partial class AlloyRenderer
         })
             yield return OracleSlot(resref, RustHost.PassWxSurface, slot);
         yield return OracleSlot("grass scatter", RustHost.PassOwned, (uint)ProgOwned.GrassScatter);
+        yield return OracleSlot("grass tufts", RustHost.PassOwned, (uint)ProgOwned.GrassTufts);
     }
 
     private static Case OraclePlain(string name, byte pass, uint slot, ProgAt at = default) => Case.Raw("plain " + name, SlotPrograms.Text(pass, slot, at).Cs);

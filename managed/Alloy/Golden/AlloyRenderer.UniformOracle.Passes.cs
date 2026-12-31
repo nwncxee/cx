@@ -96,12 +96,14 @@ public sealed unsafe partial class AlloyRenderer
             var f = new GrassField.VkFrame(Patches: 1, Split: 1, Mats: 1, BladeNear: 4000, BladeFar: 9000, Slots: 1);
             pins.Hold(g.Prepass, v => g.Prepass = v, true);
             var writes = new DepthState(Test: true, Write: true, CompareOp.GreaterEqual);
-            OracleBatch blades = new(g.Blades!, VkTargets.Forward, 0, writes);
-            r.To.Check.Expect(Gather() && OracleBatches(new(g.CardDepth!, VkTargets.ForwardDepth, 0, new DepthState(Test: true, Write: true, CompareOp.Greater)), blades, blades,
+            OracleBatch blades = new(g.Blades!, VkTargets.Forward, 0, writes), farther = new(g.BladesFar!, VkTargets.Forward, 0, writes);
+            r.To.Check.Expect(Gather() && OracleBatches(new(g.CardDepth!, VkTargets.ForwardDepth, 0, new DepthState(Test: true, Write: true, CompareOp.Greater)), blades, farther,
                                                         new(g.Cards!, VkTargets.Forward, 2, writes with { Write = false })),
                               "the cards' prepass writes depth ahead of the blades, and their fringe blends over it");
             g.Prepass = false;
-            r.To.Check.Expect(Gather() && OracleBatches(blades, blades, new(g.Cards!, VkTargets.Forward, 0, writes)), "cards with no prepass write their own depth");
+            r.To.Check.Expect(Gather() && OracleBatches(blades, farther, new(g.Cards!, VkTargets.Forward, 0, writes)), "cards with no prepass write their own depth");
+            pins.Hold(g.BladesFar, v => g.BladesFar = v, null);
+            r.To.Check.Expect(Gather() && OracleBatches(blades, blades, new(g.Cards!, VkTargets.Forward, 0, writes)), "with no stage of their own the far blades draw as the near ones do");
             OracleGrassSitsOut(r, g, f);
 
             bool Gather()

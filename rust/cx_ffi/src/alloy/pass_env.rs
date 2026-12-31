@@ -16,7 +16,7 @@ use core::mem::size_of;
 
 use cx_core::alloy::pass::env::{
     BeamDirOut, ClosestTriOut, CoverDirStatePod, EnvMat4, EnvVec2, EnvVec3, EnvVec4, FootPod,
-    GRASS_MASK_CELLS, GRASS_PUSH_BYTES, GrassAtlasCellPod, GrassCells, GrassPatchSpan, GrassPlanTerms, GrassRegions, GroundFoot, MapFitOut, PartBasisOut,
+    GRASS_MASK_CELLS, GRASS_PUSH_BYTES, GrassAtlasCellPod, GrassCells, GrassPatchSpan, GrassPlanTerms, GrassRegions, GrassTerrain, GroundFoot, MapFitOut, PartBasisOut,
     PartFrameOut, PartGroupDesc, PartNextCell, PartTintModeOut, PrintShapePod, PushBounds, RecSpan,
     SplashVelState, StormColorParsed, StormEvalIn, StormEvalOut, StormPaletteOut, StormSegRec,
     StormStrokeDef, SurfaceIntegrators, TRACK_CELLS, TrackRowSpanOut, TrackTagUnpacked,
@@ -27,7 +27,7 @@ use cx_core::alloy::pass::env::{
     grass_box_distance, grass_box_visible, grass_cull_bounds, grass_cull_rect_field,
     grass_frustum_planes, grass_ground_foot, grass_hash, grass_horizon_far_dist, grass_keep,
     grass_on_grass, grass_plan_regions, grass_rnd, grass_snow_thin_share, grass_sphere_visible, grass_splat_bounds,
-    grass_splat_field, grass_take_record_budget, halo_batch_sort_indices, halo_elements_count,
+    grass_splat_field, grass_take_record_budget, grass_terrain_next, halo_batch_sort_indices, halo_elements_count,
     halo_fade_step, halo_flares, halo_reaches, halo_reserve_cap, halo_tint, map_fit,
     map_soak_factor, part_axis_x, part_axis_z, part_basis, part_blend_class, part_effective_count,
     part_emissive_clamp, part_group_emitters, part_next_buf_cap, part_next_cell, part_norm3, part_prev_centre,
@@ -1306,6 +1306,22 @@ pub unsafe extern "C" fn cxrs_p18_pass_env_grass_plan_regions(
     1
 }
 
+/// Where the map of the ground's colour, `texels` a side, goes, into `map`: 1 when it is to be drawn there, 0 (nothing written) while the
+/// one it holds does.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_p18_pass_env_grass_terrain_next(map: *mut GrassTerrain, eye: *const EnvVec3, frame: i32, texels: i32) -> u8 {
+    if !mut_ptr_ok(map) || !ptr_ok(eye) || !ranges_disjoint(eye, 1, map, 1) {
+        return 0;
+    }
+    match grass_terrain_next(unsafe { &*map }, unsafe { *eye }, frame, texels) {
+        Some(next) => {
+            unsafe { *map = next };
+            1
+        }
+        None => 0,
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p18_pass_env_grass_frustum_planes(
     vp: *const EnvMat4,
@@ -1956,11 +1972,11 @@ mod tests {
 
             let spans = [GrassPatchSpan { blades: 1000, mat: 0, near: 5.0, far: 15.0 }];
             let cells = [GrassCells { prob: [0.5, 0.0, 0.0, 0.5], blade_bits: 1 }];
-            let terms = GrassPlanTerms { lod: 60.0, lod_min: 0.02, blade_lod: 28.0, snow_thin: 0.0, card_keep: 0.5 };
+            let terms = GrassPlanTerms { lod: 60.0, lod_min: 0.02, blade_lod: 28.0, snow_thin: 0.0, tuft_keep: 1.0 };
             let mut cards = [0i32; 1];
             let mut regions = GrassRegions::default();
             assert_eq!(cxrs_p18_pass_env_grass_plan_regions(spans.as_ptr(), 1, cells.as_ptr(), &terms, cards.as_mut_ptr(), 1, &mut regions), 1);
-            assert!(regions.near >= 500 && regions.far == 0 && cards[0] >= 250 && regions.fitted == 0);
+            assert!(regions.near >= 500 && regions.far == 0 && cards[0] >= 500 && regions.fitted == 0);
             assert_eq!(cxrs_p18_pass_env_grass_plan_regions(ptr::null(), 1, cells.as_ptr(), &terms, cards.as_mut_ptr(), 1, &mut regions), 0);
             assert_eq!(cxrs_p18_pass_env_grass_plan_regions(spans.as_ptr(), 1, cells.as_ptr(), ptr::null(), cards.as_mut_ptr(), 1, &mut regions), 0);
 
@@ -1972,6 +1988,13 @@ mod tests {
             assert_eq!(cxrs_p18_pass_env_grass_box_visible(&bmin, &bmax, planes.as_ptr()), 1);
             assert_eq!(cxrs_p18_pass_env_grass_sphere_visible(&bmin, 0.5, planes.as_ptr()), 1);
             assert_eq!(cxrs_p18_pass_env_grass_frustum_planes(ba.ptr(), planes.as_mut_ptr()), 0);
+
+            let (mut map, eye) = (GrassTerrain::default(), EnvVec3 { x: 5.0, y: 6.0, z: 1.0 });
+            assert_eq!(cxrs_p18_pass_env_grass_terrain_next(&mut map, &eye, 7, 512), 1);
+            assert_eq!((map.frame, map.draws), (7, 1));
+            assert_eq!(cxrs_p18_pass_env_grass_terrain_next(&mut map, &eye, 8, 512), 0);
+            assert_eq!(cxrs_p18_pass_env_grass_terrain_next(ptr::null_mut(), &eye, 8, 512), 0);
+            assert_eq!(cxrs_p18_pass_env_grass_terrain_next(&mut map, ptr::null(), 8, 512), 0);
 
             let mut pb = PushBounds::default();
             assert_eq!(cxrs_p18_pass_env_grass_splat_bounds(-4.0, 20.0, 6.0, &mut pb), 1);

@@ -6,18 +6,22 @@
 // card path's depth prepass does.
 in vec3 vLight;
 in vec3 vWorld;
+in float vRoot;
+in float vLookDown;
+flat in float vFade;
+#ifdef CX_GRASS_FAR
+float vDepth;                           // what a term it leaves out would read
+#else
 in vec3 vNrm;
 in float vDepth;
 in float vDist;
 flat in float vSun;
-in float vRoot;
-in float vLookDown;
-flat in float vFade;
 flat in vec3 vColRoot;
 flat in vec3 vColMid;
 flat in vec3 vColTip;
 flat in vec3 vMatDif;
 flat in vec3 vMatAmb;
+#endif
 #include "cx_featdecl.glsl"
 #include "cx_keyfogdecl.glsl"
 uniform sampler2D uTex;                 // never sampled: named so a content file that reads it still compiles

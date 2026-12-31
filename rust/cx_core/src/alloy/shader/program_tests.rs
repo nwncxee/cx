@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 
 use super::edits::{SUN_SOFT, after_version, bindless, instanced, without_sun_soft};
 use super::overrides::{Lookup, Source};
-use super::program::{DeviceOpts, IDS, Id, Key, NO_SWAY, Opts, ResolvedText, Variant, resolve, translate};
+use super::program::{DeviceOpts, IDS, Id, Key, NO_FAR, NO_SWAY, Opts, ResolvedText, Variant, resolve, translate};
 use super::source::get;
 use super::surfaces::Surfaces;
 use super::tokens::Sizes;
@@ -65,7 +65,7 @@ fn ids_are_their_numbers() {
         assert_eq!(Id::of(n as u32), Some(*id));
     }
     assert_eq!(Id::of(IDS.len() as u32), None);
-    assert_eq!(Id::Halos as u32, 28);
+    assert_eq!(Id::Halos as u32, 30);
     assert_eq!(Variant::of(0xff), Some(Variant::PLAIN));
     assert_eq!(Variant::of(1), None);
 }
@@ -101,6 +101,42 @@ fn every_program_resolves_and_translates() {
         assert_eq!((v.vs.is_empty(), v.ts.is_empty(), v.ms.is_empty()), (mesh, !mesh, !mesh), "{id:?}");
         assert_eq!(v.vs.contains("cxPullMain();"), PULLED.contains(&id), "{id:?}");
     }
+}
+
+/// What a stage hands on arrives where the next one looks for it. A location is given to each declaration as it is written, in
+/// whichever arm of an `#ifdef`: a varying declared in two has two, and the far arm's blades were lit by zeroes.
+#[test]
+fn a_varying_has_one_place() {
+    let places = |s: &str, storage: &str| -> Vec<(String, String)> {
+        let mut v = Vec::new();
+        for d in s.split("location = ").skip(1) {
+            let (at, rest) = d.split_once(')').unwrap();
+            let words: Vec<&str> = rest.split(';').next().unwrap().split_whitespace().collect();
+            if words.contains(&storage) {
+                v.push((words.last().unwrap().split('[').next().unwrap().to_string(), at.to_string()));
+            }
+        }
+        v
+    };
+    let mut linked = 0;
+    for id in IDS {
+        let t = text(id, true, &mut Chain::default()).unwrap();
+        let v = translate(Key { id, variant: Variant::PLAIN }, &t, DeviceOpts::default());
+        if v.vs.is_empty() {
+            continue;
+        }
+        let (outs, ins) = (places(&v.vs, "out"), places(&v.fs, "in"));
+        for (n, (name, at)) in outs.iter().enumerate() {
+            assert!(outs[..n].iter().all(|(other, was)| other != name || was == at), "{id:?}: {name} is handed on in two places");
+        }
+        for (name, at) in &ins {
+            if let Some((_, from)) = outs.iter().find(|(other, _)| other == name) {
+                assert_eq!(from, at, "{id:?}: {name}");
+                linked += 1;
+            }
+        }
+    }
+    assert!(linked > 100, "{linked}");
 }
 
 #[test]
@@ -246,6 +282,20 @@ fn a_velocity_program_wants_last_frames_blade() {
     assert!(text(Id::GrassMotion, true, &mut Chain::of("cx_grass_vs", bare)).is_ok());
     assert!(text(Id::GrassMotion, false, &mut Chain::default()).is_ok());
     assert!(text(Id::GrassBladeMotion, false, &mut Chain::default()).is_ok());
+}
+
+/// The far blades' program is the shipped pair's far arm, and no program at all under a stage without one. Oracle: the far
+/// arm hands the light on from the vertex, so no colour of the ramp leaves it.
+#[test]
+fn far_blades_are_lit_by_their_tuft_or_drawn_as_near_ones() {
+    let far = text(Id::GrassBladeFar, false, &mut Chain::default()).unwrap();
+    assert!(far.vs.contains("#define CX_GRASS_FAR 1\n") && far.fs.contains("#define CX_GRASS_FAR 1\n") && !far.fell_back);
+    let old = own("cx_gblade_fs").replace("CX_GRASS_FAR", "CX_OTHER");
+    assert_eq!(text(Id::GrassBladeFar, false, &mut Chain::of("cx_gblade_fs", &old)), Err(NO_FAR));
+    assert!(!text(Id::GrassBlade, false, &mut Chain::of("cx_gblade_fs", &old)).unwrap().fell_back);
+    // one written for a blade a record counts no tuft out: the shipped pair draws
+    let single = own("cx_gblade_vs").replace("uBlades", "uOther");
+    assert!(text(Id::GrassBlade, false, &mut Chain::of("cx_gblade_vs", &single)).unwrap().fell_back);
 }
 
 /// The grass vertex text keeps no vertex input and reads every attribute its two streams would feed. Oracle: the shipped

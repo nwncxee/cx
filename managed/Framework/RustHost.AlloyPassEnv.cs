@@ -42,11 +42,22 @@ internal struct RustP18GrassCells
     public uint BladeBits;
 }
 
-/// <summary><c>GrassPlanTerms</c>: the ladder, the detailed-blade radius, and the shares gone under snow and kept of cards.</summary>
+/// <summary><c>GrassPlanTerms</c>: the ladder, the detailed-blade radius, the share gone under snow, and how many times the
+/// ladder's keep a tuft stands by.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustP18GrassPlanTerms
 {
-    public float Lod, LodMin, BladeLod, SnowThin, CardKeep;
+    public float Lod, LodMin, BladeLod, SnowThin, TuftKeep;
+}
+
+/// <summary><c>GrassTerrain</c>: where the map of the ground's colour lies, its side and how far up it reaches, the frame it was
+/// drawn at and how often since the area came up; <c>Draws</c> 0 is none.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustP18GrassTerrain
+{
+    public Vector3 At;
+    public float Side, Deep;
+    public int Frame, Draws;
 }
 
 /// <summary><c>GrassRegions</c>: the full-density radius the regions fit under, the two blade regions, the cards' sum, and
@@ -1056,6 +1067,10 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
+    private static extern byte cxrs_p18_pass_env_grass_terrain_next(RustP18GrassTerrain* map, Vector3* eye, int frame, int texels);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    [SuppressGCTransition]
     private static extern byte cxrs_p18_pass_env_grass_frustum_planes(Matrix4x4* vp, Vector4* outPlanes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -1145,6 +1160,14 @@ public static unsafe partial class RustHost
         fixed (int* op = cards)
             cxrs_p18_pass_env_grass_plan_regions(pp, (nuint)patches.Length, cp, tp, op, (nuint)Math.Min(cells.Length, cards.Length), &r);
         return r;
+    }
+
+    /// <summary>Is the map of the ground's colour, <paramref name="texels"/> a side, to be drawn for an eye at
+    /// <paramref name="eye"/>? <paramref name="map"/>, the one there is, is then where.</summary>
+    internal static bool P18EnvGrassTerrainNext(ref RustP18GrassTerrain map, Vector3 eye, int frame, int texels)
+    {
+        fixed (RustP18GrassTerrain* mp = &map)
+            return cxrs_p18_pass_env_grass_terrain_next(mp, &eye, frame, texels) != 0;
     }
 
     internal static void P18EnvGrassFrustumPlanes(in Matrix4x4 vp, Span<Vector4> outPlanes)

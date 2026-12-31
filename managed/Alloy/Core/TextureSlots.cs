@@ -86,6 +86,9 @@ internal static class TextureSlots
     /// that program by the light rig (<see cref="LocalShadowDyn"/> on 11 was the first attempt, and the blade
     /// sampled a shadow cube).</summary>
     internal const uint GrassGround = MapBase + 6;
+    /// <summary>The map of the ground's colour the blades take theirs from: the map block's first unit, on
+    /// <see cref="GrassGround"/>'s argument.</summary>
+    internal const uint GrassTerrain = MapBase;
     /// <summary>The screen-space visibility the lit stage reads. Shares <see cref="SnapshotColor"/>'s
     /// unit: the snapshot takes it at FbCopy and lit additive draws follow, so the lit program REBINDS it at
     /// every program bind rather than trusting the pass's own bind.
@@ -460,7 +463,7 @@ internal static class TextureSlots
                   ("uReact", PostReact), ("uWx", PostWx), ("uDepth", PostDepth), ("texFBDepth", PostDepth), ("uOverlay", PostOverlay),
                   ("uHist", PostHist), ("uGlow", PostGlow), ("uVel", PostVel), ("uLut", PostLut), ("uLutPrev", PostLutPrev)])
             check.Expect(post.TryGetValue(name, out uint at) && at == unit, $"Rust's post table puts {name} on unit {unit}");
-        check.Expect(grass["uPushTex"] == GrassPush && grass["uGround"] == GrassGround && grass["uSunDynShadow"] == SunShadowDynGrass,
+        check.Expect(grass["uPushTex"] == GrassPush && grass["uGround"] == GrassGround && grass["uTerrain"] == GrassTerrain && grass["uSunDynShadow"] == SunShadowDynGrass,
           "the grass stages' own units are the pass's");
         check.Expect(sky["texUnit1"] == MapBase && sky["texUnitNoise"] == (uint)FrameSnapshot.NoiseUnit
           && sky.ContainsKey($"texUnit{AlloyRenderer.MaxEngTex - 1}") && !sky.ContainsKey($"texUnit{AlloyRenderer.MaxEngTex}"),

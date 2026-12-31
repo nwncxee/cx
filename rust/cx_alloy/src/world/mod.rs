@@ -145,6 +145,8 @@ pub mod kind {
     pub const FLUID_OBSTACLES: u8 = 33;
     /// One layer of glass panes, against the pass's own depth.
     pub const GLASS: u8 = 34;
+    /// The colour of the ground from above, for the grass that takes its own from there.
+    pub const GROUND_COLOUR: u8 = 35;
 
     /// Does pass `k` draw the world's own surfaces, which the depth test sets against each other? These draw through the
     /// unjittered camera, the frame's jitter moving their viewport ([`super::WorldFrame::jitter`]): a camera that holds the
@@ -159,7 +161,7 @@ pub mod kind {
     /// Is pass `k`'s picture kept until what it shows changes? The others are drawn each frame, or, a probe's faces, anew as
     /// the player moves on.
     pub const fn kept(k: u8) -> bool {
-        matches!(k, GRASS_CAST | WATER_COVER | FLUID_OBSTACLES)
+        matches!(k, GRASS_CAST | WATER_COVER | FLUID_OBSTACLES | GROUND_COLOUR)
     }
 
     /// `k`'s name in a LIVE line.
@@ -197,6 +199,7 @@ pub mod kind {
             FLUID_FALLS => "the waterfalls",
             FLUID_OBSTACLES => "the fluid's obstacles",
             GLASS => "the glass",
+            GROUND_COLOUR => "the ground's colour",
             _ => "a world pass",
         }
     }

@@ -507,12 +507,14 @@ impl RegionWants {
         let zero = RegionWant::default();
         let mut w = Self { near: zero, far: zero, cards: [zero; GRASS_MAX_MATERIALS] };
         let standing = 1.0 - clamp01_finite(t.snow_thin);
+        let tuft = if t.tuft_keep.is_finite() { max_f32(t.tuft_keep, 1.0) } else { 1.0 };
         for p in patches {
             let Some(&(blade, card)) = usize::try_from(p.mat).ok().and_then(|m| shares.get(m)) else {
                 continue;
             };
             let blades = p.blades.max(0);
-            let kept = min_f32(grass_keep(p.near, lod, t.lod_min) * GRASS_KEEP_RAMP, standing);
+            let keep = grass_keep(p.near, lod, t.lod_min);
+            let kept = min_f32(min_f32(keep * tuft, 1.0) * GRASS_KEEP_RAMP, standing);
             // a patch across the detail radius may give either draw all it keeps
             if p.near < t.blade_lod {
                 w.near.add(blades, kept * blade);
@@ -520,7 +522,7 @@ impl RegionWants {
             if p.far >= t.blade_lod {
                 w.far.add(blades, kept * blade);
             }
-            w.cards[p.mat as usize].add(blades, kept * card);
+            w.cards[p.mat as usize].add(blades, min_f32(keep * GRASS_KEEP_RAMP, standing) * card);
         }
         w
     }
@@ -542,11 +544,9 @@ pub fn grass_plan_regions(
 ) -> GrassRegions {
     cards.fill(0);
     let mats = cells.len().min(cards.len()).min(GRASS_MAX_MATERIALS);
-    let card_keep = clamp01_finite(t.card_keep);
     let mut shares = [(0.0f32, 0.0f32); GRASS_MAX_MATERIALS];
     for (s, c) in shares.iter_mut().zip(&cells[..mats]) {
-        let (blade, card) = grass_cell_shares(c);
-        *s = (blade, card * card_keep);
+        *s = grass_cell_shares(c);
     }
     let shares = &shares[..mats];
     let mut lod = if t.lod.is_finite() { max_f32(t.lod, 0.0) } else { 0.0 };
@@ -583,6 +583,43 @@ pub fn grass_plan_regions(
         *out = take(w);
     }
     GrassRegions { lod, near, far, cards: used as i32 - near - far, fitted: u32::from(fitted) }
+}
+
+/// The side of the map of the ground's colour and how far up it reaches, in metres.
+const GRASS_TERRAIN_SIDE: f32 = 224.0;
+const GRASS_TERRAIN_DEEP: f32 = 96.0;
+/// How far the eye goes from the map's middle before it is drawn anew.
+const GRASS_TERRAIN_SLACK: f32 = 16.0;
+/// Frames until the map is drawn again where it lies: a tile's texture comes up after the tile does, so soon at first,
+/// and then seldom.
+const GRASS_TERRAIN_AGAIN: (i32, i32) = (30, 960);
+
+/// Where the map of the ground's colour, `texels` a side, goes for an eye at `eye` in frame `frame`, when `was` does not do:
+/// none was drawn, the eye left its middle, or it is due again. Its corner lies on the texel grid of the world, so a map that
+/// moves gives the ground the colours it had.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn grass_terrain_next(was: &GrassTerrain, eye: EnvVec3, frame: i32, texels: i32) -> Option<GrassTerrain> {
+    if !(eye.x.is_finite() && eye.y.is_finite() && eye.z.is_finite()) || texels <= 0 {
+        return None;
+    }
+    let half = GRASS_TERRAIN_SIDE * 0.5;
+    let away = |a: f32, b: f32| abs_f32(a - b) > GRASS_TERRAIN_SLACK;
+    let moved = away(eye.x, was.x + half) || away(eye.y, was.y + half) || away(eye.z, was.z + GRASS_TERRAIN_DEEP * 0.5);
+    let every = (i64::from(GRASS_TERRAIN_AGAIN.0) << was.draws.clamp(1, 16).saturating_sub(1)).min(GRASS_TERRAIN_AGAIN.1.into());
+    let due = i64::from(frame) - i64::from(was.frame);
+    if was.draws > 0 && !moved && (0..every).contains(&due) {
+        return None;
+    }
+    let texel = GRASS_TERRAIN_SIDE / texels as f32;
+    let snap = |v: f32| round_ties_even_f32((v - half) / texel) * texel;
+    // where it lies already it stays: only a move needs another place
+    let (x, y, z) = if was.draws > 0 && !moved {
+        (was.x, was.y, was.z)
+    } else {
+        (snap(eye.x), snap(eye.y), round_ties_even_f32(eye.z) - GRASS_TERRAIN_DEEP * 0.5)
+    };
+    let draws = was.draws.max(0).saturating_add(1);
+    Some(GrassTerrain { x, y, z, side: GRASS_TERRAIN_SIDE, deep: GRASS_TERRAIN_DEEP, frame, draws })
 }
 
 /// Extract 6 inward-facing frustum planes from row-major `VP` (`GrassField.Frustum`).

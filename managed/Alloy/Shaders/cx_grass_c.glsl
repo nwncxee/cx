@@ -1,9 +1,9 @@
 #version 460 core
-// CX-24: the grass scatter. One workgroup per visible patch; each lane walks the patch's blades, drops
+// CX-24: the grass scatter. One workgroup per visible patch; each lane walks the patch's tufts, drops
 // the ones whose hashed rank is past the distance ladder's keep (before touching the face, so a far patch's
 // thinned-out majority costs a hash each), regenerates the survivors from their face's seed -- nothing is
-// baked -- culls them, and appends each to its draw: procedural blades near (command 0) or far (1), or its
-// material's alpha-tested cards (2 + slot). The record is the card stage's instance layout (iPos, iParam) plus
+// baked -- culls them, and appends each to its draw: a tuft of procedural blades near (command 0) or far (1),
+// or its material's alpha-tested cards (2 + slot). The record is the card stage's instance layout (iPos, iParam) plus
 // the ground's normal and the blade's fade (iNrm). A patch too big for one workgroup is split across Y.
 layout(local_size_x = 64) in;
 layout(std430, binding = 8) readonly buffer CxGrassFaces { vec4 uFace[]; };      // 3 per face
@@ -19,8 +19,8 @@ uniform vec2 uFade;            // (fade start, cut-off) in world units
 uniform float uSnowThin;       // share of blades gone under snow, by rank
 uniform int uClamp;            // > 0: the pass that clamps each command's count to its region, over this many materials
 uniform float uNear;           // blades nearer than this take the full-detail strip
-uniform vec2 uClump;           // x clump cell size (world units), y clump strength 0..1
-uniform float uCardKeep;       // share of CARD-cell blades kept: the blade density is the card density times its inverse
+uniform vec2 uClump;           // x the size of a patch of like tufts (world units), y how far patches differ 0..1
+uniform float uTuftKeep;       // how much longer a tuft of blades stands than a card: it thins inside first
 uniform ivec2 uBladeCap;       // records the near and far blade regions hold
 uniform sampler2D uPushTex;
 uniform vec3 uPushWindow;
@@ -29,6 +29,20 @@ uint CxHash(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca
 float CxRnd(inout uint st) { st = CxHash(st + 0x9e3779b9u); return float(st >> 8) * (1.0 / 16777216.0); }
 // GrassField.Keep, character for character
 float CxGrassKeep(float d) { if (d <= uLod.x) return 1.0; float r = uLod.x / d; return max(uLod.y, r * r); }
+
+// A smooth 0..1 over cells of one world unit: what neighbouring tufts have in common.
+float CxPatchCorner(ivec2 c)
+{
+    return float(CxHash(uint(c.x) * 73856093u ^ uint(c.y) * 19349663u) >> 8) * (1.0 / 16777216.0);
+}
+float CxPatch(vec2 p)
+{
+    ivec2 c = ivec2(floor(p));
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(CxPatchCorner(c), CxPatchCorner(c + ivec2(1, 0)), f.x),
+               mix(CxPatchCorner(c + ivec2(0, 1)), CxPatchCorner(c + ivec2(1, 1)), f.x), f.y);
+}
 
 void main()
 {
@@ -79,12 +93,12 @@ void main()
 
         float dist = distance(uEyePos, pos);
         if (dist > uFade.y) continue;
+        bool blade = ((bladeCells >> cell) & 1u) != 0u;
+        if (!blade && cardSlot < 0) continue;
         float kv = CxGrassKeep(dist);
+        if (blade) kv = min(kv * uTuftKeep, 1.0);
         float lod = clamp((kv * 1.2 - rank) / (kv * 0.2), 0.0, 1.0);
         if (lod <= 0.0) continue;
-        bool blade = ((bladeCells >> cell) & 1u) != 0u;
-        // a card cell keeps the art's own density: the blade multiplier is thinned back out of it
-        if (!blade && (cardSlot < 0 || CxRnd(st) >= uCardKeep)) continue;
         // a sphere around the card, generous for the far ladder's widening and the sway
         vec3 c = pos + vec3(0.0, 0.0, scale * 0.5);
         float rad = scale * 2.0;
@@ -98,13 +112,10 @@ void main()
         uint cmd, cap;
         if (blade)
         {
-            // clumping: blades in one cell lean the same way and share a height, so the field reads as
-            // tufts rather than as an even fur
-            uint ch = CxHash(floatBitsToUint(floor(pos.x / uClump.x)) * 73856093u ^ floatBitsToUint(floor(pos.y / uClump.x)) * 19349663u);
-            float crot = float(ch & 0xffffu) * (6.2831853 / 65536.0), cs = 0.7 + float(ch >> 16) * (0.6 / 65536.0);
-            vec2 dv = mix(vec2(cos(rot), sin(rot)), vec2(cos(crot), sin(crot)), uClump.y * 0.8);
-            rot = atan(dv.y, dv.x);
-            scale *= mix(1.0, cs, uClump.y);
+            // tufts near one another share a height and, off the same number, a shade: the field grows in patches
+            float like = 0.65 * CxPatch(pos.xy / uClump.x) + 0.35 * CxPatch(pos.yx / (uClump.x * 0.34) + 17.0);
+            rank = clamp(0.5 + (like - 0.5) * 2.0 * uClump.y, 0.0, 1.0);
+            scale *= 0.55 + 0.9 * rank;
             cmd = dist < uNear ? 0u : 1u;
             cap = uint(cmd == 0u ? uBladeCap.x : uBladeCap.y);
         }

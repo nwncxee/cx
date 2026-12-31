@@ -839,6 +839,7 @@ def programs(g):
         "fluid buoyancy probes": (g["cx_flbob_cs"],),
         "fluid ground wet": (g["cx_flwet_cs"],),
         "spill floor": (g["cx_flobs_v"], g["cx_spfloor_f"]),
+        "ground colour": (g["cx_flobs_v"], g["cx_ground_f"]),
         "spill": (g["cx_spill_cs"],),
         "fluid particles (compute)": (g["cx_flpart_cs"],),
         "fluid splash": (g["cx_flpart_vs"], g["cx_flpart_fs"]),
@@ -846,11 +847,14 @@ def programs(g):
         "instanced grass": (g["cx_grass_vs"], g["cx_grass_fs"]),
         "grass depth prepass": (define(g["cx_grass_vs"], "CX_GRASS_UNLIT 1"), g["cx_grassdepth_f"]),
         "grass scatter": (g["cx_grass_c"],),
+        "grass tufts": (g["cx_grasstuft_c"],),
         "hi-Z reduce (from depth)": (g["cx_hiz_c"].replace("#version 460 core\n", "#version 460 core\n#define CX_HIZ_FIRST 1\n", 1),),
         "hi-Z reduce (mip to mip)": (g["cx_hiz_c"],),
         **{f"read-back ({t} x{n})": (g["cx_readback_c"].replace("#version 460 core\n", f"#version 460 core\n{d}#define CX_READBACK_WORDS {n}\n", 1),)
            for t, d, n in (("float", "", 1), ("float", "", 2), ("uint", "#define CX_READBACK_UINT 1\n", 1), ("uint", "#define CX_READBACK_UINT 1\n", 4))},
         "grass blades": (g["cx_gblade_vs"], g["cx_gblade_fs"]),
+        # the far blades' twin, lit by the tuft at the vertex (the table's GrassBladeFar)
+        "grass blades (far)": (define(g["cx_gblade_vs"], "CX_GRASS_FAR 1"), define(g["cx_gblade_fs"], "CX_GRASS_FAR 1")),
         # the depth and velocity variants compile the vertex light rig out (GrassField.UnlitOn), and the velocity
         # arm in (GrassField.MotionOn), as the program table's grass depth entries make them
         "grass blade depth": (define(g["cx_gblade_vs"], "CX_GRASS_UNLIT 1"), g["cx_gblade_df"]),

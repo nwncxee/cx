@@ -59,7 +59,7 @@ internal static partial class GpuGolden
         }
         finally { RustHost.ProgTaker = null; }
         AlloyRenderer.DispatchWaveSelfCheck(vk, check);
-        const int Programs = 52, Dispatches = 68, Stages = 42;
+        const int Programs = 54, Dispatches = 69, Stages = 42;
         int want = Programs - (vk.MeshShaders ? 0 : 2) + Dispatches - (vk.WaveOps ? 0 : 3) + Stages;
         check.Expect(asked == want, $"warm-up: {asked} programs were loaded, not {want}");
         check.Expect(late.Length == 0, $"warm-up: compiled where it was loaded:{late}");
