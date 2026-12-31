@@ -252,7 +252,9 @@ impl Steps {
                         return Flow::Done(1);
                     }
                     j.at = At::Cloth;
-                    if j.layered && w.x.lives(j.id) {
+                    // who corrects nothing reads no matrices either, and then only the cloth wants them before the end
+                    let wants = self.head.layer == layer::ASKS || self.rows[i].dangly != 0;
+                    if j.layered && wants && w.x.lives(j.id) {
                         // what it carries is owed by this one, and placed once by the last. What is attached reads no matrices but the carrier's
                         j.at = At::Layered;
                         if w.x.obj_attach_to(i) == 0 || w.xf().row(i).is_some_and(|r| r.composed_at == 0) {

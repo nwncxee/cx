@@ -21,6 +21,8 @@ public static unsafe partial class DbAnim
         SceneDb.ObjFlags[obj.Index] |= ObjFlag.Creature;
         var before = PoseBefore;
         var after = PoseAfter;
+        var rests = Layer.Rests;
+        Layer.Rests = null;
         try
         {
             PlayAnimation(obj, "wave", 1f, RunFlags.Loop | RunFlags.NoFadeIn, 0f);
@@ -46,8 +48,15 @@ public static unsafe partial class DbAnim
             bool threw = false;
             try { Animate(scene, 0.0625f); }
             catch (InvalidOperationException) { threw = true; }
+            int left = _steps.Head->Depth;
+            Layer.Rests = &LayerRests;
+            bool asked = false;
+            try { Animate(scene, 0.0625f); }
+            catch (InvalidOperationException) { asked = true; }
+            check.Expect(!asked, "a pose layer that has nothing to correct is not asked");
+            Layer.Rests = null;
             PoseBefore = null;
-            check.Expect(threw && _steps.Head->Depth == 0, $"what throws in a step leaves nothing under way ({_steps.Head->Depth} left)");
+            check.Expect(threw && left == 0, $"what throws in a step leaves nothing under way ({left} left)");
             float was = _rTime[Slot(obj.Index, 0)];
             Animate(scene, 0.0625f);
             check.Expect(MathF.Abs(_rTime[Slot(obj.Index, 0)] - was - 0.0625f) < 1e-4f, "...and the next step goes on from there");
@@ -69,6 +78,7 @@ public static unsafe partial class DbAnim
         {
             PoseBefore = before;
             PoseAfter = after;
+            Layer.Rests = rests;
             Drop(obj);
             SetSceneGate(scene, false);
             SceneDb.Scenes.Free(scene);
@@ -78,5 +88,6 @@ public static unsafe partial class DbAnim
     private sealed class LayerNoteState { internal float Dt; internal bool Answers; }
     private static readonly LayerNoteState _layerNoted = new();
     private static bool LayerNotes(DbId obj, float dt) { _layerNoted.Dt = dt; return _layerNoted.Answers; }
+    private static bool LayerRests() => true;
     private static bool LayerThrows(DbId obj, float dt) => throw new InvalidOperationException("a check");
 }

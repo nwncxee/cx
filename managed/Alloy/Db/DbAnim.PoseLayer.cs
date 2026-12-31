@@ -14,6 +14,13 @@ public static unsafe partial class DbAnim
     /// Each answers whether it wrote a pose column. Null until the layer arms.</summary>
     internal static delegate*<DbId, float, bool> PoseBefore, PoseAfter;
 
+    internal sealed class LayerState
+    {
+        /// <summary>Whether neither call has anything to do for anybody now, so that neither is made. Null when both always are.</summary>
+        internal delegate*<bool> Rests;
+    }
+    internal static readonly LayerState Layer = new();
+
     /// <summary>A part's world transform from the LOCAL columns up its chain and the composed object matrix --
     /// not <see cref="SceneDb.PartWorld"/>, which is stale the moment the layer writes a local. The caller
     /// composes the object first (the layer's step does).</summary>

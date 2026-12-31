@@ -540,3 +540,37 @@ fn who_is_seen_from_afar_moves_there_too() {
     assert!((t.p.w.part_pos(p)[2] - 2.0).abs() < 1e-3 && was[2] == 0.0 || was[2] == 1.0, "{was:?} {:?}", t.p.w.part_pos(p));
     assert!((t.p.w.part_pos(p)[2] - 2.0).abs() < 1e-3);
 }
+
+/// Who has nothing to correct changes nothing of what is drawn, and costs no second look at the matrices unless there is cloth to read them.
+#[test]
+fn a_layer_that_rests_is_as_one_that_says_no() {
+    let play = |rests: bool, cloth: u8| {
+        let mut t = Town::new(16, 64);
+        let (a, b) = (t.anim(4.0, 0.0, &[]), t.anim(1.5, 0.25, &[]));
+        let (id, sword) = (t.make([0.0; 3], 3), t.make([0.0; 3], 1));
+        t.creature(id);
+        t.x.rides(sword, id, 1, 0);
+        t.s.rows[index(id)].dangly = cloth;
+        t.s.head.layer = if rests { layer::RESTS } else { layer::ASKS };
+        t.play(id, a, LOOP | NO_FADE_IN);
+        let mut seen = vec![];
+        let mut at_cloth = vec![];
+        for frame in 0..24 {
+            if frame == 9 {
+                t.play(id, b, LOOP);
+            }
+            t.taken();
+            t.frame(FRAME * (1 + frame % 3) as f32);
+            at_cloth.extend(t.taken().into_iter().filter(|h| matches!(h, Heard::Cloth(_))));
+            seen.push([t.x.at(id), t.x.at(sword)].map(|at| at.map(f32::to_bits)));
+        }
+        t.check();
+        assert_eq!(at_cloth.len(), 24 * usize::from(cloth));
+        (seen, t.composed(id))
+    };
+    for cloth in [0, 1] {
+        let (asked, rests) = (play(false, cloth), play(true, cloth));
+        assert_eq!(asked, rests);
+        assert!(asked.0.windows(2).any(|w| w[0] != w[1]), "something moved");
+    }
+}

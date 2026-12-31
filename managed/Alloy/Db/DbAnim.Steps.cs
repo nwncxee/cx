@@ -244,7 +244,7 @@ public static unsafe partial class DbAnim
     {
         StepHead* h = _steps.Head;
         h->Settling = LightmapBake.SettlingClose;
-        h->Layer = PoseBefore == null ? StepLayer.None : StepLayer.Asks;
+        h->Layer = PoseBefore == null ? StepLayer.None : Layer.Rests != null && Layer.Rests() ? StepLayer.Rests : StepLayer.Asks;
         h->Curved = AnimKnobs.Curves.V;
         h->Eased = AnimKnobs.Crossfade.V;
         h->Driven = ChannelSink != null;
