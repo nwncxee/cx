@@ -1,7 +1,7 @@
 //! C ABI of the pose step (`cx_core::alloy::db::posing`), C# side `managed/Alloy/Db/DbAnim.Posing.cs`.
 //!
 //! # Safety, for every call here
-//! `t` is what [`cxrs_posing_new`] answered and not given back. The game thread alone makes these calls.
+//! `t` is what [`cxrs_posing_new`] answered: it lives as long as the game. The game thread alone makes these calls.
 
 use alloc::boxed::Box;
 
@@ -97,14 +97,6 @@ unsafe fn open(world: World, head: *mut *mut Head) -> *mut Poser {
     // SAFETY: the caller's; the head stays where it is.
     unsafe { head.write(t.of.head()) };
     Box::into_raw(t)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_posing_free(t: *mut Poser) {
-    if !t.is_null() {
-        // SAFETY: the module's.
-        drop(unsafe { Box::from_raw(t) });
-    }
 }
 
 /// `n` of `at`, none when there is no such number.
@@ -314,8 +306,7 @@ mod tests {
             cxrs_posing_forget(t, 0);
             cxrs_posing_held(t, &raw mut held);
             assert_eq!(held, Held { anims: 0, fits: 0, bytes: 0, stated: 2, gone: 2 });
-            cxrs_posing_free(t);
-            cxrs_posing_free(null_mut());
+            drop(Box::from_raw(t));
             for (at, l) in mem {
                 dealloc(at, l);
             }
