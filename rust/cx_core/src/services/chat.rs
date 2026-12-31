@@ -31,9 +31,12 @@ pub const DM_CHANNEL_FROM_DM_MINOR: i32 = 0x1e;
 /// Server chat minor for a tell sent by a DM.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const TELL_FROM_DM_MINOR: i32 = 0x14;
-/// No chat minor latched.
+/// No chat minor latched: the line did not come through the server chat handler.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const NO_MINOR: i32 = -1;
+/// The server chat handler is not hooked, so nothing says which lines came through it.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const UNKNOWN_MINOR: i32 = -2;
 
 /// Engine message channel bit flags.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -221,19 +224,26 @@ verus! {
 }
 
 /// Map the engine's channel flag + latched server chat minor to the CX channel flag (`InboundChannel.Filed`).
+///
+/// A tell always arrives through the server chat handler. The engine flags one other kind of line Tell: a voice command
+/// (`HandleServerToPlayerQuickChat`), which the server sends to everyone within talking distance, so it is filed as Talk.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         (flag == CH_FLAG_SHOUT && (minor == DM_CHANNEL_MINOR || minor == DM_CHANNEL_FROM_DM_MINOR)) ==> r == CH_FLAG_DM,
         (flag == CH_FLAG_DM && minor == TELL_FROM_DM_MINOR) ==> r == (CH_FLAG_DM | CH_FLAG_TELL),
+        (flag == CH_FLAG_TELL && minor == NO_MINOR) ==> r == CH_FLAG_TALK,
         (!(flag == CH_FLAG_SHOUT && (minor == DM_CHANNEL_MINOR || minor == DM_CHANNEL_FROM_DM_MINOR))
-            && !(flag == CH_FLAG_DM && minor == TELL_FROM_DM_MINOR)) ==> r == flag,
+            && !(flag == CH_FLAG_DM && minor == TELL_FROM_DM_MINOR)
+            && !(flag == CH_FLAG_TELL && minor == NO_MINOR)) ==> r == flag,
 ))]
 pub const fn filed_channel(flag: u32, minor: i32) -> u32 {
     if flag == CH_FLAG_SHOUT && (minor == DM_CHANNEL_MINOR || minor == DM_CHANNEL_FROM_DM_MINOR) {
         CH_FLAG_DM
     } else if flag == CH_FLAG_DM && minor == TELL_FROM_DM_MINOR {
         CH_FLAG_DM | CH_FLAG_TELL
+    } else if flag == CH_FLAG_TELL && minor == NO_MINOR {
+        CH_FLAG_TALK
     } else {
         flag
     }
@@ -2633,6 +2643,10 @@ mod tests {
         assert_eq!(filed_channel(0x004, -1), 0x004);
         assert_eq!(filed_channel(0x400, 0x14), 0x402);
         assert_eq!(filed_channel(0x080, 0x14), 0x080);
+        // A tell comes through the chat handler; a voice command is flagged Tell outside it.
+        assert_eq!(filed_channel(0x002, 0x04), 0x002);
+        assert_eq!(filed_channel(0x002, NO_MINOR), 0x001);
+        assert_eq!(filed_channel(0x002, UNKNOWN_MINOR), 0x002);
     }
 
     #[test]

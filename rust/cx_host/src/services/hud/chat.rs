@@ -15,7 +15,7 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
 
 use cx_core::services::chat::{
     CH_FLAG_CONSOLE, ChatAnimState, MAX_CONSOLE_REPLY_BYTES, NO_MINOR, TellEchoLedger, TypingLatch,
-    chat_active_next, filed_channel, format_console_reply_bytes, prepare_console_cmd_bytes,
+    UNKNOWN_MINOR, chat_active_next, filed_channel, format_console_reply_bytes, prepare_console_cmd_bytes,
 };
 
 #[cfg(target_os = "windows")]
@@ -79,7 +79,8 @@ type AppendMsgSysVFn = unsafe extern "C" fn(isize, isize, u32, u32, i32, CResRef
 
 static TAP_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static SERVER_CHAT_NEXT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
-static SERVER_CHAT_MINOR: AtomicI32 = AtomicI32::new(NO_MINOR);
+/// [`UNKNOWN_MINOR`] until the latch is in.
+static SERVER_CHAT_MINOR: AtomicI32 = AtomicI32::new(UNKNOWN_MINOR);
 
 #[cfg(target_os = "windows")]
 static PROMPT_CTOR_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
@@ -516,11 +517,12 @@ pub fn init_tap(ctx: &mut HostContext<'_>) -> bool {
     };
     SERVER_CHAT_NEXT.store(next_slot.cast::<c_void>(), Ordering::Release);
     if !next_slot.is_null() {
+        SERVER_CHAT_MINOR.store(NO_MINOR, Ordering::Release);
         ctx.log
             .info("ChatService: chat minor latched (HandleServerToPlayerChat)");
     } else {
         ctx.log.info(
-            "ChatService: chat minor not latched (symbol unresolved): DM-channel lines file as Shout",
+            "ChatService: chat minor not latched (symbol unresolved): DM-channel lines file as Shout, voice commands as Tell",
         );
     }
 
@@ -729,7 +731,8 @@ pub fn run_console_command(cmd_utf8: &[u8]) -> bool {
     true
 }
 
-/// Current latched server chat minor (`NO_MINOR` = -1 outside `HandleServerToPlayerChat`).
+/// Current latched server chat minor (`NO_MINOR` = -1 outside `HandleServerToPlayerChat`, `UNKNOWN_MINOR` = -2 while
+/// that is not hooked).
 pub fn server_chat_minor() -> i32 {
     SERVER_CHAT_MINOR.load(Ordering::Acquire)
 }
@@ -949,6 +952,60 @@ mod tests {
             on_open_tell(0, 0);
             on_open_set_focus(0, 0);
         }
+    }
+
+    /// The (engine, filed) channels of every line the log tap was given.
+    static FILED: SpinMutex<Vec<(u32, u32)>> = SpinMutex::new(Vec::new());
+
+    unsafe extern "C" fn keep_filed(
+        _: *const u8,
+        _: usize,
+        engine: u32,
+        filed: u32,
+        _: i32,
+        _: u32,
+        _: i32,
+        _: *const u8,
+        _: usize,
+    ) {
+        FILED.lock().push((engine, filed));
+    }
+
+    /// The engine appending a line it flags Tell.
+    unsafe fn append_tell_flagged() {
+        #[cfg(target_os = "windows")]
+        unsafe {
+            on_append_win(1, 0, 0x002, 7, 0, core::ptr::null());
+        }
+        #[cfg(not(target_os = "windows"))]
+        unsafe {
+            on_append_sysv(1, 0, 0x002, 7, 0, CResRef24 { a: 0, b: 0, c: 0 });
+        }
+    }
+
+    /// The server chat handler, which appends the line itself.
+    unsafe extern "C" fn engine_server_chat(_: isize, _: u8) {
+        unsafe { append_tell_flagged() };
+    }
+
+    #[test]
+    fn a_voice_command_is_talk_and_a_tell_stays_a_tell() {
+        let _lock = TEST_LOCK.lock();
+        let mut next: fns::HandleServerToPlayerChatFn = engine_server_chat;
+        SERVER_CHAT_NEXT.store((&raw mut next).cast::<c_void>(), Ordering::Release);
+        set_log_ingest_cb(Some(keep_filed));
+        FILED.lock().clear();
+
+        SERVER_CHAT_MINOR.store(NO_MINOR, Ordering::Release);
+        unsafe { on_server_chat(1, 0x04) };
+        unsafe { append_tell_flagged() };
+        // Without the latch nothing tells the two apart, so a line keeps the engine's flag.
+        SERVER_CHAT_MINOR.store(UNKNOWN_MINOR, Ordering::Release);
+        unsafe { append_tell_flagged() };
+
+        set_log_ingest_cb(None);
+        SERVER_CHAT_NEXT.store(core::ptr::null_mut(), Ordering::Release);
+        assert_eq!(*FILED.lock(), [(0x002, 0x002), (0x002, 0x001), (0x002, 0x002)]);
     }
 
     #[test]

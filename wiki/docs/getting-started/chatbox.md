@@ -46,6 +46,8 @@ Both replace the chat windows you have now, so they ask for a second click. They
 
 The left side of the gear page lists the window's tabs, with an entry to add one. A tab shows the channels you turn on for it. **Filter** beside a channel narrows it further, to messages that contain, start with or end with a text of your choice.
 
+Voice commands (**V**) count as **Talk**, because everyone near the speaker gets them. The game's own chat files them with tells.
+
 **Copy this window** opens a second window with the same settings. **When a tell arrives** (`chat.tellopen`), under **`/settings` → Interface → Chat**, gives each player who writes to you a tab or a window of their own.
 
 Every window has its own text size, typeface, outline, background and lock on its gear page. See [UI anchor points](settings.md#ui-anchor-points) for how windows keep their place when the resolution changes, and [Chat Logs](chat-logs.md) for reading old sessions.
