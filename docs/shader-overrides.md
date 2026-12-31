@@ -439,6 +439,7 @@ branch Alloy compiles: a conditional on `CX_ALLOY` or a capability macro such as
 so an edit after the call under `#ifndef CX_ALLOY` keeps the deferred twin. Any other conditional counts both ways,
 which is how an older build reads a capability it does not have. The alpha you leave in
 `FragmentColor` (or `gl_FragColor`) is the part's coverage. `#define KEYHOLING 0` keeps the part from dissolving, as it does in the engine.
+Water that lies flat never dissolves, whatever its pair says; the engine cuts it.
 
 **Its own depth.** A pair whose vertex half runs, or whose fragment half makes its own coverage (a discard, a
 written alpha, `ENVIRONMENT_MAP 1` or `NO_TEXTURE 1`), places or cuts its own depth. Its parts go through the

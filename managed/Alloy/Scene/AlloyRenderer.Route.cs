@@ -206,6 +206,11 @@ public sealed unsafe partial class AlloyRenderer
         return SceneDb.PartDissolve[part] < 1f;
     }
 
+    /// <summary>Does water with this world box lie flat, so that it hides nobody? Not a fall or a pane, which is taller than it is
+    /// deep. A tile whose one mesh has a pool and the fall into it does: its record has one word for both.</summary>
+    private static bool LiesFlat(in Box b)
+        => !(b.Max.Z - b.Min.Z > MathF.Min(b.Max.X - b.Min.X, b.Max.Y - b.Min.Y));
+
     /// <summary>The [alloy] line's clause.</summary>
     private static string ChaseNote()
     {

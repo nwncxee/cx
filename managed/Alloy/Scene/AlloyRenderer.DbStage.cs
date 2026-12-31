@@ -335,7 +335,11 @@ public sealed unsafe partial class AlloyRenderer
             todo = new() { Rank = k, Facts = facts | StageTable.Fact.NotDrawn };
             return Skipped;
         }
-        if (cls > (int)AlloyClass.Blended && Dissolves(i, _oTri[i], ref c)) facts |= StageTable.Fact.Dissolves;
+        // Not stock: it cuts its water like a wall (Scene::RenderDrawBucket @0x56d060 asks Camera::GetCanKeyholeDissolve of every
+        // part, and fswater calls ApplyKeyhole). Water deep enough to swim in stands higher over the feet than keyholeMinZOffset,
+        // so a hole in it would follow the swimmer and show the bed (#958).
+        if (cls > (int)AlloyClass.Blended && Dissolves(i, _oTri[i], ref c) && !(cls == (int)AlloyClass.Water && LiesFlat(in _oBox[i])))
+            facts |= StageTable.Fact.Dissolves;
         if (cls == (int)AlloyClass.Blended && lit && DbUntextured(i)) facts |= StageTable.Fact.Bare;
         if (DbDecalGround(i)) facts |= StageTable.Fact.Ground;
         if (TileHlod.IsProxySlot(i)) facts |= StageTable.Fact.Proxy;
