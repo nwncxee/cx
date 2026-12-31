@@ -34,6 +34,7 @@ internal static partial class DbSelfCheck
             LateMaterialReachesRecipe(check);
             SnowCoverOverrideReachesSeatedRecord(check);
             WorkerPreReadMtrPopulatesCacheAndRespectsGen(check);
+            MenuAnswersEndWithTheFirstArea(check);
         }
         finally
         {
@@ -544,5 +545,29 @@ internal static partial class DbSelfCheck
         MtrFeed.NoteAbsent("cx_wk_none");
         check.Expect(MtrFeed.IsKnown("cx_wk_none") && MtrDef.Bytes("cx_wk_none") == null,
                      "NoteAbsent marks absent .mtr known with null bytes");
+    }
+
+    /// <summary>A mod turned off at the main menu has its materials read again there, where a server's are not mounted: "no
+    /// such file" ends with the first area that loads, and with a content edge, but not with the areas after it.</summary>
+    private static void MenuAnswersEndWithTheFirstArea(Checker check)
+    {
+        const string Fence = "cx_menu_fence";
+        using var files = new StandInFiles();
+        MtrDef.Reset(Fence, out _);
+        check.Expect(MtrFeed.IsKnown(Fence) && MtrDef.ResolveImmediate(Fence) == null, "a reset at the menu finds no such material");
+
+        files.Put(Fence, StandInFiles.Mtr, "transparency 1\ntwosided 1\n");
+        MtrFeed.AreaLoads(7);
+        check.Expect(MtrDef.ResolveImmediate(Fence) is { TwoSided: true, Transparency: true },
+                     "the first area to load draws with the server's material");
+
+        int reads = files.Reads(Fence, StandInFiles.Mtr);
+        MtrFeed.AreaLoads(7);
+        check.Expect(MtrDef.ResolveImmediate(Fence) != null && files.Reads(Fence, StandInFiles.Mtr) == reads,
+                     "the next area of the same content reads nothing again");
+
+        files.Put(Fence, StandInFiles.Mtr, "twosided 0\n");
+        MtrFeed.AreaLoads(8);
+        check.Expect(MtrDef.ResolveImmediate(Fence) is { TwoSided: false }, "other content is read again");
     }
 }
