@@ -49,6 +49,7 @@ public static unsafe partial class DbAnim
             CrossSceneGuard(check, log);
             SkinTail(check);
             Skin(check);
+            EventsOfAllAnimations(check, log);
             SkinAfterMidStepCompose(check, log);
             DanglyMotions(check);
             LookAtEase(check);
@@ -422,9 +423,9 @@ public static unsafe partial class DbAnim
         // The three lifecycle names, as the engine's sprintf builds them.
         _evN = 0;
         Listen(shell, TestEvent, any);
-        Lifecycle(obj, StartPrefix, anim);
-        Lifecycle(obj, LoopPrefix, anim);
-        Lifecycle(obj, DonePrefix, anim);
+        Lifecycle(obj, StartPrefix, ClipOf(anim));
+        Lifecycle(obj, LoopPrefix, ClipOf(anim));
+        Lifecycle(obj, DonePrefix, ClipOf(anim));
         check.Expect(_evN == 3 && _ev[0] == "startwave" && _ev[1] == "loopwave" && _ev[2] == "donewave",
                      "the lifecycle events are start/loop/done + the animation's name");
 
@@ -1086,7 +1087,7 @@ public static unsafe partial class DbAnim
         _dropTarget = low;
         _dropShell = shell2;
         Listen(shell2, (nint)(delegate* unmanaged<nint, byte*, nint, void>)&OnDropLower, any);
-        EventFire(o2, Names(anim)!.Life(StartPrefix), 0);
+        EventFire(o2, Names(ClipOf(anim))!.Life(StartPrefix), 0);
         // The walk runs newest-first: the dropper fires, removes the entry BELOW it, and the shift moves the
         // dropper itself into the index the walk steps to next -- so it fires twice and the entry it removed
         // never fires at all. That is the engine's own arithmetic, kept rather than papered over.

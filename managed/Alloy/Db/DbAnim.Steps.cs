@@ -278,7 +278,7 @@ public static unsafe partial class DbAnim
         bool yes = false;
         switch (what)
         {
-            case StepAsks.Event: Hears(obj, a.Which, ClipAt(a.Clip)); break;
+            case StepAsks.Event: Hears(obj, a.Which, a.Clip); break;
             case StepAsks.Behaviour: yes = BehaviorControl(obj, a.Dt, a.Which); break;
             case StepAsks.Before: yes = PoseBefore != null && PoseBefore(obj, a.Dt); break;
             case StepAsks.After: yes = PoseAfter != null && PoseAfter(obj, a.Dt); break;
@@ -337,7 +337,11 @@ public static unsafe partial class DbAnim
 
     // ---- the animations that run, whom Rust knows by their rows ----
 
-    private sealed class ClipState { internal AnimDef?[] Of = new AnimDef?[1024]; }
+    private sealed class ClipState
+    {
+        internal AnimDef?[] Of = new AnimDef?[1024];
+        internal AnimNames?[] Names = new AnimNames?[1024];
+    }
     private static readonly ClipState _clips = new();
 
     private static AnimDef? ClipAt(int row) => (uint)row < (uint)_clips.Of.Length ? _clips.Of[row] : null;
@@ -355,7 +359,13 @@ public static unsafe partial class DbAnim
         for (int k = 0; k < times.Length; k++) times[k] = anim.Events[k].Time;
         fixed (float* at = times) row = cxrs_steps_clip(_stepper, row, anim.Length, anim.TransTime, at, times.Length);
         if (row < 0) return row;
-        if (row >= _clips.Of.Length) Array.Resize(ref _clips.Of, Math.Max(row + 1, _clips.Of.Length * 2));
+        if (row >= _clips.Of.Length)
+        {
+            int room = Math.Max(row + 1, _clips.Of.Length * 2);
+            Array.Resize(ref _clips.Of, room);
+            Array.Resize(ref _clips.Names, room);
+        }
+        if (_clips.Names[row] is { } names) names.Of = null;
         _clips.Of[row] = anim;
         anim.ClipRow = row + 1;
         return row;

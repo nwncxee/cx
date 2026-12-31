@@ -139,7 +139,7 @@ public static unsafe partial class DbAnim
             if (a == null || !string.Equals(a.Name, name, StringComparison.OrdinalIgnoreCase)) continue;
             time = _rTime[s];
             length = a.Length;
-            return Token(a);
+            return Names(Run(s).Clip)?.Token ?? 0;
         }
         // Not playing. The length still answers when the chain resolves the name, which is what the engine's
         // own second half does, and the null handle is the answer the caller branches on.
