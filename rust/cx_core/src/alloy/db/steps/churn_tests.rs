@@ -158,18 +158,11 @@ impl Model {
             None => {}
         }
         let runs = self.runs(id);
-        let k = if flags & ADD_IN != 0 { 0 } else { runs.iter().position(|r| r.flags & ADD_IN == 0 && (flags & QUEUED != 0 || r.flags & QUEUED == 0)).unwrap_or(runs.len()) };
         if runs.len() == MAX_RUNS {
-            if k == MAX_RUNS {
-                // there is no place for it, but it is as if there was
-                self.steps(id);
-                if flags & (ADD_IN | QUEUED) == 0 {
-                    self.event(id, a, EVENT_START);
-                }
-                return;
-            }
-            runs.pop();
+            let goes = runs.iter().rposition(|r| r.flags & ADD_IN != 0).unwrap_or(MAX_RUNS - 1);
+            runs.remove(goes);
         }
+        let k = if flags & ADD_IN != 0 { 0 } else { runs.iter().position(|r| r.flags & ADD_IN == 0 && (flags & QUEUED != 0 || r.flags & QUEUED == 0)).unwrap_or(runs.len()) };
         runs.insert(k, new);
         if flags & INHERIT_TIME != 0 && k + 1 < runs.len() {
             runs[k].time = runs[k + 1].time;

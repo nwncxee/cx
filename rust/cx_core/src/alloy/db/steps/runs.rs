@@ -178,28 +178,21 @@ impl Steps {
         self.head.dropped += 1;
     }
 
-    /// Puts `run` on object `i` as its `k`th, for which the oldest makes room when there are eight. Where it is, or nothing when it is refused.
-    fn put_in(&mut self, w: &World, i: usize, k: usize, run: Run) -> Option<usize> {
+    /// Puts `run` on object `i` as its `k`th. Where it is, or nothing when it is refused. When there are eight the oldest that only adds to the
+    /// others makes room, or the oldest of all when each stands for itself: whoever is told to walk walks, whatever lies over it.
+    fn put_in(&mut self, w: &World, i: usize, mut k: usize, run: Run) -> Option<usize> {
         let n = usize::from(self.rows[i].run_n);
-        if n == MAX_RUNS && k >= n {
-            // behind eight that all stay before it there is no place: they play on, and it is as if it did too
-            self.head.queue_full += 1;
-            w.p.flag(i, flag::POSE_OWED);
-            self.active_add(i);
-            return Some(k);
-        }
         if n == MAX_RUNS {
-            let last = self.slot(i, n - 1);
-            self.clips.let_go(self.runs[last].clip);
-            self.runs[last] = Run::NONE;
-            self.playing -= 1;
+            let goes = (0..n).rev().find(|&k| self.runs[self.slot(i, k)].flags & run_flag::ADD_IN != 0).unwrap_or(n - 1);
+            self.take_out(i, goes);
+            k -= usize::from(goes < k);
+            self.head.queue_full += 1;
         }
         let out = self.pool.insert(i, k);
         if out.ok == 0 {
             self.head.no_block += 1;
             return None;
         }
-        self.head.queue_full += i32::from(out.overflowed);
         if self.runs.grow(out.block as usize + 1) {
             (self.head.runs, self.head.runs_n) = (self.runs.lent(), self.runs.len() as i32);
         }
@@ -209,7 +202,7 @@ impl Steps {
         self.runs.copy_within(from + at..from + usize::from(out.old_n), from + at + 1);
         self.runs[from + at] = run;
         self.clips.hold(run.clip);
-        self.playing += usize::from(out.new_n) - usize::from(out.old_n);
+        self.playing += 1;
         w.p.flag(i, flag::POSE_OWED);
         self.active_add(i);
         Some(at)

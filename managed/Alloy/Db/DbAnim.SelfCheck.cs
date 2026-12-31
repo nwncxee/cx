@@ -51,6 +51,7 @@ public static unsafe partial class DbAnim
             Skin(check);
             EventsOfAllAnimations(check, log);
             StepAnswers(check);
+            WalksUnderAddIns(check);
             SkinAfterMidStepCompose(check, log);
             DanglyMotions(check);
             LookAtEase(check);

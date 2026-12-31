@@ -234,21 +234,43 @@ fn whoever_is_destroyed_by_its_own_mark_hears_no_more() {
     t.check();
 }
 
-/// Eight run at most. A ninth in front costs the oldest its place; behind eight that lie over everything there is none, and it is as if it played.
+/// Eight run at most, and for a ninth the oldest that only adds to the others makes room: nobody slides because of what lies over their walk.
 #[test]
 fn there_is_no_ninth() {
     let (mut t, id, a) = one();
     let neighbour = t.make([0.0; 3], 2);
-    let over: Vec<usize> = (0..9).map(|_| t.anim(1.0, 0.0, &[])).collect();
-    t.play(id, over[0], ADD_IN);
+    let over: Vec<usize> = (0..10).map(|_| t.anim(1.0, 0.0, &[])).collect();
+    let newest = |from: usize, to: usize| over[from..to].iter().rev().copied().collect::<Vec<_>>();
     t.play(neighbour, a, LOOP | NO_FADE_IN);
-    over[1..].iter().for_each(|&o| assert_eq!(t.play(id, o, ADD_IN), 1));
-    assert_eq!((t.runs(id), t.s.head.queue_full), (over[1..].iter().rev().copied().collect(), 1));
+    over[..9].iter().for_each(|&o| assert_eq!(t.play(id, o, ADD_IN), 1));
+    assert_eq!((t.runs(id), t.s.head.queue_full), (newest(1, 9), 1));
     t.taken();
     let was = *t.run(neighbour, 0);
-    assert_eq!(t.play(id, a, LOOP), 1);
-    assert_eq!((t.runs(id).len(), t.s.head.queue_full, t.taken()), (8, 2, vec![event(id, a, START)]));
+    // told to walk, they walk
+    assert_eq!(t.play(id, a, LOOP | NO_FADE_IN), 1);
+    assert_eq!((t.runs(id), t.s.head.queue_full, t.taken()), ([newest(2, 9), vec![a]].concat(), 2, vec![event(id, a, START)]));
+    // and go on walking under one more
+    assert_eq!(t.play(id, over[9], ADD_IN), 1);
+    assert_eq!((t.runs(id), t.s.head.queue_full), ([newest(3, 10), vec![a]].concat(), 3));
+    // what takes the place of the walk ends it as ever
+    let b = t.anim(1.0, 0.0, &[]);
+    assert_eq!(t.play(id, b, LOOP), 1);
+    assert_eq!((t.runs(id), t.taken()), ([newest(4, 10), vec![b]].concat(), vec![event(id, a, DONE), event(id, b, START)]));
     assert_eq!((t.runs(neighbour), t.run(neighbour, 0).time), (vec![a], was.time), "it is written into nobody else's");
+    t.check();
+    t.frame(0.25);
+    t.check();
+}
+
+/// Where each stands for itself, the oldest goes.
+#[test]
+fn a_ninth_of_those_that_wait() {
+    let (mut t, id, _) = one();
+    let all: Vec<usize> = (0..9).map(|_| t.anim(1.0, 0.0, &[])).collect();
+    all[..8].iter().for_each(|&a| assert_eq!(t.play(id, a, QUEUED), 1));
+    let had = t.runs(id);
+    assert_eq!(t.play(id, all[8], LOOP | INHERIT_TIME), 1);
+    assert_eq!((t.runs(id), t.s.head.queue_full), ([&had[..7], &all[8..]].concat(), 1));
     t.check();
 }
 

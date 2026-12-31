@@ -331,8 +331,9 @@ public static unsafe partial class DbAnim
         if (_queueFull != 0 && !_fullSaid.Queue)
         {
             _fullSaid.Queue = true;
-            _log?.Always($"DbAnim: an object stacked more than {MaxRuns} animation runs -- the OLDEST is "
-                       + "dropped (its pose contribution is gone). Counted on [dbanim] as queue overflow(s).");
+            _log?.Always($"DbAnim: an object was told to play more than {MaxRuns} animations at once -- the oldest ADD-IN "
+                       + "was dropped for the newest (without one, the oldest of all), and nobody hears of its end. "
+                       + "Counted on [dbanim] as queue overflow(s).");
         }
     }
 
