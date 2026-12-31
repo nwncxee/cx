@@ -92,9 +92,7 @@ impl Steps {
             wrong(Kind::Gone, n != 0 || r.block_at != 0 || r.look != 0 || r.active_at != 0);
             return;
         }
-        // Who does nothing else turns the head only once something moves them, so a look that has only begun waits with nobody at fault.
-        let waits = r.look == looks::ACTIVE && !self.works_besides_looking(i);
-        wrong(Kind::Forgotten, r.active_at == 0 && self.has_work(i) && !waits);
+        wrong(Kind::Forgotten, r.active_at == 0 && self.has_work(i));
         if whole {
             for k in 0..n {
                 wrong(Kind::Unheld, self.clips.get(self.runs[self.slot(i, k)].clip).is_none_or(|c| c.users == 0));

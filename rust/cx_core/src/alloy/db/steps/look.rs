@@ -43,6 +43,7 @@ impl Steps {
     }
 
     /// Part `head` of object `i` follows part `at` of `target` from now on. It begins as it is turned now, or as it was if a look is still under way.
+    /// Nobody else puts on the list who only looks.
     pub fn look_begin(&mut self, w: &World, i: usize, target: u32, head: u32, at: u32, limits: [f32; 3]) {
         let to = lookat_sanitize_limits(limits[0], limits[1], limits[2]);
         let goes_on = self.rows[i].look == looks::ACTIVE;
@@ -54,6 +55,7 @@ impl Steps {
         }
         l.weight = 1.0;
         self.rows[i].look = looks::ACTIVE;
+        self.active_add(i);
     }
 
     pub fn look_end(&mut self, w: &World, i: usize) {

@@ -360,12 +360,8 @@ impl Steps {
     /// An animation, a behaviour, a look, a ramp, cloth or skins to sew: what a step does something about whether the object moved or not.
     #[inline(always)]
     fn has_work(&self, i: usize) -> bool {
-        self.rows[i].look != 0 || self.works_besides_looking(i)
-    }
-
-    fn works_besides_looking(&self, i: usize) -> bool {
         let r = &self.rows[i];
-        u32::from(r.run_n) | u32::from(r.behaves) | u32::from(r.dangly) | u32::from(r.stitch) != 0 || !(r.speed_rate <= 0.0) || !(r.vis_rate <= 0.0)
+        u32::from(r.run_n) | u32::from(r.look) | u32::from(r.behaves) | u32::from(r.dangly) | u32::from(r.stitch) != 0 || !(r.speed_rate <= 0.0) || !(r.vis_rate <= 0.0)
     }
 
     /// Whether a step of object `i` would do nothing. That it moved is no reason: it is composed off the list of marks.

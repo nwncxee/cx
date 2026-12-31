@@ -71,21 +71,6 @@ fn a_walk_takes_all_rows_in_shares() {
     t.check();
 }
 
-/// Who does nothing else turns the head only once something moves them. A look that ends is no such one: it has to come to its end.
-#[test]
-fn a_look_that_has_only_begun_waits() {
-    let (mut t, _) = three();
-    let (id, other) = (t.make([3.0, 0.0, 0.0], 2), t.make([4.0, 0.0, 0.0], 2));
-    let (w, i) = (t.w(), index(id));
-    t.s.active_remove(i);
-    t.s.look_begin(&w, i, other, t.part_id(id, 1), t.part_id(other, 0), [60.0, 60.0, 0.0]);
-    t.s.audit_all(&w);
-    assert_eq!(t.audited(), NOTHING);
-    t.s.rows[i].look |= looks::ENDING;
-    t.s.audit_all(&w);
-    assert_eq!(t.audited(), [(1, 1)]);
-}
-
 /// What is being told of is held by the telling as well, and that is no fault.
 #[test]
 fn a_walk_that_ends_in_the_middle_of_a_call() {

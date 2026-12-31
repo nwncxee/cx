@@ -38,6 +38,8 @@
 # Rows that a changed rule moved:
 # - a crossfade that comes to its end exactly ends the older animations as one that goes past it does; they stayed for good and went on being
 #   posed and heard. In `from one to another: three, 0.125`, `everybody leaves` after it, `lamps that settle` and `a long session`.
+# - whoever plays nothing and is told to look at somebody turns to them at once; the head stayed as it was until something else moved them. In `looks`
+#   and `a long session`.
 pose	one creature: nobody, frame 1	-
 runs	one creature: nobody, frame 1	-
 rate	one creature: nobody, frame 1	pass 1 of 1, late 0, crowd 0 then 0 x1, ranks Infinity/Infinity/Infinity, player o0; -
@@ -6896,192 +6898,214 @@ rate	looks: before, frame 2	pass 2 of 2, late 0, crowd 0 then 0 x1, ranks Infini
 marks	looks: before, frame 2	-; -
 steps	looks: before, frame 2	; -
 beside	looks: before, frame 2	idle 2 folds 1 left out 1; o1 walked at 0/4/0 | o2 walked at 3/8/0; -; no wake; no gust
-rate	looks: looks, frame 1	pass 3 of 3, late 0, crowd 0 then 0 x1, ranks Infinity/Infinity/Infinity, player o0; -
-looks	looks: looks, frame 1	o1 by part 4 at o2.0 0/0/0/1 x1 within 60/45/0
-beside	looks: looks, frame 1	folds 1 left out 1; -; -; no wake; no gust
-rate	looks: looks, frame 2	pass 4 of 4, late 0, crowd 0 then 0 x1, ranks Infinity/Infinity/Infinity, player o0; -
-looks	looks: looks, frame 2	-
-rate	looks: looks, frame 3	pass 5 of 5, late 0, crowd 0 then 0 x1, ranks Infinity/Infinity/Infinity, player o0; -
-rate	looks: looks, frame 4	pass 6 of 6, late 0, crowd 0 then 0 x1, ranks Infinity/Infinity/Infinity, player o0; -
-rate	looks: looks, frame 5	pass 7 of 7, late 0, crowd 0 then 0 x1, ranks Infinity/Infinity/Infinity, player o0; -
-rate	looks: looks, frame 6	pass 8 of 8, late 0, crowd 0 then 0 x1, ranks Infinity/Infinity/Infinity, player o0; -
-rate	looks: looks, frame 7	pass 9 of 9, late 0, crowd 0 then 0 x1, ranks Infinity/Infinity/Infinity, player o0; -
-rate	looks: looks, frame 8	pass 10 of 10, late 0, crowd 0 then 0 x1, ranks Infinity/Infinity/Infinity, player o0; -
-rate	looks: looks, frame 9	pass 11 of 11, late 0, crowd 0 then 0 x1, ranks Infinity/Infinity/Infinity, player o0; -
-rate	looks: looks, frame 10	pass 12 of 12, late 0, crowd 0 then 0 x1, ranks Infinity/Infinity/Infinity, player o0; -
-rate	looks: looks, frame 11	pass 13 of 13, late 0, crowd 0 then 0 x1, ranks Infinity/Infinity/Infinity, player o0; -
-rate	looks: looks, frame 12	pass 14 of 14, late 0, crowd 0 then 0 x1, ranks Infinity/Infinity/Infinity, player o0; -
-digest	looks: looks on	40 rows e813f658
-aside	looks: looks on	40 frames 2712ebaf
-rate	looks: has looked	pass 55 of 55, late 0, crowd 0 then 0 x1, ranks Infinity/Infinity/Infinity, player o0; -
-pose	looks: looks as he walks, frame 1	o1 16@1 0/0.00023267535/0.98435205 631a386a 0400bbd9
+pose	looks: looks, frame 1	o1 16@1 0/0/1 78590d65 769fdfa4
+rate	looks: looks, frame 1	pass 3 of 3, late 0, crowd 0 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; o1 band 0 due 1 owes 0
+looks	looks: looks, frame 1	o1 by part 4 at o2.0 0/0/-0.04020798/0.99919134 x1 within 60/45/0
+marks	looks: looks, frame 1	o1=1; p5=8
+steps	looks: looks, frame 1	1; o1=11
+beside	looks: looks, frame 1	stepped 1 of the world 1 folds 1 left out 1; -; -; no wake; no gust
+counts	looks: looks, frame 1	looks 1
+pose	looks: looks, frame 2	o1 16@1 0/0/1 f75d4cbf 769fdfa4
+rate	looks: looks, frame 2	pass 4 of 4, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
+looks	looks: looks, frame 2	o1 by part 4 at o2.0 0/0/-0.07533884/0.99715805 x1 within 60/45/0
+steps	looks: looks, frame 2	1; -
+pose	looks: looks, frame 3	o1 16@1 0/0/1 d093e735 769fdfa4
+rate	looks: looks, frame 3	pass 5 of 5, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
+looks	looks: looks, frame 3	o1 by part 4 at o2.0 0/0/-0.1060033/0.9943659 x1 within 60/45/0
+pose	looks: looks, frame 4	o1 16@1 0/0/1 df28d7fd 769fdfa4
+rate	looks: looks, frame 4	pass 6 of 6, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
+looks	looks: looks, frame 4	o1 by part 4 at o2.0 0/0/-0.13275325/0.9911492 x1 within 60/45/0
+pose	looks: looks, frame 5	o1 16@1 0/0/1 356b6722 769fdfa4
+rate	looks: looks, frame 5	pass 7 of 7, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
+looks	looks: looks, frame 5	o1 by part 4 at o2.0 0/0/-0.15608107/0.9877443 x1 within 60/45/0
+pose	looks: looks, frame 6	o1 16@1 0/0/1 dd12079d 769fdfa4
+rate	looks: looks, frame 6	pass 8 of 8, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
+looks	looks: looks, frame 6	o1 by part 4 at o2.0 0/0/-0.1764222/0.9843147 x1 within 60/45/0
+pose	looks: looks, frame 7	o1 16@1 0/0/1 0f654a0d 769fdfa4
+rate	looks: looks, frame 7	pass 9 of 9, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
+looks	looks: looks, frame 7	o1 by part 4 at o2.0 0/0/-0.19415936/0.98097 x1 within 60/45/0
+pose	looks: looks, frame 8	o1 16@1 0/0/1 e6af2d2a 769fdfa4
+rate	looks: looks, frame 8	pass 10 of 10, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
+looks	looks: looks, frame 8	o1 by part 4 at o2.0 0/0/-0.20962772/0.9777813 x1 within 60/45/0
+pose	looks: looks, frame 9	o1 16@1 0/0/1 31991d42 769fdfa4
+rate	looks: looks, frame 9	pass 11 of 11, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
+looks	looks: looks, frame 9	o1 by part 4 at o2.0 0/0/-0.22311977/0.97479105 x1 within 60/45/0
+pose	looks: looks, frame 10	o1 16@1 0/0/1 beb0b941 769fdfa4
+rate	looks: looks, frame 10	pass 12 of 12, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
+looks	looks: looks, frame 10	o1 by part 4 at o2.0 0/0/-0.23489045/0.97202194 x1 within 60/45/0
+pose	looks: looks, frame 11	o1 16@1 0/0/1 928b8b65 769fdfa4
+rate	looks: looks, frame 11	pass 13 of 13, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
+looks	looks: looks, frame 11	o1 by part 4 at o2.0 0/0/-0.24516168/0.96948236 x1 within 60/45/0
+pose	looks: looks, frame 12	o1 16@1 0/0/1 9d3d3256 769fdfa4
+rate	looks: looks, frame 12	pass 14 of 14, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
+looks	looks: looks, frame 12	o1 by part 4 at o2.0 0/0/-0.25412652/0.96717113 x1 within 60/45/0
+digest	looks: looks on	116 rows 30587cf9
+aside	looks: looks on	40 frames a1d505fd
+rate	looks: has looked	pass 55 of 55, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
+pose	looks: looks as he walks, frame 1	o1 16@1 0/0.00023267535/0.98435205 16e209ac 0400bbd9
 runs	looks: looks as he walks, frame 1	o1 walk -1E-05>0.03124 w0.125 f0.25 r1 s0.625 4 settling
-rate	looks: looks as he walks, frame 1	pass 56 of 56, late 0, crowd 0 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; o1 band 0 due 1 owes 0
+rate	looks: looks as he walks, frame 1	pass 56 of 56, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
 driven	looks: looks as he walks, frame 1	o1 p13 emits 2.02145 c4995c97
-looks	looks: looks as he walks, frame 1	o1 by part 4 at o2.0 0/0/-0.04020798/0.99919134 x1 within 60/45/0
 marks	looks: looks as he walks, frame 1	o1=9; 7 2211bae2: p2=8
-steps	looks: looks as he walks, frame 1	1; o1=11
-beside	looks: looks as he walks, frame 1	stepped 1 of the world 1 folds 1 left out 1; -; -; no wake; no gust
 counts	looks: looks as he walks, frame 1	runs 1 posed 6 tracks 9 fading 1 looks 1 raised 2 starts 1
 events	looks: looks as he walks, frame 1	o1:startwalk, o1:first
-pose	looks: looks as he walks, frame 2	o1 16@1 0/0.0020079806/0.9318266 99b0880f c2b9a9fd
+pose	looks: looks as he walks, frame 2	o1 16@1 0/0.0020079806/0.9318266 705d4a3a c2b9a9fd
 runs	looks: looks as he walks, frame 2	o1 walk 0.03124>0.06249 w0.25 f0.25 r1 s0.625 4 settling
 rate	looks: looks as he walks, frame 2	pass 57 of 57, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
 driven	looks: looks as he walks, frame 2	o1 p13 emits 2.4867234 52abba70
-looks	looks: looks as he walks, frame 2	o1 by part 4 at o2.0 -0.0012735684/0.0004264045/-0.075503126/0.9971446 x1 within 60/45/0
-steps	looks: looks as he walks, frame 2	1; -
+looks	looks: looks as he walks, frame 2	o1 by part 4 at o2.0 -0.0012569162/0.00042082916/-0.31600046/0.94875807 x1 within 60/45/0
 counts	looks: looks as he walks, frame 2	runs 1 posed 6 tracks 9 fading 1 looks 1
 events	looks: looks as he walks, frame 2	-
-pose	looks: looks as he walks, frame 3	o1 16@1 0/0.007093138/0.84618574 bdb87c74 5c171b35
+pose	looks: looks as he walks, frame 3	o1 16@1 0/0.007093138/0.84618574 831423df 5c171b35
 runs	looks: looks as he walks, frame 3	o1 walk 0.06249>0.09374 w0.375 f0.25 r1 s0.625 4 settling
 rate	looks: looks as he walks, frame 3	pass 58 of 58, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
 driven	looks: looks as he walks, frame 3	o1 p13 emits 4.0727024 fb7fa3d7
-looks	looks: looks as he walks, frame 3	o1 by part 4 at o2.0 -0.0061129145/0.0021582143/-0.108768195/0.994046 x1 within 60/45/0
-pose	looks: looks as he walks, frame 4	o1 16@1 0/0.015752625/0.760005 7b2b081d 02ad7f67
+looks	looks: looks as he walks, frame 3	o1 by part 4 at o2.0 -0.006037218/0.002131575/-0.3185426/0.9478868 x1 within 60/45/0
+pose	looks: looks as he walks, frame 4	o1 16@1 0/0.015752625/0.760005 5625fd15 02ad7f67
 runs	looks: looks as he walks, frame 4	o1 walk 0.09374>0.12499 w0.5 f0.25 r1 s0.625 4 settling
 rate	looks: looks as he walks, frame 4	pass 59 of 59, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
 driven	looks: looks as he walks, frame 4	o1 p13 emits 7.035951 b9631d39
-looks	looks: looks as he walks, frame 4	o1 by part 4 at o2.0 -0.01399548/0.0057500172/-0.14726005/0.988982 x1 within 60/45/0
-pose	looks: looks as he walks, frame 5	o1 16@1 0/0.02558393/0.7089158 e5a8a361 7b431fab
+looks	looks: looks as he walks, frame 4	o1 by part 4 at o2.0 -0.01378742/0.0056650685/-0.32984436/0.94391763 x1 within 60/45/0
+pose	looks: looks as he walks, frame 5	o1 16@1 0/0.02558393/0.7089158 9f746e47 7b431fab
 runs	looks: looks as he walks, frame 5	o1 walk 0.12499>0.15624 w0.625 f0.25 r1 s0.625 4 settling
 rate	looks: looks as he walks, frame 5	pass 60 of 60, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
 driven	looks: looks as he walks, frame 5	o1 p13 emits 10.770594 a9788ff2
-looks	looks: looks as he walks, frame 5	o1 by part 4 at o2.0 -0.019555317/0.009239716/-0.1934426/0.9808731 x1 within 60/45/0
-pose	looks: looks as he walks, frame 6	o1 16@1 0/0.033350512/0.69681793 ed88ace9 1eec007b
+looks	looks: looks as he walks, frame 5	o1 by part 4 at o2.0 -0.019196196/0.009071754/-0.35179245/0.9358372 x1 within 60/45/0
+pose	looks: looks as he walks, frame 6	o1 16@1 0/0.033350512/0.69681793 d3810941 1eec007b
 runs	looks: looks as he walks, frame 6	o1 walk 0.15624>0.18749 w0.75 f0.25 r1 s0.625 4 settling
 rate	looks: looks as he walks, frame 6	pass 61 of 61, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
 driven	looks: looks as he walks, frame 6	o1 p13 emits 14.33848 701e8de7
-looks	looks: looks as he walks, frame 6	o1 by part 4 at o2.0 -0.018400654/0.008821739/-0.2336043/0.9721176 x1 within 60/45/0
-pose	looks: at one who goes behind him, frame 1	o1 16@1 0/0.037721153/0.70066226 8ec40643 bbdc2cf6
+looks	looks: looks as he walks, frame 6	o1 by part 4 at o2.0 -0.01801502/0.008639339/-0.37091774/0.92845076 x1 within 60/45/0
+pose	looks: at one who goes behind him, frame 1	o1 16@1 0/0.037721153/0.70066226 9af4c401 bbdc2cf6
 runs	looks: at one who goes behind him, frame 1	o1 walk 0.18749>0.21874 w0.875 f0.25 r1 s0.625 4 settling
 rate	looks: at one who goes behind him, frame 1	pass 62 of 62, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
 driven	looks: at one who goes behind him, frame 1	o1 p13 emits 17.363388 288e5ae7
-looks	looks: at one who goes behind him, frame 1	o1 by part 4 at o2.0 -0.012530634/0.005652606/-0.26844454/0.9631971 x1 within 60/45/0
+looks	looks: at one who goes behind him, frame 1	o1 by part 4 at o2.0 -0.012190364/0.0054952665/-0.38755655/0.9217489 x1 within 60/45/0
 marks	looks: at one who goes behind him, frame 1	o2=1 o1=9; 7 2211bae2: p2=8
 steps	looks: at one who goes behind him, frame 1	1 2; -
-pose	looks: at one who goes behind him, frame 2	o1 16@1 0/0.039062504/0.703125 9b68c1d5 bb8aeb24
+pose	looks: at one who goes behind him, frame 2	o1 16@1 0/0.039062504/0.703125 091bd25d bb8aeb24
 runs	looks: at one who goes behind him, frame 2	o1 walk 0.21874>0.24999 w1 f0.25 r1 s0.625 4
 rate	looks: at one who goes behind him, frame 2	pass 63 of 63, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
 driven	looks: at one who goes behind him, frame 2	o1 p13 emits 19.9992 1f705222
-looks	looks: at one who goes behind him, frame 2	o1 by part 4 at o2.0 0.003964938/0.011151757/-0.18903047/0.9819 x1 within 60/45/0
+looks	looks: at one who goes behind him, frame 2	o1 by part 4 at o2.0 0.0046584494/0.011239652/-0.29617882/0.95505506 x1 within 60/45/0
 marks	looks: at one who goes behind him, frame 2	o1=9; 7 2211bae2: p2=8
 steps	looks: at one who goes behind him, frame 2	1; -
 beside	looks: at one who goes behind him, frame 2	stepped 1 idle 1 of the world 1 folds 1 left out 1; o2 walked at -6/-3/2; -; no wake; no gust
-pose	looks: at one who goes behind him, frame 3	o1 16@1 0/0.037918802/0.7008376 8220731c 1cebcdd8
+pose	looks: at one who goes behind him, frame 3	o1 16@1 0/0.037918802/0.7008376 e265104a 1cebcdd8
 runs	looks: at one who goes behind him, frame 3	o1 walk 0.24999>0.28124 w1 f0.25 r1 s0.625 4
 rate	looks: at one who goes behind him, frame 3	pass 64 of 64, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
 driven	looks: at one who goes behind him, frame 3	o1 p13 emits 22.499199 7b59ecf0
-looks	looks: at one who goes behind him, frame 3	o1 by part 4 at o2.0 0.019078784/0.014682714/-0.12879042/0.9913797 x1 within 60/45/0
+looks	looks: at one who goes behind him, frame 3	o1 by part 4 at o2.0 0.020027768/0.014906707/-0.22399105/0.9742713 x1 within 60/45/0
 beside	looks: at one who goes behind him, frame 3	stepped 1 of the world 1 folds 1 left out 1; -; -; no wake; no gust
 counts	looks: at one who goes behind him, frame 3	runs 1 posed 6 tracks 9 looks 1 raised 1
 events	looks: at one who goes behind him, frame 3	o1:snd_footstep
-pose	looks: at one who goes behind him, frame 4	o1 16@1 0/0.03479131/0.6945826 5e2ce7e3 fca2e1b2
+pose	looks: at one who goes behind him, frame 4	o1 16@1 0/0.03479131/0.6945826 ec88c424 fca2e1b2
 runs	looks: at one who goes behind him, frame 4	o1 walk 0.28124>0.31249 w1 f0.25 r1 s0.625 4
 rate	looks: at one who goes behind him, frame 4	pass 65 of 65, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
 driven	looks: at one who goes behind him, frame 4	o1 p13 emits 24.999199 e8adad3f
-looks	looks: at one who goes behind him, frame 4	o1 by part 4 at o2.0 0.031360433/0.016866755/-0.08013435/0.9961479 x1 within 60/45/0
+looks	looks: at one who goes behind him, frame 4	o1 by part 4 at o2.0 0.032463003/0.017164592/-0.16416986/0.98574835 x1 within 60/45/0
 counts	looks: at one who goes behind him, frame 4	runs 1 posed 6 tracks 9 looks 1
 events	looks: at one who goes behind him, frame 4	-
-pose	looks: at one who goes behind him, frame 5	o1 16@1 0/0.030137794/0.68527555 2d532f8a bd53c29e
+pose	looks: at one who goes behind him, frame 5	o1 16@1 0/0.030137794/0.68527555 8f020815 bd53c29e
 runs	looks: at one who goes behind him, frame 5	o1 walk 0.31249>0.34374 w1 f0.25 r1 s0.625 4
 rate	looks: at one who goes behind him, frame 5	pass 66 of 66, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
 driven	looks: at one who goes behind him, frame 5	o1 p13 emits 27.499199 9224cfbb
-looks	looks: at one who goes behind him, frame 5	o1 by part 4 at o2.0 0.039219424/0.017994108/-0.03716345/0.9983771 x1 within 60/45/0
-pose	looks: at one who goes behind him, frame 6	o1 16@1 0/0.024416018/0.673832 30f0526c 694f2a18
+looks	looks: at one who goes behind him, frame 5	o1 by part 4 at o2.0 0.040389925/0.018329702/-0.11106306/0.99282324 x1 within 60/45/0
+pose	looks: at one who goes behind him, frame 6	o1 16@1 0/0.024416018/0.673832 f6847528 694f2a18
 runs	looks: at one who goes behind him, frame 6	o1 walk 0.34374>0.37499 w1 f0.25 r1 s0.625 4
 rate	looks: at one who goes behind him, frame 6	pass 67 of 67, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
 driven	looks: at one who goes behind him, frame 6	o1 p13 emits 29.999199 57a45864
-looks	looks: at one who goes behind him, frame 6	o1 by part 4 at o2.0 0.041950878/0.01810999/0.0046147928/0.9989448 x1 within 60/45/0
-pose	looks: at one who goes behind him, frame 7	o1 16@1 0/0.018083744/0.6611675 b52a8600 6ba5b892
+looks	looks: at one who goes behind him, frame 6	o1 by part 4 at o2.0 0.043125667/0.01846116/-0.06020568/0.9970831 x1 within 60/45/0
+pose	looks: at one who goes behind him, frame 7	o1 16@1 0/0.018083744/0.6611675 cd318d03 6ba5b892
 runs	looks: at one who goes behind him, frame 7	o1 walk 0.37499>0.40624 w1 f0.25 r1 s0.625 4
 rate	looks: at one who goes behind him, frame 7	pass 68 of 68, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
 driven	looks: at one who goes behind him, frame 7	o1 p13 emits 32.4992 3dde4c96
-looks	looks: at one who goes behind him, frame 7	o1 by part 4 at o2.0 0.040058427/0.017093863/0.048188847/0.99788827 x1 within 60/45/0
-pose	looks: at one who goes behind him, frame 8	o1 16@1 0/0.011598733/0.6481975 15e4ddc4 e466d1e8
+looks	looks: at one who goes behind him, frame 7	o1 by part 4 at o2.0 0.04119211/0.017444221/-0.008542582/0.9989625 x1 within 60/45/0
+pose	looks: at one who goes behind him, frame 8	o1 16@1 0/0.011598733/0.6481975 31bc83c2 e466d1e8
 runs	looks: at one who goes behind him, frame 8	o1 walk 0.40624>0.43749 w1 f0.25 r1 s0.625 4
 rate	looks: at one who goes behind him, frame 8	pass 69 of 69, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
 driven	looks: at one who goes behind him, frame 8	o1 p13 emits 34.9992 67455d94
-looks	looks: at one who goes behind him, frame 8	o1 by part 4 at o2.0 0.03501986/0.014938695/0.094823375/0.99476576 x1 within 60/45/0
-pose	looks: and up, frame 1	o1 16@1 0/0.0054187537/0.63583755 5e97fb29 7cbab6f6
+looks	looks: at one who goes behind him, frame 8	o1 by part 4 at o2.0 0.03608181/0.015274213/0.04529134/0.9982053 x1 within 60/45/0
+pose	looks: and up, frame 1	o1 16@1 0/0.0054187537/0.63583755 d44cce2b 7cbab6f6
 runs	looks: and up, frame 1	o1 walk 0.43749>0.46874 w1 f0.25 r1 s0.625 4
 rate	looks: and up, frame 1	pass 70 of 70, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
 driven	looks: and up, frame 1	o1 p13 emits 37.4992 8bd6492a
-looks	looks: and up, frame 1	o1 by part 4 at o2.0 0.02862348/0.0119740525/0.14386867/0.98911023 x1 within 60/45/0
+looks	looks: and up, frame 1	o1 by part 4 at o2.0 0.029596196/0.012283726/0.10074273/0.99439657 x1 within 60/45/0
 marks	looks: and up, frame 1	o2=1 o1=9; 7 2211bae2: p2=8
 steps	looks: and up, frame 1	1 2; -
-pose	looks: and up, frame 2	o1 16@1 0/1.5646219E-06/0.6250031 fd4f0b98 e5dbb4b6
+pose	looks: and up, frame 2	o1 16@1 0/1.5646219E-06/0.6250031 4dfba375 e5dbb4b6
 runs	looks: and up, frame 2	o1 walk 0.46874>0.49999 w1 f0.25 r1 s0.625 4
 rate	looks: and up, frame 2	pass 71 of 71, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
 driven	looks: and up, frame 2	o1 p13 emits 39.9992 3b363565
-looks	looks: and up, frame 2	o1 by part 4 at o2.0 0.07432235/0.008749576/0.12236668/0.9896595 x1 within 60/45/0
+looks	looks: and up, frame 2	o1 by part 4 at o2.0 0.07505274/0.009020467/0.08434793/0.993565 x1 within 60/45/0
 marks	looks: and up, frame 2	o1=9; 7 2211bae2: p2=8
 steps	looks: and up, frame 2	1; -
 beside	looks: and up, frame 2	stepped 1 idle 1 of the world 1 folds 1 left out 1; o2 walked at 0/5/30; -; no wake; no gust
-pose	looks: and up, frame 3	o1 16@1 0/-0.005414988/0.61417 218fb03d 6eab8c5f
+pose	looks: and up, frame 3	o1 16@1 0/-0.005414988/0.61417 724ff288 6eab8c5f
 runs	looks: and up, frame 3	o1 walk 0.49999>0.53124 w1 f0.25 r1 s0.625 4
 rate	looks: and up, frame 3	pass 72 of 72, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
 driven	looks: and up, frame 3	o1 p13 emits 37.5008 ac6c619a
-looks	looks: and up, frame 3	o1 by part 4 at o2.0 0.114130884/0.0066446923/0.10505277/0.98787344 x1 within 60/45/0
+looks	looks: and up, frame 3	o1 by part 4 at o2.0 0.114672035/0.006881521/0.07160363/0.9907956 x1 within 60/45/0
 beside	looks: and up, frame 3	stepped 1 of the world 1 folds 1 left out 1; -; -; no wake; no gust
 counts	looks: and up, frame 3	runs 1 posed 6 tracks 9 looks 1 raised 1
 events	looks: and up, frame 3	o1:between
-pose	looks: and up, frame 4	o1 16@1 0/-0.011594626/0.60181075 9479df0f 5cd4e735
+pose	looks: and up, frame 4	o1 16@1 0/-0.011594626/0.60181075 5de19c11 5cd4e735
 runs	looks: and up, frame 4	o1 walk 0.53124>0.56249 w1 f0.25 r1 s0.625 4
 rate	looks: and up, frame 4	pass 73 of 73, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
 driven	looks: and up, frame 4	o1 p13 emits 35.0008 380b1875
-looks	looks: and up, frame 4	o1 by part 4 at o2.0 0.14876612/0.0053365305/0.09104432/0.9846579 x1 within 60/45/0
+looks	looks: and up, frame 4	o1 by part 4 at o2.0 0.14916296/0.005543469/0.06165764/0.986873 x1 within 60/45/0
 counts	looks: and up, frame 4	runs 1 posed 6 tracks 9 looks 1
 events	looks: and up, frame 4	-
-pose	looks: and up, frame 5	o1 16@1 0/-0.018079586/0.5888408 8b7190f8 bc73880d
+pose	looks: and up, frame 5	o1 16@1 0/-0.018079586/0.5888408 ebabfa64 bc73880d
 runs	looks: and up, frame 5	o1 walk 0.56249>0.59374 w1 f0.25 r1 s0.625 4
 rate	looks: and up, frame 5	pass 74 of 74, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
 driven	looks: and up, frame 5	o1 p13 emits 32.5008 3205040b
-looks	looks: and up, frame 5	o1 by part 4 at o2.0 0.17881696/0.005862523/0.08271438/0.98038185 x1 within 60/45/0
-pose	looks: and up, frame 6	o1 16@1 0/-0.024412107/0.5761758 da61a216 62bd4ca0
+looks	looks: and up, frame 5	o1 by part 4 at o2.0 0.17912437/0.006042847/0.056928936/0.98215944 x1 within 60/45/0
+pose	looks: and up, frame 6	o1 16@1 0/-0.024412107/0.5761758 cd21bd2f 62bd4ca0
 runs	looks: and up, frame 6	o1 walk 0.59374>0.62499 w1 f0.25 r1 s0.625 4
 rate	looks: and up, frame 6	pass 75 of 75, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
 driven	looks: and up, frame 6	o1 p13 emits 30.000801 c5377b64
-looks	looks: and up, frame 6	o1 by part 4 at o2.0 0.20474255/0.009487302/0.08300238/0.97524416 x1 within 60/45/0
-pose	looks: looks no more, frame 1	o1 16@1 0/-0.03013442/0.5647311 9fcc1719 e7957d0a
+looks	looks: and up, frame 6	o1 by part 4 at o2.0 0.20502308/0.009646095/0.06040273/0.976844 x1 within 60/45/0
+pose	looks: looks no more, frame 1	o1 16@1 0/-0.03013442/0.5647311 a78b5711 e7957d0a
 runs	looks: looks no more, frame 1	o1 walk 0.62499>0.65624 w1 f0.25 r1 s0.625 4
 rate	looks: looks no more, frame 1	pass 76 of 76, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
 driven	looks: looks no more, frame 1	o1 p13 emits 27.500801 7c87fb56
-looks	looks: looks no more, frame 1	o1 by part 4 at o2.0 ending 0.20474255/0.009487302/0.08300238/0.97524416 x0.875 within 60/45/0
+looks	looks: looks no more, frame 1	o1 by part 4 at o2.0 ending 0.20502308/0.009646095/0.06040273/0.976844 x0.875 within 60/45/0
 counts	looks: looks no more, frame 1	runs 1 posed 6 tracks 9
-pose	looks: looks no more, frame 2	o1 16@1 0/-0.03478877/0.5554224 13f816af a1a3c1c5
+pose	looks: looks no more, frame 2	o1 16@1 0/-0.03478877/0.5554224 d502e32d a1a3c1c5
 runs	looks: looks no more, frame 2	o1 walk 0.65624>0.68749 w1 f0.25 r1 s0.625 4
 rate	looks: looks no more, frame 2	pass 77 of 77, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
 driven	looks: looks no more, frame 2	o1 p13 emits 25.000801 1a643584
-looks	looks: looks no more, frame 2	o1 by part 4 at o2.0 ending 0.20474255/0.009487302/0.08300238/0.97524416 x0.75 within 60/45/0
-pose	looks: looks no more, frame 3	o1 16@1 0/-0.03791738/0.54916525 b617f96e 49d56ccb
+looks	looks: looks no more, frame 2	o1 by part 4 at o2.0 ending 0.20502308/0.009646095/0.06040273/0.976844 x0.75 within 60/45/0
+pose	looks: looks no more, frame 3	o1 16@1 0/-0.03791738/0.54916525 772029e9 49d56ccb
 runs	looks: looks no more, frame 3	o1 walk 0.68749>0.71874 w1 f0.25 r1 s0.625 4
 rate	looks: looks no more, frame 3	pass 78 of 78, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
 driven	looks: looks no more, frame 3	o1 p13 emits 22.500801 163c90b1
-looks	looks: looks no more, frame 3	o1 by part 4 at o2.0 ending 0.20474255/0.009487302/0.08300238/0.97524416 x0.625 within 60/45/0
-pose	looks: looks no more, frame 4	o1 16@1 0/-0.0390625/0.546875 55a4ae4a f9e3d293
+looks	looks: looks no more, frame 3	o1 by part 4 at o2.0 ending 0.20502308/0.009646095/0.06040273/0.976844 x0.625 within 60/45/0
+pose	looks: looks no more, frame 4	o1 16@1 0/-0.0390625/0.546875 42232d5a f9e3d293
 runs	looks: looks no more, frame 4	o1 walk 0.71874>0.74999 w1 f0.25 r1 s0.625 4
 rate	looks: looks no more, frame 4	pass 79 of 79, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
 driven	looks: looks no more, frame 4	o1 p13 emits 20.000801 565ff92c
-looks	looks: looks no more, frame 4	o1 by part 4 at o2.0 ending 0.20474255/0.009487302/0.08300238/0.97524416 x0.5 within 60/45/0
-pose	looks: looks no more, frame 5	o1 16@1 0/-0.037918802/0.5491624 c0fe5766 87f42822
+looks	looks: looks no more, frame 4	o1 by part 4 at o2.0 ending 0.20502308/0.009646095/0.06040273/0.976844 x0.5 within 60/45/0
+pose	looks: looks no more, frame 5	o1 16@1 0/-0.037918802/0.5491624 91bc0eb3 87f42822
 runs	looks: looks no more, frame 5	o1 walk 0.74999>0.78124 w1 f0.25 r1 s0.625 4
 rate	looks: looks no more, frame 5	pass 80 of 80, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
 driven	looks: looks no more, frame 5	o1 p13 emits 17.500801 b8d32b0d
-looks	looks: looks no more, frame 5	o1 by part 4 at o2.0 ending 0.20474255/0.009487302/0.08300238/0.97524416 x0.375 within 60/45/0
+looks	looks: looks no more, frame 5	o1 by part 4 at o2.0 ending 0.20502308/0.009646095/0.06040273/0.976844 x0.375 within 60/45/0
 counts	looks: looks no more, frame 5	runs 1 posed 6 tracks 9 raised 1
 events	looks: looks no more, frame 5	o1:snd_footstep
-pose	looks: looks no more, frame 6	o1 16@1 0/-0.03479131/0.5554174 d1bd48bb 92ae570d
+pose	looks: looks no more, frame 6	o1 16@1 0/-0.03479131/0.5554174 ba3e8438 92ae570d
 runs	looks: looks no more, frame 6	o1 walk 0.78124>0.81249 w1 f0.25 r1 s0.625 4
 rate	looks: looks no more, frame 6	pass 81 of 81, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
 driven	looks: looks no more, frame 6	o1 p13 emits 15.000801 5751e1e1
-looks	looks: looks no more, frame 6	o1 by part 4 at o2.0 ending 0.20474255/0.009487302/0.08300238/0.97524416 x0.25 within 60/45/0
+looks	looks: looks no more, frame 6	o1 by part 4 at o2.0 ending 0.20502308/0.009646095/0.06040273/0.976844 x0.25 within 60/45/0
 counts	looks: looks no more, frame 6	runs 1 posed 6 tracks 9
 events	looks: looks no more, frame 6	-
-pose	looks: looks no more, frame 7	o1 16@1 0/-0.030137794/0.56472445 5f8f738e 326f8433
+pose	looks: looks no more, frame 7	o1 16@1 0/-0.030137794/0.56472445 f5a91bcb 326f8433
 runs	looks: looks no more, frame 7	o1 walk 0.81249>0.84374 w1 f0.25 r1 s0.625 4
 rate	looks: looks no more, frame 7	pass 82 of 82, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
 driven	looks: looks no more, frame 7	o1 p13 emits 12.500801 9b75d9a5
-looks	looks: looks no more, frame 7	o1 by part 4 at o2.0 ending 0.20474255/0.009487302/0.08300238/0.97524416 x0.125 within 60/45/0
+looks	looks: looks no more, frame 7	o1 by part 4 at o2.0 ending 0.20502308/0.009646095/0.06040273/0.976844 x0.125 within 60/45/0
 pose	looks: looks no more, frame 8	o1 16@1 0/-0.024416018/0.57616794 85111e35 30f7b682
 runs	looks: looks no more, frame 8	o1 walk 0.84374>0.87499 w1 f0.25 r1 s0.625 4
 rate	looks: looks no more, frame 8	pass 83 of 83, late 0, crowd 1 then 1 x1, ranks Infinity/Infinity/Infinity, player o0; -
@@ -14901,59 +14925,59 @@ digest	a long session: part 0	474 rows 6202b8f4
 aside	a long session: part 0	60 frames d395be31
 digest	a long session: part 1	514 rows 0b5bdcc5
 aside	a long session: part 1	60 frames a422cf3e
-digest	a long session: part 2	552 rows a8982ff6
-aside	a long session: part 2	60 frames a6efe6e4
-digest	a long session: part 3	571 rows ae20cc65
-aside	a long session: part 3	60 frames 176bf1e2
-digest	a long session: part 4	541 rows 06167cc7
-aside	a long session: part 4	60 frames be179d11
-digest	a long session: part 5	553 rows 4de974fc
-aside	a long session: part 5	60 frames 65e5fc71
-digest	a long session: part 6	529 rows c5aca443
-aside	a long session: part 6	60 frames 88ed4303
-digest	a long session: part 7	548 rows ae75376d
-aside	a long session: part 7	60 frames 45a629f6
-digest	a long session: part 8	550 rows e5a4e86e
-aside	a long session: part 8	60 frames 4abb4b7c
-digest	a long session: part 9	557 rows d6d77553
-aside	a long session: part 9	60 frames c17f5368
-digest	a long session: part 10	574 rows 1e023a02
-aside	a long session: part 10	60 frames d680dfb0
-digest	a long session: part 11	553 rows 759b36b3
-aside	a long session: part 11	60 frames 1f0c5aff
-digest	a long session: part 12	536 rows 946fd109
-aside	a long session: part 12	60 frames a2d4c7a6
-digest	a long session: part 13	542 rows 43a5e61c
-aside	a long session: part 13	60 frames d7742f96
-digest	a long session: part 14	534 rows 093ed280
-aside	a long session: part 14	60 frames b75e22af
-digest	a long session: part 15	509 rows eeb6e7a3
-aside	a long session: part 15	60 frames 38b87ac4
-digest	a long session: part 16	528 rows d1c68abd
-aside	a long session: part 16	60 frames e794a1e4
-digest	a long session: part 17	489 rows c4714bfe
-aside	a long session: part 17	60 frames d8fa34d7
-digest	a long session: part 18	499 rows d4180dc4
-aside	a long session: part 18	60 frames 3be4628d
-digest	a long session: part 19	502 rows 67d26976
-aside	a long session: part 19	60 frames cee5a6ed
-digest	a long session: part 20	484 rows 34ee6816
-aside	a long session: part 20	60 frames 61c96e5a
-digest	a long session: part 21	495 rows a5f7e6ff
-aside	a long session: part 21	60 frames 935cb103
-digest	a long session: part 22	536 rows e0cd48fb
-aside	a long session: part 22	60 frames 1bfe0244
-digest	a long session: part 23	532 rows f3d95195
-aside	a long session: part 23	60 frames 4652da40
+digest	a long session: part 2	551 rows af1cd95b
+aside	a long session: part 2	60 frames dba92a1c
+digest	a long session: part 3	571 rows d0557f54
+aside	a long session: part 3	60 frames ec5d646f
+digest	a long session: part 4	544 rows 6d6c6fef
+aside	a long session: part 4	60 frames 27e1fd78
+digest	a long session: part 5	553 rows b28bf65f
+aside	a long session: part 5	60 frames 83ff908c
+digest	a long session: part 6	529 rows 177eb8a5
+aside	a long session: part 6	60 frames ed7df9b8
+digest	a long session: part 7	548 rows a93f2911
+aside	a long session: part 7	60 frames b2c8b201
+digest	a long session: part 8	550 rows cec3eb96
+aside	a long session: part 8	60 frames 8f2a7619
+digest	a long session: part 9	557 rows f22547b9
+aside	a long session: part 9	60 frames aeb01715
+digest	a long session: part 10	574 rows b578995e
+aside	a long session: part 10	60 frames 849d80dd
+digest	a long session: part 11	553 rows 24dd03ce
+aside	a long session: part 11	60 frames e93a152a
+digest	a long session: part 12	536 rows 03180333
+aside	a long session: part 12	60 frames a26e2503
+digest	a long session: part 13	542 rows 842b8ea5
+aside	a long session: part 13	60 frames f30bc50e
+digest	a long session: part 14	534 rows 644d3854
+aside	a long session: part 14	60 frames 753c5d52
+digest	a long session: part 15	511 rows 389869f9
+aside	a long session: part 15	60 frames fa15a257
+digest	a long session: part 16	528 rows aabd5160
+aside	a long session: part 16	60 frames ffb35cc6
+digest	a long session: part 17	489 rows 1f9e578d
+aside	a long session: part 17	60 frames b6203c3e
+digest	a long session: part 18	499 rows 48dde696
+aside	a long session: part 18	60 frames a41054e0
+digest	a long session: part 19	502 rows 755c1b19
+aside	a long session: part 19	60 frames 5a1f63fd
+digest	a long session: part 20	484 rows 0d7a039d
+aside	a long session: part 20	60 frames 05247755
+digest	a long session: part 21	495 rows 70138849
+aside	a long session: part 21	60 frames ffd718ac
+digest	a long session: part 22	536 rows 45fbfa43
+aside	a long session: part 22	60 frames c3f915e6
+digest	a long session: part 23	514 rows 0fe75b5a
+aside	a long session: part 23	60 frames 3c4f9e0d
 pose	a long session: everybody leaves, frame 1	-
 runs	a long session: everybody leaves, frame 1	-
-rate	a long session: everybody leaves, frame 1	pass 1441 of 1441, late 0, crowd 12 then 0 x1, ranks Infinity/Infinity/Infinity, player o0; -
+rate	a long session: everybody leaves, frame 1	pass 1441 of 1441, late 0, crowd 11 then 0 x1, ranks Infinity/Infinity/Infinity, player o0; -
 driven	a long session: everybody leaves, frame 1	-
 looks	a long session: everybody leaves, frame 1	-
-marks	a long session: everybody leaves, frame 1	66 b35a1554: o76=273; 379 aebd9a46: p785=256
+marks	a long session: everybody leaves, frame 1	64 e2dfca2b: o1=273; 380 4838f09c: p715=256
 steps	a long session: everybody leaves, frame 1	; -
-beside	a long session: everybody leaves, frame 1	folds 1 left out 1; -; -; 8 wakes 532cf9a1; no gust
-counts	a long session: everybody leaves, frame 1	raised 66
+beside	a long session: everybody leaves, frame 1	folds 1 left out 1; -; -; 8 wakes 9c5b19b0; no gust
+counts	a long session: everybody leaves, frame 1	raised 64
 events	a long session: everybody leaves, frame 1	-
 answers	a long session: everybody leaves, frame 1	-
 said	a long session: everybody leaves, frame 1	-

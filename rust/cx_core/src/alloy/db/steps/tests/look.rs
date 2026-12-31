@@ -15,7 +15,6 @@ fn two() -> (Town, u32, u32) {
 fn looks_at(t: &mut Town, id: u32, other: u32, far: f32) {
     let (head, at, w) = (t.part_id(id, 1), t.part_id(other, 0), t.w());
     t.s.look_begin(&w, index(id), other, head, at, [60.0, 40.0, far]);
-    t.s.moved(&w, index(id));
 }
 
 fn turned(t: &Town, id: u32) -> f32 {
@@ -50,6 +49,25 @@ fn a_head_turns_and_turns_back() {
     }
     assert!(t.taken().is_empty(), "nobody asks where to any more");
     assert_eq!((t.s.rows[index(id)].look, t.s.rows[index(id)].active_at), (0, 0), "it is over, and it is stepped no more");
+}
+
+/// Nothing moves them, and nothing else is done by them.
+#[test]
+fn who_plays_nothing_turns_too() {
+    let (mut t, id, other) = two();
+    t.s.look_clear(index(id));
+    (0..3).for_each(|_| t.frame(FRAME));
+    assert_eq!(t.s.rows[index(id)].active_at, 0);
+    looks_at(&mut t, id, other, 0.0);
+    t.check();
+    t.frame(FRAME);
+    assert!(turned(&t, id) > 0.0);
+    t.drop(other);
+    for _ in 0..64 {
+        t.frame(FRAME);
+        t.check();
+    }
+    assert_eq!((t.s.rows[index(id)].look, t.s.rows[index(id)].active_at), (0, 0));
 }
 
 #[test]
