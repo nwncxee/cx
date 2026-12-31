@@ -34,6 +34,17 @@ internal static class MtrParams
         log.Info($"mtr shader: \"{pair}\" {what}");
     }
 
+    /// <summary>Say, once per material and model, that players without CX see <paramref name="mesh"/> black
+    /// (<see cref="DrawRecipe.StockDrawsBlack"/>): Alloy draws it well, so whoever made it would not know.</summary>
+    internal static void NoteStockBlack(MtrDef? mtr, Mdl.MeshDef mesh, string model, bool swapped, ExtenderLog? log)
+    {
+        if (log == null || !DrawRecipe.StockDrawsBlack(mtr, mesh, swapped)) return;
+        lock (_pairSeen)
+            if (!_pairSeen.Add($"{mtr!.Name}\n{model}")) return;
+        log.Always($"mtr \"{mtr.Name}\" {(swapped ? "was put on" : "is on")} model \"{model}\", which has no tangents, and its shaders need them: "
+                 + "the game without CX draws it black. Add \"renderhint NormalAndSpecMapped\" to the material the model ships with");
+    }
+
     /// <summary>For a self-check: the pairs reported so far, which are then reported again, and back.</summary>
     internal static string[] TakePairsForCheck() { lock (_pairSeen) { var had = new string[_pairSeen.Count]; _pairSeen.CopyTo(had); _pairSeen.Clear(); return had; } }
     internal static void PutPairsForCheck(string[] had) { lock (_pairSeen) { _pairSeen.Clear(); _pairSeen.UnionWith(had); } }

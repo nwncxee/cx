@@ -204,6 +204,9 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_ac_stock_shaped(byte* ptr, nuint len, byte fragment);
 
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cxrs_p17_ac_map_slot_bits(byte* ptr, nuint len);
+
     internal static (int Version, int Revision) P17AcParseBuildVersion(string name)
     {
         if (string.IsNullOrEmpty(name)) return (0, 0);
@@ -220,6 +223,15 @@ public static unsafe partial class RustHost
         byte[] bytes = Encoding.UTF8.GetBytes(text);
         fixed (byte* p = bytes)
             return cxrs_p17_ac_stock_shaped(p, (nuint)bytes.Length, fragment ? (byte)1 : (byte)0) != 0;
+    }
+
+    /// <summary>The maps a fragment half turns on with its own <c>#define</c>s: 1 normal, 2 specular, 4 roughness, 8 height, 16 glow.</summary>
+    internal static uint P17AcMapSlotBits(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return 0;
+        byte[] bytes = Encoding.UTF8.GetBytes(text);
+        fixed (byte* p = bytes)
+            return cxrs_p17_ac_map_slot_bits(p, (nuint)bytes.Length);
     }
 
     // ---- 2. VanillaShader ----

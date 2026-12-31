@@ -17,8 +17,8 @@ use cx_core::alloy::core::{
     WorldImpulsesCore, ac_content_grow_cap, ac_content_pair_verdict, ac_content_settle_plan,
     ac_content_slot_of_feat, ac_content_twin_mask, ac_depth_safe, ac_epoch_bump, ac_gl_depth,
     ac_has_splice, ac_imp_count_live, ac_imp_model_hash, ac_imp_wave_envelope, ac_is_stock_pair,
-    ac_join_clauses, ac_parse_build_version, ac_pass_id_of_name, ac_pinned_end_step, ac_record_safe,
-    ac_slot_safe, ac_stock_shaped, ac_validate_pass_order,
+    ac_join_clauses, ac_map_slot_bits, ac_parse_build_version, ac_pass_id_of_name,
+    ac_pinned_end_step, ac_record_safe, ac_slot_safe, ac_stock_shaped, ac_validate_pass_order,
 };
 
 use crate::bytes_from_raw;
@@ -130,6 +130,14 @@ pub unsafe extern "C" fn cxrs_p17_ac_stock_shaped(
         return 0;
     };
     u8::from(ac_stock_shaped(s, fragment != 0))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_p17_ac_map_slot_bits(ptr: *const u8, len: usize) -> u32 {
+    let Some(bytes) = (unsafe { bytes_checked(ptr, len) }) else {
+        return 0;
+    };
+    ac_map_slot_bits(bytes)
 }
 
 // ===========================================================================

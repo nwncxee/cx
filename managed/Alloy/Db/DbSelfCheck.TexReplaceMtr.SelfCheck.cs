@@ -46,6 +46,7 @@ internal static partial class DbSelfCheck
             TrmMapsOnlyKeepsBitmap(check);
             TrmChainedSwapsAndRestore(check);
             TrmTangentlessGating(check);
+            TrmStockBlackIsSaid(check);
             TrmMapReplaceAndVfxEmptyFrom(check);
             TrmDynamicRecipeSwap(check);
             TrmUnwarmedAndLifecycleHygiene(check);
@@ -392,6 +393,62 @@ internal static partial class DbSelfCheck
         }
         finally
         {
+            CleanupDbTableState(wasInCheck, snap);
+        }
+    }
+
+    /// <summary>A material that names a shader pair reading tangents, on a model without any, is black in the stock client:
+    /// <c>cx.log</c> names the two, once. Oracle: the stock <c>fslit_nm</c>'s defines, and <c>inc_transform</c>'s
+    /// normalize of a tangent the mesh does not have.</summary>
+    private static void TrmStockBlackIsSaid(Checker check)
+    {
+        AlloyRenderer.DbSnapshot snap = AlloyRenderer.DbTableSnapshot();
+        bool wasInCheck = DbFeed._inSelfCheck;
+        ExtenderLog? wasLog = DrawRecipe.Log;
+        string[] had = MtrParams.TakePairsForCheck();
+        DbFeed._inSelfCheck = true;
+        try
+        {
+            const ushort shd = ShaderResource.ResTypeShd;
+            const string pair = "customshadervs cx_trm_nmv\ncustomshaderfs cx_trm_nmf\n", hint = "renderhint NormalAndSpecMapped\n";
+            using var files = new StandInFiles();
+            files.Put("cx_trm_nmv", shd, "#define SHADER_TYPE 1\n#define NORMAL_MAP 1\n");
+            files.Put("cx_trm_nmf", shd, "#define SHADER_TYPE 2\n#define NORMAL_MAP 1\n#define HEIGHT_MAP 1\n");
+            files.Put("cx_trm_flatf", shd, "#define SHADER_TYPE 2\n#define SPECULAR_MAP 1\n");
+            files.Put("cx_trm_bpair", StandInFiles.Mtr, pair + hint + "texture0 cx_trm_d\ntexture1 cx_trm_n\n");
+            files.Put("cx_trm_bhigh", StandInFiles.Mtr, pair + hint + "texture0 cx_trm_d\ntexture4 cx_trm_h\n");
+            files.Put("cx_trm_bspec", StandInFiles.Mtr, pair + hint + "texture0 cx_trm_d\ntexture1 null\ntexture2 cx_trm_s\n");
+            files.Put("cx_trm_bhint", StandInFiles.Mtr, hint + "texture0 cx_trm_d\n" + TrmMaps);
+            files.Put("cx_trm_bown", StandInFiles.Mtr, "customshadervs cx_trm_nmv\ncustomshaderfs cx_trm_flatf\ntexture0 cx_trm_d\n" + TrmMaps);
+            var said = new List<string>();
+            DrawRecipe.Log = new ExtenderLog { Tap = said.Add };
+
+            int Warnings(string to, bool tangents, string model)
+            {
+                said.Clear();
+                Reset();
+                DbFeed.TakeFrame();
+                ModelDef m = TrmModel(model, "cx_trm_base", "", tangents);
+                MtrFeed.Warm(m);
+                (DbId obj, _) = SpawnDbObject(m);
+                ObjectTex.Replace(obj, "cx_trm_base", to);
+                DbFeed.TakeFrame();
+                CleanupDbObjects(m);
+                return said.FindAll(l => l.Contains("draws it black") && l.Contains($"\"{to}\"") && l.Contains($"\"{model}\"")).Count;
+            }
+
+            check.Expect(Warnings("cx_trm_bpair", false, "cx_trm_bare") == 1, "a normal map under a named pair on a model with no tangents is not reported");
+            check.Expect(Warnings("cx_trm_bpair", false, "cx_trm_bare") == 0, "the same material on the same model is reported twice");
+            check.Expect(Warnings("cx_trm_bhigh", false, "cx_trm_bare") == 0, "a height map alone, which stock draws, is reported");
+            check.Expect(Warnings("cx_trm_bpair", true, "cx_trm_tan") == 0, "a model with tangents is reported");
+            check.Expect(Warnings("cx_trm_bspec", false, "cx_trm_bare") == 0, "a pair with no normal map bound is reported");
+            check.Expect(Warnings("cx_trm_bhint", false, "cx_trm_bare") == 0, "a material naming no pair, which stock draws in color only, is reported");
+            check.Expect(Warnings("cx_trm_bown", false, "cx_trm_bare") == 0, "a pair whose shader reads no tangent is reported");
+        }
+        finally
+        {
+            DrawRecipe.Log = wasLog;
+            MtrParams.PutPairsForCheck(had);
             CleanupDbTableState(wasInCheck, snap);
         }
     }
