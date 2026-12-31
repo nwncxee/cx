@@ -137,10 +137,10 @@ pub unsafe extern "C" fn cxrs_posing_knows(t: *mut Poser, id: u32) -> u8 {
 /// `drives` and `rests` are as many as is said.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_posing_fit(
-    t: *mut Poser, model: u32, anim: u32, root: i32, drives: *const i32, drives_n: i32, bound: i32, nodes: i32, rests: *const Rest, rests_n: i32,
+    t: *mut Poser, model: u32, anim: u32, under: i32, drives: *const i32, drives_n: i32, bound: i32, nodes: i32, rests: *const Rest, rests_n: i32,
 ) -> u32 {
     // SAFETY: the caller's.
-    unsafe { (*t).of.tracks.fit(model, anim, root, many(drives, drives_n), bound, usize::try_from(nodes).unwrap_or(0), many(rests, rests_n)) }
+    unsafe { (*t).of.tracks.fit(model, anim, under, many(drives, drives_n), bound, usize::try_from(nodes).unwrap_or(0), many(rests, rests_n)) }
 }
 
 /// Animation `id` is another than what was stated; for 0 all are.
@@ -285,8 +285,8 @@ mod tests {
             let mut rest: Rest = zeroed();
             (rest.node, rest.radius) = (1, 4.0);
             let drives = [0, 1];
-            assert_eq!(cxrs_posing_fit(t, 7, anim, 0, null(), 2, 2, 2, null(), 0), 0);
-            (*head).question.fit = cxrs_posing_fit(t, 7, anim, 0, drives.as_ptr(), 2, 2, 2, &rest, 1);
+            assert_eq!(cxrs_posing_fit(t, 7, anim, -1, null(), 2, 2, 2, null(), 0), 0);
+            (*head).question.fit = cxrs_posing_fit(t, 7, anim, -1, drives.as_ptr(), 2, 2, 2, &rest, 1);
             assert_eq!(cxrs_posing_answered(t), ask::NOTHING);
             assert_eq!((*world.part_pos.add(first), *world.part_lit_radius.add(first + 1)), ([0.5, 1.0, 1.5], 8.0));
             let turn = *world.part_rot.add(first + 1);

@@ -321,7 +321,7 @@ impl Posing {
         if let Some(fit) = self.answer() {
             return Ok(self.usable(fit));
         }
-        if let Some(fit) = self.tracks.fit_of(model, self.head.request.anim)
+        if let Some(fit) = self.tracks.fit_of(model, self.head.request.anim, -1)
             && self.tracks.touch(fit)
         {
             return Ok(self.usable(fit));
@@ -342,14 +342,17 @@ impl Posing {
             Some(&a) if a >= 0 => a,
             _ => return Ok(None),
         };
+        let anim = fit.anim;
         if let Some(theirs) = answer {
-            fit.remember(node, model, theirs);
+            if theirs == 0 {
+                self.tracks.nothing(model, anim, under);
+            }
             return Ok(self.usable(theirs));
         }
-        match fit.piece(node, model) {
-            Some(0) => return Ok(None),
-            Some(theirs) if self.tracks.touch(theirs) => return Ok(self.usable(theirs)),
-            _ => {}
+        if let Some(theirs) = self.tracks.fit_of(model, anim, under)
+            && self.tracks.touch(theirs)
+        {
+            return Ok(self.usable(theirs));
         }
         self.head.question = Question { obj: c as i32, node: under, model, ..Question::default() };
         Err(Halt(ask::PIECE))

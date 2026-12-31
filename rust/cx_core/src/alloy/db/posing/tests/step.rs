@@ -246,8 +246,8 @@ fn an_animation_that_does_not_add_up_is_refused() {
         assert_ne!(s.p.tracks.state(&[node(-5), node(1)], &t), 0);
     }
     let anim = s.state(0);
-    assert_eq!(s.p.tracks.fit(1, anim, 0, &[0, 1], 2, 3, &[]), 0, "of another animation");
-    assert_eq!(s.p.tracks.fit(1, anim ^ 1 << 21, 0, &[0, 1, 2], 2, 3, &[]), 0, "of one that is gone");
+    assert_eq!(s.p.tracks.fit(1, anim, -1, &[0, 1], 2, 3, &[]), 0, "of another animation");
+    assert_eq!(s.p.tracks.fit(1, anim ^ 1 << 21, -1, &[0, 1, 2], 2, 3, &[]), 0, "of one that is gone");
 }
 
 /// A light whose keys are all the same shines as it did before anybody keyed it, whatever the time; one that turns into one that changes is

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using CX.Alloy.Mdl;
 using CX.Framework;
@@ -37,6 +38,7 @@ public static unsafe partial class DbAnim
         LetGoByBehaviour(check);
         SeenFromAfar(check);
         SaidAnew(check);
+        InClothesOfTheirOwn(check);
     }
 
     /// <summary>The model an object shows from afar is posed by its own nodes. Oracle: <see cref="Chain"/>'s "mid" is at x = 2 after a second, and
@@ -58,6 +60,74 @@ public static unsafe partial class DbAnim
                      $"what is seen from afar moves by its own nodes' names ({SceneDb.PartPos[first + 1]}, {SceneDb.PartPos[first + 2]})");
         (SceneDb.ObjSeamLodModel1[obj.Index], SceneDb.ObjLodShown[obj.Index]) = (null, 0);
         Drop(obj);
+        SceneDb.Scenes.Free(scene);
+    }
+
+    /// <summary>Five people on one body, each in sixteen pieces that nobody else wears: how a piece fits is said once, however long they play, and
+    /// each piece goes on moving, as does whoever comes after them. Oracle: the places written into the animation here.</summary>
+    private static void InClothesOfTheirOwn(Checker check)
+    {
+        const int People = 5, Pieces = 16;
+        ModelDef body = Chain();
+        // a node for each piece under "leaf", with the name of the piece's own root
+        var nodes = new List<AnimNode>(body.Anims[0].Nodes);
+        for (int k = 0; k < Pieces; k++)
+        {
+            nodes.Add(new AnimNode { Name = $"piece{k}", Parent = 2,
+                Controllers = [new ControllerTrack { Type = Ctl.Position, Columns = 3, Times = new[] { 0f, 1f }, Values = new[] { 0f, 0f, 0f, 0f, k + 1f, 0f } }] });
+        }
+        body.Anims[0].Nodes = [.. nodes];
+        DbId scene = SceneDb.Scenes.Alloc();
+        var all = new List<(DbId Body, DbId[] Worn, int[] At)>();
+        for (int who = 0; who <= People; who++)
+        {
+            DbId one = Subject(body, scene, out int first);
+            var worn = new DbId[Pieces];
+            var at = new int[Pieces];
+            for (int k = 0; k < Pieces; k++)
+            {
+                ModelDef piece = Chain();
+                (piece.Name, piece.Anims, piece.Nodes[0].Name) = ($"cx_selfcheck_piece{who}_{k}", [], $"piece{k}");
+                worn[k] = Subject(piece, scene, out at[k]);
+                SceneDb.ObjAttachTo[worn[k].Index] = one;
+                SceneDb.SetAttachPart(worn[k].Index, first + 2);
+                SceneDb.ObjSeamFlags[worn[k].Index] |= (uint)SeamFlag.Composed;
+                check.Expect(SceneDb.PieceLink(one, worn[k]), "a piece would not link onto its body");
+            }
+            PlayAnimation(one, "wave", 1f, RunFlags.NoFadeIn | RunFlags.Loop, 0f);
+            all.Add((one, worn, at));
+        }
+
+        int Still(int who, float t)
+        {
+            (DbId one, _, int[] at) = all[who];
+            _rTime[Slot(one.Index, 0)] = t;
+            Pose(one, body.Anims[0], Slot(one.Index, 0), 1f);
+            int still = 0;
+            for (int k = 0; k < Pieces; k++) if (SceneDb.PartPos[at[k]] != new Vector3(0f, (k + 1f) * t, 0f)) still++;
+            return still;
+        }
+
+        int before = PosesHeld.Fits, wrong = 0;
+        for (int frame = 0; frame < 40; frame++)
+            for (int who = 0; who < People; who++) wrong += Still(who, frame % 2 == 0 ? 0.5f : 1f);
+        check.Expect(wrong == 0, $"every piece of every outfit moves with the body ({wrong} did not)");
+        check.Expect(PosesHeld.Fits - before == People * Pieces + 1, $"how each fits is held once ({PosesHeld.Fits - before} for {People * Pieces} pieces and the body)");
+        void Leaves(int who)
+        {
+            SceneDb.PieceDropAll(all[who].Body);
+            foreach (DbId piece in all[who].Worn)
+            {
+                (SceneDb.ObjAttachTo[piece.Index], SceneDb.ObjSeamFlags[piece.Index]) = (default, 0u);
+                SceneDb.SetAttachPart(piece.Index, -1);
+                Drop(piece);
+            }
+            Drop(all[who].Body);
+        }
+        for (int who = 0; who < People; who++) Leaves(who);
+        check.Expect(Still(People, 0.5f) == 0, "and whoever comes when they have left moves too");
+        Leaves(People);
+        RestateAnim(body.Anims[0]);
         SceneDb.Scenes.Free(scene);
     }
 

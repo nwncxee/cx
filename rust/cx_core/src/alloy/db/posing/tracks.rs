@@ -15,9 +15,7 @@ use crate::alloy::db::anim::anim_build_inverse_binding;
 use crate::alloy::db::emitters::Block;
 
 /// Bytes of keys and curves that gather before the oldest half goes: some ten times what a large battle plays.
-pub const ROOM: usize = if cfg!(miri) { 1 << 13 } else if cfg!(test) { 1 << 16 } else { 128 << 20 };
-/// Pieces one animation of a model remembers how it fits.
-const PIECES: usize = 64;
+pub const ROOM: usize = if cfg!(miri) { 1 << 14 } else if cfg!(test) { 1 << 18 } else { 128 << 20 };
 
 /// One controller of a node: [`Self::n`] keys.
 #[derive(Clone, Copy, Debug, Default)]
@@ -105,38 +103,23 @@ pub const NO_REST: Rest = Rest { node: -1, burst: 0, colour: [1.0; 3], radius: 1
 pub struct Fit {
     pub model: u32,
     pub anim: u32,
-    /// How many of its nodes the model has.
+    /// The node of the animation that the model hangs under, or -1 when it plays the animation from its beginning.
+    pub under: i32,
+    /// How many of its nodes the model has: 0 when the animation has nothing for it.
     pub bound: i32,
     /// By node of the model the animation's that drives it, or -1.
     pub drives: Box<[i32]>,
     pub rests: Box<[Rest]>,
-    /// The fits of pieces that hang on this model: the node they are on, their model, and the fit, 0 for one the animation has nothing for.
-    pub pieces: Vec<(i32, u32, u32)>,
     used: u64,
 }
 
 impl Fit {
     fn bytes(&self) -> usize {
-        size_of::<Self>() + size_of_val(&*self.drives) + size_of_val(&*self.rests) + self.pieces.capacity() * size_of::<(i32, u32, u32)>()
+        size_of::<Self>() + size_of_val(&*self.drives) + size_of_val(&*self.rests)
     }
 
     pub fn rest(&self, node: i32) -> &Rest {
         self.rests.iter().find(|r| r.node == node).unwrap_or(&NO_REST)
-    }
-
-    pub fn piece(&self, node: i32, model: u32) -> Option<u32> {
-        self.pieces.iter().find(|p| p.0 == node && p.1 == model).map(|p| p.2)
-    }
-
-    pub fn remember(&mut self, node: i32, model: u32, fit: u32) {
-        if let Some(p) = self.pieces.iter_mut().find(|p| p.0 == node && p.1 == model) {
-            p.2 = fit;
-            return;
-        }
-        if self.pieces.len() >= PIECES {
-            self.pieces.clear();
-        }
-        self.pieces.push((node, model, fit));
     }
 }
 
@@ -216,8 +199,8 @@ pub struct Held {
 pub struct Tracks {
     anims: Rows<Anim>,
     fits: Rows<Fit>,
-    /// The fit of an animation on a model, by the model's id and then the animation's.
-    by: BTreeMap<(u32, u32), u32>,
+    /// By what it hangs on: the model, the animation, and [`Fit::under`].
+    by: BTreeMap<(u32, u32, i32), u32>,
     /// One more for every pose, by which what was used last is known.
     pub now: u64,
     /// What the keys took when they were last counted, and what was stated since.
@@ -269,35 +252,43 @@ impl Tracks {
         self.anims.add(anim)
     }
 
-    /// How animation `anim` fits `model`, which has `nodes` nodes: by node of the animation the model's that it drives. A `root` of 0 is the
-    /// animation's own beginning, whose fit is found again by [`Self::fit_of`]; a piece that hangs on another model begins somewhere in it.
-    pub fn fit(&mut self, model: u32, anim: u32, root: i32, drives: &[i32], bound: i32, nodes: usize, rests: &[Rest]) -> u32 {
+    /// How animation `anim` fits `model`, which has `nodes` nodes and hangs under node `under` of the animation, -1 when it does under none: by
+    /// node of the animation the model's that it drives.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fit(&mut self, model: u32, anim: u32, under: i32, drives: &[i32], bound: i32, nodes: usize, rests: &[Rest]) -> u32 {
         // a node beyond the animation's would be one of another
         if self.anims.get(anim).is_none_or(|a| a.nodes.len() != drives.len()) {
             return 0;
         }
-        if root == 0
-            && let Some(had) = self.fit_of(model, anim)
-        {
+        let mut by_node = alloc::vec![-1; nodes];
+        anim_build_inverse_binding(drives, &mut by_node);
+        self.file(Fit { model, anim, under, bound, drives: by_node.into_boxed_slice(), rests: rests.into(), used: self.now })
+    }
+
+    /// Animation `anim` has nothing for `model` under its node `under`, which is as good to know.
+    pub fn nothing(&mut self, model: u32, anim: u32, under: i32) {
+        self.file(Fit { model, anim, under, used: self.now, ..Fit::default() });
+    }
+
+    fn file(&mut self, fit: Fit) -> u32 {
+        let by = (fit.model, fit.anim, fit.under);
+        if let Some(had) = self.fit_of(by.0, by.1, by.2) {
             return had;
         }
-        if let Some(a) = self.anims.get_mut(anim) {
+        if let Some(a) = self.anims.get_mut(fit.anim) {
             a.used = self.now;
         }
         self.make_room();
-        let mut by_node = alloc::vec![-1; nodes];
-        anim_build_inverse_binding(drives, &mut by_node);
-        let fit = Fit { model, anim, bound, drives: by_node.into_boxed_slice(), rests: rests.into(), pieces: Vec::new(), used: self.now };
         self.bytes += fit.bytes();
         let id = self.fits.add(fit);
-        if root == 0 && id != 0 {
-            self.by.insert((model, anim), id);
+        if id != 0 {
+            self.by.insert(by, id);
         }
         id
     }
 
-    pub fn fit_of(&self, model: u32, anim: u32) -> Option<u32> {
-        self.by.get(&(model, anim)).copied()
+    pub fn fit_of(&self, model: u32, anim: u32, under: i32) -> Option<u32> {
+        self.by.get(&(model, anim, under)).copied()
     }
 
     /// Whether fit `id` is there; then it and its animation are in use.
@@ -347,10 +338,8 @@ impl Tracks {
     }
 
     fn drop_fit(&mut self, id: u32) {
-        if let Some(f) = self.fits.take(id)
-            && self.by.get(&(f.model, f.anim)) == Some(&id)
-        {
-            self.by.remove(&(f.model, f.anim));
+        if let Some(f) = self.fits.take(id) {
+            self.by.remove(&(f.model, f.anim, f.under));
         }
     }
 
@@ -392,10 +381,10 @@ impl Tracks {
             let anim = self.anims.get(f.anim).expect("a fit's animation");
             assert!(f.drives.iter().all(|&a| a < anim.nodes.len() as i32), "fit {id:x}");
         }
-        for (&(model, anim), &id) in &self.by {
+        assert_eq!(self.by.len(), self.fits.live, "every fit is found");
+        for (&by, &id) in &self.by {
             let f = self.fits.get(id).expect("a fit that is found");
-            assert_eq!((f.model, f.anim), (model, anim));
+            assert_eq!((f.model, f.anim, f.under), by);
         }
     }
 }
-
