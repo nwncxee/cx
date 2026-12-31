@@ -7,40 +7,40 @@ pub(super) use super::world::{CREATURE, STATIC, index};
 pub(super) use super::{Event, FOREIGN, Looks, Mat, NO_PART, Quat, Shell, V3, World, Xforms, ask, cause, event, flag, how, mark, model};
 pub(super) use crate::alloy::db::record_table::RecordTable;
 
-pub(super) const XFORM: u32 = 1;
-pub(super) const ANIM: u32 = 1 << 3;
-pub(super) const TREE: u32 = 1 << 4;
-pub(super) const CREATED: u32 = 1 << 7;
+pub(crate) const XFORM: u32 = 1;
+pub(crate) const ANIM: u32 = 1 << 3;
+pub(crate) const TREE: u32 = 1 << 4;
+pub(crate) const CREATED: u32 = 1 << 7;
 
-pub(super) const UNTURNED: Quat = [0.0, 0.0, 0.0, 1.0];
+pub(crate) const UNTURNED: Quat = [0.0, 0.0, 0.0, 1.0];
 /// A quarter about z, exact enough.
-pub(super) const QUARTER: Quat = [0.0, 0.0, core::f32::consts::FRAC_1_SQRT_2, core::f32::consts::FRAC_1_SQRT_2];
+pub(crate) const QUARTER: Quat = [0.0, 0.0, core::f32::consts::FRAC_1_SQRT_2, core::f32::consts::FRAC_1_SQRT_2];
 /// `SeamFlag.Composed`, as [`Stage`] says it.
-pub(super) const PIECE: u32 = 1;
+pub(crate) const PIECE: u32 = 1;
 
-pub(super) fn near(a: V3, b: V3) -> bool {
+pub(crate) fn near(a: V3, b: V3) -> bool {
     sub(a, b).iter().all(|&d| abs(d) < 1e-3)
 }
 
 /// A scene of its own, and the engine behind it. Everything is reached by the pointers the world has, for the step does so too.
-pub(super) struct Stage {
-    pub(super) w: World,
-    pub(super) x: Xforms,
-    pub(super) mem: Vec<(*mut u8, Layout)>,
+pub(crate) struct Stage {
+    pub(crate) w: World,
+    pub(crate) x: Xforms,
+    pub(crate) mem: Vec<(*mut u8, Layout)>,
     /// What the engine says of the visual transforms and the behaviours; how often it was asked.
-    pub(super) visual: BTreeMap<u32, (V3, f32, bool)>,
-    pub(super) behaviours: BTreeMap<usize, (i32, V3)>,
-    pub(super) interface: f32,
-    pub(super) asked: Vec<i32>,
+    pub(crate) visual: BTreeMap<u32, (V3, f32, bool)>,
+    pub(crate) behaviours: BTreeMap<usize, (i32, V3)>,
+    pub(crate) interface: f32,
+    pub(crate) asked: Vec<i32>,
 }
 
 pub(super) use core::alloc::Layout;
 
 /// What an object's shell has in it: the behaviour, the place, the turn.
-pub(super) const SHELL: usize = 64;
+pub(crate) const SHELL: usize = 64;
 
 impl Stage {
-    pub(super) fn new(objects: usize, parts: usize) -> Self {
+    pub(crate) fn new(objects: usize, parts: usize) -> Self {
         const SCENES: usize = 4;
         let mut mem = Vec::new();
         fn col<T>(mem: &mut Vec<(*mut u8, Layout)>, n: usize) -> *mut T {
@@ -84,13 +84,13 @@ impl Stage {
         Self { w, x: Xforms::new(objects, parts), mem, visual: BTreeMap::new(), behaviours: BTreeMap::new(), interface: 1.0, asked: Vec::new() }
     }
 
-    pub(super) fn set<T>(&self, col: *const T, i: usize, v: T) {
+    pub(crate) fn set<T>(&self, col: *const T, i: usize, v: T) {
         // SAFETY: only ever given a column of the world and a row of it.
         unsafe { col.cast_mut().add(i).write(v) };
     }
 
     /// An object at `at` whose parts are each one above the one before, and turned a quarter when `turned`.
-    pub(super) fn make(&mut self, at: V3, parts: usize, turned: bool) -> u32 {
+    pub(crate) fn make(&mut self, at: V3, parts: usize, turned: bool) -> u32 {
         // SAFETY: nobody else has the tables.
         let (id, first) = unsafe { ((*self.w.objects).alloc(), if parts == 0 { Some(0) } else { (*self.w.parts).alloc_run(parts) }) };
         let (i, first) = (index(id), first.expect("room for its parts"));
@@ -125,7 +125,7 @@ impl Stage {
         id
     }
 
-    pub(super) fn drop(&mut self, id: u32) {
+    pub(crate) fn drop(&mut self, id: u32) {
         let (i, w) = (index(id), self.w);
         self.x.let_go(&w, i);
         self.x.row(i).expect("a row").flags = 0;
@@ -140,21 +140,21 @@ impl Stage {
     }
 
     /// As C# says that an object moved.
-    pub(super) fn moved(&mut self, id: u32, d: u32) {
+    pub(crate) fn moved(&mut self, id: u32, d: u32) {
         self.x.row(index(id)).expect("a row").flags |= flag::MOVED;
         self.w.mark_object(index(id), d);
     }
 
-    pub(super) fn goes(&mut self, id: u32, at: V3) {
+    pub(crate) fn goes(&mut self, id: u32, at: V3) {
         self.set(self.w.obj_pos, index(id), at);
         self.w.mark_object(index(id), XFORM);
     }
 
-    pub(super) fn part(&self, id: u32, k: usize) -> usize {
+    pub(crate) fn part(&self, id: u32, k: usize) -> usize {
         self.w.parts_of(index(id)).start + k
     }
 
-    pub(super) fn rides(&mut self, id: u32, on: u32, k: usize, mode: u8) {
+    pub(crate) fn rides(&mut self, id: u32, on: u32, k: usize, mode: u8) {
         let i = index(id);
         self.set(self.w.obj_attach_to, i, on);
         self.set(self.w.obj_attach_part, i, self.part(on, k) as i32);
@@ -162,33 +162,38 @@ impl Stage {
         self.w.mark_object(i, XFORM);
     }
 
-    pub(super) fn leaves(&mut self, id: u32) {
+    pub(crate) fn leaves(&mut self, id: u32) {
         self.set(self.w.obj_attach_to, index(id), 0);
         self.set(self.w.obj_attach_part, index(id), -1);
         self.w.mark_object(index(id), XFORM);
     }
 
-    pub(super) fn behaves(&mut self, i: usize, word: usize) {
+    pub(crate) fn behaves(&mut self, i: usize, word: usize) {
         // SAFETY: a shell begins with that word.
         unsafe { (self.w.obj_facade(i) as *mut usize).write_unaligned(word) };
     }
 
+    /// Does what the call asks.
+    pub(crate) fn answer(&mut self, what: i32) {
+        self.asked.push(what);
+        let a = &mut self.x.head.ask;
+        match what {
+            ask::BEHAVIOUR => (a.part, a.pos) = self.behaviours.get(&a.word).copied().unwrap_or((FOREIGN, [0.0; 3])),
+            ask::VISUAL => {
+                let (by, scale, travels) = self.visual.get(&a.id).copied().unwrap_or(([0.0; 3], 1.0, false));
+                (a.pos, a.scale, a.travels) = (add(a.pos, by), a.scale * scale, i32::from(travels));
+            }
+            ask::VISUAL_SCALE => a.scale = self.visual.get(&a.id).map_or(1.0, |v| v.1),
+            ask::INTERFACE => a.scale = self.interface,
+            _ => unreachable!("it asks what C# knows"),
+        }
+    }
+
     /// Answers until the call is done; what it told of.
-    pub(super) fn heard(&mut self, mut what: i32) -> Vec<Event> {
+    pub(crate) fn heard(&mut self, mut what: i32) -> Vec<Event> {
         let w = self.w;
         while what != ask::NOTHING {
-            self.asked.push(what);
-            let a = &mut self.x.head.ask;
-            match what {
-                ask::BEHAVIOUR => (a.part, a.pos) = self.behaviours.get(&a.word).copied().unwrap_or((FOREIGN, [0.0; 3])),
-                ask::VISUAL => {
-                    let (by, scale, travels) = self.visual.get(&a.id).copied().unwrap_or(([0.0; 3], 1.0, false));
-                    (a.pos, a.scale, a.travels) = (add(a.pos, by), a.scale * scale, i32::from(travels));
-                }
-                ask::VISUAL_SCALE => a.scale = self.visual.get(&a.id).map_or(1.0, |v| v.1),
-                ask::INTERFACE => a.scale = self.interface,
-                _ => unreachable!("it asks what C# knows"),
-            }
+            self.answer(what);
             what = self.x.answered(&w);
         }
         let h = &self.x.head;
@@ -196,13 +201,13 @@ impl Stage {
         if h.events_n == 0 { Vec::new() } else { unsafe { core::slice::from_raw_parts(h.events, h.events_n as usize) }.to_vec() }
     }
 
-    pub(super) fn one(&mut self, id: u32, way: u8) -> Vec<Event> {
+    pub(crate) fn one(&mut self, id: u32, way: u8) -> Vec<Event> {
         let what = self.x.one(&self.w.clone(), index(id), cause::OTHER, way);
         self.heard(what)
     }
 
     /// As a getter asks; whether it was at rest, and then composing it does nothing indeed.
-    pub(super) fn asked_about(&mut self, id: u32) -> bool {
+    pub(crate) fn asked_about(&mut self, id: u32) -> bool {
         let w = self.w;
         let rests = self.x.rests(&w, index(id));
         let state = |s: &mut Self| {
@@ -215,18 +220,18 @@ impl Stage {
         rests
     }
 
-    pub(super) fn pending(&mut self) -> Vec<Event> {
+    pub(crate) fn pending(&mut self) -> Vec<Event> {
         let what = self.x.pending(&self.w.clone(), self.interface, None);
         self.heard(what)
     }
 
-    pub(super) fn settle(&mut self) -> Vec<Event> {
+    pub(crate) fn settle(&mut self) -> Vec<Event> {
         let what = self.x.settle(&self.w.clone(), self.interface);
         self.heard(what)
     }
 
     /// The renderer took what was marked.
-    pub(super) fn taken(&mut self) {
+    pub(crate) fn taken(&mut self) {
         // SAFETY: nobody else has the tables.
         unsafe {
             (*self.w.objects).take_dirty();
@@ -234,16 +239,16 @@ impl Stage {
         }
     }
 
-    pub(super) fn at(&self, id: u32) -> V3 {
+    pub(crate) fn at(&self, id: u32) -> V3 {
         place_of(&self.w.obj_world(index(id)))
     }
 
-    pub(super) fn row(&mut self, id: u32) -> super::Row {
+    pub(crate) fn row(&mut self, id: u32) -> super::Row {
         *self.x.row(index(id)).expect("a row")
     }
 
     /// Whom `id` carries, in the order of its list.
-    pub(super) fn carries(&mut self, id: u32) -> Vec<usize> {
+    pub(crate) fn carries(&mut self, id: u32) -> Vec<usize> {
         let (mut c, mut all) = (self.row(id).kid_head as usize, vec![]);
         while c != 0 {
             assert!(!all.contains(&c), "a list that bites its tail");

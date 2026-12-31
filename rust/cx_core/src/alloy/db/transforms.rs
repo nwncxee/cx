@@ -30,6 +30,7 @@ mod world;
 pub use levels::Level;
 pub use math::{Mat, Quat, V3};
 pub use view::{Gate, Looks};
+pub(in crate::alloy::db) use world::{CREATURE, WIND};
 pub use world::{Shell, World};
 
 /// `ObjAnim`, the marks of the animation step on an object.
@@ -260,7 +261,7 @@ pub struct View {
 }
 
 /// Rows that are nought until they are first written, and cost nothing until then.
-struct Rows<T> {
+pub(super) struct Rows<T> {
     at: *mut T,
     n: usize,
 }
@@ -269,7 +270,7 @@ struct Rows<T> {
 ///
 /// # Safety
 /// It is one.
-unsafe trait Nought: Copy {}
+pub(super) unsafe trait Nought: Copy {}
 // SAFETY: numbers and arrays of numbers.
 unsafe impl Nought for u32 {}
 // SAFETY: as above.
@@ -280,7 +281,7 @@ unsafe impl Nought for Row {}
 unsafe impl Nought for Level {}
 
 impl<T: Nought> Rows<T> {
-    fn new(n: usize) -> Self {
+    pub(super) fn new(n: usize) -> Self {
         let n = n.max(1);
         let layout = Self::layout(n);
         // SAFETY: at least one row of a type that has a size.
@@ -294,6 +295,17 @@ impl<T: Nought> Rows<T> {
     fn layout(n: usize) -> Layout {
         let Ok(l) = Layout::array::<T>(n).and_then(|l| l.align_to(64)) else { unreachable!("as many rows as the scene has") };
         l
+    }
+}
+
+impl<T> Rows<T> {
+    pub(super) fn len(&self) -> usize {
+        self.n
+    }
+
+    /// Where they lie for as long as this lives.
+    pub(super) fn lent(&self) -> *mut T {
+        self.at
     }
 }
 
@@ -329,8 +341,13 @@ impl<T> IndexMut<usize> for Rows<T> {
 pub struct One<T>(*mut T);
 
 impl<T> One<T> {
-    fn new(v: T) -> Self {
+    pub(super) fn new(v: T) -> Self {
         Self(Box::into_raw(Box::new(v)))
+    }
+
+    /// Where it lies for as long as this lives.
+    pub(super) fn lent(&self) -> *mut T {
+        self.0
     }
 }
 
@@ -403,6 +420,12 @@ impl Xforms {
         (i < self.rows.n).then(|| &mut self.rows[i])
     }
 
+    /// The `k`th of what a call that is done says. (One that found nothing to do leaves the list as it was, and says that it has none.)
+    #[inline]
+    pub(super) fn said(&self, k: usize) -> Option<Event> {
+        self.events[..self.head.events_n as usize].get(k).copied()
+    }
+
     fn say(&mut self, what: i32, obj: usize, told: u32, value: f32) {
         self.events.push(Event { what, obj: obj as i32, told, value });
     }
@@ -459,7 +482,7 @@ mod levels_tests;
 #[cfg(test)]
 mod step_tests;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 #[cfg(test)]
 mod told_tests;
 #[cfg(test)]

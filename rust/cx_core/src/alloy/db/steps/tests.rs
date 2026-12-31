@@ -1,0 +1,417 @@
+use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use super::*;
+use crate::alloy::db::posing::tests::{Stage as PoseStage, Std, node, track};
+use crate::alloy::db::anim::CTL_POSITION;
+use crate::alloy::db::posing;
+use crate::alloy::db::transforms::tests::Stage as MoveStage;
+use crate::alloy::db::transforms::{CREATURE, WIND};
+use super::world::index;
+
+mod gate;
+mod look;
+mod runs;
+mod walk;
+
+/// `ObjAnim.Animating`.
+pub(super) const ANIMATES: u32 = 1;
+pub(super) const FRAME: f32 = 1.0 / 32.0;
+
+/// Something C# heard of or did, in the order in which it did.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Heard {
+    /// Object, animation, what of it.
+    Event(u32, usize, i32),
+    Behaviour(u32, f32),
+    Before(u32),
+    After(u32),
+    Cloth(u32),
+    Aim(u32),
+    Stitch(u32),
+    Lines(u32),
+    Told(i32, usize),
+}
+
+/// What the game does while it hears of an event.
+#[derive(Clone, Debug)]
+pub(super) enum Act {
+    Play(u32, usize, i32),
+    Stop(u32),
+    Drop(u32),
+    Step(u32, f32),
+    Look(u32),
+    Winds(u32, f32),
+    /// Something that throws; nothing after it is done.
+    Throws,
+}
+
+/// How long an animation is, how long it fades in, and when its marks are.
+#[derive(Clone, Debug)]
+pub(super) struct Said {
+    pub(super) length: f32,
+    pub(super) fade: f32,
+    pub(super) marks: Vec<f32>,
+}
+
+/// A scene of its own, with the step in it, and C# and the game behind it.
+pub(super) struct Town {
+    pub(super) s: Steps,
+    pub(super) x: MoveStage,
+    pub(super) p: PoseStage,
+    /// What `p` made for itself, before it was given the objects of `x`.
+    own: posing::World,
+    scene_on: Box<[u8; 4]>,
+    pub(super) said: Vec<Said>,
+    /// By animation the row it was stated in; by row, the animation.
+    row_of: BTreeMap<usize, i32>,
+    clip_at: BTreeMap<i32, usize>,
+    pub(super) heard: Vec<Heard>,
+    pub(super) acts: Vec<(Heard, Act)>,
+    /// What is done about each event, by who heard of it and how many there were.
+    pub(super) game: Option<fn(&mut Self, Heard)>,
+    pub(super) events: usize,
+    /// What the layer answers before and after, where a head is to turn, whether a behaviour kept its object, whether skins were sewn.
+    pub(super) corrects: (bool, bool),
+    pub(super) aim: Option<(f32, f32)>,
+    pub(super) sews: bool,
+    threw: bool,
+    /// How often it came back for nothing but what it told.
+    pub(super) stops: usize,
+    // the game of long sessions
+    pub(super) seed: u32,
+    pub(super) who: Vec<u32>,
+    pub(super) deep: usize,
+}
+
+impl Town {
+    pub(super) fn new(objects: usize, parts: usize) -> Self {
+        let (mut x, mut p) = (MoveStage::new(objects, parts), PoseStage::new(objects, parts));
+        let (own, w) = (p.w, x.w);
+        p.w = posing::World {
+            objects: w.objects, parts: w.parts, rows: x.x.view().rows, obj_part_first: w.obj_part_first, obj_part_count: w.obj_part_count, obj_attach_part: w.obj_attach_part,
+            obj_flags: w.obj_flags, part_obj: w.part_obj, part_pos: w.part_pos.cast_mut(), part_rot: w.part_rot.cast_mut(), part_scale: w.part_scale.cast_mut(), ..own
+        };
+        Self {
+            s: Steps::new(objects, w.scene_count), x, p, own, scene_on: Box::new([1; 4]), said: vec![], row_of: BTreeMap::new(), clip_at: BTreeMap::new(), heard: vec![], acts: vec![],
+            game: None, events: 0, corrects: (false, false), aim: None, sews: false, threw: false, stops: 0,
+            seed: 0, who: vec![], deep: 0,
+        }
+    }
+
+    /// Made anew for each call: the two steps are reached by it alone until that comes back.
+    pub(super) fn w(&mut self) -> World {
+        let x = self.x.w;
+        World {
+            x, p: self.p.w, scene_anim_on: self.scene_on.as_ptr(), seam_prev: x.obj_seam_prev.cast_mut(), mist_prev: x.obj_mist_prev.cast_mut(), xforms: &raw mut self.x.x,
+            posing: &raw mut self.p.p,
+        }
+    }
+
+    /// An animation that lifts the first part by 4 in each second.
+    pub(super) fn anim(&mut self, length: f32, fade: f32, marks: &[f32]) -> usize {
+        self.anim_by(4.0, length, fade, marks)
+    }
+
+    pub(super) fn anim_by(&mut self, by: f32, length: f32, fade: f32, marks: &[f32]) -> usize {
+        self.p.anims.push(vec![node(1, -1, vec![track(CTL_POSITION, 3, &[0.0, 64.0], &[0.0, 0.0, 0.0, 0.0, 0.0, 64.0 * by])])]);
+        self.said.push(Said { length, fade, marks: marks.to_vec() });
+        self.said.len() - 1
+    }
+
+    /// The row that animation `a` is stated in, as C# finds it.
+    pub(super) fn clip(&mut self, a: usize) -> i32 {
+        if let Some(&row) = self.row_of.get(&a)
+            && self.clip_at.get(&row) == Some(&a)
+        {
+            return row;
+        }
+        let said = self.said[a].clone();
+        let row = self.s.clip(-1, said.length, said.fade, &said.marks);
+        assert!(row >= 0);
+        self.row_of.insert(a, row);
+        self.clip_at.insert(row, a);
+        row
+    }
+
+    /// An object at `at` whose parts are called 1, 2 and so on, each above the one before.
+    pub(super) fn make(&mut self, at: V3, parts: usize) -> u32 {
+        let names: Vec<u32> = (1..=parts as u32).collect();
+        let model = self.p.models.iter().position(|m| m.iter().map(|n| n.0.name).eq(names.iter().copied())).map_or_else(|| self.p.chain(&names), |m| m as u32 + 1);
+        let id = self.x.make(at, parts, false);
+        let (i, w) = (index(id), self.p.w);
+        self.p.set(w.obj_model, i, model);
+        self.p.set(w.piece_head, i, 0);
+        self.p.set(w.piece_next, i, 0);
+        for k in 0..parts {
+            let p = self.x.part(id, k);
+            self.p.set(w.part_model, p, model);
+            self.p.set(w.part_node, p, k as i32);
+            self.p.set(w.part_merged, p, 0);
+            self.p.set(w.part_kind, p, crate::alloy::db::anim::PART_KIND_MESH);
+            self.p.set(w.part_lit_anim, p, 0);
+            self.p.set(w.part_alpha, p, 1.0);
+        }
+        self.row(id).flags = ANIMATES;
+        self.s.seat(i);
+        let w = self.w();
+        self.s.scanned(&w, i, false, false, 0);
+        self.s.moved(&w, i);
+        id
+    }
+
+    /// As C# does when an object is destroyed.
+    pub(super) fn drop(&mut self, id: u32) {
+        let i = index(id);
+        self.s.stop(i);
+        self.s.look_clear(i);
+        self.s.active_remove(i);
+        self.x.drop(id);
+        self.s.active_remove(i);
+    }
+
+    pub(super) fn lives(&self, id: u32) -> bool {
+        self.x.w.lives(id)
+    }
+
+    pub(super) fn row(&mut self, id: u32) -> &mut crate::alloy::db::transforms::Row {
+        self.x.x.row(index(id)).expect("a row")
+    }
+
+    /// `piece` is worn on part `k` of `on`.
+    pub(super) fn wear(&mut self, piece: u32, on: u32, k: usize) {
+        self.x.rides(piece, on, k, 0);
+        self.x.set(self.x.w.obj_seam_flags, index(piece), crate::alloy::db::transforms::tests::PIECE);
+        self.p.set(self.p.w.piece_next, index(piece), self.p.w.piece_head(index(on)));
+        self.p.set(self.p.w.piece_head, index(on), piece);
+    }
+
+    pub(super) fn creature(&mut self, id: u32) {
+        self.x.set(self.x.w.obj_flags, index(id), CREATURE);
+    }
+
+    // ---- what runs ----
+
+    pub(super) fn run(&mut self, id: u32, k: usize) -> &mut Run {
+        let i = index(id);
+        assert!(k < usize::from(self.s.rows[i].run_n), "it runs");
+        let s = self.s.slot(i, k);
+        &mut self.s.runs[s]
+    }
+
+    /// The animations that run on `id`, the newest first.
+    pub(super) fn runs(&mut self, id: u32) -> Vec<usize> {
+        let clips: Vec<i32> = (0..usize::from(self.s.rows[index(id)].run_n)).map(|k| self.run(id, k).clip).collect();
+        clips.iter().map(|c| self.clip_at[c]).collect()
+    }
+
+    pub(super) fn time(&mut self, id: u32, k: usize) -> f32 {
+        self.run(id, k).time
+    }
+
+    pub(super) fn play(&mut self, id: u32, a: usize, flags: i32) -> i32 {
+        self.play_as(id, a, flags, 1.0, 0.0)
+    }
+
+    /// As C# finds which one is played again.
+    pub(super) fn play_as(&mut self, id: u32, a: usize, flags: i32, speed: f32, fade: f32) -> i32 {
+        if !self.lives(id) {
+            return 0;
+        }
+        let clip = self.clip(a);
+        let mut reuse = -1;
+        if flags & run_flag::NO_REUSE == 0
+            && let Some(k) = self.runs(id).iter().rposition(|&r| r == a)
+        {
+            if flags & run_flag::FADE_NOW != 0 {
+                self.run(id, k).flags |= run_flag::FADE_NOW | run_flag::FADE_OUT;
+                return 1;
+            }
+            reuse = k as i32;
+        }
+        let clip = if flags & run_flag::END_ONLY != 0 { -1 } else { clip };
+        self.calls(|s, w| s.play::<Std>(w, id, Play { speed, fade, flags, reuse, clip, scale: 1.0 }))
+    }
+
+    pub(super) fn stop(&mut self, id: u32) {
+        self.s.stop(index(id));
+        let w = self.w();
+        self.s.moved(&w, index(id));
+    }
+
+    // ---- a frame ----
+
+    pub(super) fn input(&self) -> Input {
+        Input {
+            scene: self.world(), dt: FRAME, dist: 0.0, eye: [0.0; 3], eye_known: 0, looks_known: 0, levels: 0, pad: 0, player: 0, interface: 1.0, level_reach: 0.0, level_band: 0.0,
+            looks: crate::alloy::db::transforms::Looks::default(), lit_n: 0, lit_pos: core::ptr::null(), lit_reach: core::ptr::null(), lit_focus: [0.0; 3], lit_far: 0.0,
+        }
+    }
+
+    /// The scene that everybody is in.
+    pub(super) fn world(&self) -> u32 {
+        // SAFETY: the stage's table, that nobody else has.
+        unsafe { (*self.x.w.scenes).id_at(1) }
+    }
+
+    /// Another scene.
+    pub(super) fn panel(&mut self) -> u32 {
+        // SAFETY: as above.
+        unsafe { (*self.x.w.scenes.cast_mut()).alloc() }
+    }
+
+    pub(super) fn walk_as(&mut self, by: Input) -> i32 {
+        // SAFETY: who has lamps in it says how many.
+        self.calls(|s, w| unsafe { s.animate::<Std>(w, &by) })
+    }
+
+    /// A walk over the world, and the frame's end.
+    pub(super) fn frame(&mut self, dt: f32) {
+        let by = Input { dt, ..self.input() };
+        self.walk_as(by);
+        self.calls(|s, w| s.settle::<Std>(w, 1.0));
+        self.x.taken();
+    }
+
+    pub(super) fn step(&mut self, id: u32, dt: f32) -> i32 {
+        self.calls(|s, w| s.step::<Std>(w, id, dt, 0))
+    }
+
+    /// Makes a call, and does what it asks until it is done.
+    pub(super) fn calls(&mut self, call: impl FnOnce(&mut Steps, &World) -> i32) -> i32 {
+        let depth = self.s.head.depth;
+        let w = self.w();
+        let mut what = call(&mut self.s, &w);
+        loop {
+            for t in self.s.told.clone() {
+                self.heard.push(Heard::Told(t.what, t.obj as usize));
+            }
+            let out = self.s.head.out;
+            if what == ask::NOTHING {
+                assert_eq!(self.s.head.depth, depth, "it leaves the stack as it was");
+                return out;
+            }
+            assert!(self.heard.len() < 1_000_000, "it asks without end");
+            self.answers(what);
+            if self.threw {
+                let w = self.w();
+                self.s.drop_to(&w, depth);
+                self.threw = depth != 0;
+                return 0;
+            }
+            let w = self.w();
+            what = self.s.answered::<Std>(&w);
+        }
+    }
+
+    fn answers(&mut self, what: i32) {
+        let a = self.s.head.ask;
+        let is = match what {
+            ask::EVENT => {
+                self.events += 1;
+                Heard::Event(a.id, self.clip_at[&a.clip], a.which)
+            }
+            ask::BEHAVIOUR => Heard::Behaviour(a.id, a.dt),
+            ask::BEFORE => Heard::Before(a.id),
+            ask::AFTER => Heard::After(a.id),
+            ask::CLOTH => Heard::Cloth(a.id),
+            ask::AIM => Heard::Aim(a.id),
+            ask::STITCH => Heard::Stitch(a.id),
+            ask::LINES => Heard::Lines(a.id),
+            ask::SKINS => {
+                self.stops += 1;
+                return;
+            }
+            ask::XFORM.. => return self.x.answer(what - ask::XFORM),
+            _ => return self.p.answer(self.clip_at[&a.clip], what - ask::POSE),
+        };
+        self.heard.push(is);
+        let mut k = 0;
+        while k < self.acts.len() && !self.threw {
+            if self.acts[k].0 == is {
+                let act = self.acts.remove(k).1;
+                self.acts(act);
+            } else {
+                k += 1;
+            }
+        }
+        if let Some(game) = self.game {
+            game(self, is);
+        }
+        let to = &mut self.s.head.ask;
+        to.yes = i32::from(match what {
+            ask::BEHAVIOUR => self.x.w.lives(a.id),
+            ask::BEFORE => self.corrects.0,
+            ask::AFTER => self.corrects.1,
+            ask::STITCH => self.sews,
+            ask::AIM => self.aim.is_some(),
+            _ => false,
+        });
+        (to.yaw, to.pitch) = self.aim.unwrap_or_default();
+    }
+
+    pub(super) fn acts(&mut self, act: Act) {
+        match act {
+            Act::Play(id, a, flags) => _ = self.play(id, a, flags),
+            Act::Stop(id) => self.stop(id),
+            Act::Drop(id) => self.drop(id),
+            Act::Step(id, dt) => {
+                self.s.rows[index(id)].anim_at = 0;
+                self.step(id, dt);
+            }
+            Act::Look(id) => self.s.look_clear(index(id)),
+            Act::Winds(id, to) => self.run(id, 0).time = to,
+            Act::Throws => self.threw = true,
+        }
+    }
+
+    /// What was heard since the last time, but for what is only told.
+    pub(super) fn taken(&mut self) -> Vec<Heard> {
+        core::mem::take(&mut self.heard).into_iter().filter(|h| !matches!(h, Heard::Told(..) | Heard::Lines(_))).collect()
+    }
+
+    pub(super) fn told(&mut self, what: i32) -> Vec<usize> {
+        core::mem::take(&mut self.heard).into_iter().filter_map(|h| if let Heard::Told(w, i) = h { (w == what).then_some(i) } else { None }).collect()
+    }
+
+    /// How often `id` was composed.
+    pub(super) fn composed(&mut self, id: u32) -> i32 {
+        // SAFETY: the step has a row of it for each object.
+        unsafe { self.x.x.view().counts.add(index(id)).read() }
+    }
+
+    /// Where the first part of `id` was lifted to.
+    pub(super) fn height(&self, id: u32) -> f32 {
+        self.p.w.part_pos(self.x.part(id, 0))[2]
+    }
+
+    /// Nothing is held that nobody plays, and nobody is stepped or has a block who has none.
+    pub(super) fn check(&mut self) {
+        let mut plays = BTreeMap::<i32, u32>::new();
+        for i in 0..self.x.w.object_count {
+            let r = self.s.rows[i];
+            assert_eq!(r.run_n == 0, r.block_at == 0, "a block goes with the last run");
+            for k in 0..usize::from(r.run_n) {
+                *plays.entry(self.s.runs[self.s.slot(i, k)].clip).or_default() += 1;
+            }
+            assert!(r.active_at == 0 || self.s.active[r.active_at as usize - 1] == i as u32, "who is stepped knows where it stands");
+        }
+        for k in 0..self.s.clips.len() {
+            let users = self.s.clips.get(k as i32).expect("a row").users;
+            assert_eq!(users, plays.get(&(k as i32)).copied().unwrap_or(0), "clip {k} is held by who plays it");
+        }
+        assert_eq!(self.s.clips.users(), plays.values().sum::<u32>() as usize);
+        assert_eq!(self.s.clips.unheld(), self.s.clips.len() - plays.len());
+        assert!(self.s.jobs.is_empty() && self.s.hits.is_empty() && self.s.head.depth == 0 && self.s.wait == Wait::Own, "nothing is under way");
+        assert_eq!(self.s.active.iter().filter(|&&i| self.s.rows[i as usize].active_at == 0).count(), 0);
+    }
+}
+
+impl Drop for Town {
+    fn drop(&mut self) {
+        // it frees what it made, and `x` what is its
+        self.p.w = self.own;
+    }
+}
