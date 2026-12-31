@@ -87,15 +87,14 @@ void main()
         float ndl = clamp(dot(vNrm, uAreaDir), 0.0, 1.0);
         vec3 sun = uAreaDiffuse * (ndl * CxSunShadow(world, vNrm, ndl, ndl));
         vec3 point = CxClusteredDiffuse(world, vNrm, max(-cv.z, 1e-3));
-        // the 0.15 floor and the sun-facing wrap, as every other owned stage runs them (a content
-        // lighting fork's term; stock's ambient is flat)
+        // the ambient as every other owned stage takes it: flat, less what light.ambientwrap takes off
 #ifdef CX_EFFECT
         // what glows is a term of its own there, so what covers is a body in the room like any other
         const bool tinted = true;
 #else
         bool tinted = p.centre.w > 0.5;
 #endif
-        vLight = CxPartLight(uAreaAmbient * mix(0.15, 1.0, ndl) + sun + point, tinted);
+        vLight = CxPartLight(uAreaAmbient * mix(1.0 - uAmbWrap, 1.0, ndl) + sun + point, tinted);
 #ifdef CX_EFFECT
         if (uFxVolume.x > 0.0)
         {

@@ -141,7 +141,7 @@ public sealed unsafe partial class AlloyRenderer
                        PbTile = 3504, PbGrid = 3520, PbReach = 3532, PbFalloff = 3536, PbWrap = 3548, PbZ = 3552,
                        PbAtten = 3560, PbHot = 3568, PbSss = 3576, PbWrapN = 3584, PbDayDim = 3588, PbRelevance = 3592,
                        PbBounds = 3600, PbShBudget = 3604, PbLightFloor = 3608, PbFullModel = 3612,
-                       PbSunPenum = 3616, PbSearchTaps = 3620, PbBorderBox = 3632, PbBorderColor = 3648,
+                       PbSunPenum = 3616, PbSearchTaps = 3620, PbAmbWrap = 3624, PbBorderBox = 3632, PbBorderColor = 3648,
                        PbShadeMap = 3664, PbShadeSlope = 3680, PbShade = 3696, PbDynNear = 5744;
     /// <summary>The sun terms the last staged pass block carried -- the cascade count, the fourth column of
     /// <c>uSunVp[0]</c> and the live focus. The receiver's own witness, for the <c>[sunrx]</c> clause on
@@ -306,6 +306,7 @@ public sealed unsafe partial class AlloyRenderer
             AreaExtentY = FrameInputs.AreaExtent.Y,
             FarDist = Lighting.FarDist.V,
             SrgbGamma = AlloyLights.SrgbGamma,
+            AmbientWrap = Lighting.AmbientWrap.V,
             FrameSeq = _frameSeq,
             CascadeCount = cascadesFresh ? CasterPass.CascadeCount : 0,
             CubeCount = cubesFresh ? CasterPass.CubeCount : 0,

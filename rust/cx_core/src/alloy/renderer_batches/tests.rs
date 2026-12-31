@@ -15,7 +15,7 @@ fn pod_sizes_and_layouts_match_csharp_and_shaders() {
     assert_eq!(size_of::<BatchBoundariesOut>(), 32);
     assert_eq!(size_of::<RecordFrameStatePod>(), 124);
     assert_eq!(size_of::<RecordUploadTrackerPod>(), 136);
-    assert_eq!(size_of::<PassBlockFillIn>(), 216);
+    assert_eq!(size_of::<PassBlockFillIn>(), 220);
     assert!(draw_record_layout_valid());
     assert!(pass_block_layout_valid());
 }
@@ -327,6 +327,7 @@ fn pass_block_uniforms_upload_plan_and_record_uploads() {
         cube_face_size: 0.0, // div-by-zero guarded
         lod_scale: 0.0,
         srgb_gamma: SRGB_GAMMA,
+        ambient_wrap: 0.85,
         ..Default::default()
     };
     let sun_vp = [1.0f32; 32]; // 2 cascades available
@@ -349,6 +350,8 @@ fn pass_block_uniforms_upload_plan_and_record_uploads() {
     assert_eq!(blk[PB_SHADE_MAP..PB_DYN_NEAR].iter().filter(|b| **b != 0).count(), 0, "no sky, no cloud shadow");
     let cascades = i32::from_ne_bytes(blk[PB_SUN_CASCADES..PB_SUN_CASCADES + 4].try_into().unwrap());
     assert_eq!(cascades, 2);
+    let wrap = f32::from_ne_bytes(blk[PB_AMB_WRAP..PB_AMB_WRAP + 4].try_into().unwrap());
+    assert_eq!(wrap, 0.85);
     let inv_face = f32::from_ne_bytes(blk[PB_LOCAL_PLANE + 4..PB_LOCAL_PLANE + 8].try_into().unwrap());
     assert_eq!(inv_face, 0.0);
 

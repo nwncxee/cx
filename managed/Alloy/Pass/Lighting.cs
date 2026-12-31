@@ -10,7 +10,7 @@ internal static class Lighting
 {
     internal static readonly KnobGroup G;
     internal static readonly Knob<float> Gain, Ambient, Sun, Sky, Overbright, Sss, Wrap, WrapNdl, Hot, HotSize, Radius, Falloff,
-                                         ProbeGain, BinReach, AmbientDir, FarDist,
+                                         ProbeGain, BinReach, AmbientDir, AmbientWrap, FarDist,
                                          Daylight, DayLow, DayHigh, Flicker, FlickerSpeed, SsrRough, Relevance, Floor, FullModel;
     internal static readonly Knob<int> Fadeout, ProbeSize, BinCap, SsrDetail, SsrPlanarRes;
     internal static readonly Knob<bool> Probe, ReachFade, HiddenLights, Brdf, Grazing, SpecAa, Ssr, SsrPlanar,
@@ -41,6 +41,8 @@ internal static class Lighting
                        help: "Lets light gently wrap around character skin and faces for softer shading. 0 gives sharper shadow edges.").AllowServer();
         AmbientDir = G.Slider("ambientdir", "Directional ambient", 0f, 1f, 0.05f, 0.5f, tier: Tier.Advanced,
                               help: "Shades ambient light softly from sky above and ground below for deeper depth. 0 restores flat classic shading.").AllowServer();
+        AmbientWrap = G.Slider("ambientwrap", "Shaded-side darkening", 0f, 1f, 0.05f, 0f, tier: Tier.Advanced,
+                               help: "Darkens ambient light on surfaces turned away from the sun or moon, for a moodier look. 0 keeps the classic look, where the shaded side of a character still gets the area's full ambient light.").AllowServer();
         FarDist = G.Slider("fardist", "Point-light distance", 0f, 400f, 10f, 120f, "m", Tier.Advanced,
                            help: "Distance from the camera past which distant point lights smoothly fade out and stop costing GPU time. Wide area fill lights whose radius reaches closer stay lit. 0 disables distance fading.")
                    .Ladder(Quality.Lighting, 70f, 95f, 120f, 200f).AllowServer();

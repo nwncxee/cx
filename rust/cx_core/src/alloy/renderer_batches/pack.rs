@@ -18,7 +18,7 @@ use super::types::{
     PARAM_CX_EMISSIVE_STRENGTH, PARAM_CX_FOOTPRINTS, PARAM_CX_METALLIC, PARAM_CX_ORM,
     PARAM_CX_RAIN_WETNESS, PARAM_CX_ROUGHNESS, PARAM_CX_SHEEN_COLOR, PARAM_CX_SHEEN_ROUGHNESS,
     PARAM_CX_SNOW_COVER, PARAM_METALLICNESS, PARAM_ROUGHNESS, PARAM_SPECULARITY, PASS_BYTES,
-    PASS_MAX_CASCADES, PASS_MAX_CUBES, PB_AMBIENT, PB_ATTEN, PB_BORDER_BOX, PB_BORDER_COLOR,
+    PASS_MAX_CASCADES, PASS_MAX_CUBES, PB_AMB_WRAP, PB_AMBIENT, PB_ATTEN, PB_BORDER_BOX, PB_BORDER_COLOR,
     PB_BOUNDS, PB_DAY_DIM, PB_DIFFUSE, PB_DIR, PB_DYN_NEAR, PB_DYN_PAGE, PB_FADE, PB_FALLOFF, PB_FULL_MODEL,
     PB_GRID, PB_HOT, PB_LIGHT, PB_LIGHT_FLOOR, PB_LOCAL_FLOOR, PB_LOCAL_PCSS, PB_LOCAL_PLANE,
     PB_LOCAL_SOFT, PB_PROBE_GAIN, PB_PROBE_MIPS, PB_REACH, PB_RELEVANCE, PB_SCENE_ENV,
@@ -186,7 +186,8 @@ pub const fn pass_block_layout_valid() -> bool {
         && PB_LIGHT_FLOOR + 4 == PB_FULL_MODEL
         && PB_FULL_MODEL + 4 == PB_SUN_PENUM
         && PB_SUN_PENUM + 4 == PB_SEARCH_TAPS
-        && PB_SEARCH_TAPS + 4 <= PB_BORDER_BOX
+        && PB_SEARCH_TAPS + 4 == PB_AMB_WRAP
+        && PB_AMB_WRAP + 4 <= PB_BORDER_BOX
         && (PB_BORDER_BOX % 16) == 0
         && PB_BORDER_BOX + 16 == PB_BORDER_COLOR
         && PB_BORDER_COLOR + 16 == PB_SHADE_MAP
@@ -1272,6 +1273,7 @@ pub fn fill_pass_block_bytes(
         },
     );
     put_f32(blk, PB_SEARCH_TAPS, finite_or_zero(inp.search_taps));
+    put_f32(blk, PB_AMB_WRAP, finite_or_zero(inp.ambient_wrap));
     let disc_z = if inp.lod_scale.is_finite() && inp.lod_scale > 0.0 {
         finite_or_zero(inp.shadow_disc_px / inp.lod_scale)
     } else {

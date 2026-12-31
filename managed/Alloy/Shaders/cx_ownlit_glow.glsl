@@ -124,7 +124,7 @@ void CxGlowMain()
             point += CxLightmapLit(lmIrr, lmDir, lmDirLen, N, normalize(vNrm)) * uDayDim;
 
         vec3 diffuse = sun + sunSss + point;
-        vec3 ambient = (uAreaAmbient * mix(0.15, 1.0, sunRaw) + cxAmbWalk) * matAmbient;
+        vec3 ambient = (uAreaAmbient * mix(1.0 - uAmbWrap, 1.0, sunRaw) + cxAmbWalk) * matAmbient;
         lit = albedo * CxLitFloor(ambient + diffuse * matDiffuse + d.emi.rgb);
     }
     else

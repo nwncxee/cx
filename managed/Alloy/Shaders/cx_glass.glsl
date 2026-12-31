@@ -108,7 +108,7 @@ vec3 CxGlassFar(vec3 P, vec3 N, vec3 Ng, float viewDist, bool shaded, vec3 matAm
     vec3 lamps = CxClusteredDiffuse(P, -N, viewDist);
     vec3 always = cxAmbWalk;   // the lamps of the ambient class, which have no side
     cxShadowNg = plane; cxSurfFade = fade; cxAmbWalk = near;
-    vec3 shape = vec3(mix(0.15, 1.0, raw));
+    vec3 shape = vec3(mix(1.0 - uAmbWrap, 1.0, raw));
     if (uMaterial.y > 0.0 && uProbeMips > 0.0) shape = mix(shape, max(CxAmbientShape(-N), vec3(0.15)), uMaterial.y);
     return (uAreaAmbient * shape * CxSkyView(P, -Ng) + always) * matAmbient + (sun + lamps - always) * matDiffuse;
 }
