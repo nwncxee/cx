@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using CX.Engine;
 using CX.Framework;
 using CX.Ui;
 
@@ -79,7 +80,7 @@ internal sealed partial class InventoryWindow
         w.Model.Epoch++;
         server.Clear();
         SortPick(b, TagBack);
-        server.Run(4f);
+        server.Run(8f);
         check.Expect(locked == 6 && saved == 1 && server.Moves() == "Move:c9@8,0>0 Move:65@0,0>0" && server.Said() == "",
                      $"a locked item gets its place back (locked {locked}, saved {saved}; {server.Moves()}; '{server.Said()}')");
 
@@ -91,7 +92,7 @@ internal sealed partial class InventoryWindow
         SortPick(b, TagKind + 1);
         server.Clear();
         SortPick(b, TagAll);
-        server.Run(12f);
+        server.Run(25f);
         check.Expect(w._sort.HomeCount == 0 && w.RolesText == "0.2.0.0.0.0" && server.Strays == 0 && server.Said() == ""
                      && SortCells(w) == "101@0,6 105@0,0 106@5,0 107@2,0 108@1,6 109@4,0 201@6,0",
                      $"a page collects the kind it is for (roles {w.RolesText}; {SortCells(w)}; '{server.Said()}')");
@@ -113,8 +114,8 @@ internal sealed partial class InventoryWindow
             Anew();
             SortPick(b, TagPage);
             server.Run(0.2f);
-            string label = w.SortLabel(SortText);
-            bool busy = w.Sorting && label == "1 / 5";
+            string label = $"{w.SortHead()}|{w.SortLabel(SortText)}";
+            bool busy = w.Sorting && label == "Sorting 1 of 5|Stop";
             b.Acts.Clear();
             if (key) w.Key(0x1B);   // not-an-offset: SDLK_ESCAPE
             else SortClick(b);
@@ -176,8 +177,8 @@ internal sealed partial class InventoryWindow
         check.Expect(!w.Sorting && server.Sent.Count == 0 && server.Said() == PolicyDenied, $"a denied move denies the sort ('{server.Said()}')");
 
         // Given a page of a chest on its way into the backpack
-        // When the player sorts, or during a sort takes a page
-        // Then the second is refused until the first is over
+        // When the player sorts, or during a sort presses Move page
+        // Then the sort is refused until the page is over, and Move page does nothing until the sort is
         Anew();
         GroupChest(b);
         GroupClick(b, w.W + LootMoveAt, 12f);
@@ -195,9 +196,8 @@ internal sealed partial class InventoryWindow
         server.Clear();
         GroupClick(b, w.W + LootMoveAt, 12f);
         GroupClick(b, b.Cx(3), b.Cy(2));
-        check.Expect(refused && w.Sorting && !w.GroupsMoving && server.Said().Contains(ItemsOnTheWay),
+        check.Expect(refused && w.Sorting && !w.Holding && !w.GroupsMoving && server.Said() == "",
                      $"a sort and a group's moves take turns (refused {refused}, sorting {w.Sorting}; '{server.Said()}')");
-        w.CancelHold();
         w.StopSort();
         server.Run(1f);
 
@@ -213,6 +213,142 @@ internal sealed partial class InventoryWindow
         check.Expect(waits2 && !w.Sorting && server.Sent.Count == 1 && SortCells(w).Contains("105@1,0"), $"closing the window ends the sort (waits {waits2}; {server.Moves()})");
     }
 
+    /// <summary>A click in the middle of <paramref name="at"/>.</summary>
+    private static void BoxClick(Bench b, in Box at) => GroupClick(b, (at.X0 + at.X1) / 2f, (at.Y0 + at.Y1) / 2f);
+
+    /// <summary>While a sort runs the backpack is its own. Oracle: the acts the window asked for, and the page it shows.</summary>
+    private static void SortTakesOver(Checker check, Bench b)
+    {
+        InventoryWindow w = b.W;
+        var server = new GroupServer(b);
+        w.KindsOf = SortKinds;
+        const float tabX = 353f;
+        float x = b.Cx(0), y = b.Cy(0);
+
+        // Given a sort with its first move sent
+        // When the player turns the wheel over the grid and the tabs, clicks a tab, presses Page Down and Ctrl+F, drags an item,
+        //   right-clicks it, Alt+clicks it, and presses Move page, Refresh and the gold button
+        // Then the page stays, nothing is picked up, locked or asked for, and no item is named under the pointer
+        SortPick(b, TagPage);
+        server.Run(0.05f);
+        b.Acts.Clear();
+        w.MouseMove(x, y);
+        bool wheel = w.MouseWheel(-1);
+        w.MouseMove(tabX, GroupTabY(1));
+        w.MouseWheel(-1);
+        GroupClick(b, tabX, GroupTabY(1));
+        bool keys = w.Key(KeyPageDown) && w.Key(KeyF, SdlKeymod.LCtrl);
+        w.MouseButton(true, 1, x, y, 0); w.MouseMove(b.Cx(6), b.Cy(4));
+        bool lifted = w.Carrying;
+        w.MouseButton(false, 1, b.Cx(6), b.Cy(4), 0);
+        w.MouseButton(true, 3, x, y, 0); w.MouseButton(false, 3, x, y, 0);
+        GroupClick(b, x, y, SdlKeymod.LAlt);
+        BoxClick(b, w._movePage); BoxClick(b, w._refresh); BoxClick(b, w._goldButton);
+        lifted |= w.Carrying || w._band;
+        bool named = w.TryGetHoveredItem(x, y, out _, out _, out _, out _, out _);
+        check.Expect(w.Sorting && wheel && keys && w.Page == 0 && !lifted && !named && !w.SearchFocused && w._sort.HomeCount == 0 && b.Acts.Count == 0,
+                     $"a sort takes the backpack over (sorting {w.Sorting}, page {w.Page}, wheel {wheel}, keys {keys}, lifted {lifted}, named {named}, asked {string.Join(" ", b.Acts.Select(a => a.Kind))})");
+
+        // Given that sort
+        // When it is drawn frame after frame
+        // Then the plate and the dimming are there, and nothing is allocated for them
+        var atlas = new GlyphAtlas { LineHeight = 18, Ascent = 14 };
+        for (int cp = 32; cp < 127; cp++) atlas.SetTestGlyph(cp, 8f);
+        VertexBatch under = new(0f, 0f), over = new(0f, 0f), gu = new(0f, 0f), go = new(0f, 0f), lu = new(0f, 0f), lo = new(0f, 0f);
+        var icons = new InvIcon[64];
+        void Frame() { under.Clear(); over.Clear(); gu.Clear(); go.Clear(); lu.Clear(); lo.Clear(); w.Emit(under, over, gu, go, lu, lo, null, atlas, atlas, icons); }
+        Frame();
+        int plate = over.VertexCount;
+        AllocMark mark = AllocMark.Start();
+        for (int i = 0; i < 20; i++) Frame();
+        long bytes = mark.Delta();
+        // Oracle: seven dimmed boxes (worn slots, grid, tabs, search, Refresh, Move page, gold), the plate and its four edges, and
+        // the bar with its done part, six vertices each; the bench's glyphs have none.
+        check.Expect(plate == 14 * 6 && bytes == 0, $"the takeover is drawn without garbage ({plate} vertices, {bytes} bytes)");
+
+        // Given that sort
+        // When the player presses the close button, then Escape
+        // Then the window is asked to close, the sort ends, and the wheel turns pages again
+        BoxClick(b, w._close);
+        bool closes = b.Acts.Count == 1 && b.Acts[0].Kind == InvActKind.Close;
+        w.Key(0x1B);   // not-an-offset: SDLK_ESCAPE
+        server.Run(1f);
+        w.MouseMove(x, y);
+        w.MouseWheel(-1);
+        check.Expect(closes && !w.Sorting && w.Page == 1, $"it can be closed or stopped, and gives the backpack back (closes {closes}, sorting {w.Sorting}, page {w.Page})");
+    }
+
+    /// <summary>Items lock and unlock one at a time. Oracle: the ids clicked, and the cells worked out by hand below.</summary>
+    private static void SortSingles(Checker check, Bench b)
+    {
+        InventoryWindow w = b.W;
+        var server = new GroupServer(b);
+        w.KindsOf = SortKinds;
+        int saved = 0;
+        w.SortSaved = () => saved++;
+        string Locked() => string.Join(" ", w._sort.Places.ToArray().Select(p => p.Oid).Order());
+
+        // Given a page with a sword, helmet, potion, bag, dagger and belt, none of them locked
+        // When the player Alt+clicks the potion, the belt, and the potion again, and right-Alt+clicks the sword
+        // Then only the belt is locked, and no item is on the pointer from the Alt+clicks
+        GroupClick(b, b.Cx(4), b.Cy(0), SdlKeymod.LAlt);
+        GroupClick(b, b.Cx(7), b.Cy(0), SdlKeymod.LAlt);
+        string both = Locked();
+        GroupClick(b, b.Cx(4), b.Cy(0), SdlKeymod.LAlt);
+        bool lifted = w.Carrying;
+        GroupClick(b, b.Cx(0), b.Cy(0), SdlKeymod.RAlt);
+        w.CancelGrab();
+        check.Expect(both == "106 109" && Locked() == "109" && saved == 3 && !lifted, $"Alt+click locks one item ({both}; {Locked()}; saved {saved}, lifted {lifted})");
+
+        // Given a store open, where Alt+click picks up what a plain click would sell
+        // When the player Alt+clicks the potion
+        // Then it is not locked
+        w.StoreOpen = static () => true;
+        GroupClick(b, b.Cx(4), b.Cy(0), SdlKeymod.LAlt);
+        w.CancelGrab();
+        w.StoreOpen = static () => false;
+        check.Expect(Locked() == "109" && saved == 3, $"a store keeps Alt+click ({Locked()}, saved {saved})");
+
+        // Given the belt locked where it is
+        // When the player sorts the page
+        // Then the belt is not touched and the rest is packed round it
+        server.Clear();
+        SortPick(b, TagPage);
+        server.Run(8f);
+        check.Expect(!server.Moves().Contains(":6d@") && SortCells(w) == "101@0,0 105@1,0 106@6,0 107@3,0 108@5,0 109@7,0" && server.Said() == "",
+                     $"a locked item stays while the others are sorted ({SortCells(w)}; {server.Moves()}; '{server.Said()}')");
+
+        // Given the belt dragged to a corner, so that its place is empty
+        // When the player picks Lock or unlock single items, and clicks the sword, the belt's place and an empty cell
+        // Then the sword is locked and the belt's place is given up, with nothing picked up; Escape ends it, and a click lifts the
+        //   sword as before
+        ref InvItem belt = ref w.Model.Items[w.Model.Find(Belt)];
+        (belt.X, belt.Y) = (9, 5);
+        w.Model.Epoch++;
+        SortPick(b, TagSingle);
+        string label = w.SortLabel(SortText);
+        GroupClick(b, b.Cx(0), b.Cy(0));
+        GroupClick(b, b.Cx(7), b.Cy(0));
+        GroupClick(b, b.Cx(9), b.Cy(3));
+        string singles = Locked();
+        lifted = w.Carrying || w._band;
+        w.Key(0x1B);   // not-an-offset: SDLK_ESCAPE
+        bool ended = !w.Locking && w.Open;
+        GroupClick(b, b.Cx(0), b.Cy(0));
+        bool lifts = w.StickyDragging;
+        w.CancelGrab();
+        check.Expect(label == DoneText && singles == "101" && saved == 5 && !lifted && ended && lifts,
+                     $"clicks lock items one by one until Escape ('{label}', {singles}, saved {saved}, lifted {lifted}, ended {ended}, lifts {lifts})");
+
+        // Given the menu's row picked again
+        // When the player presses the button, now Done
+        // Then it is over, and the menu does not open
+        SortPick(b, TagSingle);
+        b.Acts.Clear();
+        SortClick(b);
+        check.Expect(!w.Locking && b.Acts.Count == 0, $"the button ends it (locking {w.Locking}, {b.Acts.Count} acts)");
+    }
+
     /// <summary>The menu says what the page is and holds, picked items lock alone, and what a character set reads back.
     /// Oracle: the texts and cells written by hand below.</summary>
     private static void SortSettings(Checker check, Bench b)
@@ -225,23 +361,23 @@ internal sealed partial class InventoryWindow
         w.MouseButton(true, 1, b.Cx(8), b.Cy(0), 0);
         w.MouseMove(b.Cx(4), b.Cy(0)); w.MouseButton(false, 1, b.Cx(4), b.Cy(0), 0);
         SortClick(b);
-        string offered = w.SortMenu()[3].Label;
+        string offered = w.SortMenu()[4].Label;
         SortPick(b, TagLock);
         CascadeItem[] menu = w.SortMenu();
-        check.Expect(offered == "Lock the 3 picked items in their places" && w._pickedCount == 0 && w._sort.HomeCount == 3 && menu[4].Count == "3"
-                     && menu[3].Label == "Lock this page's items in their places" && !menu[2].Disabled,
-                     $"the picked items lock ('{offered}', {w._sort.HomeCount} locked, page count '{menu[4].Count}')");
+        check.Expect(offered == "Lock the 3 picked items in their places" && w._pickedCount == 0 && w._sort.HomeCount == 3 && menu[5].Count == "3"
+                     && menu[4].Label == "Lock this page's items in their places" && !menu[2].Disabled,
+                     $"the picked items lock ('{offered}', {w._sort.HomeCount} locked, page count '{menu[5].Count}')");
 
         // Given a page for anything
         // When the player ticks weapons and potions, then unticks weapons, then has it left alone
         // Then each choice shows in the submenu and in the row above it
         SortPick(b, TagKind + 1); SortPick(b, TagKind + 2);
-        string two = w.SortMenu()[6].Count;
+        string two = w.SortMenu()[7].Count;
         string ticks = string.Join("|", w.SortSubmenu(TagRoles).Where(r => r.Label.StartsWith('•')).Select(r => r.Label));
         SortPick(b, TagKind + 1);
-        string one = w.SortMenu()[6].Count;
+        string one = w.SortMenu()[7].Count;
         SortPick(b, TagLeave);
-        string left = w.SortMenu()[6].Count;
+        string left = w.SortMenu()[7].Count;
         check.Expect(two == "2 kinds" && ticks == "• Weapons|• Potions and scrolls" && one == "Potions and scrolls" && left == "left alone",
                      $"a page's kinds are ticked one by one ('{two}', '{ticks}', '{one}', '{left}')");
 

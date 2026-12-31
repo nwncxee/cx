@@ -80,6 +80,12 @@ public static unsafe partial class RustHost
     private static extern nuint cxrs_inv_homes_lock(RustHome* homes, nuint count, RustSortItem* items, nuint itemCount);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern nuint cxrs_inv_homes_toggle(RustHome* homes, nuint count, RustSortItem* item);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern nuint cxrs_inv_homes_unlock_at(RustHome* homes, nuint count, int x, int y);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_inv_homes_meet(RustHome* homes, nuint count, RustSortItem* items, nuint itemCount);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -172,6 +178,22 @@ public static unsafe partial class RustHost
         fixed (RustHome* h = homes)
         fixed (RustSortItem* i = items)
             return (int)cxrs_inv_homes_lock(h, (nuint)count, i, (nuint)items.Length);
+    }
+
+    /// <summary>Lock <paramref name="item"/> to the place it is in, or give that place up when it is locked there already.
+    /// <paramref name="homes"/> has room for <see cref="InvSortMax"/>; returns how many there are then.</summary>
+    internal static int InvHomesToggle(Span<RustHome> homes, int count, in RustSortItem item)
+    {
+        fixed (RustHome* h = homes)
+        fixed (RustSortItem* i = &item)
+            return (int)cxrs_inv_homes_toggle(h, (nuint)count, i);
+    }
+
+    /// <summary>Give up the place that covers the cell (<paramref name="x"/>, global <paramref name="y"/>); returns how many are
+    /// left.</summary>
+    internal static int InvHomesUnlockAt(Span<RustHome> homes, int x, int y)
+    {
+        fixed (RustHome* h = homes) return (int)cxrs_inv_homes_unlock_at(h, (nuint)homes.Length, x, y);
     }
 
     /// <summary>Know the items that are in their places by their ids from now on, so that each is still the one once it is

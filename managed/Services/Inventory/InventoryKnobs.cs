@@ -51,7 +51,7 @@ internal static class InventoryKnobs
                             help: "Adds a Move page button to the backpack and open containers, and lets you drag a box around items. What you pick up keeps its layout where you put it down: another page, a container, or a bag in your backpack.",
                             changed: InventoryService.Relayout).AllowServer();
         Sort = G.Toggle("sort", "Sort button", true,
-                        help: "Adds a Sort button to the backpack. Its menu sorts one page or all of them, locks items in their places so that they come back to them, and sets what each page is for.",
+                        help: "Adds a Sort button to the backpack. Its menu sorts one page or all of them, locks items in their places so that they come back to them, and sets what each page is for. Alt+click locks a single item.",
                         changed: InventoryService.Relayout).AllowServer();
         MovePace = G.Slider("movepace", "Wait between moves", 0.5f, 5f, 0.1f, 0.5f, " s",
                             help: "On a server, the least time between two requests while Sort, Move page or Take all works through many items. They wait longer by themselves when the server is slow to answer. Single player does not wait.").AllowServer();

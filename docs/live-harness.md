@@ -378,8 +378,8 @@ pages, and back. The server must answer every move, refuse none, and count the i
 backpack each time. NWScript cannot read an item's cell, so the layout is in the screenshots.
 
 `inventory_sort_regression.sh` runs the showcase `invsort`, a backpack of items of several sizes with holes between them.
-The keys sort all pages twice, lock the first page's items, drag one onto another page and have it put back. The second
-sort must send nothing, the item must come back in one move, and the server must refuse none and lose none. The order is
+The keys sort all pages twice, lock one item, drag it onto another page and have it put back. The second sort must send
+nothing, one place must be saved, the item must come back in one move, and the server must refuse none and lose none. The order is
 in the screenshots.
 
 ## Deferred walk A/B (`tools/live/deferred_walk_*.sh`)

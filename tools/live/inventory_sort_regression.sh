@@ -6,9 +6,10 @@
 #
 #   tools/live/inventory_sort_regression.sh [--out DIR]
 # Given a backpack of 18 items on two pages, with holes between them
-# When the player sorts all pages, sorts them again, locks the first page's items, drags one away and has them put back
-# Then the server moves items for the first sort and none for the second, moves the dragged one back in a single move, refuses
-#   none and loses none (the screenshots show the order, which NWScript cannot read)
+# When the player sorts all pages, turns the wheel meanwhile, sorts them again, locks one single item, drags it away and has it
+#   put back
+# Then the server moves items for the first sort and none for the second, one place is saved, the dragged item comes back in a
+#   single move, and none is refused or lost (the screenshots show the order, which NWScript cannot read)
 set -u
 # shellcheck disable=SC2016 # each check is a condition check() evals
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -25,11 +26,11 @@ done
 # of its last rows and the tab of page III. A menu row is picked by the number shown on it.
 sort="665,577" first="477,378" tab3="808,444"
 menu="move:$sort;sleep:300;click:$sort;sleep:600"
-keys="sleep:20000;key:i;sleep:3000;shot:$out/mess.png;$menu;shot:$out/menu.png;key:2;sleep:6000;shot:$out/sorted.png"
+keys="sleep:20000;key:i;sleep:3000;shot:$out/mess.png;$menu;shot:$out/menu.png;key:2;sleep:250;scroll:$first,-3;shot:$out/sorting.png;sleep:8000;shot:$out/sorted.png"
 keys="$keys;$menu;key:2;sleep:4000"
-keys="$keys;$menu;key:4;sleep:1000;shot:$out/locked.png"
+keys="$keys;$menu;key:4;sleep:400;click:$first;sleep:600;shot:$out/locked.png;key:Escape;sleep:300"
 keys="$keys;move:$first;sleep:400;down:$first;sleep:200;move:500,400;sleep:200;move:700,420;sleep:200;move:$tab3;sleep:600;up:$tab3;sleep:3000;shot:$out/dragged.png"
-keys="$keys;$menu;key:7;sleep:600;shot:$out/kinds.png;key:Escape;sleep:300;key:3;sleep:6000;shot:$out/back.png;sleep:15000"
+keys="$keys;$menu;key:8;sleep:600;shot:$out/kinds.png;key:Escape;sleep:300;key:3;sleep:6000;shot:$out/back.png;sleep:15000"
 inventory_run "$ROOT/tools/live/run-live.sh" "$out" "$keys" --showcase invsort --cfg 'chat.enabled=0' --cfg 'inventory.mode=tabbed' || exit $?
 markers="$out/showcase-markers.txt"
 held="$(grep -oE '^CXSHOW: count t=[0-9]+ pack=[0-9]+' "$markers" | tail -1 | sed 's/.*pack=//')"
@@ -46,5 +47,5 @@ check "the second sort had nothing to do" '[ "$(printf "%s\n" "$said" | grep -c 
 check "the item dragged away came back in one move ($behind moves after the sorts)" '[ "$behind" = 1 ]'
 check "the server refused none ($(answered 2))" '[ "$(answered 2)" = 0 ]'
 check "the backpack held its $held items throughout" '[ "$(grep -cE "^CXSHOW: count t=" "$markers")" = 1 ]'
-check "the locked places were saved" 'grep -rqsE "^inventory\.lock\..*\.at *=" "$out"'
+check "one place was saved" 'grep -rqsE "^inventory\.lock\.[^=]*\.at *= *\"?[0-9]+(\.[0-9a-f]+){5}\"?\$" "$out"'
 exit "$fail"

@@ -145,6 +145,24 @@ pub unsafe extern "C" fn cxrs_inv_homes_lock(home: *mut Home, count: usize, at: 
     unsafe { store(&all, home) }
 }
 
+/// `toggle` of the one item at `at` over the `count` places at `home`, an array of `HOME_MAX`; returns how many there are then.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_inv_homes_toggle(home: *mut Home, count: usize, at: *const SortItem) -> usize {
+    let mut all = unsafe { homes(home, count) }.to_vec();
+    if let Some(item) = unsafe { at.as_ref() } {
+        core_sort::toggle(&mut all, item);
+    }
+    unsafe { store(&all, home) }
+}
+
+/// `unlock_at` over the `count` places at `home`; returns how many are left.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_inv_homes_unlock_at(home: *mut Home, count: usize, x: i32, y: i32) -> usize {
+    let mut all = unsafe { homes(home, count) }.to_vec();
+    core_sort::unlock_at(&mut all, x, y);
+    unsafe { store(&all, home) }
+}
+
 /// `unlock` over the `count` places at `home`; returns how many are left.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_inv_homes_unlock(home: *mut Home, count: usize, page: i32) -> usize {
@@ -270,6 +288,8 @@ mod tests {
             assert_eq!(cxrs_inv_homes_lock(ptr::null_mut(), 0, one.as_mut_ptr(), 1), 0);
             assert_eq!(cxrs_inv_homes_unlock(ptr::null_mut(), 3, 0), 0);
             cxrs_inv_homes_meet(ptr::null_mut(), 3, one.as_mut_ptr(), 1);
+            assert_eq!(cxrs_inv_homes_toggle(ptr::null_mut(), 0, ptr::null()), 0);
+            assert_eq!(cxrs_inv_homes_unlock_at(ptr::null_mut(), 3, 0, 0), 0);
             assert_eq!(cxrs_inv_roles_encode(ptr::null(), ptr::null_mut(), 0), 0);
         }
     }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Numerics;
+using CX.Engine;
 using CX.Framework;
 using CX.Ui;
 using static CX.Ui.PanelChrome;
@@ -27,6 +28,8 @@ internal sealed partial class InventoryWindow
         /// <summary>The pages, a bit each, whose places know their items by id since the login.</summary>
         public int Met;
         public bool HomesOnly;
+        /// <summary>Clicks lock and unlock single items until the player is done.</summary>
+        public bool Locking;
         public RustSortRun Run;
 
         public Span<RustHome> Places => Homes.AsSpan(0, HomeCount);
@@ -35,15 +38,21 @@ internal sealed partial class InventoryWindow
 
     /// <summary>The Sort button's design width and left edge, right of Move page.</summary>
     private const float SortW = 56f, SortX0 = MoveX0 + MoveW + 4f;
-    private const string SortText = "Sort", SortReading = "Reading";
-    private const string SortTip = "Sort this page or all of them, lock items in their places, and choose what each page is for.";
+    private const string SortText = "Sort", StopText = "Stop", DoneText = "Done";
+    private const string SortTip = "Sort this page or all of them, lock items in their places, and choose what each page is for. Alt+click an item to lock or unlock just that one.";
     private const string SortStopTip = "The backpack is being sorted, one item at a time. Click to stop.";
+    private const string LockDoneTip = "Click when you have locked what you want.";
+    private const string SortReads = "Sorting: reading the pages", SortStops = "Stopping",
+                         SortWaits = "Clicks and scrolling wait until it is done.", SortLast = "One item is still on its way.",
+                         SortHow = "Press Stop or Esc to end it.";
+    private const string LockHead = "Locking items", LockClick = "Click an item to lock or unlock its place.",
+                         LockHow = "Press Done or Esc when you are finished.";
     private const string ItemsOnTheWay = "Wait until the items on their way have moved.";
     /// <summary>The kinds of <see cref="RustHost.InvSortKinds"/>, as the menu names them.</summary>
     private static readonly string[] KindNames = { "Armor and clothing", "Weapons", "Potions and scrolls", "Jewelry and wands", "Everything else" };
 
     private const int TagPage = 1, TagAll = 2, TagBack = 3, TagLock = 4, TagUnlock = 5, TagUnlockAll = 6, TagRoles = 7,
-                      TagAnything = 8, TagLeave = 9, TagKind = 10;
+                      TagAnything = 8, TagLeave = 9, TagSingle = 10, TagKind = 16;
 
     private readonly SortState _sort = new();
     private string _sortText = "";
@@ -52,6 +61,8 @@ internal sealed partial class InventoryWindow
     /// <summary>The Sort button is there: <c>inventory.sort</c> on and the window not read-only.</summary>
     public bool SortOn { get; private set; }
     public bool Sorting => _sort.Run.Phase != 0;
+    /// <summary>Clicks on the backpack lock and unlock items, one by one.</summary>
+    public bool Locking => _sort.Locking && SortOn;
     /// <summary>The kind of each base item; the self-check sets its own.</summary>
     public KindReader KindsOf = RustHost.InvSortKinds;
     /// <summary>The player changed a locked place or a page's role: the service saves <see cref="HomesText"/> and
@@ -71,11 +82,12 @@ internal sealed partial class InventoryWindow
 
     // ---- the menu ----
 
-    /// <summary>The button: open the menu, or stop the sort under way.</summary>
+    /// <summary>The button: open the menu, or stop the sort or the locking under way.</summary>
     private void PressSort(float px, float py)
     {
         UiSound.PlayButton();
         if (Sorting) { StopSort(); return; }
+        if (EndLocking()) return;
         _sort.MenuPage = Page;
         Act?.Invoke(new InvAction(InvActKind.SortMenu, X: (int)px, Y: (int)py));
     }
@@ -97,8 +109,9 @@ internal sealed partial class InventoryWindow
             new CascadeItem("Sort this page", tag: TagPage),
             new CascadeItem("Sort all pages", tag: TagAll),
             new CascadeItem("Put locked items back", disabled: _sort.HomeCount == 0, tag: TagBack),
+            new CascadeItem("Lock or unlock single items", tag: TagSingle) { RuleAbove = true },
             new CascadeItem(PicksToLock ? picked == 1 ? "Lock the picked item in its place" : $"Lock the {picked} picked items in their places"
-                                        : "Lock this page's items in their places", tag: TagLock) { RuleAbove = true },
+                                        : "Lock this page's items in their places", tag: TagLock),
             new CascadeItem("Unlock this page's places", disabled: here == 0, count: here > 0 ? here.ToString() : "", tag: TagUnlock),
             new CascadeItem("Unlock every place", disabled: _sort.HomeCount == 0, count: _sort.HomeCount > 0 ? _sort.HomeCount.ToString() : "", tag: TagUnlockAll),
             new CascadeItem($"Page {TabText[page]} is for", hasChildren: true, count: RoleText(_sort.Roles[page]), tag: TagRoles) { RuleAbove = true },
@@ -134,6 +147,7 @@ internal sealed partial class InventoryWindow
             case TagPage: StartSort(page, homesOnly: false); return;
             case TagAll: StartSort(-1, homesOnly: false); return;
             case TagBack: StartSort(-1, homesOnly: true); return;
+            case TagSingle: StartLocking(); return;
             case TagLock: if (!LockItems(page)) return; break;
             case TagUnlock: _sort.HomeCount = RustHost.InvHomesUnlock(_sort.Places, page); break;
             case TagUnlockAll: _sort.HomeCount = 0; break;
@@ -157,6 +171,45 @@ internal sealed partial class InventoryWindow
         _sort.HomeCount = RustHost.InvHomesLock(_sort.Homes, _sort.HomeCount, _sort.All);
         _pickedCount = 0;
         return true;
+    }
+
+    private void StartLocking()
+    {
+        if (!SortOn || Sorting) return;
+        CancelGrab(); CancelHold();
+        _pickedCount = 0;
+        _sort.Locking = true;
+    }
+
+    /// <summary>Clicks do what they always do again. False when they do already.</summary>
+    private bool EndLocking()
+    {
+        bool was = Locking;
+        _sort.Locking = false;
+        return was;
+    }
+
+    /// <summary>Whether a press on a cell of the backpack locks or unlocks what is there: any while single items are being locked,
+    /// else one on an item with Alt. With a store open Alt is the store's: it picks up what a plain click would sell.</summary>
+    private bool LocksAt(uint oid, int mods)
+        => Locking || SortOn && (mods & SdlKeymod.LAlt) != 0 && oid != InventoryModel.Invalid && !StoreOpen();
+
+    /// <summary>Lock the item to the place it is in, or give that place up when it is locked there; on an empty cell, give up the
+    /// place that waits there.</summary>
+    private void ToggleLock(InvHit h, uint oid)
+    {
+        SortState s = _sort;
+        int was = s.HomeCount;
+        if (oid == InventoryModel.Invalid) s.HomeCount = RustHost.InvHomesUnlockAt(s.Places, h.X, h.Y);
+        else
+        {
+            Gather(it => it.Oid == oid && !it.Ghost);
+            if (s.Count == 0) return;
+            s.HomeCount = RustHost.InvHomesToggle(s.Homes, s.HomeCount, s.Items[0]);
+        }
+        if (oid == InventoryModel.Invalid && s.HomeCount == was) return;
+        UiSound.PlaySelect();
+        SortSaved?.Invoke();
     }
 
     /// <summary>The backpack's items that <paramref name="wanted"/> takes, into the sort's list, each with the flags it had
@@ -189,8 +242,9 @@ internal sealed partial class InventoryWindow
         if (!SortOn || Sorting) return;
         if (GroupsMoving || TakingHere) { Refuse(ItemsOnTheWay); return; }
         if (ServerPolicy.Route("inventory.move") == PolicyRoute.Deny) { Refuse(PolicyDenied); return; }
-        CancelGrab(); CancelHold();
-        _pickedCount = 0;
+        CancelGrab(); CancelHold(); EndLocking();
+        _pickedCount = 0; _sortFor = -1;
+        _band = _scrolling = _lootScrolling = SearchFocused = false;
         _sort.Count = 0; _sort.HomesOnly = homesOnly; _sort.Limit = PageLimit;
         RustHost.InvSortStart(ref _sort.Run, only, PageLimit, _sort.Roles, homesOnly);
     }
@@ -295,27 +349,97 @@ internal sealed partial class InventoryWindow
 
     // ---- what is drawn ----
 
-    private string SortLabel(string idle)
+    private string SortLabel(string idle) => Sorting ? StopText : Locking ? DoneText : idle;
+
+    /// <summary>How far the sort is, for its plate.</summary>
+    private string SortHead()
     {
-        RustSortRun r = _sort.Run;
-        if (r.Phase == 0) return idle;
-        if (r.Phase != RustHost.InvSortRuns) return SortReading;
+        ref RustSortRun r = ref _sort.Run;
+        if (r.Halted != 0) return SortStops;
+        if (r.Phase != RustHost.InvSortRuns) return SortReads;
         int done = Math.Max(0, r.Far - r.Left);
-        if (_sortFor != done * 1000 + r.Far) { _sortFor = done * 1000 + r.Far; _sortText = $"{done} / {r.Far}"; }
+        if (_sortFor != done * 1000 + r.Far)
+        {
+            _sortFor = done * 1000 + r.Far;
+            _sortText = _sort.HomesOnly ? $"Putting back {done} of {r.Far}" : $"Sorting {done} of {r.Far}";
+        }
         return _sortText;
     }
 
-    /// <summary>The locked places in view: a corner mark on each, and an outline round one that waits for its item.</summary>
-    private void EmitHomes(VertexBatch b)
+    /// <summary>Dim what the sort has taken over, or what cannot be locked, and say so on a plate over the worn slots (over the
+    /// grid without them), so that the moves below stay in sight.</summary>
+    private void EmitTaken(VertexBatch over, GlyphAtlas text, GlyphAtlas small)
+    {
+        bool sorting = Sorting;
+        if (!sorting && !Locking) return;
+        const float Dark = 0.6f, Light = 0.3f;
+        Dim(over, _equip, Dark);
+        if (sorting)
+        {
+            Dim(over, _grid, Light); Dim(over, _tabs, Dark); Dim(over, _movePage, Dark); Dim(over, _goldButton, Dark);
+            Dim(over, _refresh, Dark);
+            if (SearchOn) Dim(over, _search, Dark);
+            if (Scrolled && _scroll.On) Fill(over, Sx(_scroll.X0), Sy(_scroll.Y0), Sx(_scroll.X0) + BarW, Sy(_scroll.Y1), PanelBg, Dark);
+            if (LootShown)
+            {
+                Fill(over, LootX, Ly(TitleH), LootX + LootW, Y + LootH, PanelBg, Dark);
+                if (GroupsOn || TakeAllOn)
+                    Fill(over, Lx(GroupsOn ? LootMoveX1 - MoveW : TakeAllX0), Ly(2f), Lx(TakeAllOn ? TakeAllX1 : LootMoveX1), Ly(2f + CloseW), PanelBg, Dark);
+            }
+        }
+
+        Box at = _equip.On ? _equip : _grid;
+        if (!at.On) return;
+        ref RustSortRun r = ref _sort.Run;
+        string head = sorting ? SortHead() : LockHead;
+        string say = !sorting ? LockClick : r.Halted != 0 ? SortLast : SortWaits, how = !sorting ? LockHow : SortHow;
+        float s = S, pad = 10f * s, bar = 4f * s;
+        float w = Math.Max(UiText.Measure(text, head), Math.Max(UiText.Measure(small, say), UiText.Measure(small, how))) + 2f * pad;
+        float h = text.LineHeight + 2f * small.LineHeight + bar + 2.5f * pad;
+        float x0 = (Sx(at.X0) + Sx(at.X1) - w) / 2f, y0 = (Sy(at.Y0) + Sy(at.Y1) - h) / 2f, x1 = x0 + w, y1 = y0 + h, y = y0 + pad;
+        Fill(over, x0, y0, x1, y1, PanelBg, 0.96f);
+        Outline(over, x0, y0, x1, y1, Accent2);
+        Centred(over, text, head, x0, x1, ref y, Hi);
+        if (sorting && r.Far > 0)
+        {
+            float done = Math.Clamp((r.Far - r.Left) / (float)r.Far, 0f, 1f), bx0 = x0 + pad, bx1 = x1 - pad, by = y + pad / 4f;
+            Fill(over, bx0, by, bx1, by + bar, Track);
+            Fill(over, bx0, by, bx0 + (bx1 - bx0) * done, by + bar, Accent2);
+        }
+        y += bar + pad / 2f;
+        Centred(over, small, say, x0, x1, ref y, Tx);
+        if (r.Halted == 0) Centred(over, small, how, x0, x1, ref y, Tx2);
+    }
+
+    private void Dim(VertexBatch b, in Box at, float alpha)
+    {
+        if (at.On) Fill(b, Sx(at.X0), Sy(at.Y0), Sx(at.X1), Sy(at.Y1), PanelBg, alpha);
+    }
+
+    private static void Centred(VertexBatch b, GlyphAtlas atlas, string line, float x0, float x1, ref float y, ChromeCol col)
+    {
+        UiText.Draw(b, atlas, line, (x0 + x1 - UiText.Measure(atlas, line)) / 2f, y + atlas.Ascent, col, float.MaxValue);
+        y += atlas.LineHeight;
+    }
+
+    /// <summary>The locked places in view: a padlock on each, and an outline round one that waits for its item; lit while single
+    /// items are being locked.</summary>
+    private void EmitHomes(VertexBatch b, float s)
     {
         if (!SortOn) return;
-        float c = Cell * S, mark = MathF.Max(4f, 6f * S);
+        float c = Cell * s, m = MathF.Max(7f, MathF.Round(9f * s)), t = MathF.Max(1f, MathF.Round(1.5f * s));
         foreach (RustHome h in _sort.Places)
         {
             if (h.Y / InventoryModel.Rows >= PageLimit || !CellRect(h.X, h.Y, out float x, out float y, h.H)) continue;
-            Fill(b, x + 1f, y + 1f, x + mark + 2f, y + mark + 2f, Border);
-            Fill(b, x + 2f, y + 2f, x + mark + 1f, y + mark + 1f, Accent2);
-            if (Model.ItemAt(h.X, h.Y) < 0) Outline(b, x + 1f, y + 1f, x + h.W * c, y + h.H * c, Accent2, 0.45f);
+            if (Locking) Fill(b, x + 1f, y + 1f, x + h.W * c, y + h.H * c, Accent2, 0.18f);
+            if (Locking || Model.ItemAt(h.X, h.Y) < 0) Outline(b, x + 1f, y + 1f, x + h.W * c, y + h.H * c, Accent2, 0.45f);
+            // The padlock: a plate, the body, and a shackle of three bars.
+            float lx = x + 1f + t, ly = y + 1f + t, mid = ly + MathF.Round(m * 0.45f), side = MathF.Round(m * 0.2f);
+            Fill(b, lx - t, ly - t, lx + m + t, ly + m + t, PanelBg, 0.85f);
+            Fill(b, lx, mid, lx + m, ly + m, Accent2);
+            Fill(b, lx + side, ly, lx + m - side, ly + t, Accent2);
+            Fill(b, lx + side, ly, lx + side + t, mid, Accent2);
+            Fill(b, lx + m - side - t, ly, lx + m - side, mid, Accent2);
         }
     }
 }

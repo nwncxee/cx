@@ -221,6 +221,7 @@ internal sealed partial class InventoryWindow
         CancelHold();
         StopGroups();
         StopSort();
+        EndLocking();
         _band = _pressedPicked = false; _pickedCount = 0;
         _scrolling = _lootScrolling = _passedRight = false; _ownedButtons = 0; SearchFocused = false; _tip.Cut();
         Mover.Cancel();
@@ -375,8 +376,17 @@ internal sealed partial class InventoryWindow
 
     private bool In(in Box b, float px, float py) => b.On && px >= Sx(b.X0) && px < Sx(b.X1) && py >= Sy(b.Y0) && py < Sy(b.Y1);
 
-    /// <summary>What is under (<paramref name="px"/>, <paramref name="py"/>).</summary>
+    /// <summary>What is under (<paramref name="px"/>, <paramref name="py"/>). While a sort runs the pages and items are its own,
+    /// and only what closes, moves or stops answers; the worn slots do not while single items are being locked.</summary>
     public InvHit HitTest(float px, float py)
+    {
+        InvHit h = Under(px, py);
+        if (Locking && h.Kind == InvHitKind.Slot) return new(InvHitKind.Chrome);
+        return !Sorting || h.Kind is InvHitKind.None or InvHitKind.Title or InvHitKind.Close or InvHitKind.Sort or InvHitKind.LootTitle or InvHitKind.LootClose
+            ? h : new(InvHitKind.Chrome);
+    }
+
+    private InvHit Under(float px, float py)
     {
         if (InLootPane(px, py)) return LootHit(px, py);
         if (!Open || px < X || py < Y || px >= X + W || py >= Y + H) return default;
@@ -425,9 +435,11 @@ internal sealed partial class InventoryWindow
     /// <summary>Record that the server has sent the worn slots (from the silent warm-up).</summary>
     public void MarkWornSent() => _wornSent = true;
 
-    /// <summary>The backpack pages with a row on screen.</summary>
+    /// <summary>The backpack pages with a row on screen; while a sort runs, only the one it has the server stream, so that no
+    /// other is asked for.</summary>
     public void BagView(out int first, out int last)
     {
+        if (Sorting && Model.Selected >= 0) { first = last = Model.Selected; return; }
         first = (int)Top / InventoryModel.Rows;
         last = Math.Min(PageLimit - 1, ((int)MathF.Ceiling(Top + ViewRows) - 1) / InventoryModel.Rows);
     }
@@ -658,6 +670,7 @@ internal sealed partial class InventoryWindow
                 Mover.Grab(px, py, 0);
                 return true;
         }
+        if (h.Kind == InvHitKind.Cell && LocksAt(oid, mods)) { ToggleLock(h, oid); return true; }
         if (oid == InventoryModel.Invalid)
         {
             _pickedCount = 0;
@@ -765,21 +778,22 @@ internal sealed partial class InventoryWindow
     }
 
     /// <summary>Keys: typing into a focused search box; Ctrl+F focuses it; Esc closes (or clears and leaves the box,
-    /// or ends a drag, a group's moves or a sort, or closes the open container, as its X does);
-    /// PageUp/PageDown turn a page. <paramref name="mods"/> is the SDL modifier state. Returns consumed.</summary>
+    /// or ends a drag, a group's moves, a sort or the locking of single items, or closes the open container, as its X does);
+    /// PageUp/PageDown turn a page. A sort takes the rest. <paramref name="mods"/> is the SDL modifier state. Returns consumed.</summary>
     public bool Key(uint key, int mods = 0)
     {
         if (!Open) return false;
         if (key == KeyEscape && Targeting() && !SearchFocused) return false;
         if (key == KeyEscape)
         {
-            if (CancelGrab() || CancelHold() || StopGroups() || StopSort()) return true;
+            if (CancelGrab() || CancelHold() || StopGroups() || StopSort() || EndLocking()) return true;
             if (_band || _pickedCount > 0) { _band = false; _pickedCount = 0; return true; }
             if (SearchFocused) { Search = ""; SearchFocused = false; return true; }
             if (LootShown && InventoryKnobs.EscClosesContainerFirst.V) { Act?.Invoke(new InvAction(InvActKind.CloseLoot, Other: Loot.Oid)); return true; }
             Act?.Invoke(new InvAction(InvActKind.Close));
             return true;
         }
+        if (Sorting) return key is KeyPageUp or KeyPageDown || key == KeyF && (mods & SdlKeymod.Ctrl) != 0;
         if (!Dragging && key == KeyF && (mods & SdlKeymod.Ctrl) != 0 && SearchOn && _search.On) { SearchFocused = true; return true; }
         if (SearchFocused)
         {
@@ -1128,7 +1142,7 @@ internal sealed partial class InventoryWindow
         }
         if (h.Kind == InvHitKind.Sort)
         {
-            string say = Sorting ? SortStopTip : SortTip;
+            string say = Sorting ? SortStopTip : Locking ? LockDoneTip : SortTip;
             _tip.Hover(say, say, px, py, py + 16f * S);
             return;
         }

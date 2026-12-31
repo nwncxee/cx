@@ -11,7 +11,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::inventory::{BAG_COLS, BAG_PAGES, BAG_ROWS, InvRect};
-use super::transfer::{ANSWER_MOVED, ANSWER_REFUSED, MOVE_WAIT_MS, STEP_DONE, STEP_PAGE, STEP_PLAN, STEP_SEND, STEP_WAIT};
+use super::transfer::{
+    ANSWER_MOVED, ANSWER_NONE, ANSWER_REFUSED, MOVE_WAIT_MS, STEP_DONE, STEP_PAGE, STEP_PLAN, STEP_SEND, STEP_WAIT, rest,
+};
 
 /// The backpack's pages: one page's cells fit a `u64`, and the pages a `u8`.
 pub const PAGES: usize = BAG_PAGES as usize;
@@ -242,7 +244,8 @@ pub struct SortRun {
     pub unread: u8,
     pub roles: [u8; PAGES],
     pub used: u8,
-    pub _pad: u8,
+    /// The rest after the server's answer is counted in `next_at_ms`.
+    pub rested: u8,
     /// The item in flight, -1 for none, and the cell it was sent to.
     pub current: i32,
     pub at_x: i32,
@@ -443,7 +446,7 @@ impl SortRun {
             return WAIT;
         }
         if self.phase == SORT_READS {
-            return self.read(streamed, now_ms);
+            return self.read(streamed, now_ms, pace_ms);
         }
         for it in items.iter_mut() {
             let r = now.iter().find(|r| r.oid == it.oid).filter(|r| cells(r.x, r.y, it.w, it.h).is_some());
@@ -453,6 +456,9 @@ impl SortRun {
             && let Some(it) = items.get_mut(self.current as usize)
         {
             let there = (it.x, it.y) == (self.at_x, self.at_y);
+            if there || answer != ANSWER_NONE {
+                rest(&mut self.rested, &mut self.next_at_ms, self.sent_at_ms, now_ms, pace_ms);
+            }
             if !there && answer == ANSWER_REFUSED {
                 it.state = SORT_REFUSED;
                 self.refused += 1;
@@ -467,6 +473,10 @@ impl SortRun {
                     return WAIT;
                 }
                 if streamed != page {
+                    if now_ms < self.next_at_ms {
+                        return WAIT;
+                    }
+                    self.next_at_ms = now_ms.saturating_add(pace_ms.max(0));
                     return (STEP_PAGE, -1, 0, page);
                 }
                 // Moved, and gone from there before it showed: used up or put on. It is looked for at the end.
@@ -488,14 +498,14 @@ impl SortRun {
         }
         // Between two pages nothing is worked out: the grid is about to change.
         if streamed < 0 {
-            return if self.ask(0, now_ms).0 == STEP_PAGE { WAIT } else { (STEP_DONE, -1, 0, 0) };
+            return if self.ask(0, now_ms, pace_ms).0 == STEP_DONE { (STEP_DONE, -1, 0, 0) } else { WAIT };
         }
         let Some((i, x, y)) = self.next_move(items, now, streamed, seen).filter(|_| self.budget > 0) else {
             return self.settle(items, now);
         };
         let page = y / BAG_ROWS;
         if page != streamed {
-            return self.ask(page, now_ms);
+            return self.ask(page, now_ms, pace_ms);
         }
         (self.current, self.at_x, self.at_y) = (i as i32, x, y);
         self.sends += 1;
@@ -504,11 +514,12 @@ impl SortRun {
         self.page_at_ms = -1;
         self.sent_at_ms = now_ms;
         self.next_at_ms = now_ms.saturating_add(pace_ms.max(0));
+        self.rested = 0;
         (STEP_SEND, i as i32, x, y)
     }
 
     /// Have the pages sent once each, so that the plan is made from what is there now.
-    fn read(&mut self, streamed: i32, now_ms: i64) -> (u8, i32, i32, i32) {
+    fn read(&mut self, streamed: i32, now_ms: i64, pace_ms: i64) -> (u8, i32, i32, i32) {
         if self.halted != 0 {
             return self.finish(SORT_END_HALTED);
         }
@@ -516,12 +527,17 @@ impl SortRun {
             self.unread &= !(1 << streamed);
             self.page_at_ms = -1;
         }
-        if self.unread == 0 { (STEP_PLAN, -1, 0, 0) } else { self.ask(self.unread.trailing_zeros() as i32, now_ms) }
+        if self.unread == 0 { (STEP_PLAN, -1, 0, 0) } else { self.ask(self.unread.trailing_zeros() as i32, now_ms, pace_ms) }
     }
 
-    fn ask(&mut self, page: i32, now_ms: i64) -> (u8, i32, i32, i32) {
+    /// Have page `page` streamed. The server sends a page whole, so one counts in the pace as a move does.
+    fn ask(&mut self, page: i32, now_ms: i64, pace_ms: i64) -> (u8, i32, i32, i32) {
         if self.page_at_ms < 0 {
+            if now_ms < self.next_at_ms {
+                return WAIT;
+            }
             self.page_at_ms = now_ms;
+            self.next_at_ms = now_ms.saturating_add(pace_ms.max(0));
         }
         if now_ms.saturating_sub(self.page_at_ms) >= PAGE_WAIT_MS { self.finish(SORT_END_PAGE) } else { (STEP_PAGE, -1, 0, page) }
     }
@@ -637,14 +653,28 @@ pub fn meet(homes: &mut [Home], items: &[SortItem]) {
     }
 }
 
-/// Lock each of `items` to the place it is in. A place locked before that one of them covers a part of is given up.
+/// Lock each of `items` to the place it is in, giving up the one it had and those it covers a part of.
 pub fn lock(homes: &mut Vec<Home>, items: &[SortItem]) {
     for it in items.iter().filter(|it| it.at().is_some()) {
-        homes.retain(|h| !overlap(h.at(), it.at()));
+        homes.retain(|h| !overlap(h.at(), it.at()) && (h.oid == 0 || h.oid != it.oid));
         if homes.len() < HOME_MAX {
             homes.push(Home { x: it.x, y: it.y, w: it.w, h: it.h, base: it.base, name_hash: it.name_hash, oid: it.oid });
         }
     }
+}
+
+/// Lock `item` to the place it is in, or give that place up when it is the item's already.
+pub fn toggle(homes: &mut Vec<Home>, item: &SortItem) {
+    let own = |h: &Home| (h.x, h.y) == (item.x, item.y) && item.alike(h) && (h.oid == item.oid || h.name_hash == item.name_hash);
+    match homes.iter().position(own) {
+        Some(k) => drop(homes.remove(k)),
+        None => lock(homes, core::slice::from_ref(item)),
+    }
+}
+
+/// Give up the place that covers the cell (`x`, `y`).
+pub fn unlock_at(homes: &mut Vec<Home>, x: i32, y: i32) {
+    homes.retain(|h| !overlap(h.at(), cells(x, y, 1, 1)));
 }
 
 /// Give up the places on page `page`, or all of them when it is negative.
@@ -795,7 +825,7 @@ mod tests {
             let now = frame * 50;
             match run.step(items, &pack, streamed, seen, answer, now, 500) {
                 (STEP_SEND, i, x, y) => {
-                    assert!(now - last >= 500, "no two moves within the pace");
+                    assert!(now - last >= 500, "no two requests within the pace");
                     last = now;
                     assert_eq!(y / BAG_ROWS, streamed, "only onto the page the server streams");
                     let it = items[i as usize];
@@ -808,6 +838,8 @@ mod tests {
                     }
                 }
                 (STEP_PAGE, _, _, p) => {
+                    assert!(now - last >= 500, "a page counts in the pace");
+                    last = now;
                     streamed = p;
                     asked += (run.phase == SORT_RUNS) as i32;
                 }
@@ -971,6 +1003,72 @@ mod tests {
         let mut run = back(ANYTHING);
         play(&mut run, &mut items, &mut [home(0, 0, 1, 1, 52, 9)], EVERY, 0);
         assert_eq!((at(&items), run.sends, run.stuck), (before, 0, 1));
+    }
+
+    #[test]
+    fn the_sort_rests_twice_as_long_as_the_server_took() {
+        // (the answer comes after, the pace) and when the next move goes out
+        for (took, pace, next) in [(100, 500, 500), (400, 500, 1_200), (1_000, 500, 3_000), (9_000, 500, 14_000), (1_000, 2_500, 3_000), (100, 0, 100)] {
+            let mut items = [item(1, 5, 5, 1, 1), item(2, 7, 5, 1, 1)];
+            let mut pack = rects(&items);
+            let mut r = page(0);
+            r.plan(&mut items, &mut []);
+            assert_eq!(r.step(&mut items, &pack, 0, 1, ANSWER_NONE, 0, pace).0, STEP_SEND);
+            let mut sent = 0;
+            for t in 1..=20_000 {
+                let answer = if t >= took { ANSWER_MOVED } else { ANSWER_NONE };
+                if t == took {
+                    (pack[0].x, pack[0].y) = (0, 0);
+                }
+                if r.step(&mut items, &pack, 0, 1, answer, t, pace).0 == STEP_SEND {
+                    sent = t;
+                    break;
+                }
+            }
+            assert_eq!(sent, next, "answered after {took} ms at a pace of {pace}");
+        }
+    }
+
+    #[test]
+    fn pressing_sort_over_and_over_asks_no_faster() {
+        // A backpack in order: each sort reads its six pages and ends. A second starts the moment the first is over.
+        let mut items = [item(1, 0, 0, 1, 1)];
+        let (pack, mut run) = (rects(&items), all(ANYTHING));
+        let (mut streamed, mut asked) = (0, 0);
+        for t in 0..60_000 {
+            match run.step(&mut items, &pack, streamed, EVERY, ANSWER_NONE, t, 500) {
+                (STEP_PAGE, _, _, p) => (streamed, asked) = (p, asked + 1),
+                (STEP_PLAN, ..) => {
+                    assert_eq!(run.plan(&mut items, &mut []), 0);
+                    run.start(-1, BAG_PAGES, ANYTHING, false);
+                }
+                _ => {}
+            }
+        }
+        assert!((100..=120).contains(&asked), "two a second at most: {asked} in a minute");
+    }
+
+    #[test]
+    fn one_item_is_locked_and_unlocked_by_itself() {
+        let mut homes = Vec::new();
+        let ring = item(1, 3, 2, 1, 1);
+        let sword = item(2, 0, 0, 1, 3);
+        toggle(&mut homes, &ring);
+        toggle(&mut homes, &sword);
+        assert_eq!(homes.len(), 2);
+        toggle(&mut homes, &ring);
+        assert_eq!(homes.iter().map(|h| h.oid).collect::<Vec<_>>(), [2], "a second time gives the place up");
+        // Moved by hand and locked where it is now: the place it had is given up.
+        toggle(&mut homes, &SortItem { x: 5, ..sword });
+        assert_eq!(homes.iter().map(|h| (h.x, h.oid)).collect::<Vec<_>>(), [(5, 2)]);
+        // A helmet put over it takes the place.
+        toggle(&mut homes, &item(3, 4, 1, 2, 2));
+        assert_eq!(homes.iter().map(|h| h.oid).collect::<Vec<_>>(), [3]);
+        // The empty place is given up by any of its cells, and only by those.
+        unlock_at(&mut homes, 6, 2);
+        assert_eq!(homes.len(), 1);
+        unlock_at(&mut homes, 5, 2);
+        assert!(homes.is_empty());
     }
 
     #[test]
@@ -1147,9 +1245,9 @@ mod tests {
         let mut early = page(0);
         early.halt();
         assert_eq!((early.step(&mut items, &pack, 2, 1, ANSWER_NONE, 0, 500).0, early.end), (STEP_DONE, SORT_END_HALTED));
-        // The next sort keeps to the pace of this one.
+        // The next sort keeps to the pace of this one: the rest after an answer that took nine seconds.
         r.start(0, BAG_PAGES, ANYTHING, false);
-        assert_eq!(r.next_at_ms, 500);
+        assert_eq!(r.next_at_ms, 9_100 + 5_000);
     }
 
     #[test]
