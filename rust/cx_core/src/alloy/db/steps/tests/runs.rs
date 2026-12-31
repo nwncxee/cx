@@ -383,7 +383,7 @@ fn a_run_goes_by_the_speed_of_its_object() {
     assert!(t.row(id).flags & flag::POSE_OWED != 0);
 }
 
-/// Sixteen frames of a sixteenth each are the whole to the last bit, and there is no seventeenth in which the older one could still go.
+/// Sixteen frames of a sixteenth each are the whole to the last bit. The engine keeps the older one then, unseen; here it goes.
 #[test]
 fn a_crossfade_that_ends_exactly_ends_the_older_one() {
     let (mut t, id, a) = one();

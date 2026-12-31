@@ -119,7 +119,7 @@ fn runs_ramp_fade_advance_rebind_and_lookat_nan_fixes() {
     let wr = anim_weight_ramp(p1.weight, p1.blend, 0.5, 0.001, p1.done, 0);
     assert!((wr.weight - 0.002).abs() < 1e-6 && wr.crossfaded == 1);
 
-    // Reaching the whole exactly is the end of the crossfade, as going past it is.
+    // Reaching the whole exactly ends the crossfade as going past it does, though in the engine only the latter ends the older ones.
     for (dt, ends, counts) in [(0.125, false, 1), (0.25, true, 1), (0.375, true, 0)] {
         let to = anim_weight_ramp(0.5, 0.5, 0.5, dt, 0, 0);
         assert_eq!((to.weight == 1.0, to.crossfaded, to.evict_older), (ends, counts, u8::from(ends)), "{dt}");

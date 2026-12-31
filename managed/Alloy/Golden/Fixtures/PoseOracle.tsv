@@ -36,8 +36,9 @@
 # who samples them never does.
 #
 # Rows that a changed rule moved:
-# - a crossfade that comes to its end exactly ends the older animations as one that goes past it does; they stayed for good and went on being
-#   posed and heard. In `from one to another: three, 0.125`, `everybody leaves` after it, `lamps that settle` and `a long session`.
+# - a crossfade that comes to its end exactly ends the older animations as one that goes past it does. The engine keeps them then, where nobody
+#   sees them and their events are heard; that was done here too, and is not any more. In `from one to another: three, 0.125`, `everybody
+#   leaves` after it, `lamps that settle` and `a long session`.
 # - whoever plays nothing and is told to look at somebody turns to them at once; the head stayed as it was until something else moved them. In `looks`
 #   and `a long session`.
 # - whoever is told to play a ninth animation plays it, and the oldest add-in makes room, or the oldest of all where there is none; behind eight

@@ -707,7 +707,8 @@ pub fn anim_advance_fade_decrement(blend: f32, fade: f32, dt: f32) -> AnimAdvanc
 }
 
 /// Phase-2 blend weight ramp, NaN/negative-dt safe. A run that reaches the whole ends those before it in that same step, also when it reaches it
-/// exactly: there is no further step of its fade in which it could.
+/// exactly, where the engine keeps them (`Gob::Animate` takes them out above one alone): nobody sees them any more, and only their marks would be
+/// heard.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn anim_weight_ramp(w: f32, blend: f32, fade: f32, dt: f32, done: u8, flags: i32) -> AnimWeightRampOut {
