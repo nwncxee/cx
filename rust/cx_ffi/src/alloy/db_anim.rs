@@ -16,25 +16,19 @@
 use core::mem::size_of;
 
 use cx_core::alloy::db::anim::{
-    ANIM_MAX_RUNS, AnimAdvancePhase, AnimRampOut, AnimRebindOut, AnimVisScaleOut, AnimWeightRampOut,
-    BehaviorPoseOut, DanglyFadeOut, DynMorphPlan, LookAtAnglesOut, LookAtFadeOut, LookAtLimits,
-    RateRankCutoffs, RateStepOut, SkinTailPlan, StitchPackResult, WallBudgetPlan, WeaveNormalOut,
-    anim_advance_fade_decrement, anim_advance_phase1, anim_behavior_is_attach_family,
-    anim_behavior_is_cross_scene_attach, anim_clamp_fade,
-    anim_current_index, anim_gates_allow, anim_insert_index, anim_next_pass, anim_play_init_time,
-    anim_ramp_step, anim_rebind_time, anim_vis_scale_setup, anim_weight_ramp,
-    behavior_navigate_step, behavior_on_a_stick_step, dangly_body_hash_mix, dangly_cell_for,
-    dangly_choose_path, dangly_fade_step, dangly_mean_wind, dangly_near_rest,
-    dangly_part_box_touches, dangly_posed_check, dangly_reach, dangly_sphere_touches_aabb,
-    dangly_wall_budget_check, dangly_wall_pose_held, dangly_wall_source_ok, dyn_morph_plan,
-    dyn_splitmix64, event_collect_window, event_depth_can_enter,
-    lod_levels_from_flags, lookat_angles, lookat_ease, lookat_fade_step, lookat_sanitize_limits,
-    lookat_step_rot, rate_choose_band3, rate_choose_band4, rate_choose_crowd_scale,
-    rate_choose_effective_band, rate_choose_rank_band, rate_compute_rank_cutoffs, rate_rests_dangly,
-    rate_step_time, skin_build_slot_nodes, skin_map_node, skin_name_eq_ascii_ci, skin_name_is_root,
-    skin_palette_tail_plan, skin_slot_count, skin_store_affine, stitch_cell_key_f32,
-    stitch_pack_bone_indices, stitch_pair_key, weave_matrix_near,
-    weave_normal_changed, weave_reortho_tangent,
+    AnimVisScaleOut, BehaviorPoseOut, DanglyFadeOut, DynMorphPlan, LookAtAnglesOut, RateRankCutoffs,
+    SkinTailPlan, StitchPackResult, WallBudgetPlan, WeaveNormalOut, anim_behavior_is_attach_family,
+    anim_behavior_is_cross_scene_attach, anim_vis_scale_setup, behavior_navigate_step,
+    behavior_on_a_stick_step, dangly_body_hash_mix, dangly_cell_for, dangly_choose_path,
+    dangly_fade_step, dangly_mean_wind, dangly_near_rest, dangly_part_box_touches,
+    dangly_posed_check, dangly_reach, dangly_sphere_touches_aabb, dangly_wall_budget_check,
+    dangly_wall_pose_held, dangly_wall_source_ok, dyn_morph_plan, dyn_splitmix64,
+    event_depth_can_enter, lod_levels_from_flags, lookat_angles, rate_choose_band3,
+    rate_choose_band4, rate_choose_crowd_scale, rate_choose_effective_band, rate_choose_rank_band,
+    rate_compute_rank_cutoffs, rate_rests_dangly, skin_build_slot_nodes, skin_map_node,
+    skin_name_eq_ascii_ci, skin_name_is_root, skin_palette_tail_plan, skin_slot_count,
+    skin_store_affine, stitch_cell_key_f32, stitch_pack_bone_indices, stitch_pair_key,
+    weave_matrix_near, weave_normal_changed, weave_reortho_tangent,
 };
 use cx_core::alloy::sims::{Mat4F, QuatXyzw, Vec3F, Vec4F};
 
@@ -90,64 +84,6 @@ unsafe fn checked_bytes<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
 // ===========================================================================
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_anim_run_next_pass(cur_frame: i32) -> i32 {
-    anim_next_pass(cur_frame)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_anim_run_gates_allow(
-    scene_valid: u8,
-    scene_anim_on: u8,
-    obj_flags: u32,
-) -> u8 {
-    u8::from(anim_gates_allow(scene_valid != 0, scene_anim_on != 0, obj_flags))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_db_anim_run_current_index(
-    flags_ptr: *const i32,
-    count: usize,
-) -> i32 {
-    if count > ANIM_MAX_RUNS {
-        return -1;
-    }
-    let Some(flags) = (unsafe { slice_from_raw(flags_ptr, count) }) else {
-        return -1;
-    };
-    anim_current_index(flags, count)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_db_anim_run_insert_index(
-    flags_ptr: *const i32,
-    count: usize,
-    new_flags: i32,
-) -> i32 {
-    if count > ANIM_MAX_RUNS {
-        return -1;
-    }
-    let Some(flags) = (unsafe { slice_from_raw(flags_ptr, count) }) else {
-        return -1;
-    };
-    anim_insert_index(flags, count, new_flags) as i32
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_db_anim_run_ramp_step(
-    cur: f32,
-    target: f32,
-    rate: f32,
-    dt: f32,
-    out: *mut AnimRampOut,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe { *out = anim_ramp_step(cur, target, rate, dt) };
-    1
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p18_db_anim_run_vis_scale_setup(
     cur: f32,
     scale: f32,
@@ -162,99 +98,6 @@ pub unsafe extern "C" fn cxrs_p18_db_anim_run_vis_scale_setup(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_anim_run_clamp_fade(fade_time: f32, clip_len: f32) -> f32 {
-    anim_clamp_fade(fade_time, clip_len)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_anim_run_play_init_time(speed: f32, clip_len: f32, fade: f32) -> f32 {
-    anim_play_init_time(speed, clip_len, fade)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_db_anim_run_rebind_time(
-    cur_time: f32,
-    cur_prev: f32,
-    new_len: f32,
-    is_loop: u8,
-    out: *mut AnimRebindOut,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe { *out = anim_rebind_time(cur_time, cur_prev, new_len, is_loop != 0) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_db_anim_run_advance_phase1(
-    time: f32,
-    rate: f32,
-    blend: f32,
-    flags: i32,
-    done: u8,
-    dt: f32,
-    clip_len: f32,
-    out: *mut AnimAdvancePhase,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe { *out = anim_advance_phase1(time, rate, blend, flags, done, dt, clip_len) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_db_anim_run_advance_fade_decrement(
-    blend: f32,
-    fade: f32,
-    dt: f32,
-    out: *mut AnimAdvancePhase,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe { *out = anim_advance_fade_decrement(blend, fade, dt) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_db_anim_run_weight_ramp(
-    w: f32,
-    blend: f32,
-    fade: f32,
-    dt: f32,
-    done: u8,
-    flags: i32,
-    out: *mut AnimWeightRampOut,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe { *out = anim_weight_ramp(w, blend, fade, dt, done, flags) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_db_anim_lookat_sanitize_limits(
-    yaw_deg: f32,
-    pitch_deg: f32,
-    max_dist: f32,
-    out: *mut LookAtLimits,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe { *out = lookat_sanitize_limits(yaw_deg, pitch_deg, max_dist) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_anim_lookat_ease(dt: f32) -> f32 {
-    lookat_ease(dt)
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p18_db_anim_lookat_angles(
     dx: f32,
     dy: f32,
@@ -265,36 +108,6 @@ pub unsafe extern "C" fn cxrs_p18_db_anim_lookat_angles(
         return 0;
     }
     unsafe { *out = lookat_angles(Vec3F { x: dx, y: dy, z: dz }) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_db_anim_lookat_step_rot(
-    cur_rot: *const QuatXyzw,
-    yaw_deg: f32,
-    pitch_deg: f32,
-    yaw_limit: f32,
-    pitch_limit: f32,
-    ease: f32,
-    out: *mut QuatXyzw,
-) -> u8 {
-    if !ptr_ok(cur_rot) || !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe { *out = lookat_step_rot(*cur_rot, yaw_deg, pitch_deg, yaw_limit, pitch_limit, ease) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_db_anim_lookat_fade_step(
-    weight: f32,
-    dt: f32,
-    out: *mut LookAtFadeOut,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe { *out = lookat_fade_step(weight, dt) };
     1
 }
 
@@ -788,28 +601,6 @@ pub extern "C" fn cxrs_p18_db_anim_event_depth_ok(depth: i32) -> u8 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_db_anim_event_collect_window(
-    times_ptr: *const f32,
-    times_len: usize,
-    from: f32,
-    to: f32,
-    reverse: u8,
-    out_ptr: *mut u32,
-    out_cap: usize,
-) -> usize {
-    if !ranges_disjoint(times_ptr, times_len, out_ptr, out_cap) {
-        return 0;
-    }
-    let Some(times) = (unsafe { slice_from_raw(times_ptr, times_len) }) else {
-        return 0;
-    };
-    let Some(out) = (unsafe { slice_from_raw_mut(out_ptr, out_cap) }) else {
-        return 0;
-    };
-    event_collect_window(times, from, to, reverse != 0, out)
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_db_anim_rate_rests_dangly(rate_on: u8, band: u8) -> u8 {
     u8::from(rate_rests_dangly(rate_on != 0, band))
 }
@@ -896,36 +687,6 @@ pub extern "C" fn cxrs_p18_db_anim_rate_choose_effective_band(
     )
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_db_anim_rate_step_time(
-    dt: f32,
-    held: f32,
-    band: i32,
-    due: i32,
-    pass: i32,
-    root_idx: i32,
-    overdue_same_pass: u8,
-    overdue_flushes: i32,
-    out: *mut RateStepOut,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe {
-        *out = rate_step_time(
-            dt,
-            held,
-            band,
-            due,
-            pass,
-            root_idx,
-            overdue_same_pass != 0,
-            overdue_flushes,
-        );
-    }
-    1
-}
-
 // ===========================================================================
 // Miri-Compatible Alignment, Null, Zero-Len, Aliasing & Roundtrip Tests
 // ===========================================================================
@@ -941,26 +702,7 @@ mod tests {
         let mut b = MisalignedBuf::<128>::zeroed();
         unsafe {
             // Pose / Runs / LookAt / Behavior null & misalignment.
-            assert_eq!(cxrs_p18_db_anim_run_current_index(a.ptr::<i32>(), 2), -1);
-            assert_eq!(cxrs_p18_db_anim_run_current_index(core::ptr::null(), 2), -1);
-            assert_eq!(cxrs_p18_db_anim_run_current_index(core::ptr::null(), 0), -1);
-            assert_eq!(cxrs_p18_db_anim_run_insert_index(a.ptr::<i32>(), 2, 0), -1);
-            assert_eq!(cxrs_p18_db_anim_run_ramp_step(0.0, 1.0, 1.0, 0.1, a.mut_ptr::<AnimRampOut>()), 0);
-            assert_eq!(cxrs_p18_db_anim_run_ramp_step(0.0, 1.0, 1.0, 0.1, core::ptr::null_mut()), 0);
             assert_eq!(cxrs_p18_db_anim_run_vis_scale_setup(1.0, 2.0, 0.5, a.mut_ptr::<AnimVisScaleOut>()), 0);
-            assert_eq!(cxrs_p18_db_anim_run_rebind_time(0.5, 0.5, 2.0, 1, a.mut_ptr::<AnimRebindOut>()), 0);
-            assert_eq!(
-                cxrs_p18_db_anim_run_advance_phase1(0.0, 1.0, 1.0, 0, 0, 0.1, 2.0, a.mut_ptr::<AnimAdvancePhase>()),
-                0
-            );
-            assert_eq!(
-                cxrs_p18_db_anim_run_advance_fade_decrement(1.0, 0.5, 0.1, a.mut_ptr::<AnimAdvancePhase>()),
-                0
-            );
-            assert_eq!(
-                cxrs_p18_db_anim_run_weight_ramp(0.5, 0.5, 1.0, 0.1, 0, 0, a.mut_ptr::<AnimWeightRampOut>()),
-                0
-            );
 
             // Aliasing rejection on skin_build_slot_nodes.
             let mut buf_i32 = [0i32; 4];
@@ -968,11 +710,8 @@ mod tests {
             assert_eq!(cxrs_p18_db_anim_skin_build_slot_nodes(a.ptr::<i32>(), 2, buf_i32.as_mut_ptr(), 4), 0);
 
             // LookAt & Behavior misaligned/null.
-            assert_eq!(cxrs_p18_db_anim_lookat_sanitize_limits(45.0, 30.0, 10.0, a.mut_ptr::<LookAtLimits>()), 0);
             assert_eq!(cxrs_p18_db_anim_lookat_angles(0.0, 1.0, 0.0, a.mut_ptr::<LookAtAnglesOut>()), 0);
             let q = QuatXyzw { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
-            assert_eq!(cxrs_p18_db_anim_lookat_step_rot(&q, 10.0, 0.0, 45.0, 45.0, 0.5, a.mut_ptr::<QuatXyzw>()), 0);
-            assert_eq!(cxrs_p18_db_anim_lookat_fade_step(0.5, 0.1, a.mut_ptr::<LookAtFadeOut>()), 0);
             let v = Vec3F::default();
             assert_eq!(
                 cxrs_p18_db_anim_beh_navigate_step(&v, &q, 0.0, 0.0, 0.0, 0.0, 0.1, a.mut_ptr::<BehaviorPoseOut>()),
@@ -1015,25 +754,8 @@ mod tests {
             assert_eq!(cxrs_p18_db_anim_dangly_wall_budget_check(10, 0, 0, 5, 5, a.mut_ptr::<WallBudgetPlan>()), 0);
             assert_eq!(cxrs_p18_db_anim_dangly_mean_wind(1, 0, 1.0, 0.0, 1.0, 0.0, 1.0, a.mut_ptr::<Vec3F>()), 0);
             assert_eq!(cxrs_p18_db_anim_dyn_morph_plan(0.5, 1.0, 2, 2, a.mut_ptr::<DynMorphPlan>()), 0);
-            let mut ev_buf = [0.5f32; 4];
-            assert_eq!(
-                cxrs_p18_db_anim_event_collect_window(
-                    ev_buf.as_ptr(),
-                    4,
-                    0.0,
-                    1.0,
-                    0,
-                    ev_buf.as_mut_ptr() as *mut u32,
-                    4
-                ),
-                0
-            );
             assert_eq!(
                 cxrs_p18_db_anim_rate_compute_rank_cutoffs(a.mut_ptr::<f32>(), 4, &mut RateRankCutoffs::default()),
-                0
-            );
-            assert_eq!(
-                cxrs_p18_db_anim_rate_step_time(0.016, 0.0, 1, 1, 1, 0, 0, 0, a.mut_ptr::<RateStepOut>()),
                 0
             );
         }
@@ -1046,13 +768,6 @@ mod tests {
             assert_eq!(cxrs_p18_db_anim_skin_slot_count(core::ptr::null(), 0), 0);
             assert_eq!(cxrs_p18_db_anim_skin_name_is_root(b"ROOT".as_ptr(), 4), 1);
             assert_eq!(cxrs_p18_db_anim_skin_name_eq_ci(b"Head".as_ptr(), 4, b"head".as_ptr(), 4), 1);
-
-            // Event window wrap-around round-trip.
-            let ev = [0.25f32, 1.0, 1.75];
-            let mut out = [0u32; 4];
-            let n = cxrs_p18_db_anim_event_collect_window(ev.as_ptr(), ev.len(), 1.5, 0.5, 0, out.as_mut_ptr(), out.len());
-            assert_eq!(n, 2);
-            assert_eq!(&out[..2], &[2, 0]);
 
             // Morph plan zero-period safety + midpoint.
             let mut mp = DynMorphPlan::default();

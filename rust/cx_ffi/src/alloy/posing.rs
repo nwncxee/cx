@@ -143,22 +143,6 @@ pub unsafe extern "C" fn cxrs_posing_forget(t: *mut Poser, id: u64) {
     if id == 0 { tracks.forget_all() } else { tracks.forget(id) }
 }
 
-/// Poses by the request in the head: see [`Posing::pose`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_posing_pose(t: *mut Poser) -> i32 {
-    // SAFETY: the module's.
-    let t = unsafe { &mut *t };
-    t.of.pose::<C>(&t.world)
-}
-
-/// Goes on with the answer C# wrote where the question was.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_posing_answered(t: *mut Poser) -> i32 {
-    // SAFETY: the module's.
-    let t = unsafe { &mut *t };
-    t.of.answered::<C>(&t.world)
-}
-
 /// Place, turn and size that a node of an animation has at a time.
 #[repr(C)]
 pub struct Local {
@@ -208,6 +192,20 @@ mod tests {
         TrackIn {
             times: times.as_ptr(), values: values.as_ptr(), times_n: times.len() as i32, values_n: values.len() as i32, kind, columns, bezier: 0, varies: 1, pad: [0; 6],
         }
+    }
+
+    // what the step of an animated object calls
+
+    unsafe fn pose(t: *mut Poser) -> i32 {
+        // SAFETY: as every call here.
+        let t = unsafe { &mut *t };
+        t.of.pose::<C>(&t.world)
+    }
+
+    unsafe fn answered(t: *mut Poser) -> i32 {
+        // SAFETY: as above.
+        let t = unsafe { &mut *t };
+        t.of.answered::<C>(&t.world)
     }
 
     #[test]
@@ -270,7 +268,7 @@ mod tests {
 
             let request = Request { obj: m as i32, t: 0.5, scale: 1.0, w: 1.0, curved: 1, driven: 1, ..Request::default() };
             (*head).request = request;
-            assert_eq!(cxrs_posing_pose(t), ask::FIT);
+            assert_eq!(pose(t), ask::FIT);
             assert_eq!(((*head).question.obj, (*head).question.model), (m as i32, 7));
             let anim = cxrs_posing_state(t, nodes.as_ptr(), 2, tracks.as_ptr(), 3);
             assert_eq!((cxrs_posing_knows(t, anim), cxrs_posing_knows(t, 0), cxrs_posing_knows(t, anim + 1)), (1, 0, 0));
@@ -279,14 +277,14 @@ mod tests {
             let drives = [0, 1];
             assert_eq!(cxrs_posing_fit(t, 7, anim, null(), 2, 2, 2, null(), 0), 0);
             (*head).question.fit = cxrs_posing_fit(t, 7, anim, drives.as_ptr(), 2, 2, 2, &rest, 1);
-            assert_eq!(cxrs_posing_answered(t), ask::NOTHING);
+            assert_eq!(answered(t), ask::NOTHING);
             assert_eq!((*world.part_pos.add(first), *world.part_lit_radius.add(first + 1)), ([0.5, 1.0, 1.5], 8.0));
             let turn = *world.part_rot.add(first + 1);
             assert!((turn[2] - 0.382_683_43).abs() < 1e-3 && (turn[3] - 0.923_879_5).abs() < 1e-3, "an eighth: {turn:?}");
             assert_eq!(((*head).moved_n, *(*head).moved, (*head).wrote, (*head).placed), (1, m as i32, 1, 1));
             (*head).request = Request { anim, w: 0.5, ..request };
             (*world.part_lit_radius.add(first + 1), (*head).lit) = (4.0, 0);
-            assert_eq!((cxrs_posing_pose(t), *world.part_lit_radius.add(first + 1), (*head).lit), (ask::NOTHING, 6.0, 1));
+            assert_eq!((pose(t), *world.part_lit_radius.add(first + 1), (*head).lit), (ask::NOTHING, 6.0, 1));
 
             let mut at = Local { pos: [9.0; 3], rot: [9.0; 4], scale: 9.0 };
             assert_eq!((cxrs_posing_sample(t, anim, 0, 2.0, 0.5, 1, &raw mut at), at.pos, at.scale), (1, [1.0, 2.0, 3.0], 9.0));
@@ -294,7 +292,7 @@ mod tests {
             assert_eq!(cxrs_posing_sample(t, anim, 2, 0.0, 0.5, 1, &raw mut at) + cxrs_posing_sample(t, 0, 0, 0.0, 0.5, 1, &raw mut at), 0);
             for obj in [-1, OBJECTS as i32, i32::MIN, i32::MAX, 0] {
                 (*head).request.obj = obj;
-                assert_eq!((cxrs_posing_pose(t), cxrs_posing_answered(t), (*head).moved_n), (ask::NOTHING, ask::NOTHING, 0));
+                assert_eq!((pose(t), answered(t), (*head).moved_n), (ask::NOTHING, ask::NOTHING, 0));
             }
 
             let mut held = Held::default();
