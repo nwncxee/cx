@@ -35,6 +35,53 @@ public static unsafe partial class DbAnim
         CompositionDepth(check);
         Reanchored(check);
         LetGoByBehaviour(check);
+        SeenFromAfar(check);
+        SaidAnew(check);
+    }
+
+    /// <summary>The model an object shows from afar is posed by its own nodes. Oracle: <see cref="Chain"/>'s "mid" is at x = 2 after a second, and
+    /// here it is the last node, beside another.</summary>
+    private static void SeenFromAfar(Checker check)
+    {
+        ModelDef near = Chain(), far = Chain();
+        (far.Name, far.Anims) = ("cx_selfcheck_far", []);
+        (far.Nodes[1].Name, far.Nodes[2].Name, far.Nodes[2].Parent) = ("else", "mid", 0);   // a name counts under its own parent alone
+        (far.Nodes[0].Children, far.Nodes[1].Children) = ([1, 2], []);
+        DbId scene = SceneDb.Scenes.Alloc();
+        DbId obj = Subject(near, scene, out int first);
+        for (int p = first; p < first + 3; p++) SceneDb.PartModel[p] = far;
+        (SceneDb.ObjSeamLodModel1[obj.Index], SceneDb.ObjLodShown[obj.Index]) = (far, 1);
+        PlayAnimation(obj, "wave", 1f, RunFlags.NoFadeIn, 0f);
+        _rTime[Slot(obj.Index, 0)] = 1f;
+        Pose(obj, near.Anims[0], Slot(obj.Index, 0), 1f);
+        check.Expect(SceneDb.PartPos[first + 2] == new Vector3(2f, 0f, 0f) && SceneDb.PartPos[first + 1].X == 0f,
+                     $"what is seen from afar moves by its own nodes' names ({SceneDb.PartPos[first + 1]}, {SceneDb.PartPos[first + 2]})");
+        (SceneDb.ObjSeamLodModel1[obj.Index], SceneDb.ObjLodShown[obj.Index]) = (null, 0);
+        Drop(obj);
+        SceneDb.Scenes.Free(scene);
+    }
+
+    /// <summary>An animation that Rust let go is stated again when it plays on.</summary>
+    private static void SaidAnew(Checker check)
+    {
+        ModelDef m = Chain();
+        DbId scene = SceneDb.Scenes.Alloc();
+        DbId obj = Subject(m, scene, out int first);
+        PlayAnimation(obj, "wave", 1f, RunFlags.NoFadeIn, 0f);
+        int s = Slot(obj.Index, 0);
+        _rTime[s] = 0.5f;
+        Pose(obj, m.Anims[0], s, 1f);
+        float before = SceneDb.PartPos[first + 1].X;
+        PoseHeld held = PosesHeld;
+        RestateAnim(m.Anims[0]);
+        check.Expect(PosesHeld.Anims == held.Anims - 1 && PosesHeld.Fits == held.Fits - 1, "an animation that goes takes how it fits with it");
+        _rTime[s] = 1f;
+        Pose(obj, m.Anims[0], s, 1f);
+        check.Expect(before < 2f && SceneDb.PartPos[first + 1].X == 2f && PosesHeld.Anims == held.Anims && PosesHeld.Fits == held.Fits,
+                     $"and comes back when it plays on ({before} then {SceneDb.PartPos[first + 1].X})");
+        RestateAnim(m.Anims[0]);
+        Drop(obj);
+        SceneDb.Scenes.Free(scene);
     }
 
     // Given an effect attached to a node that lives on a creature's appended piece

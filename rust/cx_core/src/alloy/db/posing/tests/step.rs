@@ -1,5 +1,6 @@
 //! What one pose does to a small scene.
 
+use super::super::tracks::ROOM;
 use super::*;
 
 const UP: V3 = [0.0, 0.0, 4.0];
@@ -247,4 +248,49 @@ fn an_animation_that_does_not_add_up_is_refused() {
     let anim = s.state(0);
     assert_eq!(s.p.tracks.fit(1, anim, 0, &[0, 1], 2, 3, &[]), 0, "of another animation");
     assert_eq!(s.p.tracks.fit(1, anim ^ 1 << 21, 0, &[0, 1, 2], 2, 3, &[]), 0, "of one that is gone");
+}
+
+/// A light whose keys are all the same shines as it did before anybody keyed it, whatever the time; one that turns into one that changes is
+/// looked at again although it shines the same just then.
+#[test]
+fn a_lamp_that_does_not_change_is_not_keyed() {
+    let mut s = Stage::new(4, 16);
+    let m = s.model(vec![(node(1, -1, vec![]), PART_KIND_LIGHT, Rest { colour: UP, radius: 0.1, ..NO_REST })]);
+    let (times, same) = ([0.0, 0.3, 0.9], [0.1, 0.1, 0.1]);
+    let tracks = |radii: &[f32]| vec![node(1, -1, vec![track(CTL_LIGHT_COLOR, 3, &times, &UP.repeat(3)), track(CTL_LIGHT_RADIUS, 1, &times, radii)])];
+    s.anims.extend([tracks(&same), tracks(&[0.1, 0.1, 5.0])]);
+    let id = s.make(m);
+    let p = s.part(id, 0);
+    s.pose_as(0, Request { obj: index(id) as i32, t: 0.7, w: 1.0, curved: 1, ..Request::default() });
+    assert_eq!((s.w.part_lit_anim(p), s.w.part_lit_colour(p), s.w.part_lit_radius(p)), (lit::COLOUR | lit::RADIUS, UP, 0.1));
+    assert_eq!((s.marks(p), s.p.head.lit, s.p.head.wrote), (0, 0, 1), "it shines as it did");
+    s.pose(id, 1, 0.0, 1.0);
+    assert_eq!((s.w.part_lit_anim(p) & lit::KEYED, s.marks(p), s.p.head.lit), (lit::KEYED, dirty::MATERIAL, 1));
+}
+
+#[test]
+fn a_mesh_that_only_fades_is_drawn_anew() {
+    let mut s = Stage::new(4, 16);
+    let m = s.chain(&[1]);
+    s.anims.push(vec![node(1, -1, vec![track(CTL_ALPHA, 1, &[0.0], &[0.5])])]);
+    let id = s.make(m);
+    assert!(s.pose(id, 0, 0.0, 1.0).is_empty());
+    assert_eq!((s.marks(s.part(id, 0)), s.p.head.wrote, s.p.head.placed), (dirty::MATERIAL, 1, 0));
+}
+
+/// What is played now stays, though it alone is more than the store is to have.
+#[test]
+fn an_animation_larger_than_the_store_plays() {
+    let mut s = Stage::new(4, 16);
+    let m = s.chain(&[1]);
+    let n = ROOM / 8;
+    let times: Vec<f32> = (0..n).map(|k| k as f32).collect();
+    let values: Vec<f32> = times.iter().flat_map(|&t| [t, 0.0, 1.0]).collect();
+    s.anims.push(vec![node(1, -1, vec![track(CTL_POSITION, 3, &times, &values)])]);
+    let id = s.make(m);
+    for t in [1.0, 2.0, 3.0] {
+        s.pose(id, 0, t, 1.0);
+        assert_eq!(s.w.part_pos(s.part(id, 0)), [t, 0.0, 1.0]);
+    }
+    assert_eq!(s.asked, [ask::FIT], "and is stated once");
 }

@@ -102,6 +102,10 @@ fn a_track_that_is_damaged_has_nothing_or_its_first() {
     b.bezier = true;
     let at = keys(b).number(0, 0.5, none);
     assert!((at - (3.0 * 1.0 * 0.125 + 3.0 * 3.0 * 0.125 + 4.0 * 0.125)).abs() < 1e-6 && *none == 1, "{at}");
+    let mut b = track(0, 3, &[0.0, 1.0], &[[0.0; 3], [9.0; 3], [1.0, 2.0, 3.0], [4.0; 3], [-1.0; 3], [9.0; 3]].concat());
+    b.bezier = true;
+    let at = keys(b).vector(0, 0.5, true, none);
+    assert!((0..3).all(|c| (at[c] - (3.0 * (c + 1) as f32 * 0.125 + 3.0 * 3.0 * 0.125 + 4.0 * 0.125)).abs() < 1e-6) && *none == 4, "{at:?}");
 }
 
 /// Two equal keys are that key all the way, to the bit.
