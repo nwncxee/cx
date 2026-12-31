@@ -2,7 +2,7 @@
 
 Examining something opens a CX window instead of the game's own panel. This covers items, creatures, placeables, doors, traps, spells and feats. The text is what the server sent, line for line, with its colours.
 
-The windows do not block the game. You can keep walking and fighting while they are open.
+The windows do not block the game. You can keep walking and fighting while they are open. One you open from the level-up panel, with the **?** on a feat or a spell, stands over that panel, and **Escape** closes it first.
 
 The name stands at the top beside the picture. Lines that read `name: value`, such as an item's statistics and properties or the facts of a spell, are shown as a table. Only the layout is CX's: the words, their order and what you copy stay as sent.
 

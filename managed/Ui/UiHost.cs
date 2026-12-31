@@ -352,6 +352,21 @@ public static partial class UiHost
         return false;
     }
 
+    /// <summary>Escape while a stock modal panel is up: offered, topmost-first, to the windows opened from that panel
+    /// (<see cref="Window.OverModal"/>), which draw over it.</summary>
+    internal static bool DispatchEscapeOverModal(int sdlMods)
+    {
+        int n = _windows.Count;
+        if (n == 0) return false;
+        Span<RustUiWindowRow> rows = n <= StackRows ? stackalloc RustUiWindowRow[StackRows] : new RustUiWindowRow[n];
+        rows = rows[..n];
+        Span<uint> order = n <= StackRows ? stackalloc uint[StackRows] : new uint[n];
+        Fill(rows, Read.Walk);
+        foreach (Window next in Walk(rows, RustHost.UiPlanLive, UiLayer.UnderGui, order))
+            if (next.OverModal != null && next.OverModal() && TryEscape(next, sdlMods)) return true;
+        return false;
+    }
+
     /// <summary>ADR-0064 Escape pass for windows drawn above NUI (<see cref="UiLayer.Popup"/> then
     /// <see cref="UiLayer.AboveNui"/>): within each band, keyboard owners run before selective/closable windows.</summary>
     internal static bool DispatchEscapeAboveNui(int sdlMods)

@@ -96,6 +96,31 @@ internal static class ExamineSelfCheck
                 check.Expect(shown.Win.PanelBlocked, "a disable that comes after the text takes the window away");
                 shown.Close(sound: false);
             });
+
+        // A feat examined from the level-up panel, which is a stock modal: the window stands in for the stock feat panel,
+        // which opens over the level-up panel and is what Esc closes first.
+        UiHost.Alone(() =>
+        {
+            int modals = 1;
+            var shown = new ExamineWindow(0, static () => true, () => modals);
+            shown.Win.OnEscape = () => { shown.Close(sound: false); return true; };
+            shown.Show(feat, 1, 1);
+            check.Expect(shown.Win.Band == UiLayer.BelowNui, $"a feat examined from the level-up panel shows over it ({shown.Win.Band})");
+            modals = 2;
+            check.Expect(shown.Win.Band == UiLayer.UnderGui && !EscOrderApprovedExamples.Press(modal: true) && shown.Open,
+                "a stock prompt that opens later draws over the window and takes Esc");
+            modals = 1;
+            shown.SettleModals();
+            check.Expect(shown.Win.Band == UiLayer.BelowNui && EscOrderApprovedExamples.Press(modal: true) && !shown.Open,
+                "with the prompt gone, Esc closes the window and never reaches the level-up panel");
+            shown.Show(feat, 1, 2);
+            modals = 0;
+            shown.SettleModals();
+            modals = 1;
+            check.Expect(shown.Win.Band == UiLayer.UnderGui && !EscOrderApprovedExamples.Press(modal: true) && shown.Open,
+                "a stock modal opened after the level-up panel closed is over the window");
+            shown.Close(sound: false);
+        });
         log.Info(check.Ok ? "Examine.SelfCheck: passed" : "Examine.SelfCheck: FAILED");
     }
 

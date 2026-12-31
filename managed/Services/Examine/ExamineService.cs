@@ -179,6 +179,7 @@ public sealed unsafe class ExamineService : IExtenderService
                 return;
             }
             _s.WasInModule = true;
+            foreach (ExamineWindow w in _s.Wins) w.SettleModals();
             while (_s.Inbox.TryDequeue(out ExamineDoc? doc)) Open(doc);
         }
     }

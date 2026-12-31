@@ -277,6 +277,7 @@ public sealed unsafe class UiInputService : IExtenderService
         if (CaptureMay(under) && CX.Services.Nui.NuiWindowKeys.Captures(key, mods)) return true;
         if (key == SdlEscape)
         {
+            if (under.StockModal && !under.Cutscene && UiHost.DispatchEscapeOverModal(mods)) return true;
             if (StockFirst(under)) return false;
             if (CX.Services.NuiItems.ItemDragService.Dragging)
             {

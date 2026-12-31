@@ -69,6 +69,10 @@ public sealed class Window
     /// purchase confirmation) draws over it rather than behind it. Null when the window stays in its own layer.</summary>
     public Func<bool>? DropUnderGui;
 
+    /// <summary>True while this window stands over the stock modal panel that is up because it was opened from it: Esc is
+    /// then offered to it before the panel. Null for a window that leaves Esc to any stock modal.</summary>
+    public Func<bool>? OverModal;
+
     /// <summary>The player's Draw above NUI setting for this window, read every frame so a change moves it at once.
     /// Null for a window with no such setting.</summary>
     public Func<bool>? RaiseAboveNui;
