@@ -69,7 +69,11 @@ public sealed unsafe partial class CasterPass
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static int BakeReserves(int cubes)
     {
-        try { return VkReserveCubes(cubes) ? 1 : VkArmed ? 0 : -1; }
+        try
+        {
+            CasterBakes.Room room = VkReserveCubes(cubes);
+            return room != CasterBakes.Room.None ? (int)room : VkArmed ? 0 : -1;
+        }
         catch (Exception e) { _reuse.Threw ??= ExceptionDispatchInfo.Capture(e); return -1; }
     }
 

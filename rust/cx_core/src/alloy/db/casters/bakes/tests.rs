@@ -17,7 +17,7 @@ extern "C" fn clears_nothing(_: i32, _: i32) -> i32 {
 }
 
 extern "C" fn has_room(_: i32) -> i32 {
-    1
+    reserved::SAME
 }
 
 extern "C" fn has_none(_: i32) -> i32 {
@@ -380,6 +380,37 @@ fn the_cube_of_a_light_that_moves_is_cleared_with_the_maps() {
     assert_eq!(goes(&mut m, 2.0), 6);
     m.ask.flags &= !asks::INVALIDATE;
     assert_eq!(goes(&mut m, 2.5), 0);
+}
+
+/// Another map took over what was baked, and an empty cube is not: nobody knows what is in its place there.
+#[test]
+fn the_cube_of_a_light_that_moves_is_cleared_in_another_map() {
+    std::thread_local!(static CLEARED: core::cell::RefCell<Vec<i32>> = const { core::cell::RefCell::new(Vec::new()) });
+    extern "C" fn notes(_: i32, layer: i32) -> i32 {
+        CLEARED.with_borrow_mut(|c| c.push(layer));
+        1
+    }
+    extern "C" fn has_another(_: i32) -> i32 {
+        reserved::ANOTHER
+    }
+    let mut m = Maps::new();
+    m.ask.clear = notes;
+    let goes = |m: &mut Maps, x: f32, reserve: extern "C" fn(i32) -> i32| {
+        m.ask.reserve = reserve;
+        m.lights = vec![([10.0, 0.0, 2.0], 5.0, 8), ([x, 0.0, 2.0], 5.0, 7)];
+        m.next(&[]);
+        m.cubes();
+        CLEARED.take()
+    };
+    for x in [0.0, 0.5, 1.0] {
+        goes(&mut m, x, has_room);
+    }
+    let slot = (0..CUBES).find(|j| m.w.list.bakes.cube[*j].id == 7).expect("it has a cube") as i32;
+    let its: Vec<i32> = (slot * FACES..(slot + 1) * FACES).collect();
+    // It moves on: only a map that is another one is cleared, and the light that stands keeps what was taken over for it.
+    assert_eq!([goes(&mut m, 1.5, has_room), goes(&mut m, 2.0, has_another), goes(&mut m, 2.5, has_room)], [vec![], its, vec![]]);
+    let b = &m.w.list.bakes;
+    assert_eq!((b.cube[slot as usize].roams, b.cube.iter().find(|c| c.id == 8).map(|c| c.baked)), (1, Some(1)));
 }
 
 #[test]

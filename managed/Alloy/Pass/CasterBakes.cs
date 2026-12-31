@@ -29,12 +29,16 @@ internal static unsafe class CasterBakes
     /// <summary><c>cover::fell</c>.</summary>
     internal enum Fell : byte { Nothing, Held, Baked }
 
+    /// <summary><c>bakes::reserved</c>: what <see cref="Ask.Reserve"/> answers. In another map the cubes that are baked were copied, and
+    /// what is in the others nobody knows.</summary>
+    internal enum Room { None, Same, Another }
+
     /// <summary>What a frame bakes by, for all of its passes.</summary>
     [StructLayout(LayoutKind.Sequential)]
     internal struct Ask
     {
-        /// <summary>Clears a layer of a map, and makes room for so many cubes: 1 when it did, 0 when it did not, and below 0 when
-        /// the device takes no bake any more. Neither may throw.</summary>
+        /// <summary>Clears a layer of a map, 1 when it did and 0 when it did not; and makes room for so many cubes, a
+        /// <see cref="Room"/>. Below 0 when the device takes no bake any more. Neither may throw.</summary>
         public delegate* unmanaged[Cdecl]<int, int, int> Clear;
         public delegate* unmanaged[Cdecl]<int, int> Reserve;
         public Vector3* LightAt;

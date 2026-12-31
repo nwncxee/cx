@@ -61,13 +61,22 @@ pub mod asks {
     pub const LEVELS: u32 = 1 << 11;
 }
 
+/// What [`Ask::reserve`] answers beside 0, for no room.
+pub mod reserved {
+    /// The map had the room.
+    pub const SAME: i32 = 1;
+    /// Another map took its place. It has the cubes that are baked, and what is in the others nobody knows.
+    pub const ANOTHER: i32 = 2;
+}
+
 /// What a frame bakes by, for all of its passes.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Ask {
     /// Clears a layer of a map: 1 when it did, 0 when it did not, and below 0 when the device takes no bake any more.
     pub clear: extern "C" fn(i32, i32) -> i32,
-    /// Makes room for so many cubes in the map of those that stand, and says as much. It may say of cubes that they are not baked.
+    /// Makes room for so many cubes in the map of those that stand, and says as much: see [`reserved`], and below 0 when the device takes
+    /// no bake any more. It may say of cubes that they are not baked.
     pub reserve: extern "C" fn(i32) -> i32,
     /// The lights that cast, by where they are, how far they reach and who they are.
     pub light_at: *const [f32; 3],
@@ -480,6 +489,10 @@ impl Bakes {
     fn reserve(&mut self, a: &Ask, cubes: usize) -> bool {
         let did = (a.reserve)(cubes as i32);
         self.refused |= did < 0;
+        if did == reserved::ANOTHER {
+            // The cube of a light that moves was cleared in the map before, and is baked in neither: it is to be cleared in this one.
+            self.cube.iter_mut().for_each(|c| c.roams = 0);
+        }
         did > 0
     }
 

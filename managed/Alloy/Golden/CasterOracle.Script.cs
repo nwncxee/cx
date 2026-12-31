@@ -17,6 +17,9 @@ internal static partial class RecipeOracle
     internal static List<string> CasterRows(Checker check, ExtenderLog log, StringBuilder? said, AlloyRenderer.StagedBy by = AlloyRenderer.StagedBy.Main, bool inOrder = false)
         => Script.CasterRows(check, log, said, by, inOrder);
 
+    /// <summary>The scene of <see cref="CasterOracle.GrowthSelfCheck"/>, which has no rows in the table.</summary>
+    internal static void CasterGrowth(Checker check, ExtenderLog log) => Script.CasterGrowth(check, log);
+
     private sealed partial class Script
     {
         private CasterPass.ForCheck? _bakes;
@@ -28,6 +31,13 @@ internal static partial class RecipeOracle
             var s = new Script { _inOrder = inOrder, _check = check, _log = log, _said = said, _by = by, _asTheGame = true, _batching = true };
             RunSeats(s.PlayCasters);
             return s._rows;
+        }
+
+        internal static void CasterGrowth(Checker check, ExtenderLog log)
+        {
+            // what is said is said whole, not by a digest
+            var s = new Script { _check = check, _log = log, _said = new StringBuilder(), _by = AlloyRenderer.StagedBy.Main, _asTheGame = true, _batching = true };
+            RunSeats(() => s.Casts("a map that grows", s.CastGrowth));
         }
 
         private void PlayCasters()
@@ -581,6 +591,21 @@ internal static partial class RecipeOracle
                 Folds($"{lamps} lamps, and they stand", 5);
             }
             Lamps.RemoveRange(3, 17); Folds("three are left", 6);
+        }
+
+        /// <summary>Eight lamps, one of them carried, fill the first map; a ninth makes it grow in the middle of a step.</summary>
+        private void CastGrowth()
+        {
+            _ = Hall(); _bakes!.Sizes(2, 20, 20, true);
+            for (int k = 1; k < 8; k++) Lamp(k + 1, new Vector3(2 + 4 * k, 5, 4), 6f);
+            void Carries(int k) { Lamp(1, new Vector3(20 + 0.2f * k, 12, 4)); Fold($"one is carried, {k}"); }
+            for (int k = 0; k < 6; k++) Carries(k);
+            int slot = Enumerable.Range(0, CasterBakes.Cubes).FirstOrDefault(static j => CasterBakes.CubeOf[j].Id == 1 && CasterBakes.CubeOf[j].Roams, -1);
+            Lamp(9, new Vector3(34, 5, 4), 6f); Carries(6);
+            string told = _rows.FindLast(static r => r.StartsWith("bracket\t", StringComparison.Ordinal)) ?? "";
+            _check.Expect(slot >= 0 && told.Contains("copy light cubes ", StringComparison.Ordinal), $"no map grew under a lamp that is carried (slot {slot}): {told}");
+            string[] missing = [.. Enumerable.Range(slot * 6, 6).Select(static l => $"clear light cubes {l}+1").Where(c => !told.Contains(c, StringComparison.Ordinal))];
+            _check.Expect(missing.Length == 0, $"the carried lamp's cube is not empty in the larger map, for want of: {string.Join(", ", missing)}");
         }
 
         // ---- the scenes: many ----

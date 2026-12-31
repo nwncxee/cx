@@ -34,4 +34,16 @@ internal static class CasterOracle
         check.Expect(alone.Count == pool.Count && at == alone.Count, $"the pool leaves `{pool.ElementAtOrDefault(at)}` for `{alone.ElementAtOrDefault(at)}`");
         log.Info(check.Ok ? "CasterOracle.WorkersSelfCheck: passed" : "CasterOracle.WorkersSelfCheck: FAILED");
     }
+
+    /// <summary>A lamp is carried while the cubes move into a larger map. Its own cube is empty, so it is not among those that are copied, and it
+    /// has to be cleared there: else the lamp stands in the shadow of whatever that memory held until it is put down. Oracle: the layers
+    /// of its slot, by name among what the device is told in that frame.</summary>
+    [SelfCheckSuite(SuitePhase.BeforeServices)]
+    internal static void GrowthSelfCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "CasterOracle.GrowthSelfCheck");
+        if (Native.Sym(SymbolMap.AppManager) != IntPtr.Zero) { check.Skip("on-device: the script would run through the session's own seats"); return; }
+        RecipeOracle.CasterGrowth(check, log);
+        log.Info(check.Ok ? "CasterOracle.GrowthSelfCheck: passed" : "CasterOracle.GrowthSelfCheck: FAILED");
+    }
 }
