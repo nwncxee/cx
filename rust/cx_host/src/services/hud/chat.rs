@@ -991,7 +991,7 @@ mod tests {
     #[test]
     fn a_voice_command_is_talk_and_a_tell_stays_a_tell() {
         let _lock = TEST_LOCK.lock();
-        let mut next: fns::HandleServerToPlayerChatFn = engine_server_chat;
+        let mut next = engine_server_chat as *const () as usize as isize;
         SERVER_CHAT_NEXT.store((&raw mut next).cast::<c_void>(), Ordering::Release);
         set_log_ingest_cb(Some(keep_filed));
         FILED.lock().clear();
