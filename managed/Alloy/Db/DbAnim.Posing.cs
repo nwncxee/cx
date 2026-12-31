@@ -86,7 +86,7 @@ public static unsafe partial class DbAnim
     [DllImport("cxrs")] private static extern IntPtr cxrs_posing_new(IntPtr emitters, XformRow* rows, PoseHead** head, int* layout, int n);
     [DllImport("cxrs")] private static extern ulong cxrs_posing_state(IntPtr t, PoseNode* nodes, int nodesN, PoseTrack* tracks, int tracksN);
     [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_posing_knows(IntPtr t, ulong anim);
-    [DllImport("cxrs")] private static extern ulong cxrs_posing_fit(IntPtr t, uint model, ulong anim, int under, int* drives, int drivesN, int bound, int nodes, PoseRest* rests, int restsN);
+    [DllImport("cxrs")] private static extern ulong cxrs_posing_fit(IntPtr t, uint model, ulong anim, int* drives, int drivesN, int bound, int nodes, PoseRest* rests, int restsN);
     [DllImport("cxrs")] private static extern void cxrs_posing_forget(IntPtr t, ulong anim);
     [DllImport("cxrs")] private static extern PoseAsk cxrs_posing_pose(IntPtr t);
     [DllImport("cxrs")] private static extern PoseAsk cxrs_posing_answered(IntPtr t);
@@ -162,13 +162,13 @@ public static unsafe partial class DbAnim
         switch (what)
         {
             case PoseAsk.Fit:
-                if ((q.Far != 0 ? FarModel(i) : SceneDb.ObjModel[i]) is { } model) q.Fit = StateFit(ModelCache.Bind(model, anim), -1);
+                if ((q.Far != 0 ? FarModel(i) : SceneDb.ObjModel[i]) is { } model) q.Fit = StateFit(ModelCache.Bind(model, anim));
                 break;
             case PoseAsk.Piece:
                 if (SceneDb.ObjModel[q.Obj] is not { } piece) break;
                 int under = q.Node < 0 ? 0 : ChildOf(anim, q.Node, piece);
                 if (under < 0 || ModelCache.BindUnder(piece, anim, under) is not { Bound: > 0 } bind) break;
-                q.Fit = StateFit(bind, q.Node);
+                q.Fit = StateFit(bind);
                 break;
             case PoseAsk.Morph:
                 int before = _morphs;
@@ -227,9 +227,8 @@ public static unsafe partial class DbAnim
         return anim.PoseRow;
     }
 
-    /// <summary>States <paramref name="bind"/>, whose model hangs under node <paramref name="under"/> of its animation, or under none when that is
-    /// below 0.</summary>
-    private static ulong StateFit(ModelCache.AnimBinding bind, int under)
+    /// <summary>States <paramref name="bind"/>, which was asked for: Rust knows by its question where in the animation the model hangs.</summary>
+    private static ulong StateFit(ModelCache.AnimBinding bind)
     {
         ulong anim = StateAnim(bind.Anim);
         _posing->Request.Anim = anim;
@@ -248,7 +247,7 @@ public static unsafe partial class DbAnim
             rests.Add(rest);
         }
         fixed (int* node = bind.Node) fixed (PoseRest* at = CollectionsMarshal.AsSpan(rests))
-            return cxrs_posing_fit(_poser, EmitterModels.RowOf(bind.Model), anim, under, node, bind.Node.Length, bind.Bound, bind.Model.Nodes.Length, at, rests.Count);
+            return cxrs_posing_fit(_poser, EmitterModels.RowOf(bind.Model), anim, node, bind.Node.Length, bind.Bound, bind.Model.Nodes.Length, at, rests.Count);
     }
 
     /// <summary>Whether <paramref name="by"/> drives more of the node than where it is, how it is turned, its size, and the alpha and glow of a

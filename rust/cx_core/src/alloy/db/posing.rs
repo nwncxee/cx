@@ -192,6 +192,11 @@ impl Posing {
         self.head.lent()
     }
 
+    /// How animation `anim` fits `model`, which was asked: under the node that the question names, -1 for none. See [`Tracks::fit`].
+    pub fn fit(&mut self, model: u32, anim: u64, drives: &[i32], bound: i32, nodes: usize, rests: &[Rest]) -> u64 {
+        self.tracks.fit(model, anim, self.head.question.node, drives, bound, nodes, rests)
+    }
+
     /// Poses by [`Head::request`]. What C# is asked ([`ask`]), or 0 when it is done.
     pub fn pose<M: Maths>(&mut self, w: &World) -> i32 {
         (self.head.moved_n, self.head.wrote, self.head.placed) = (0, 0, 0);
@@ -334,7 +339,7 @@ impl Posing {
         if let Some(fit) = self.tracks.find(model, self.head.request.anim, -1) {
             return Ok(self.usable(fit));
         }
-        self.head.question = Question { obj: i as i32, far: far.into(), model, ..Question::default() };
+        self.head.question = Question { obj: i as i32, node: -1, far: far.into(), model, ..Question::default() };
         Err(Halt(ask::FIT))
     }
 

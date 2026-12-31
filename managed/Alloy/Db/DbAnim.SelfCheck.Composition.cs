@@ -111,6 +111,7 @@ public static unsafe partial class DbAnim
         int before = PosesHeld.Fits, wrong = 0;
         for (int frame = 0; frame < 40; frame++)
             for (int who = 0; who < People; who++) wrong += Still(who, frame % 2 == 0 ? 0.5f : 1f);
+        check.Expect(_posing->Request.Pass == _frame, "the store hears which walk over the objects it is, by which it knows what is old");
         check.Expect(wrong == 0, $"every piece of every outfit moves with the body ({wrong} did not)");
         check.Expect(PosesHeld.Fits - before == People * Pieces + 1, $"how each fits is held once ({PosesHeld.Fits - before} for {People * Pieces} pieces and the body)");
         void Leaves(int who)

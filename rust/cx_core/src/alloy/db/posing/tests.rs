@@ -251,13 +251,13 @@ impl Stage {
         self.anims[a].iter().position(|n| n.up == under && n.name == name)
     }
 
-    fn fit(&mut self, a: usize, under: i32, root: usize, model: u32) -> u64 {
+    fn fit(&mut self, a: usize, root: usize, model: u32) -> u64 {
         let node = self.binds(a, root, model);
         let bound = node.iter().filter(|&&n| n >= 0).count() as i32;
         let rests: Vec<Rest> = self.models[model as usize - 1].iter().enumerate().map(|(k, m)| Rest { node: k as i32, ..m.2 }).collect();
         let anim = self.state(a);
         self.p.head.request.anim = anim;
-        self.p.tracks.fit(model, anim, under, &node, bound, self.models[model as usize - 1].len(), &rests)
+        self.p.fit(model, anim, &node, bound, self.models[model as usize - 1].len(), &rests)
     }
 
     /// Poses `id` by animation `a`, and answers what it is asked.
@@ -275,9 +275,9 @@ impl Stage {
             assert!(self.asked.len() < 10_000, "it asks without end");
             let q = self.p.head.question;
             let fit = match what {
-                ask::FIT => self.fit(a, -1, 0, q.model),
-                ask::PIECE if q.node < 0 => self.fit(a, -1, 0, q.model),
-                ask::PIECE => self.child(a, q.node, q.model).map_or(0, |root| self.fit(a, q.node, root, q.model)),
+                ask::FIT => self.fit(a, 0, q.model),
+                ask::PIECE if q.node < 0 => self.fit(a, 0, q.model),
+                ask::PIECE => self.child(a, q.node, q.model).map_or(0, |root| self.fit(a, root, q.model)),
                 ask::MORPH => u64::from(self.morphed),
                 _ => unreachable!("it asks what C# knows"),
             };
