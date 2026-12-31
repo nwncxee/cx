@@ -228,7 +228,7 @@ internal sealed partial class InventoryWindow
                          $"safety cancels clear sticky carry (knobOff={cancelledOnKnobOff}, lootClose={cancelledOnLootClose}, target={cancelledOnTarget}, vanish={cancelledOnVanish})");
 
             // Interaction with StoreKnobs.QuickSellClick: single-click quick-sell sells without entering sticky carry,
-            // while containers and Alt+click still sticky-grab and dragging still moves.
+            // while containers still sticky-grab and dragging still moves.
             bool wasStoreEn = Store.StoreKnobs.Enabled.V, wasGuard = Store.StoreKnobs.GuardEquipped.V;
             string wasSell = Store.StoreKnobs.QuickSell.V;
             var savedStoreOpen = w.StoreOpen;
@@ -257,14 +257,7 @@ internal sealed partial class InventoryWindow
                 bool bagStillGrabs = w.StickyDragging && acts.Count == 0;
                 w.CancelGestures();
 
-                acts.Clear();
-                w.MouseButton(true, 1, b.Cx(0), b.Cy(0), SdlKeymod.LAlt);
-                w.MouseButton(false, 1, b.Cx(0), b.Cy(0), SdlKeymod.LAlt);
-                bool altStillGrabs = w.StickyDragging && acts.Count == 0;
-                w.CancelGestures();
-
-                check.Expect(bagStillGrabs && altStillGrabs,
-                             $"quick-sell click mode still lets containers and Alt+click sticky-grab (bag={bagStillGrabs}, alt={altStillGrabs})");
+                check.Expect(bagStillGrabs, $"quick-sell click mode still lets containers sticky-grab (bag={bagStillGrabs})");
             }
             finally
             {

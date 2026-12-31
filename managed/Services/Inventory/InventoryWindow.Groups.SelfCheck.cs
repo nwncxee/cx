@@ -376,6 +376,20 @@ internal sealed partial class InventoryWindow
             w.MouseMove(b.Cx(4), b.Cy(0)); w.MouseButton(false, 1, b.Cx(4), b.Cy(0), 0);
         }
 
+        // Given a potion, a bag and a belt side by side, and an open chest with a mail and a shield
+        // When the player drags with Alt from the potion to the belt, and then from the mail to the shield
+        // Then each time a box picks what it touches; no item is lifted, moved or locked
+        GroupChest(b);
+        b.Acts.Clear();
+        w.MouseButton(true, 1, b.Cx(4), b.Cy(0), SdlKeymod.LAlt); w.MouseMove(b.Cx(7), b.Cy(0));
+        bool boxes = w._band && !w.Carrying;
+        w.MouseButton(false, 1, b.Cx(7), b.Cy(0), SdlKeymod.LAlt);
+        int here = w._pickedCount;
+        w.MouseButton(true, 1, GroupLootX(b, 0), GroupLootY(0), SdlKeymod.LAlt); w.MouseMove(GroupLootX(b, 3), GroupLootY(0));
+        w.MouseButton(false, 1, GroupLootX(b, 3), GroupLootY(0), SdlKeymod.LAlt);
+        check.Expect(boxes && here == 3 && w._pickedCount == 2 && w._pickedLoot && !w.Carrying && w._sort.HomeCount == 0 && b.Acts.Count == 0,
+                     $"with Alt a box starts on an item (box {boxes}, picked {here} and {w._pickedCount}, locked {w._sort.HomeCount}; {Said(b.Acts)})");
+
         // Given three items picked with a box, one of which has since gone into the open chest
         // When the player drags that one
         // Then it alone moves, and the others stay

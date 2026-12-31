@@ -387,7 +387,7 @@ public sealed unsafe class StoreService : IExtenderService
     internal static string SellTooltipLine(uint oid)
     {
         if (!StoreKnobs.Tooltips.V || !RustHost.StoreIsOpen()) return "";
-        if (InventoryService.Protects(oid)) return "Locked in its place: it will not be sold";
+        if (InventoryService.Protects(oid)) return $"Locked: it will not be sold. {InventoryWindow.UnlockHow}";
         if (!RustHost.StoreSellQuote(oid, out RustStoreSellQuote q)) return "";
         return FormatSellTooltip(in q, StoreKnobs.Enabled.V, StoreKnobs.GuardEquipped.V,
                                  StoreKnobs.QuickSellHint, StoreKnobs.MultiSell.V ? StoreKnobs.MultiSellHint : "");

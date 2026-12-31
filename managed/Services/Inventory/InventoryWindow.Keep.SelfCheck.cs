@@ -83,7 +83,7 @@ internal sealed partial class InventoryWindow
         string tip = w._tip.Text;
         w.MouseMove(5000f, 5000f);
         check.Expect(before == 0 && shown == 1 && icons[0] is { CellsW: 1, CellsH: 3, Alpha: GhostAlpha } && w.GhostAt((int)icons[0].Oid).NameText == "Item"
-                     && tip == $"Item\nThis place is locked for it. {UnlockHow}" && server.Sent.Count == 0 && saved == 1,
+                     && tip == $"Item\n{WaitsHow}" && server.Sent.Count == 0 && saved == 1,
                      $"an empty place shows its item (before {before}, shown {shown}, saved {saved} times; '{tip}'; {server.Moves()})");
 
         // Given the sword gone

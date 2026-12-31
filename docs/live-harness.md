@@ -374,8 +374,8 @@ and types that name in the search box. The server must send every page; `found.p
 
 `inventory_group_regression.sh` runs the showcase `invgroup`, a chest of ten items of several sizes and an empty magic
 bag. The keys move the chest's page into the closed bag, out of it into the chest, to the backpack's second and third
-pages, and back. The server must answer every move, refuse none, and count the items in the chest, the bag or the
-backpack each time. NWScript cannot read an item's cell, so the layout is in the screenshots.
+pages, and back, and last drag a box with Alt from one item in the chest and those in it to the backpack. The server must answer
+every move, refuse none, and count the items in the chest, the bag or the backpack each time. NWScript cannot read an item's cell, so the layout is in the screenshots.
 
 `inventory_sort_regression.sh` runs the showcase `invsort`, a backpack of items of several sizes with holes between them.
 The keys sort all pages twice, lock one item, drag it onto another page and have it put back. The second sort must send
@@ -385,8 +385,8 @@ in the screenshots.
 `inventory_lock_regression.sh` runs the showcase `invlock`: a sword, an armor, a helmet and a potion, which the keys sort and
 lock. The script drops the sword and picks it up, takes items away and gives like ones, and then does that with the sword six times
 in a row. Each gained item must go back to its place in one move, and the sword no more than three times in all. Then a store opens, and
-the locked sword must stay through a drag onto the store, a quick sell and the Sell of its menu, and sell once it is unlocked. `ghosts.png` shows the four
-empty places.
+the locked sword must stay through a drag onto the store, a quick sell and the Sell of its menu, and sell once Alt+click has
+unlocked it. So must the potion. `ghosts.png` shows the four empty places.
 
 `inventory_order_regression.sh` runs the showcase `invorder`, a backpack with part stacks of the same items, two pairs that only
 look the same, and one item worth more than the rest. The keys pick Value, Bottom right and Merge stacks in the Sort menu and sort all

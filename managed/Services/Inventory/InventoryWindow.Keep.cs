@@ -37,7 +37,8 @@ internal sealed partial class InventoryWindow
     /// <summary>The most items looked at in one frame: each is a few engine calls.</summary>
     private const int KeepLooksPerFrame = 8;
     private const float GhostAlpha = 0.35f;
-    internal const string UnlockHow = "To unlock it, press Sort in the inventory, pick Lock or unlock single items and click its place.";
+    internal const string UnlockHow = "Alt+click its place to unlock it.";
+    private const string WaitsHow = "This place is locked for it. Alt+click to unlock it.";
 
     private readonly KeepState _keep = new();
 
@@ -274,7 +275,7 @@ internal sealed partial class InventoryWindow
             RustGhost g = GhostAt(i);
             if (g.Print == 0) return null;
             ulong of = g.Print ^ (ulong)(h.Y * InventoryModel.Cols + h.X + 1);
-            if (_keep.TipFor != of) (_keep.TipFor, _keep.Tip) = (of, $"{g.NameText}\nThis place is locked for it. {UnlockHow}");
+            if (_keep.TipFor != of) (_keep.TipFor, _keep.Tip) = (of, $"{g.NameText}\n{WaitsHow}");
             return _keep.Tip;
         }
         return null;

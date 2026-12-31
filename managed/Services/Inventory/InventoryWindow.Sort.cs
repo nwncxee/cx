@@ -278,10 +278,16 @@ internal sealed partial class InventoryWindow
         return was;
     }
 
-    /// <summary>Whether a press on a cell of the backpack locks or unlocks what is there: any while single items are being locked,
-    /// else one on an item with Alt. With a store open Alt is the store's: it picks up what a plain click would sell.</summary>
-    private bool LocksAt(uint oid, int mods)
-        => Locking || SortOn && (mods & SdlKeymod.LAlt) != 0 && oid != InventoryModel.Invalid && !StoreOpen();
+    /// <summary>Whether a click on a cell of the backpack locks or unlocks what is there: any while single items are being locked,
+    /// else one with Alt.</summary>
+    private bool LocksAt(int mods) => Locking || SortOn && (mods & SdlKeymod.LAlt) != 0;
+
+    /// <summary>After a box: one of a single empty cell was a click there, which gives up the place that waits in it.</summary>
+    private void UnlockWaiting()
+    {
+        if (_bandLoot || _pickedCount > 0 || _bandX0 != _bandX1 || _bandY0 != _bandY1) return;
+        ToggleLock(new InvHit(InvHitKind.Cell, X: _bandX0, Y: _bandPage * InventoryModel.Rows + _bandY0), InventoryModel.Invalid);
+    }
 
     /// <summary>Lock the item to the place it is in, or give that place up when it is locked there; on an empty cell, give up the
     /// place that waits there.</summary>
