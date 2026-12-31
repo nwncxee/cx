@@ -476,7 +476,10 @@ internal static partial class FluidWater
                 $"waist-deep wading raises relative wet height to 1.15m (topZ={topDeep:F2})");
 
             // Frame 3: climb onto dry bank at Z=3.0 -> stops being inWater, starts dripping, packs negative-radius mover.
+            // With no mesh to drip from it drips round its middle, and from no higher than its box, whose top is at 4.0.
             SceneDb.ObjWorld[wi] = Matrix4x4.CreateTranslation(15f, 5f, 3.00f);
+            SceneDb.HitObjBMin[wi] = new Vector3(14.7f, 4.7f, 3.0f);
+            SceneDb.HitObjBMax[wi] = new Vector3(15.3f, 5.3f, 4.0f);
             Frame(sc, 102, new Vector3(15f, 5f, 3.00f), Vector2.Zero, 0f, 0.05f);
             TryGetWetState(wi, out float wetExit, out float topExit, out float dripExit, out bool inWExit);
             PackBlock(out FluidBlock fbDrip, 0, consumeReset: true);
@@ -486,7 +489,8 @@ internal static partial class FluidWater
                 if (fbDrip.MoverPos[m].W < -0.01f && fbDrip.MoverVel[m].Y > 0.9f && fbDrip.MoverVel[m].Z > 0.9f)
                 {
                     foundDripMover = MathF.Abs(fbDrip.MoverPos[m].X - 15f) < 1e-3f
-                                  && MathF.Abs(fbDrip.MoverVel[m].X - 4.15f) < 0.05f;
+                                  && MathF.Abs(fbDrip.MoverVel[m].X - 4.0f) < 1e-3f
+                                  && MathF.Abs(fbDrip.MoverVel[m].W - 3.14f) < 1e-3f;
                     break;
                 }
             }
@@ -494,16 +498,42 @@ internal static partial class FluidWater
                       && MathF.Abs(topExit - 4.15f) < 0.02f && foundDripMover,
                 $"emerging onto dry land activates dripping mover with world wetTopZ=baseZ+1.15m (wet={wetExit:F3}, topZ={topExit:F2}, drip={dripExit:F3}, mover={foundDripMover})");
 
+            // With a mesh, one vertex 0.3 m to its side and 0.9 m up: a drop leaves that vertex, not the air round the middle.
+            Vector4 dripAt = default, dripSpan = default;
+            if (SceneDb.Parts.AllocRange(1, out int hand))
+            {
+                SceneDb.PartObj[hand] = wader;
+                SceneDb.PartKindOf[hand] = PartKind.Mesh;
+                SceneDb.PartMeshDef[hand] = new MeshDef { Positions = new[] { new Vector3(0.3f, 0f, 0f) }, BMax = new Vector3(0.3f, 0f, 0f) };
+                SceneDb.PartEnabled[hand] = true;
+                SceneDb.PartMerged[hand] = false;
+                SceneDb.PartLodTree[hand] = 0;
+                SceneDb.PartWorld[hand] = Matrix4x4.CreateTranslation(15f, 5f, 3.9f);
+                (SceneDb.ObjPartFirst[wi], SceneDb.ObjPartCount[wi]) = (hand, 1);
+                Frame(sc, 103, new Vector3(15f, 5f, 3.00f), Vector2.Zero, 0f, 0.01f);
+                PackBlock(out FluidBlock fbBody, 0, consumeReset: true);
+                for (int m = 0; m < fbBody.Counts.X && m < MaxMovers; m++)
+                    if (fbBody.MoverPos[m].W < -0.01f) (dripAt, dripSpan) = (fbBody.MoverPos[m], fbBody.MoverVel[m]);
+                (SceneDb.ObjPartFirst[wi], SceneDb.ObjPartCount[wi]) = (0, 0);
+                SceneDb.PartMeshDef[hand] = null;
+                SceneDb.PartKindOf[hand] = PartKind.Dummy;
+                SceneDb.PartObj[hand] = default;
+                SceneDb.Parts.FreeRange(hand);
+            }
+            check.Expect(MathF.Abs(dripAt.X - 15.3f) < 1e-3f && MathF.Abs(dripAt.Y - 5f) < 1e-3f && dripAt.W > -0.05f
+                      && MathF.Abs(dripSpan.X - 3.9f) < 1e-3f && MathF.Abs(dripSpan.W - 3.9f) < 1e-3f,
+                $"a wet body drips from its mesh (at {dripAt}, span {dripSpan})");
+
             // Dry for 30 s: wetness ~0.50, drip rate ~0.25 (quadratic taper).
             for (int s = 0; s < 30; s++)
-                Frame(sc, 103 + s, new Vector3(15f, 5f, 3.00f), Vector2.Zero, 0f, 1.0f);
+                Frame(sc, 104 + s, new Vector3(15f, 5f, 3.00f), Vector2.Zero, 0f, 1.0f);
             TryGetWetState(wi, out float wetMid, out _, out float dripMid, out _);
             check.Expect(MathF.Abs(wetMid - 0.50f) < 0.03f && MathF.Abs(dripMid - 0.25f) < 0.04f && HasActiveDrips,
                 $"after 30s drying wetness is ~0.50 and drip rate tapers quadratically to ~0.25 (wet={wetMid:F3}, drip={dripMid:F3})");
 
             // Dry for another 30 s: completely dry and evicted cleanly.
             for (int s = 0; s < 30; s++)
-                Frame(sc, 133 + s, new Vector3(15f, 5f, 3.00f), Vector2.Zero, 0f, 1.0f);
+                Frame(sc, 134 + s, new Vector3(15f, 5f, 3.00f), Vector2.Zero, 0f, 1.0f);
             check.Expect(!HasAnyWet && !HasActiveDrips && !IsObjectWet(wi) && PackExt2Y(5f, wi) == 5f,
                 $"after 60s total drying object returns cleanly to dry (wetCount={WetObjectCount}, drips={HasActiveDrips})");
         }
@@ -514,6 +544,7 @@ internal static partial class FluidWater
             SceneDb.SceneIsWorld[sci] = false;
             SceneDb.ObjVisible[wi] = false;
             SceneDb.ObjVisible[bi] = false;
+            (SceneDb.HitObjBMin[wi], SceneDb.HitObjBMax[wi]) = (new Vector3(1f), new Vector3(-1f));
             SceneDb.ObjFlags[wi] = ObjFlag.None;
             SceneDb.ObjFlags[bi] = ObjFlag.None;
             SceneDb.ObjKindOf[wi] = ObjKind.Free;

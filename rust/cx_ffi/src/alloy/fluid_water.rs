@@ -7,6 +7,7 @@
 use alloc::boxed::Box;
 use core::mem::size_of;
 
+use cx_core::alloy::sims::body_drips::drip_spot;
 use cx_core::alloy::sims::fluid_water::{
     BuoyancyStepOut, BuoyancyTableEntry, FluidBlockRaw, FluidFlowParamsRaw, FluidFrameSummary,
     FluidWaterCore, MAX_CELL_COORD, MAX_MOVERS, MAX_SUBSTEPS_CAP, MAX_UBO_BLOCK_BYTES,
@@ -396,6 +397,26 @@ pub extern "C" fn cxrs_fluid_water_pack_wet_ext2y(
     wet_top_z_m: f32,
 ) -> u32 {
     pack_wet_ext2_y_f32(base_low4, level_ms, wet_top_z_m)
+}
+
+/// The part drop `nth` of `frame` leaves body `who` from, whose `n` parts are `sizes` large, and into `along` how far
+/// along that part's vertices. Returns `-1` for a body of no size and for a bad pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_drip_spot(
+    sizes: *const f32,
+    n: usize,
+    who: u32,
+    frame: u32,
+    nth: u32,
+    along: *mut f32,
+) -> i32 {
+    if along.is_null() || !along.is_aligned() {
+        return -1;
+    }
+    let Some(sizes) = (unsafe { slice_from_raw(sizes, n) }) else { return -1 };
+    let Some((part, at)) = drip_spot(sizes, who, frame, nth) else { return -1 };
+    unsafe { along.write(at) };
+    i32::try_from(part).unwrap_or(-1)
 }
 
 /// Compute camera lens submersion fraction in `[0..=1000]` milli-units across the near-plane + wave band.
@@ -1635,6 +1656,17 @@ mod tests {
             assert_eq!(packed & 0xF, 0b0101);
             assert_eq!((packed >> 4) & 63, 63);
             assert_eq!(cxrs_fluid_water_pack_wet_ext2y(0b0101, 0, wet_out.wet_top_z), 0b0101);
+
+            // Where a drop leaves a body: guards, a body of no size, and the one part that has any.
+            let mis_sizes = MisalignedBuf::<64>::zeroed();
+            let mut along = -1.0f32;
+            assert_eq!(cxrs_fluid_water_drip_spot(core::ptr::null(), 2, 1, 1, 0, &raw mut along), -1);
+            assert_eq!(cxrs_fluid_water_drip_spot(mis_sizes.ptr::<f32>(), 2, 1, 1, 0, &raw mut along), -1);
+            assert_eq!(cxrs_fluid_water_drip_spot([1.0f32].as_ptr(), 1, 1, 1, 0, core::ptr::null_mut()), -1);
+            assert_eq!(cxrs_fluid_water_drip_spot([0.0f32; 2].as_ptr(), 2, 1, 1, 0, &raw mut along), -1);
+            assert_eq!(along, -1.0);
+            assert_eq!(cxrs_fluid_water_drip_spot([0.0f32, 2.0].as_ptr(), 2, 1, 1, 0, &raw mut along), 1);
+            assert!((0.0..1.0).contains(&along));
 
             // Underwater camera & split-lens FFI exports.
             assert_eq!(cx_fluid_camera_submerge_frac_milli(5_000, 2_000, 200, 650), 0);

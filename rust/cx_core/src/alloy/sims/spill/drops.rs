@@ -87,11 +87,11 @@ pub(super) struct Splat {
 
 /// A small counter-based generator: a pour looks the same each time it is replayed.
 #[derive(Clone, Copy)]
-pub(super) struct Dice(pub(super) u32);
+pub(in crate::alloy::sims) struct Dice(pub(in crate::alloy::sims) u32);
 
 impl Dice {
     /// The next number in 0..1.
-    pub(super) fn roll(&mut self) -> f32 {
+    pub(in crate::alloy::sims) fn roll(&mut self) -> f32 {
         self.0 = self.0.wrapping_add(0x9E37_79B9);
         let mut z = self.0;
         z = (z ^ (z >> 16)).wrapping_mul(0x21F0_AAAD);

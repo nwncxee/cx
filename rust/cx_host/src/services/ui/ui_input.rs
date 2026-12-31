@@ -636,6 +636,9 @@ impl RustService for UiInputRustService {
             }
         }
 
+        #[cfg(all(windows, not(miri)))]
+        super::focus_watch::init(ctx);
+
         ctx.log.info(if hooked {
             "UiInputService: input capture owned (keys/mouse/focus) -- routing through the UiHost arbiter"
         } else {

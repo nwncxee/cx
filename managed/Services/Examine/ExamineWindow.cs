@@ -46,19 +46,25 @@ internal sealed class ExamineWindow
     private int _cellsW, _cellsH, _wordFrom, _wordTo;
     private bool _selecting, _byWord;
     private Hot _hot, _pressed;
+    private readonly Func<int> _modalPanels;
+    /// <summary>How many stock modal panels the window stands over: those up when it was last shown, less any closed since.
+    /// One that opens later draws over the window.</summary>
+    private int _overModals;
 
     internal bool Open => Doc != null;
 
-    internal ExamineWindow(int index, Func<bool> visible)
+    internal ExamineWindow(int index, Func<bool> visible, Func<int>? modalPanels = null)
     {
         Index = index;
+        _modalPanels = modalPanels ?? Native.ModalPanels;
         Win = new Window(0, 0, 0, 0)
         {
             Layer = UiLayer.BelowNui,
             Focusable = false,
             CapturesPointer = true,
             RaiseOnPress = true,
-            DropUnderGui = Native.ModalPanelUp,
+            DropUnderGui = () => _modalPanels() > _overModals,
+            OverModal = () => Open && visible() && _modalPanels() <= _overModals,
             ServerOpened = () => ServerOpened,
             PanelTarget = () => Doc?.Oid ?? GuiPanels.AnyTarget,
             HitTestOverride = (x, y) => Open && visible() && Win!.Contains(x, y),
@@ -86,6 +92,7 @@ internal sealed class ExamineWindow
         if (!same || Doc!.Runes.Count != doc.Runes.Count) { Sel.Clear(); _selecting = false; }
         if (!same) { _scroll.Reset(); Pinned = false; Against = ""; }
         Doc = doc; Subject = subject; Stamp = stamp;
+        _overModals = _modalPanels();
         _laid = null;
         Win.StandsFor = doc.Panel;
         ServerOpened = doc.OverDisable;
@@ -98,6 +105,9 @@ internal sealed class ExamineWindow
         Retitle();
         WindowOpenFade.PlayOpenClose(wasOpen && same, true);
     }
+
+    /// <summary>Once a frame: a stock modal panel that closed is no longer one the window stands over.</summary>
+    internal void SettleModals() => _overModals = Math.Min(_overModals, _modalPanels());
 
     internal void Close(bool sound = true)
     {

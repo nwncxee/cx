@@ -28,6 +28,8 @@ internal struct BonePalette { private Matrix4x4 _e; }
 internal struct DrawRecordBlock
 {
     public Matrix4x4 Model;
+    /// <summary><c>Dissolve</c> is 1 where the keyhole cuts the part, else 0. While the part fades before the camera it lies past
+    /// them by half the alpha its shadow keeps (<c>cx_castalpha.glsl</c>).</summary>
     public float Cos, Sin, Dissolve, Alpha;
     /// <summary>The material's ambient colour; w its <c>DisplacementOffset</c>.</summary>
     public float AmbR, AmbG, AmbB, AmbW;

@@ -74,6 +74,12 @@ impl SdlRawEvent {
         unsafe { self.read::<u32>(0x00) }
     }
 
+    /// `SDL_GetTicks` when SDL queued the event; 0 in one that never went through the queue.
+    #[inline]
+    pub unsafe fn timestamp(self) -> u32 {
+        unsafe { self.read::<u32>(0x04) }
+    }
+
     #[inline]
     pub unsafe fn window_kind(self) -> u8 {
         unsafe { self.read::<u8>(0x0C) }

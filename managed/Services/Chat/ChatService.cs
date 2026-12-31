@@ -141,7 +141,7 @@ public sealed unsafe partial class ChatService : IExtenderService
         {
             string raw = ClipIngested(RustHost.ReadLatin1Bytes(rawPtr, rawLen));
             if (channel != engineChannel && TellLog.Allow(Environment.TickCount64, _log))
-                _log?.Info($"[chat] dm-channel ingest: minor=0x{minor:x} ch=0x{engineChannel:x}->0x{channel:x} chars={raw.Length}");
+                _log?.Info($"[chat] refiled ingest: minor=0x{minor:x} ch=0x{engineChannel:x}->0x{channel:x} chars={raw.Length}");
             string portraitRef = hasPortrait != 0 ? RustHost.ReadAsciiBytes(portraitPtr, portraitLen) : "";
             // Outbound Tell echoes: the server sends back a plain tell with speaker = self and no recipient
             // anywhere in it (nwserver SendServerToPlayerChatMessage case 4), so the name comes from what we sent.

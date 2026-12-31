@@ -55,9 +55,6 @@ public sealed unsafe partial class CasterPass
         int gen = AlloyRenderer.CasterGen;
         if (gen != _sky.Gen) { _sky.Gen = gen; _sky.GenAt = _frameSeq; }
         bool settled = _frameSeq - _sky.GenAt >= SkySettleFrames;
-        // ponytail: a tile fade turns its caster off, so a re-render landing while the camera has faded a
-        // roof away misses it and the space under it brightens until the next one. The settle makes that
-        // coincidence rare; the upgrade is a submit that ignores the fade for this view alone.
         bool stale = _frameInvalidate || !SkyFresh || !fit.Vp.Equals(_sky.Key.Vp) || (gen != _sky.KeyGen && settled);
         if (!stale) { _sky.Held++; return true; }
         // Full detail and the STATIC set, for the cover map's reason: this is read as geometry, not as a

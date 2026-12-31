@@ -91,8 +91,9 @@ uniform vec4 uHlColor;
 #endif
 #ifdef CX_CAST
 // Shadow caster twins run the same ordered 4x4 Bayer dither as the plain masked stage on the
-// stage's own computed coverage x d.rot.w, so soft-alpha blended custom shaders cast proportional shadows.
+// stage's own computed coverage x CxCastAlpha, so soft-alpha blended custom shaders cast proportional shadows.
 uniform int uCastDither;
+#include "cx_castalpha.glsl"
 float CxCastHash(uvec2 p)
 {
     const float m[16] = float[16](0., 8., 2., 10., 12., 4., 14., 6., 3., 11., 1., 9., 15., 7., 13., 5.);

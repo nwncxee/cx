@@ -33,6 +33,9 @@ the cleanup that earned it.
   functions call `reset_for_test()` (directly or through a local test helper), every such test must acquire a shared
   test mutex (`static TEST_LOCK: SpinMutex<()> = SpinMutex::new(());` / `.lock()`) so parallel `cargo test` cannot
   race on global state.
+- `rust-slot-cells.sh`: under `rust/`, a slot that `read_slot` reads, given a local cell whose function address was never
+  exposed (`as usize`, `expose_provenance()`), fails. Such a cell runs fine natively and is undefined behaviour, which
+  otherwise only Miri finds, in CI. `python3 tools/gates/rust-slot-cells.py --self-test` runs it on known cells.
 - `gl-confined.sh`: a file named in CX0003's `Allowed` that is not in the tree fails. The RULE -- GL only in
   the files that keep it -- is CX0003 (`tools/analyzers/EngineGl.cs`), which the compiler checks because it can
   tell a constant from an entry point and an `Init` guard from a call; this gate does the one thing the compiler

@@ -76,7 +76,11 @@ internal static partial class RecipeOracle
             _stage.Classed(SlotOf(PartOf(x)), AlloyClass.Water); _stage.Classed(SlotOf(PartOf(y)), AlloyClass.Water);
             SceneDb.PartDissolve[PartOf(x)] = 0.5f;
             _stage.Anew();
-            Says("water the camera looks through", PartOf(x), Fact.Dissolves); Says("water it does not", PartOf(y), 0);
+            Says("a pool the camera looks through", PartOf(x), 0); Says("water it does not", PartOf(y), 0);
+            // the pass that reads a box writes it anew from the mesh, which lies flat
+            void Boxed(Vector3 size) { ref Box b = ref AlloyRenderer._oBox[SlotOf(PartOf(x))]; b.Max = b.Min + size; _stage!.Anew(); }
+            Boxed(new Vector3(10f, 1f, 5f)); Says("a fall the camera looks through", PartOf(x), Fact.Dissolves);
+            Boxed(new Vector3(10f, 10f, 5f)); Says("a pool with the fall into it", PartOf(x), 0);
             SceneDb.PartDissolve[PartOf(x)] = 1f;
             // two that a rig poses, and one of them hangs
             int s = AlloyRenderer.DbAllocBone();

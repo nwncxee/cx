@@ -1066,7 +1066,8 @@ public sealed unsafe partial class AlloyRenderer
         Vector4 tint = SceneDb.ObjTint[o];
         float castAlpha = SceneDb.PartAlpha[part] * Unseen.Alpha(o, tint.W, lit);
         faded = castAlpha < 1f && _oCls[i] <= (byte)AlloyClass.Cutout;
-        if (fading || tint.W <= 0f || castAlpha <= 0f) return false;
+        // A part that fades before the camera is still there, and so is its shadow (Rust's write_cast).
+        if (tint.W <= 0f || castAlpha <= 0f) return false;
         if (SceneDb.LodHidden(SceneDb.PartLodTree[part], SceneDb.ObjLodShown[o])) return false;
         // Ground decals (roads, splotches, dirt/shadow overlays) decorate opaque terrain that already casts; on
         // sloped tiles opposite quad diagonals lift the sheet centimetres above the ground, so admitting it casts a
@@ -1428,9 +1429,10 @@ public sealed unsafe partial class AlloyRenderer
                          "DbStage appends fold mover touches without discarding prior colour-build entries");
 
             SceneDb.PartFade[pi] = 0.5f;
-            check.Expect(DbStage(slot) && !CastOk(slot), "tilefading under 1 revokes cast admission in DbStage");
+            check.Expect(DbStage(slot) && CastOk(slot) && _dData[slot].Alpha == 0.5f && _dData[slot].Dissolve == -0.5f,
+                         "a part its tile fades before the camera still casts in DbStage, with the shadow of a whole one");
             SceneDb.PartFade[pi] = 1f;
-            check.Expect(DbStage(slot) && CastOk(slot), "restoring PartFade == 1 restores cast admission in DbStage");
+            check.Expect(DbStage(slot) && CastOk(slot) && _dData[slot].Dissolve == 0f, "restoring PartFade == 1 clears the shadow's own alpha in DbStage");
 
             SceneDb.PartReveal[pi] = 0f;
             _gate[slot].RecGen = _recEpoch - 1;

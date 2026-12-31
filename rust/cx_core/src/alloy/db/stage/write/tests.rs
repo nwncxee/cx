@@ -285,7 +285,7 @@ fn every_word_a_frame_changes_is_written_and_told() {
         ("moved", why::MODEL, |w| w.full.world[3] = at(4.0)),
         ("dissolves", why::DISSOLVE, |w| w.dissolves[2] = 1),
         ("its own alpha", why::ALPHA, |w| w.full.alpha[3] = 0.5),
-        ("the tile's fade", why::ALPHA, |w| w.full.fade[3] = 0.5),
+        ("the tile's fade", why::ALPHA | why::DISSOLVE, |w| w.full.fade[3] = 0.5),
         ("the object's", why::ALPHA, |w| w.full.tint[3][3] = 0.5),
         ("a tint", why::AMBIENT | why::DIFFUSE, |w| w.full.tint[3][1] = 0.5),
         ("glows", why::EMISSIVE, |w| w.full.self_illum[3][2] = 0.9),
@@ -491,7 +491,7 @@ fn who_casts() {
         ("hidden", false, |w| w.full.visible[3] = 0),
         ("switched off", false, |w| w.full.enabled[3] = 0),
         ("merged", false, |w| w.full.merged[3] = 1),
-        ("its tile fades", false, |w| w.full.fade[3] = 0.5),
+        ("its tile fades", true, |w| w.full.fade[3] = 0.5),
         ("faded out", false, |w| w.full.tint[3][3] = 0.0),
         ("no alpha of its own", false, |w| w.full.alpha[3] = 0.0),
         ("another level's", false, |w| (w.full.lod_tree[3], w.full.lod_shown[3]) = (1, 1)),
@@ -518,6 +518,39 @@ fn who_casts() {
     let mut stage = stage_of(&w);
     go(&mut w, &mut stage, 1, |t| t.facts = facts::CASTS);
     assert_eq!(w.full.cast_ok[2], 1);
+}
+
+/// A crown that fades out before the camera and in again is drawn ever thinner and is cut by the keyhole or not; its shadow stays as it
+/// was, and is not baked again.
+#[test]
+fn what_fades_before_the_camera_keeps_its_shadow() {
+    for own in [1.0, 0.5] {
+        let mut w = world();
+        w.full.alpha[3] = own;
+        let mut stage = stage_of(&w);
+        go(&mut w, &mut stage, 1, |_| ());
+        let baked = w.full.cast_moved_at[2];
+        for (n, (fade, cut)) in (2..).zip([(0.75, 0), (0.25, 1), (0.0, 1), (0.0, 0), (0.5, 0), (1.0, 0), (1.0, 1)]) {
+            (w.full.fade[3], w.dissolves[2]) = (fade, cut);
+            let did = go(&mut w, &mut stage, n, |_| ());
+            let r = &w.record[2];
+            assert_eq!((r.alpha, cast_alpha(r.dissolve, r.alpha)), (own * fade, own), "at {fade}, cut {cut}");
+            assert_eq!((w.full.cast_ok[2], did.casts_off, did.fades, w.full.cast_moved_at[2]), (1, 0, 0, baked), "at {fade}, cut {cut}");
+            // the shaders that ask for the keyhole alone: `CxKeyhole` takes nothing up to 0, `keyholeCanDissolve` is the integer
+            assert_eq!((r.dissolve > 0.0, r.dissolve as i32), (cut != 0, i32::from(cut)), "at {fade}, cut {cut}");
+        }
+    }
+}
+
+/// A model's own alpha and an object's are whatever they were given, and none of them turns the keyhole on or off.
+#[test]
+fn no_alpha_reads_as_the_keyhole() {
+    for own in [-3.0, -1.0, 0.0, 0.5, 1.0, 1.5, 2.0, 4.0, 1.0e9] {
+        for cut in [false, true] {
+            let word = dissolve_word(cut, 0.5, own);
+            assert_eq!((word > 0.0, word as i32), (cut, i32::from(cut)), "own alpha {own}, cut {cut}");
+        }
+    }
 }
 
 fn gate(w: &World, i: usize) -> &crate::alloy::db::seats::Gate {

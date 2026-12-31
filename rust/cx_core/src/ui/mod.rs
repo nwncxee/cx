@@ -5,6 +5,7 @@ pub mod atlas_shelf;
 #[cfg(not(verus_keep_ghost))]
 pub mod bitmap_font;
 pub mod chrome;
+pub mod focus_watch;
 pub mod fonts;
 #[cfg(not(verus_keep_ghost))]
 pub mod game_text;

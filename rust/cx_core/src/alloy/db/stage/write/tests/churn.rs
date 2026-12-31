@@ -408,7 +408,9 @@ impl Session {
         let far = r.model.iter().zip(world).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
         assert!(far <= 1.01e-4, "{why:?}: it is drawn {far} off its place");
         assert_eq!(r.alpha, f.alpha[part] * f.fade[part] * self.opacity(o, lit), "{why:?}");
-        assert_eq!(r.dissolve, f32::from(self.w.dissolves[rank]), "{why:?}");
+        assert_eq!((r.dissolve > 0.0, r.dissolve as i32), (self.w.dissolves[rank] != 0, i32::from(self.w.dissolves[rank])), "{why:?}");
+        let shadow = cast_alpha(r.dissolve, r.alpha) - f.alpha[part] * self.opacity(o, lit);
+        assert!(f.alpha[part] * self.opacity(o, lit) <= 0.0 || shadow.abs() < 1e-6, "{why:?}: its shadow is {shadow} too thick");
         let bone = self.w.bone[i];
         assert_eq!(r.feat, [f.feat[i][0], bone as f32, f.feat[i][2], 2.0], "{why:?}: another's bones");
         assert_eq!((r.cos, r.sin, r.ext[2][3]), (0.5, 0.25, 1.0 - f.reveal[part]), "{why:?}");
@@ -458,7 +460,7 @@ impl Session {
         let there = f.visible[o] != 0 && f.enabled[part] != 0 && self.w.flags[o] & NO_SHADOW == 0;
         let alpha = f.alpha[part] * self.opacity(o, self.w.lit[i] != 0);
         let looks = f.cls[i] < BLENDED || self.w.bone[i] < 0;
-        there && looks && f.decal[i] == 0 && f.fade[part] == 1.0 && alpha > 0.0
+        there && looks && f.decal[i] == 0 && alpha > 0.0
     }
 }
 

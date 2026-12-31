@@ -993,19 +993,21 @@ public sealed unsafe partial class CasterPass
         => RustHost.P18PassLightCasterLocalCubePagesForHeap(used, held, limit, faceSize, heapMib);
 
     /// <summary>Reserve before the first clear or bake. On growth keep existing depth, including
-    /// every fading slot the receiver can still sample. No readback and no change to the light ranking.</summary>
-    private static bool VkReserveCubes(int span)
+    /// every fading slot the receiver can still sample. No readback and no change to the light ranking.
+    /// A slot that is not baked is not copied: its layers hold nothing defined until they are cleared or baked, which is
+    /// what <see cref="CasterBakes.Room.Another"/> tells Rust.</summary>
+    private static CasterBakes.Room VkReserveCubes(int span)
     {
         var s = _vk;
-        if (!VkArmed || s.Cmds == null) return false;
+        if (!VkArmed || s.Cmds == null) return CasterBakes.Room.None;
         bool sameSize = !s.Cubes.IsNull && s.CubeSize == _cubeSize;
-        if (sameSize && s.CubePages >= span) return true;
+        if (sameSize && s.CubePages >= span) return CasterBakes.Room.Same;
         int pages = LocalCubePagesForHeap(span, sameSize ? s.CubePages : 0, _cubeLights, _cubeSize,
             AlloyRenderer.VramTotalMib);
         ImageId next = default;
         int size = 0, count = 0;
         if (VkArray(ref next, ref size, ref count, ImageKind.CubeArray, _cubeSize, pages,
-                    "vk light cubes", copySrc: true).IsNull) return false;
+                    "vk light cubes", copySrc: true).IsNull) return CasterBakes.Room.None;
 
         bool copiedAny = false;
         if (sameSize)
@@ -1027,7 +1029,7 @@ public sealed unsafe partial class CasterPass
         s.Cubes = next;
         s.CubeSize = size;
         s.CubePages = count;
-        return true;
+        return CasterBakes.Room.Another;
     }
 
     private static int CubeDynTierPages(int need, int held, int limit)

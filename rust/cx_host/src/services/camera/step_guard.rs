@@ -526,6 +526,26 @@ unsafe extern "C" fn on_trace_frame(_ctx: usize) {
         "StepGuard: at ({:.2},{:.2},{:.2}) refused={refused}",
         v.x, v.y, v.z
     ));
+    // Its own line: `tools/live/step_guard_grade.py` matches the one above to its end.
+    if PROBE_OK.load(Ordering::Acquire) {
+        let creature = CNWCCreature::new(cre.ptr);
+        crate::runtime::log::global_info(&unsafe {
+            format!(
+                "StepGuard: gait driving={} keys={} anim={} factor={:.2} special={:.2} walk={:.0} run={:.0} \
+                 server-path={} waypoints={} refused-drive={}",
+                creature.driving(),
+                i32::from(has_drive_input(intern)),
+                cre.animation(),
+                creature.speed_factor(),
+                creature.special_walk(),
+                creature.walk_rate(),
+                creature.run_rate(),
+                creature.path_from_server(),
+                creature.waypoint_count(),
+                DRIVE_REFUSALS.load(Ordering::Acquire),
+            )
+        });
+    }
 }
 
 pub struct StepGuardRustService;

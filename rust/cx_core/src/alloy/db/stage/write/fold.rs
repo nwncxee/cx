@@ -3,7 +3,7 @@
 
 use core::sync::atomic::Ordering::Relaxed;
 
-use super::{caster_fades, At, BLENDED, CUTOUT, NO_SHADOW, NO_SHADOW_BIT, Out, SKY, Stage, Todo, Wrote, facts, stamp_caster, touch, write_frame};
+use super::{cast_alpha, caster_fades, At, BLENDED, CUTOUT, NO_SHADOW, NO_SHADOW_BIT, Out, SKY, Stage, Todo, Wrote, facts, stamp_caster, touch, write_frame};
 use crate::alloy::db::db_table::INDEX_MASK;
 use crate::alloy::db::stage::{Columns, Pass};
 use crate::alloy::renderer_scene::move_levels;
@@ -57,8 +57,8 @@ impl Stage {
             let stale = gate.rec_gen.load(Relaxed) != p.epoch || enrolled;
             let r = &mut *p.record.add(i);
             // whether the camera cuts it is the pass's to say: another answer here would be written twice a frame
-            let dissolve = if stale { 0.0 } else { r.dissolve };
-            let mut f = self.frame(p, c, at, one.feat, dissolve, one.maps);
+            let dissolves = !stale && r.dissolve >= 1.0;
+            let mut f = self.frame(p, c, at, one.feat, dissolves, one.maps);
             let cls = c.cls.add(i).read();
             if at.lit && (cls == BLENDED || cls <= CUTOUT && f.alpha < 1.0) && one.facts & facts::BARE != 0 {
                 f.slots = (f.slots as i32 | NO_SHADOW_BIT) as f32;
@@ -85,7 +85,7 @@ impl Stage {
             let bends_anew = r.feat[1] != f.feat[1];
             // folded twice in a frame, it keeps the past that its pose has; who jumped has none, and no pass could tell it from here
             let roll = gate.rec_frame.load(Relaxed) != p.frame;
-            let fades = caster_fades(c.fading.add(i).read() != 0, s.part_fade.add(at.part).read(), r.alpha, f.alpha);
+            let fades = caster_fades(cast_alpha(r.dissolve, r.alpha), cast_alpha(f.dissolve, f.alpha));
             let written = write_frame(r, &f, roll, stale || went.teleported != 0, moved);
             if stale || written || other {
                 out.send(i);

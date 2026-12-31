@@ -293,7 +293,7 @@ impl Stage {
             let dissolves = if cls <= BLENDED { p.dissolves.add(at.rank).read() != 0 } else { has(facts::DISSOLVES) };
             out.did.dissolve += i32::from(dissolves);
             let bare = if cls == BLENDED && has(facts::BARE) { NO_SHADOW_BIT } else { 0 };
-            let f = self.frame(p, c, at, todo.feat, if dissolves { 1.0 } else { 0.0 }, c.slots.add(at.slot).read() | bare);
+            let f = self.frame(p, c, at, todo.feat, dissolves, c.slots.add(at.slot).read() | bare);
 
             let gate = &*self.seats.gate.add(i);
             let enroll = gate.enroll.load(Relaxed);
@@ -333,7 +333,7 @@ impl Stage {
                 (out.did.before, out.did.after) = (glimpse(r), f.glimpse());
             }
             todo.why = if told { reasons } else { 0 };
-            let fades = caster_fades(c.fading.add(i).read() != 0, self.scene.part_fade.add(at.part).read(), r.alpha, f.alpha);
+            let fades = caster_fades(cast_alpha(r.dissolve, r.alpha), cast_alpha(f.dissolve, f.alpha));
             let written = write_frame(r, &f, roll, stale || teleported, moved) | stale | reveal | wet | has(facts::RESTATED);
             if written {
                 let still_box = self.write_box(p, c, at, &f.model, out);
@@ -374,7 +374,7 @@ impl Stage {
     ///
     /// # Safety
     /// As [`Self::write`].
-    unsafe fn frame(&self, p: &Pass, c: &Columns, at: At, feature: i32, dissolve: f32, maps: i32) -> Frame {
+    unsafe fn frame(&self, p: &Pass, c: &Columns, at: At, feature: i32, dissolves: bool, maps: i32) -> Frame {
         let s = &self.scene;
         // SAFETY: a slot, part, recipe and object of the tables.
         unsafe {
@@ -384,12 +384,14 @@ impl Stage {
                 self.rock(p, o, &mut model);
             }
             let tint = self.tint(p, o);
-            let alpha = s.part_alpha.add(part).read() * s.part_fade.add(part).read() * self.object_alpha(p, o, tint[3], at.lit);
+            let (through, fade) = (s.part_alpha.add(part).read(), s.part_fade.add(part).read());
+            let own = self.object_alpha(p, o, tint[3], at.lit);
+            let alpha = through * fade * own;
             let feat = c.feat.add(i).read();
             let bone = p.bone.add(i).read();
             let mut f = Frame {
                 model,
-                dissolve,
+                dissolve: dissolve_word(dissolves, fade, through * own),
                 alpha,
                 lit: at.lit,
                 ambient: [0.0; 3],
@@ -713,8 +715,9 @@ impl Stage {
                 faded = alpha < 1.0 && cls <= CUTOUT;
                 let tree = self.scene.part_lod_tree.add(at.part).read();
                 let lod_hidden = tree != 0 && i32::from(tree) != i32::from(self.scene.obj_lod_shown.add(at.object).read()) + 1;
+                // one that fades before the camera is still there, and so is its shadow: else that comes and goes as the camera turns
                 // a decal lies on terrain that casts, and off a slope's by centimetres: it would shade what it lies on
-                !(fading || tint <= 0.0 || alpha <= 0.0 || lod_hidden || c.decal.add(i).read() != 0)
+                !(tint <= 0.0 || alpha <= 0.0 || lod_hidden || c.decal.add(i).read() != 0)
                     && (cls <= CUTOUT || cls == BLENDED && (!at.posed || facts & facts::CASTS != 0))
             };
             let casts_was = c.cast_ok.add(i).read() != 0;
@@ -944,10 +947,35 @@ fn write_frame(r: &mut Record, f: &Frame, roll: bool, fresh: bool, moved: bool) 
 }
 
 /// Does a caster get another alpha, which its shadow is as thick as? It is of those that move for as long as it fades: the maps of those
-/// that stand are baked when it begins and when it ended, and not for every step of it. One that is `shown` bit by bit, or was until
-/// now, casts nothing before it is whole, and neither does one of no alpha.
-pub(in crate::alloy::db) fn caster_fades(revealed: bool, shown: f32, was: f32, now: f32) -> bool {
-    !revealed && shown >= 1.0 && was > 0.0 && was != now
+/// that stand are baked when it begins and when it ended, and not for every step of it. One of no alpha casts nothing.
+pub(in crate::alloy::db) fn caster_fades(was: f32, now: f32) -> bool {
+    was > 0.0 && was != now
+}
+
+/// The word of a record that says whether the keyhole cuts the part: 1 where it does, else 0. While the part fades before the camera
+/// it holds half its `own` alpha too, past the 1 or below the 0, for its shadow does not fade with it. What asks for the keyhole alone
+/// takes any word up to 0 for no and one that is 1 as an integer for yes, and so need not know: an alpha of 2 or more, or below 0, which
+/// a model or a script may give, is held to what leaves it so.
+fn dissolve_word(dissolves: bool, fade: f32, own: f32) -> f32 {
+    let own = own.clamp(0.0, 1.99);
+    match (dissolves, fade < 1.0) {
+        (true, true) => 1.0 + own * 0.5,
+        (true, false) => 1.0,
+        (false, true) => 0.0 - own * 0.5,
+        (false, false) => 0.0,
+    }
+}
+
+/// The alpha a record's shadow is as thick as, from its dissolve word and the alpha it draws with (`CxCastAlpha` in
+/// `cx_castalpha.glsl`).
+fn cast_alpha(word: f32, alpha: f32) -> f32 {
+    if word < 0.0 {
+        word * -2.0
+    } else if word > 1.0 {
+        (word - 1.0) * 2.0
+    } else {
+        alpha
+    }
 }
 
 /// Notes where slot `i` stands for the shadow bake, when it is somebody new there, went a step, fades, or has crept as far as a step

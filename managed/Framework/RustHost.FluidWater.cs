@@ -407,6 +407,9 @@ public static unsafe partial class RustHost
         float wetTopZM);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int cxrs_fluid_water_drip_spot(float* sizes, nuint n, uint who, uint frame, uint nth, float* along);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern uint cx_fluid_camera_submerge_frac_milli(
         int camZMm,
         int waterZMm,
@@ -1047,6 +1050,18 @@ public static unsafe partial class RustHost
     /// <summary>Pack <c>d.ext2.y</c> bits preserving low-4-bit flags with 6-bit submersion wetness and 14-bit world waterline Z.</summary>
     public static uint FluidWaterPackWetExt2Y(uint baseLow4, uint levelMs, float wetTopZM)
         => cxrs_fluid_water_pack_wet_ext2y(baseLow4, levelMs, wetTopZM);
+
+    /// <summary>The part drop <paramref name="nth"/> of <paramref name="frame"/> leaves body <paramref name="who"/> from, whose
+    /// parts are <paramref name="sizes"/> large, and how far <paramref name="along"/> its vertices, in 0..1. -1 for none.</summary>
+    internal static int FluidWaterDripSpot(ReadOnlySpan<float> sizes, uint who, uint frame, uint nth, out float along)
+    {
+        float a = 0f;
+        int part;
+        fixed (float* p = sizes)
+            part = cxrs_fluid_water_drip_spot(p, (nuint)sizes.Length, who, frame, nth, &a);
+        along = a;
+        return part;
+    }
 
     /// <summary>Compute camera lens submersion fraction in <c>[0..1000]</c> milli-units across the near-plane and wave band.</summary>
     internal static uint FluidWaterCameraSubmergeFracMilli(int camZMm, int waterZMm, int nearHalfHMm, int waveAmpMm)

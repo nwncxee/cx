@@ -1403,6 +1403,11 @@ pub fn init(ctx: &mut HostContext<'_>) -> u8 {
     if alloy { 2 } else { 1 }
 }
 
+#[cfg(test)]
+pub fn set_mode_for_test(mode: i32) {
+    MODE_ATOMIC.store(mode, Ordering::Release);
+}
+
 pub fn reset_for_test() {
     *STATE.lock() = CameraState::new();
     crate::services::camera::stature::reset_for_test();
