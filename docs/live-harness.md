@@ -382,6 +382,12 @@ The keys sort all pages twice, lock one item, drag it onto another page and have
 nothing, one place must be saved, the item must come back in one move, and the server must refuse none and lose none. The order is
 in the screenshots.
 
+`inventory_lock_regression.sh` runs the showcase `invlock`: a sword, an armor, a helmet and a potion, which the keys sort and
+lock. The script drops the sword and picks it up, takes items away and gives like ones, and then does that with the sword six times
+in a row. Each gained item must go back to its place in one move, and the sword no more than three times in all. Then a store opens, and
+the locked sword must stay through a drag onto the store, a quick sell and the Sell of its menu, and sell once it is unlocked. `ghosts.png` shows the four
+empty places.
+
 `inventory_order_regression.sh` runs the showcase `invorder`, a backpack with part stacks of the same items, two pairs that only
 look the same, and one item worth more than the rest. The keys pick Value, Bottom right and Merge stacks in the Sort menu and sort all
 pages twice. The server must end up with the stacks put together, asked for one pair it keeps apart just once; the dearest item must

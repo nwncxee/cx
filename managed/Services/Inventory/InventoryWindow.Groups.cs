@@ -320,7 +320,7 @@ internal sealed partial class InventoryWindow
         g.Landing = PlaceHeld(g, t);
         if (t.No != null) { Refuse(t.No); return; }
         if (g.Landing == 0) { Refuse("None of them fit there."); return; }
-        if (Sorting) { Refuse(ItemsOnTheWay); return; }
+        if (Sorting || Returning) { Refuse(ItemsOnTheWay); return; }
         if (g.From.Oid == t.To.Oid && g.Items[0].ToX == g.Items[0].X && g.Items[0].ToY == g.Items[0].Y) { CancelHold(); return; }
         g.To = t.To; g.ToPage = t.Page; g.ToOpened = t.To.InPack ? 0 : Loot.OpenedAt;
         CancelHold();
@@ -353,6 +353,7 @@ internal sealed partial class InventoryWindow
         long now = Clock();
         MoveGroups(now);
         SortTick(now);
+        KeepTick(now);
     }
 
     /// <summary>What stands in the way of the rest of a group, null for nothing.</summary>
@@ -409,7 +410,9 @@ internal sealed partial class InventoryWindow
     private void Send(InvActKind kind, uint oid, int x, int y, uint other)
     {
         RustHost.InvMoveWatch(oid);
-        Act?.Invoke(new InvAction(kind, oid, X: x, Y: y, Other: other));
+        var a = new InvAction(kind, oid, X: x, Y: y, Other: other);
+        NoteNamed(a);
+        Act?.Invoke(a);
     }
 
     /// <summary>Ask for an item to be moved to the place it was shown at.</summary>

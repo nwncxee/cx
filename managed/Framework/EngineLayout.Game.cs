@@ -457,6 +457,18 @@ public static unsafe partial class EngineLayout
     /// by <c>CNWCMessage::HandleServerToPlayerActiveItemProperties</c> (Linux nm @0x7613d0 <c>item+0x1d8</c>, Windows rva 0x76bd30
     /// <c>item+0x1b8</c>).</summary>
     public static readonly int ItemArmorValue = Field<int>("CNWCItem", "armorValue");
+    /// <summary>CNWItemProperty: the row of its cost table (<c>ushort</c>, <c>+0x6</c>) and its parameter's row (<c>byte</c>,
+    /// <c>+0x8</c>), stored by <c>CNWCMessage::HandleServerToPlayerActiveItemProperties</c> in the order the server writes them
+    /// (Linux nm @0x7613d0, Windows rva 0x76bd30).</summary>
+    public static readonly int ItemPropertyCostValue = Field<ushort>("CNWItemProperty", "costTableValue");
+    /// <inheritdoc cref="ItemPropertyCostValue"/>
+    public static readonly int ItemPropertyParamValue = Field<byte>("CNWItemProperty", "param1Value");
+    /// <summary>CNWCCMessageData: the texts of a feedback message, an array of 16-byte <c>CExoString</c>, and their count.
+    /// <c>GetString</c> bounds its index by the count and copies from array + i * 16, <c>SetString</c> grows the list; the same
+    /// on both builds (Windows rva 0x2d5810, 0x2da8a0).</summary>
+    public static readonly int CcMessageStrings = Field<IntPtr>("CNWCCMessageData", "strings");
+    /// <inheritdoc cref="CcMessageStrings"/>
+    public static readonly int CcMessageStringCount = Field<int>("CNWCCMessageData", "stringCount");
     /// <summary>CNWBaseItem (a 200-byte record of <c>baseitems.2da</c>, reached through
     /// <see cref="SymbolMap.GetBaseItem"/>): the <b>equippable-slot bitmask</b>. The whole client-side equip
     /// rule is <c>(base-&gt;equipSlots &amp; invbox-&gt;slotMask) != 0</c>. Identical on both builds, paired

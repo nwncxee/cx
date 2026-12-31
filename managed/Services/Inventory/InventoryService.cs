@@ -98,6 +98,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
         _inv.EngineDragging = Quickbar.QuickbarNative.EngineDragging;
         _inv.Mover.SnapNeighbours = true;
         InventorySort.Init(log, _inv);
+        InitKeep(log, hooks);
         TargetFire.SetCover(static (out IntPtr obj) => InventoryNative.Cover(_inv, out obj));
         ServerPolicy.AllowKnobs(InventoryKnobs.G.Name + ".");
         _window = NewWindow();
@@ -354,6 +355,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
         switch (a.Kind)
         {
             case InvActKind.Close: Close(notify: true); return;
+            case InvActKind.Sell or InvActKind.SellMulti when RefusesSale(a.Oid): return;
             case InvActKind.CloseLoot:
                 InventoryNative.CloseContainer(InventoryNative.MyPanel());
                 _inv.Loot.Reset(InventoryModel.Invalid, System.Diagnostics.Stopwatch.GetTimestamp());
@@ -523,8 +525,8 @@ public sealed unsafe partial class InventoryService : IExtenderService
 
     private static void Draw()
     {
-        if (!GameGate.InModule) { _inv.WornUnsent(); _warmup.Reset(); InventoryNative.ResetLabels(); }
-        if (!_inv.Open) { WarmupTick(); if (GameGate.InGame) _inv.Settle(); return; }
+        if (!GameGate.InModule) { _inv.WornUnsent(); InventorySort.Forget(); RustHost.InvTradingForget(); _warmup.Reset(); InventoryNative.ResetLabels(); }
+        if (!_inv.Open) { WarmupTick(); if (GameGate.InGame) { InventorySort.LoadEarly(); _inv.Settle(); } return; }
         if (!GameGate.InGame) { Close(notify: false); return; }
         if (_masterOff) { _masterOff = false; Close(notify: true); return; }
         IntPtr panel = InventoryNative.MyPanel();
@@ -599,6 +601,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
         TextRig.DrawBatch(_under.AsSpan(), _under.VertexCount);
         TextRig.DrawBatch(_gridUnder.AsSpan(), _gridUnder.VertexCount, clip: true, cx: gx, cy: gy, cw: gw, ch: gh);
         TextRig.DrawBatch(_lootUnder.AsSpan(), _lootUnder.VertexCount, clip: true, cx: lx, cy: ly, cw: lw, ch: lh);
+        DrawGhosts(gx, gy, gw, gh);
         for (int i = 0; i < n; i++)
         {
             InvIcon q = _icons[i];

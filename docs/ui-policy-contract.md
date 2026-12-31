@@ -1171,8 +1171,15 @@ Knobs (all holdable): `inventory.enabled`, `inventory.size`, `inventory.mode`, `
 Move page buttons, the box round items and shift-click on a bag), `inventory.sort` (the Sort button, its menu and the locked
 places), `inventory.sortby` (`fit`/`kind`/`value`/`weight`/`name`), `inventory.sortfrom` (`topleft`/`topright`/`bottomleft`/`bottomright`),
 `inventory.sortcolumns`, `inventory.sortunusable`, `inventory.sortunidentified` (how a sort arranges the items),
-`inventory.sortmerge` (put stacks of the same item together before a sort; off by default), `inventory.movepace` (seconds, 0.5 to 5: the least time between two requests while Sort, Move page or Take all works through
-many items), `inventory.esccontainerfirst`.
+`inventory.sortmerge` (put stacks of the same item together before a sort; off by default), `inventory.sortreturn` (a gained item goes back to
+the place locked for it), `inventory.movepace` (seconds, 0.5 to 5: the least time between two requests while Sort, Move page or Take all
+works through many items, or gained items go back), `inventory.esccontainerfirst`.
+
+An item the player locked is not sold, whatever `inventory.sell` says: the client sends neither the request nor the event, and tells
+the player how to unlock it. Hold `inventory.sort=0` and nothing counts as locked. When the player gains a locked item again, the
+window moves it back to its place with one `move`, under the same limits as a sort, and at most three times in five minutes for one
+place. To find the item it may first have the pages it can be on read, one at a time, also at most three times in five minutes.
+Hold `inventory.sortreturn=0` to stop that; `deny` on `inventory.move` stops it too, with no word to the player.
 
 Sort and Move page ask for one thing at a time, a page, a move or a merge, and never sooner than `inventory.movepace` after the last. Once a
 move is answered they also wait twice as long as the answer took, up to 5 s, so they slow down with a busy server. Hold a higher

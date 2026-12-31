@@ -335,7 +335,7 @@ internal sealed partial class InventoryWindow
     private void StartSort(int only, bool homesOnly)
     {
         if (!SortOn || Sorting) return;
-        if (GroupsMoving || TakingHere) { Refuse(ItemsOnTheWay); return; }
+        if (GroupsMoving || TakingHere || Returning) { Refuse(ItemsOnTheWay); return; }
         if (ServerPolicy.Route("inventory.move") == PolicyRoute.Deny) { Refuse(PolicyDenied); return; }
         CancelGrab(); CancelHold(); EndLocking();
         _pickedCount = 0; _sortFor = -1;

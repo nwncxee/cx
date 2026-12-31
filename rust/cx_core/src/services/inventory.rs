@@ -1529,8 +1529,8 @@ pub fn pick_reading_order_item(items: &[InvRect]) -> i32 {
 ///   `AIActionPickUpItem`, or `RunUnequip`). The frame is `CNWMessage`'s: `[b'P', 0x0d, 0x02]`, a
 ///   little-endian `u32` end offset of the byte stream (it starts at `MSG_BYTE_STREAM_START`), the byte
 ///   stream, then the bit fragments. `SendServerToPlayerInventory_SelectPanel` writes one typed BYTE, so
-///   the stream is the page alone (end 8) or a `WriteType` tag then the page (end 9), and the page is
-///   its last byte either way.
+///   the stream is the page alone (end 8) or a `WriteType` tag then the page (end 9), or in single player,
+///   where every value has its tag, three tags then the page (end 11). The page is its last byte each time.
 /// - `Store` (`ConfirmTransaction` `0x03`, `Close` `0x06`), `Dialog` (`Entry` `0x01`,
 ///   `Close` `0x05`), and `Barter` (`CloseBarter` `0x04`, `AcceptTrade` `0x0a`): server-side
 ///   transactions or scripted conversation actions (such as dialog containers) that may create,
@@ -1539,7 +1539,7 @@ pub fn pick_reading_order_item(items: &[InvRect]) -> i32 {
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(res =>
     ensures
         res.0 == INBOUND_INV_NONE || res.0 == INBOUND_INV_SELECT_PANEL || res.0 == INBOUND_INV_EXTERNAL_CHANGE,
-        res.0 == INBOUND_INV_SELECT_PANEL ==> (0 <= res.1 < BAG_PAGES && bytes.len() > bytes[3] as int && (bytes[3] as int == MSG_BYTE_STREAM_START + 1 || bytes[3] as int == MSG_BYTE_STREAM_START + 2) && bytes[0] == MSG_FRAME_MARKER && bytes[1] == MSG_MAJOR_GUI_INVENTORY && bytes[2] == MSG_GUI_INV_SELECT_PANEL && bytes[bytes[3] as int - 1] as i32 == res.1),
+        res.0 == INBOUND_INV_SELECT_PANEL ==> (0 <= res.1 < BAG_PAGES && bytes.len() > bytes[3] as int && (bytes[3] as int == MSG_BYTE_STREAM_START + 1 || bytes[3] as int == MSG_BYTE_STREAM_START + 2 || bytes[3] as int == MSG_BYTE_STREAM_START + 4) && bytes[0] == MSG_FRAME_MARKER && bytes[1] == MSG_MAJOR_GUI_INVENTORY && bytes[2] == MSG_GUI_INV_SELECT_PANEL && bytes[bytes[3] as int - 1] as i32 == res.1),
         res.0 != INBOUND_INV_SELECT_PANEL ==> res.1 == -1,
 ))]
 pub fn classify_inbound_inv_packet(bytes: &[u8]) -> (u8, i32) {
@@ -1551,7 +1551,11 @@ pub fn classify_inbound_inv_packet(bytes: &[u8]) -> (u8, i32) {
     if major == MSG_MAJOR_GUI_INVENTORY && minor == MSG_GUI_INV_SELECT_PANEL {
         if bytes.len() > MSG_BYTE_STREAM_START && bytes[4] == 0 && bytes[5] == 0 && bytes[6] == 0 {
             let end = bytes[3] as usize;
-            if (end == MSG_BYTE_STREAM_START + 1 || end == MSG_BYTE_STREAM_START + 2) && bytes.len() > end {
+            let single = end == MSG_BYTE_STREAM_START + 4;
+            if (end == MSG_BYTE_STREAM_START + 1 || end == MSG_BYTE_STREAM_START + 2 || single)
+                && bytes.len() > end
+                && (!single || bytes[7] == 3 && bytes[8] == 1 && bytes[9] == 3)
+            {
                 let page = bytes[end - 1] as i32;
                 if page < BAG_PAGES {
                     return (INBOUND_INV_SELECT_PANEL, page);
@@ -2011,6 +2015,8 @@ mod tests {
             assert_eq!(panel(&[8, 0, 0, 0, page, 0x60]), (INBOUND_INV_SELECT_PANEL, page as i32));
             // ...and with the engine's type tag ahead of the page.
             assert_eq!(panel(&[9, 0, 0, 0, 3, page, 0x60]), (INBOUND_INV_SELECT_PANEL, page as i32));
+            // The frame as a single-player game sent it.
+            assert_eq!(panel(&[11, 0, 0, 0, 3, 1, 3, page, 0x73]), (INBOUND_INV_SELECT_PANEL, page as i32));
         }
         assert_eq!(panel(&[8, 0, 0, 0, BAG_PAGES as u8, 0x60]), (INBOUND_INV_NONE, -1));
         // A header alone, the page without its header, a stream end past the frame or off the two shapes.
@@ -2022,6 +2028,8 @@ mod tests {
         assert_eq!(panel(&[7, 0, 0, 0, 1, 0x60]), (INBOUND_INV_NONE, -1));
         assert_eq!(panel(&[10, 0, 0, 0, 3, 3, 1, 0x60]), (INBOUND_INV_NONE, -1));
         assert_eq!(panel(&[8, 1, 0, 0, 1, 0x60]), (INBOUND_INV_NONE, -1));
+        assert_eq!(panel(&[11, 0, 0, 0, 3, 1, 4, 1, 0x73]), (INBOUND_INV_NONE, -1));
+        assert_eq!(panel(&[11, 0, 0, 0, 3, 1, 3, 1]), (INBOUND_INV_NONE, -1));
 
         // External mutations: store confirm/close, dialog entry/close, barter accept/close.
         assert_eq!(

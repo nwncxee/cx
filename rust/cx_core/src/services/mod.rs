@@ -56,6 +56,8 @@ pub mod store;
 pub mod transfer;
 #[cfg(not(verus_keep_ghost))]
 pub mod arrange;
+#[cfg(not(verus_keep_ghost))]
+pub mod keep;
 pub mod update_notice;
 #[cfg(not(verus_keep_ghost))]
 pub mod workshop;

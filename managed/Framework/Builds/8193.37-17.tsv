@@ -699,6 +699,10 @@ offset	CNWItemProperty	stride	0x30	0x30	# ItemPropertyStride
 offset	CNWItemProperty	propertyName	0x0	0x0	# ItemPropertyType
 offset	CNWItemProperty	subType	0x2	0x2	# ItemPropertySubType
 offset	CNWCItem	armorValue	0x1d8	0x1b8	# ItemArmorValue
+offset	CNWItemProperty	costTableValue	0x6	0x6	# ItemPropertyCostValue
+offset	CNWItemProperty	param1Value	0x8	0x8	# ItemPropertyParamValue
+offset	CNWCCMessageData	strings	0x28	0x28	# CcMessageStrings
+offset	CNWCCMessageData	stringCount	0x30	0x30	# CcMessageStringCount
 offset	CNWBaseItem	equipSlots	0x4	0x4	# BaseItemEquipSlots
 offset	CNWBaseItem	invSlotWidth	0x14	0x14	# BaseItemInvSlotWidth
 offset	CNWBaseItem	invSlotHeight	0x15	0x15	# BaseItemInvSlotHeight

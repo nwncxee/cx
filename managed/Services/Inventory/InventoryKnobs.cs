@@ -12,7 +12,7 @@ namespace CX.Services.Inventory;
 internal static class InventoryKnobs
 {
     internal static readonly KnobGroup G;
-    internal static readonly Knob<bool> Enabled, DragDrop, Search, Kilograms, AboveNui, Placed, TakeAll, MovePage, Sort, DragScroll, ClickGrab, EscClosesContainerFirst,
+    internal static readonly Knob<bool> Enabled, DragDrop, Search, Kilograms, AboveNui, Placed, TakeAll, MovePage, Sort, SortReturn, DragScroll, ClickGrab, EscClosesContainerFirst,
         SortColumns, SortUnusableLast, SortUnknownTogether, SortMerge;
     internal static readonly Knob<string> Mode, SortBy, SortFrom;
     internal static readonly Knob<float> Size, Opacity, MovePace, X, Y;
@@ -73,6 +73,9 @@ internal static class InventoryKnobs
         Sort = G.Toggle("sort", "Sort button", true,
                         help: "Adds a Sort button to the backpack. Its menu sorts one page or all of them, locks items in their places so that they come back to them, and sets what each page is for. Alt+click locks a single item.",
                         changed: InventoryService.Relayout).AllowServer();
+        SortReturn = G.Toggle("sortreturn", "Gained items return to their place", true,
+                              help: "When a locked item left your backpack and you get it back, it goes to its locked place by itself, if that place is free. An item you move by hand stays where you put it.",
+                              changed: InventoryService.Relayout).AllowServer();
         SortBy = G.Dropdown("sortby", "Sort by", SortOrders, SortOrders[0], SortOrderNames,
                             help: "What a sort puts first. Best fit packs big items before small ones and leaves the most room. Kind keeps armor, weapons, potions and so on apart. Value and Weight start with the highest. Small items fill the gaps between larger ones.").AllowServer();
         SortFrom = G.Dropdown("sortfrom", "Sort from", SortCorners, SortCorners[0], SortCornerNames,
