@@ -54,6 +54,45 @@ public sealed unsafe partial class DialogService
         if (check.Ok) log.Info("DialogService.EscapeSelfCheck: passed");
     }
 
+    /// <summary>A store that opens ends the conversation as Escape does (stock closes its panel there). Oracle: the reply
+    /// lines the log tap hears, against hand-written literals of the stock panel's reply.</summary>
+    private static void StoreSelfCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "DialogService.StoreSelfCheck");
+        if (ClientApi.Message() != IntPtr.Zero) { check.Skip("a live session would put the checks' replies on the wire"); return; }
+
+        // Given a conversation with replies to pick
+        // When a store opens
+        // Then the server receives one abort reply and the window fades out
+        List<string> sent = Heard(() => { Node(42, 7, new[] { "Yes.", "No." }, 0); RustHost.DialogDispatchStoreOpening(IntPtr.Zero); }, out bool fading);
+        check.Expect(sent.Count == 1 && sent[0].Contains("reply dlg=42 idx=4294967295 abort=1 page=7") && fading,
+            $"a store sends one abort reply and fades the window: sent [{string.Join(" | ", sent)}] fading={fading}");
+
+        // Given a merchant's line that opens the store itself, so the store comes between the line and its replies
+        // When the replies arrive
+        // Then the window stays closed and the server has received the one abort reply
+        sent = Heard(() =>
+        {
+            Node(43, 8, Array.Empty<string>(), 0);
+            _node = NodeKind.Replies;   // the line is up, its replies are not here yet
+            RustHost.DialogDispatchStoreOpening(IntPtr.Zero);
+            Replies(8, new[] { "Yes.", "No." }, 0);
+        }, out fading);
+        check.Expect(sent.Count == 1 && sent[0].Contains("reply dlg=43 idx=4294967295 abort=1") && fading && !_open,
+            $"replies that arrive after the store leave the window closed: sent [{string.Join(" | ", sent)}] fading={fading} open={_open}");
+
+        // Given the player picked the reply that opens the store
+        // When the store opens
+        // Then the server receives nothing more and the window fades out
+        Node(42, 7, new[] { "Show me your wares.", "No." }, 0);
+        Select(0);
+        sent = Heard(() => RustHost.DialogDispatchStoreOpening(IntPtr.Zero), out fading);
+        check.Expect(sent.Count == 0 && fading, $"a store after a pick sends nothing more and fades: sent [{string.Join(" | ", sent)}] fading={fading}");
+
+        Close();
+        if (check.Ok) log.Info("DialogService.StoreSelfCheck: passed");
+    }
+
     /// <summary>A CX-owned node of dialog <paramref name="dialogId"/> on page <paramref name="pageId"/>, put up
     /// through the replies hook as the message layer would: reply i carries server index <c>(i + 1) * 10</c>.</summary>
     private static void Node(uint dialogId, uint pageId, string[] replies, int continueFlag)
@@ -62,6 +101,12 @@ public sealed unsafe partial class DialogService
         _engineOwns = false;
         _dialogId = dialogId;
         _visible = true;
+        Replies(pageId, replies, continueFlag);
+    }
+
+    /// <summary>The replies message of the node that is up, through the replies hook.</summary>
+    private static void Replies(uint pageId, string[] replies, int continueFlag)
+    {
         int n = replies.Length;
         var recs = new ExoStringRec[n];
         var idx = new uint[n];

@@ -348,6 +348,13 @@ Both run the client with `inventory.enabled=1` in the harness's own area, press 
 IK2. `inventory_key_regression.sh` is the Linux client, and it also needs both presses to log `[inv] key`, the
 `ToggleDisplay` hook both OSes take. Each takes `--out DIR`.
 
+`dlgstore` is a store that opens on a conversation, which must end it as the stock client does. The first merchant's own line
+opens the store, so the store arrives between the line and its replies. The second merchant's store opens 8 s into the
+conversation. `showcase-markers.txt` must have `busy=0` and `aborted` for both, and `busy=1` for the second before its store
+opens (`busy=1` is a merchant still held by a conversation). Its keys save `1-line.png` (a store and no conversation),
+`2-replies.png` (the conversation) and `3-store.png` (a store and no conversation). Run it with
+`--seconds 45 --cfg chat.enabled=0`, and with `--stock` or `--cfg dialog.enabled=0` for the stock panel.
+
 `inventory_store_*.sh` run the showcase `invstore`, which opens a stock general store on the player 25 s after login,
 with no backdrop. `inventory_store_approved_examples.sh` presses the key at 15 s first, and the CX window must stay
 open through the store (IK3). `inventory_store_regression.sh` presses nothing, and the store must open the CX window
