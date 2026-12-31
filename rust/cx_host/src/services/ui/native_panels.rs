@@ -25,7 +25,7 @@ use cx_core::nui::window_place::PlaceRect;
 use cx_core::ui::native_panels::{
     CLICK_TARGET_CAPTOR, CLICK_TARGET_PASSIVE, MAX_NEIGHBOURS, MAX_PANELS, MAX_SCENES,
     NativePanelManager, PanelKey, apply_upscale_offset, is_excluded_scene_name,
-    is_valid_panel_rect, pick_l_mouse_down_target, union_rect,
+    is_valid_panel_rect, is_window_scene_name, pick_l_mouse_down_target, union_rect,
 };
 use cx_core::ui::window_frame::{SnapSettings, effective_snap_settings, sync_snap_settings};
 
@@ -899,6 +899,69 @@ unsafe extern "C" fn on_update_and_render(gm: isize, dt: f32) -> i64 {
     }
 }
 
+/// Visits every shown `CGuiPanel` with its scene's name, until `visit` answers false.
+unsafe fn each_shown_panel(gm: &CGuiMan, mut visit: impl FnMut(isize, &[u8]) -> bool) {
+    let list_ptr = unsafe { gm.active_panels() };
+    if list_ptr == 0 {
+        return;
+    }
+    let internal = unsafe { core::ptr::read_unaligned(list_ptr as *const isize) };
+    if internal == 0 {
+        return;
+    }
+    let overlay_sv = unsafe { gm.overlay_scene_view() };
+    let mouse_sv = unsafe { gm.mouse_overlay_scene_view() };
+    let panels = CExoLinkedListInternal::new(internal);
+    let mut node = unsafe { panels.head() }.ptr;
+    let mut seen = 0usize;
+    while node != 0 && seen < 256 {
+        let n = CExoLinkedListNode::new(node);
+        let p = unsafe { n.data() }.ptr;
+        node = unsafe { n.next() }.ptr;
+        seen += 1;
+        if p == 0 {
+            continue;
+        }
+        let panel = CGuiPanel::new(p);
+        if (unsafe { panel.state() } & PANEL_STATE_MASK) != PANEL_STATE_SHOWN {
+            continue;
+        }
+        let sv = unsafe { panel.scene_view() };
+        if sv == 0 || sv == overlay_sv || sv == mouse_sv {
+            continue;
+        }
+        let mut nbuf = [0u8; 72];
+        let nlen = unsafe { scene_view_name(sv, &mut nbuf) };
+        if !visit(p, &nbuf[..nlen]) {
+            return;
+        }
+    }
+}
+
+/// Whether the game has one of its own windows open for the player to work in, or a modal box up.
+pub fn stock_window_open() -> bool {
+    let (armed, in_module) = {
+        let st = state_lock().lock();
+        (st.armed, st.in_module)
+    };
+    let gm_ptr = gui_man_ptr();
+    if !armed || !in_module || gm_ptr == 0 {
+        return false;
+    }
+    let gm = CGuiMan::new(gm_ptr);
+    if unsafe { gm.modal_count() } > 0 {
+        return true;
+    }
+    let mut open = false;
+    unsafe {
+        each_shown_panel(&gm, |_, name| {
+            open = is_window_scene_name(name);
+            !open
+        });
+    }
+    open
+}
+
 fn refresh_panels(gm_ptr: isize) {
     let (vp_w, vp_h) = viewport_size();
     let sm = scale_milli(gui_scale());
@@ -921,43 +984,16 @@ fn refresh_panels(gm_ptr: isize) {
     let mut panel_keys = [PanelKey::empty(); MAX_PANELS];
     let mut panel_count = 0usize;
 
-    let list_ptr = unsafe { gm.active_panels() };
-    if list_ptr != 0 {
-        let internal = unsafe { core::ptr::read_unaligned(list_ptr as *const isize) };
-        if internal != 0 {
-            let list_int = CExoLinkedListInternal::new(internal);
-            let mut node = unsafe { list_int.head() }.ptr;
-            let mut seen = 0usize;
-            while node != 0 && seen < 256 && panel_count < MAX_PANELS {
-                let n = CExoLinkedListNode::new(node);
-                let p = unsafe { n.data() }.ptr;
-                node = unsafe { n.next() }.ptr;
-                seen += 1;
-                if p == 0 {
-                    continue;
-                }
-                let panel = CGuiPanel::new(p);
-                if (unsafe { panel.state() } & PANEL_STATE_MASK) != PANEL_STATE_SHOWN {
-                    continue;
-                }
-                let sv = unsafe { panel.scene_view() };
-                if sv == 0 || sv == overlay_sv || sv == mouse_sv {
-                    continue;
-                }
-                let mut nbuf = [0u8; 72];
-                let nlen = unsafe { scene_view_name(sv, &mut nbuf) };
-                if is_excluded_scene_name(&nbuf[..nlen]) {
-                    continue;
-                }
-                let key = PanelKey::from_scene_name(&nbuf[..nlen]);
-                if key.is_empty() {
-                    continue;
-                }
+    unsafe {
+        each_shown_panel(&gm, |p, name| {
+            let key = if is_excluded_scene_name(name) { PanelKey::empty() } else { PanelKey::from_scene_name(name) };
+            if !key.is_empty() {
                 panel_ptrs[panel_count] = p;
                 panel_keys[panel_count] = key;
                 panel_count += 1;
             }
-        }
+            panel_count < MAX_PANELS
+        });
     }
 
     // 2. Map every active CSceneView to its owning CGuiPanel and union drawn scene bounds.

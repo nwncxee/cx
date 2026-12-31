@@ -206,6 +206,10 @@ public sealed class Window
     /// window drawn over that rect from above is closed by Esc first. Null for a window Esc does not close.</summary>
     public Func<(float X, float Y, float W, float H)?>? EscArea;
 
+    /// <summary>True while this window should free the action camera's cursor though Esc closes nothing in it. A window
+    /// with a live <see cref="EscArea"/> frees it without this (<see cref="UiHost.AnyFreesCursor"/>).</summary>
+    public Func<bool>? FreesCursor;
+
     /// <summary>An optional companion rect closed by Esc before the primary panel (e.g. the inventory's attached
     /// chest/container loot pane), checked ahead of <see cref="EscArea"/> for overlapping server NUI windows.</summary>
     public Func<(float X, float Y, float W, float H)?>? EscAreaSecondary;

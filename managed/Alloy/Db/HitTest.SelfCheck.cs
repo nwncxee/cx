@@ -58,6 +58,7 @@ public static unsafe partial class HitTestCheck
         ok &= Recycle(log);
         ok &= ReMark(log);
         ok &= Scene(log);
+        ok &= CameraCast(log);
         ok &= MergedHead(log);
         ok &= ThroughWater(log);
         ok &= OneWalkmeshPerCell(log);
@@ -550,6 +551,42 @@ public static unsafe partial class HitTestCheck
         if (!HitTest.Cast(q, out HitResult r)) return Fail(log, $"{what} hit nothing");
         if (MathF.Abs(r.Point.Z - want) > 1e-3f) return Fail(log, $"{what} landed at z {r.Point.Z:F3}, want {want:F3}");
         return true;
+    }
+
+    /// <summary>What stops the action camera (<see cref="SceneRay.CameraQuery"/>): a static placeable and a tile's floor do; a
+    /// creature, a door, a plain object, a trigger and the z=0 ground plane do not. The control is a cast that takes
+    /// objects, which each of the three objects answers.</summary>
+    private static bool CameraCast(ExtenderLog log)
+    {
+        bool ok = true;
+        var world = Fixture.Build();
+        (string What, float X, DbId Obj)[] objects = [("a door", 30f, world.Door), ("a creature", 50f, world.Creature)];
+        foreach ((string what, float x, DbId obj) in objects)
+        {
+            Vector3 from = new(x, -50f, 0.5f), to = new(x, 50f, 0.5f);
+            if (!HitTest.Cast(HitQuery.Ray(world.Scene, from, to, statics: true), out HitResult r) || r.Obj != obj)
+                ok = Fail(log, $"the control cast did not meet {what}");
+            if (HitTest.Cast(SceneRay.CameraQuery(world.Scene, from, to), out _)) ok = Fail(log, $"{what} stopped the camera");
+        }
+        if (HitTest.Cast(SceneRay.CameraQuery(world.Scene, new Vector3(-50f, 0f, 0.5f), new Vector3(20f, 0f, 0.5f)), out _))
+            ok = Fail(log, "a plain object stopped the camera");
+        if (HitTest.Cast(SceneRay.CameraQuery(world.Scene, new Vector3(90f, -50f, 0.5f), new Vector3(90f, 50f, 0.5f)), out _))
+            ok = Fail(log, "a trigger stopped the camera");
+        if (HitTest.Cast(SceneRay.CameraQuery(world.Scene, new Vector3(500f, 500f, 3f), new Vector3(500f, 500f, -3f)), out _))
+            ok = Fail(log, "the ground plane stopped the camera where there is no tile");
+        if (!HitTest.Cast(SceneRay.CameraQuery(world.Scene, new Vector3(70f, -50f, 0.5f), new Vector3(70f, 50f, 0.5f)), out HitResult s)
+            || s.Obj != world.StaticProp || s.Kind != HitKind.Static)
+            ok = Fail(log, "a static placeable did not stop the camera");
+        // The middle of a tile: a walkmesh answers only inside the cell its pivot is in.
+        var at = new Vector3(745f, 705f, 0f);
+        Fixture.Floor(world.Scene, at);
+        long probes = HitTest.FloorCasts;
+        if (!HitTest.Cast(SceneRay.CameraQuery(world.Scene, at + new Vector3(1.3f, -2.1f, 3f), at + new Vector3(1.3f, -2.1f, -1f)), out s)
+            || s.Kind != HitKind.Static || MathF.Abs(s.Point.Z) > 1e-3f)
+            ok = Fail(log, "a tile's floor did not stop the camera");
+        if (HitTest.FloorCasts != probes) ok = Fail(log, "the camera's cast was counted as one of the engine's floor probes");
+        Fixture.Tear();
+        return ok;
     }
 
     /// <summary>Build a synthetic scene in the real tables and cast at it: nearest-hit ordering across

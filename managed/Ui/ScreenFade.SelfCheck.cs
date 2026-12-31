@@ -129,6 +129,18 @@ internal static class ScreenFadeSelfCheck
                 };
 
                 GameGate.ScreenFade = false;
+                check.Expect(!UiHost.AnyFreesCursor, "a HUD window with nothing for Esc to close leaves the action camera its cursor");
+                hud.EscArea = () => null;
+                check.Expect(!UiHost.AnyFreesCursor, "a closed window leaves the action camera its cursor");
+                hud.EscArea = () => (0f, 0f, 100f, 100f);
+                check.Expect(UiHost.AnyFreesCursor, "a window Esc would close frees the action camera's cursor");
+                GameGate.ScreenFade = true;
+                check.Expect(!UiHost.AnyFreesCursor, "a window under a screen fade does not free it");
+                GameGate.ScreenFade = false;
+                hud.EscArea = null;
+                hud.FreesCursor = () => true;
+                check.Expect(UiHost.AnyFreesCursor, "a window that asks for the cursor frees it");
+                hud.FreesCursor = null;
                 check.Expect(UiHost.DispatchMouseButton(true, 1, 50, 50) && clicks == 1 && UiHost.HasPointerGrab,
                              "HUD window takes pointer press and grab before fade starts");
 

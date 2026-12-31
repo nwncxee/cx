@@ -35,6 +35,30 @@ public static unsafe class SceneRay
         return world.IsNull ? IntPtr.Zero : (IntPtr)SceneDb.SceneFacade[world.Index];
     }
 
+    /// <summary><c>Meets::Statics</c> in <c>scene_ray.rs</c>: the cast a camera makes (<see cref="CameraQuery"/>).</summary>
+    private const byte MeetsStatics = 2;
+
+    /// <summary>What stops the camera: tiles and static placeables. Never an object, so no creature, held weapon, cloak,
+    /// effect, door or placeable that is not static; nor the engine's z=0 ground plane, which is neither.</summary>
+    internal static HitQuery CameraQuery(DbId scene, Vector3 from, Vector3 to)
+    {
+        HitQuery q = HitQuery.Ray(scene, from, to, statics: true);
+        q.Objects = false;
+        q.Ground = false;
+        q.PassWater = true;
+        return q;
+    }
+
+    /// <summary>The nearest tile or static placeable on the segment (<see cref="CameraQuery"/>).</summary>
+    private static bool DbCastStatic(IntPtr scene, Vector3 from, Vector3 to, out Vector3 hit)
+    {
+        hit = default;
+        DbId s = Facade.SceneId(scene);
+        if (s.IsNull || !HitTest.Cast(CameraQuery(s, from, to), out HitResult r) || r.Kind != HitKind.Static) return false;
+        hit = r.Point;
+        return true;
+    }
+
     /// <summary>The segment <paramref name="from"/> to <paramref name="to"/> against <paramref name="scene"/>, past
     /// <paramref name="ignore"/>: the nearest hit and the gob it struck.</summary>
     internal static bool DbCast(IntPtr scene, Vector3 from, Vector3 to, IntPtr ignore,
@@ -62,7 +86,9 @@ public static unsafe class SceneRay
     {
         var from = new Vector3(from3[0], from3[1], from3[2]);
         var to = new Vector3(to3[0], to3[1], to3[2]);
-        if (!DbCast(scene, from, to, ignore, out Vector3 hit, out IntPtr gob, statics != 0))
+        IntPtr gob = IntPtr.Zero;
+        if (!(statics == MeetsStatics ? DbCastStatic(scene, from, to, out Vector3 hit)
+                                      : DbCast(scene, from, to, ignore, out hit, out gob, statics != 0)))
             return 0;
         outHit3[0] = hit.X;
         outHit3[1] = hit.Y;

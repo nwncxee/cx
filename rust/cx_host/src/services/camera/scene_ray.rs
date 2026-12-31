@@ -17,6 +17,22 @@ use crate::platform::sync::SpinMutex;
 const HIT_INFO_BYTES: usize = 0x80;
 const RESET_MASK: i64 = -0x4000_0001;
 const GOB_KIND_PLACEABLE: i32 = 9;
+/// `CHitInfo` mode that runs the area's static pass and stops before any object.
+const HIT_MODE_STATICS: i32 = 1;
+/// `CHitInfo` kind of a hit on static geometry.
+const HIT_KIND_STATIC: i32 = 1;
+
+/// What a cast may meet. The numbers are what the scene database's cast callback is told.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[repr(u8)]
+enum Meets {
+    /// Objects and the tiles' walkmesh.
+    Objects = 0,
+    /// Those, and the static geometry of tiles and static placeables.
+    All = 1,
+    /// Static geometry alone: no creature, held or worn item, effect, door or placeable that is not static.
+    Statics = 2,
+}
 
 const FLOOR_CACHE_SETS: usize = 512;
 const FLOOR_CACHE_WAYS: usize = 4;
@@ -344,7 +360,8 @@ pub fn cast(
             FloorLookup::Miss => {}
         }
     }
-    let result = cast_uncached(scene, from, to, ignore, statics);
+    let meets = if statics { Meets::All } else { Meets::Objects };
+    let result = cast_uncached(scene, from, to, ignore, meets);
     if cacheable {
         let can_store = !ignored_match
             && match result {
@@ -360,12 +377,17 @@ pub fn cast(
     result
 }
 
+/// The first tile or static placeable a segment meets. Nothing that moves, is held or is worn can stop it.
+pub fn cast_static(scene: isize, from: Vec3, to: Vec3) -> Option<Vec3> {
+    cast_uncached(scene, from, to, 0, Meets::Statics).map(|(hit, _)| hit)
+}
+
 fn cast_uncached(
     scene: isize,
     from: Vec3,
     to: Vec3,
     ignore: isize,
-    statics: bool,
+    meets: Meets,
 ) -> Option<(Vec3, isize)> {
     if db_on() {
         let cb = unsafe { read_trampoline::<DbCastCb>(&DB_CAST_CB) }?;
@@ -377,7 +399,7 @@ fn cast_uncached(
                 &from,
                 &to,
                 ignore,
-                u8::from(statics),
+                meets as u8,
                 &mut hit,
                 &mut gob,
             )
@@ -397,12 +419,16 @@ fn cast_uncached(
         block.ignore_slot = ignore;
         let info = CHitInfo::new(info_ptr);
         info.set_ignore_list((&raw const block.ignore_slot) as usize as isize);
+        // An ignore list, even of nothing, is also what keeps the engine's own z=0 ground plane out of the cast.
         info.set_ignore_count(1);
+        if meets == Meets::Statics {
+            info.set_mode(HIT_MODE_STATICS);
+        }
 
         let a = from;
         let b = to;
         let mut h = Vec3::default();
-        let sw = if statics {
+        let sw = if meets != Meets::Objects {
             let s = STATICS_SYM.load(Ordering::Acquire);
             if s != 0 {
                 core::ptr::with_exposed_provenance_mut::<i32>(s as usize)
@@ -420,7 +446,7 @@ fn cast_uncached(
         if !sw.is_null() {
             *sw = was;
         }
-        if r == 0 {
+        if r == 0 || (meets == Meets::Statics && info.kind() != HIT_KIND_STATIC) {
             None
         } else {
             Some((h, info.gob()))
@@ -471,6 +497,12 @@ mod tests {
 
     fn v(x: f32, y: f32, z: f32) -> Vec3 {
         Vec3 { x, y, z }
+    }
+
+    #[test]
+    fn the_cast_callback_is_told_what_each_cast_may_meet() {
+        // The C# side (SceneRay.DbCastCb) reads these numbers.
+        assert_eq!([Meets::Objects as u8, Meets::All as u8, Meets::Statics as u8], [0, 1, 2]);
     }
 
     #[test]

@@ -306,6 +306,22 @@ public static partial class UiHost
     /// so the player retains camera control during dialogue.</summary>
     public static bool AnyBlocksActionCamera => AnyOf(RustHost.UiPlanBlocksActionCamera);
 
+    /// <summary>True while a window the player opened to work in is up: one with something for Esc to close, or one that
+    /// asks (<see cref="Window.FreesCursor"/>). A HUD panel has neither, so it never counts. Read once a frame.</summary>
+    public static bool AnyFreesCursor
+    {
+        get
+        {
+            for (int i = 0; i < _windows.Count; i++)
+            {
+                Window w = _windows[i];
+                if (w.UnderScreenFade || w.PanelBlocked) continue;
+                if (w.FreesCursor?.Invoke() == true || w.EscArea?.Invoke() != null || w.EscAreaSecondary?.Invoke() != null) return true;
+            }
+            return false;
+        }
+    }
+
     /// <summary>True while a window is the full keyboard owner (chat typing). The pump-level swallow is gated on
     /// its negation -- an owner already suppresses engine keybinds via the keyboard-mode gate, so no swallow.</summary>
     public static bool AnyKeyboardOwner => AnyOf(RustHost.UiPlanKeyboardOwner);

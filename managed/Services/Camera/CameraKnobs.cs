@@ -122,6 +122,12 @@ internal static class CameraKnobs
         check.Expect(KnobGroup.Find("actioncam.hidehudcursor") == ActionCam.HideHudCursor && ActionCam.HideHudCursor.Default
           && ActionCam.HideHudCursor.Tier == Tier.User && ActionCam.HideHudCursor.Changed == MouseLookService.SyncAction,
           "actioncam.hidehudcursor is a User toggle defaulting on that syncs cursor visibility on change");
+        check.Expect(ActionCam.Crosshair.Default && ActionCam.FreeOnWindow.Default && ActionCam.FreeOnTarget.Default && ActionCam.FreeOnPause.Default
+          && KnobGroup.Find("actioncam.crosshair") == ActionCam.Crosshair && KnobGroup.Find("actioncam.freeonwindow") == ActionCam.FreeOnWindow
+          && KnobGroup.Find("actioncam.freeontarget") == ActionCam.FreeOnTarget && KnobGroup.Find("actioncam.freeonpause") == ActionCam.FreeOnPause,
+          "the action camera shows its crosshair and frees the cursor for windows, targets and pause unless told not to");
+        check.Expect(KnobGroup.Find("actioncam.keepclear") == ActionCam.KeepClear && ActionCam.KeepClear.Default == 0 && ActionCam.KeepClear.Choices.Length == 3,
+          "actioncam.keepclear is off until the player turns it on");
         check.Expect(KnobGroup.Find("walk.enabled") == null, "the step guard has no off switch: it is not a preference");
         log.Info(check.Ok ? "CameraKnobs.SelfCheck: passed" : "CameraKnobs.SelfCheck: FAILED");
     }
@@ -281,7 +287,10 @@ internal static class ActionCam
 {
     internal static readonly KnobGroup G;
     internal static readonly Knob<string> Key;
-    internal static readonly Knob<bool> HideHudCursor;
+    internal static readonly Knob<bool> HideHudCursor, Crosshair, FreeOnWindow, FreeOnTarget, FreeOnPause;
+    /// <summary>0 off, 1 the floor, 2 the floor and what stands between the camera and the character; only tiles and
+    /// static placeables count (<see cref="SceneRay.CameraQuery"/>).</summary>
+    internal static readonly Knob<int> KeepClear;
     /// <summary>Hidden: set once <see cref="Migrate"/> has run, so a key the player clears stays cleared.</summary>
     internal static readonly Knob<bool> Migrated;
 
@@ -298,6 +307,18 @@ internal static class ActionCam
                         help: "Toggles action camera on or off for your current camera mode (requires CX camera enabled in that mode). Unbound by default; press Backspace to clear.").AllowServer();
         HideHudCursor = G.Toggle("hidehudcursor", "Hide cursor when HUD is hidden", true, changed: MouseLookService.SyncAction,
                                  help: "Hides the crosshair and mouse cursor in action camera when the HUD is toggled off with H. For normal camera modes too, see Interface » Windows & HUD » Hide cursor when HUD is hidden.").AllowServer();
+        Crosshair = G.Toggle("crosshair", "Show crosshair", true,
+                             help: "Shows the crosshair in the middle of the screen, with its target brackets and action marks. Aiming works the same without it.").AllowServer();
+        G.Section("Free the cursor");
+        FreeOnWindow = G.Toggle("freeonwindow", "While a window is open", true,
+                                help: "Gives the mouse cursor back while the inventory, a conversation, a shop, the character sheet, the journal, the spellbook, the map, an examine window or a Quickcast you opened is up. The camera takes it again when the last one closes.").AllowServer();
+        FreeOnTarget = G.Toggle("freeontarget", "While choosing a target", true,
+                                help: "Gives the mouse cursor back when a spell, feat or item waits for you to click a target. It starts at the crosshair, so clicking at once still hits what you were aiming at.").AllowServer();
+        FreeOnPause = G.Toggle("freeonpause", "While the game is paused", true,
+                               help: "Gives the mouse cursor back while the game is paused.").AllowServer();
+        G.Section("Walls and floors");
+        KeepClear = G.Dropdown("keepclear", "Keep the camera out of", new[] { 0, 1, 2 }, 0, new[] { "Nothing (off)", "The floor", "The floor and walls" },
+                               help: "The floor: looking up no longer sinks the camera under the ground. The floor and walls: the camera also moves closer to your character when a wall is in the way. Only the area's tiles and static placeables count, never creatures, weapons or doors.").AllowServer();
         Migrated = G.Toggle("migrated", "migrated", false, Tier.Hidden);
         Migrate(Settings.Existed);
     }
