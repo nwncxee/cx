@@ -9,6 +9,7 @@ pub mod effects;
 pub mod examine;
 pub mod hud_panel;
 pub mod inventory;
+pub mod item_groups;
 pub mod nameplate;
 pub mod prompt_command;
 pub mod quickbar;

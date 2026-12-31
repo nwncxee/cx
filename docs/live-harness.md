@@ -387,6 +387,10 @@ look the same, and one item worth more than the rest. The keys pick Value, Botto
 pages twice. The server must end up with the stacks put together, asked for one pair it keeps apart just once; the dearest item must
 go to the corner, and the second sort must send nothing.
 
+`inventory_item_groups_regression.sh` runs the showcase `invgroups`, a backpack with three items that have "Mending" in their names,
+one of them colored in the middle of the word. The keys make a group of that word in **Edit item groups**, turn page III on for it
+and sort all pages twice. Those three items must go to page III and no other, and the second sort must send nothing.
+
 ## Deferred walk A/B (`tools/live/deferred_walk_*.sh`)
 
 The deferred lights walk's live examples, each against main 65203c28. `--base DIR` is a checkout of that commit

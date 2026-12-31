@@ -25,8 +25,14 @@ pub const HOME_MAX: usize = SORT_MAX;
 /// The kinds of `baseitems.2da` `StorePanel`: armor and clothing, weapons, potions and scrolls, jewelry and wands, the rest.
 pub const KIND_COUNT: u8 = 5;
 pub const KIND_REST: u8 = KIND_COUNT - 1;
-/// What a page is for: 0 anything, else the bits `1 << kind` of the kinds it takes, or this: sorting leaves it alone.
-pub const ROLE_LEAVE: u8 = 0x80;
+const ROLE_KINDS: u32 = (1 << KIND_COUNT) - 1;
+/// What a page is for: 0 anything, else a bit for each kind (`1 << kind`) and each of the player's own groups of items
+/// (`1 << (ROLE_GROUP_BIT + group)`) it takes, or this: sorting leaves it alone.
+pub const ROLE_LEAVE: u32 = 0x80;
+pub const ROLE_GROUP_BIT: u32 = 8;
+/// The most groups a player can make.
+pub const GROUP_MAX: usize = 16;
+pub const ROLE_GROUPS: u32 = ((1 << GROUP_MAX) - 1) << ROLE_GROUP_BIT;
 
 /// `SortItem.flags`: it was on a page being sorted, so it belongs there again wherever it waits now. Set by
 /// [`SortRun::plan`]; whoever lists the items anew for another plan carries it over.
@@ -123,6 +129,8 @@ pub struct SortItem {
     /// How many others like it the server did not put it together with: only those with the same count are tried again.
     /// Whoever lists the items anew carries it over.
     pub apart: u8,
+    /// The player's groups its name is in, as the bits a page's role has for them.
+    pub groups: u32,
 }
 
 /// What the engine is asked about an item for a sort; see the fields of [`SortItem`].
@@ -391,10 +399,10 @@ pub struct SortRun {
     pub homes_only: u8,
     /// Pages still to be read, and pages items were sent to, a bit each.
     pub unread: u8,
-    pub roles: [u8; PAGES],
     pub used: u8,
     /// The rest after the server's answer is counted in `next_at_ms`.
     pub rested: u8,
+    pub roles: [u32; PAGES],
     /// The item in flight, -1 for none, and the cell it was sent to.
     pub current: i32,
     pub at_x: i32,
@@ -421,7 +429,7 @@ const WAIT: (u8, i32, i32, i32) = (STEP_WAIT, -1, 0, 0);
 
 impl SortRun {
     /// Sort page `only`, or the first `pages` when it is negative. The pace of a sort before this one still holds.
-    pub fn start(&mut self, only: i32, pages: i32, roles: [u8; PAGES], homes_only: bool, how: SortHow) {
+    pub fn start(&mut self, only: i32, pages: i32, roles: [u32; PAGES], homes_only: bool, how: SortHow) {
         *self = SortRun {
             phase: SORT_READS,
             only: only.clamp(-1, BAG_PAGES - 1) as i8,
@@ -451,19 +459,21 @@ impl SortRun {
         (0..PAGES).filter(|&p| self.takes(p)).fold(0, |m, p| m | 1 << p)
     }
 
-    /// The item may be packed onto page `page`: `own`, because the page is for its kind, else because it is for anything. One
-    /// that only makes room for a locked item may stay on its page, whatever that is for.
-    fn suits(&self, page: usize, it: &SortItem, own: bool) -> bool {
+    /// Why the item may be packed onto page `page`, the better reason the lower: 0 the page is for a group the item is in, 1 for
+    /// its kind, 2 for anything. One that only makes room for a locked item may stay on its page, whatever that is for.
+    fn suits(&self, page: usize, it: &SortItem) -> Option<u8> {
         if self.homes_only != 0 && it.at().is_some_and(|(p, _)| p == page) {
-            return own;
+            return Some(0);
         }
         if self.only >= 0 {
-            return own && page == self.only as usize;
+            return (page == self.only as usize).then_some(0);
         }
         match self.roles[page] {
-            _ if page >= self.pages as usize => false,
-            0 => !own,
-            role => own && role & 1 << it.kind.min(KIND_REST) != 0,
+            _ if page >= self.pages as usize => None,
+            0 => Some(2),
+            ROLE_LEAVE => None,
+            role if role & it.groups & ROLE_GROUPS != 0 => Some(0),
+            role => (role & 1 << it.kind.min(KIND_REST) != 0).then_some(1),
         }
     }
 
@@ -476,7 +486,7 @@ impl SortRun {
 
     /// Work out where every item belongs, into its `to_x` / `to_y` / `state`; returns how many are not there now, 0 ending
     /// the run. A locked place takes its own item, wherever that is among the sorted pages, and no other. The rest are packed
-    /// onto the pages meant for their kind, then onto those for anything; what fits on none stays where it is and the others
+    /// onto the pages meant for a group they are in, then onto those for their kind, then onto those for anything; what fits on none stays where it is and the others
     /// are packed round it. With stacks to put together first it is those that are counted, and the rest is planned after.
     pub fn plan(&mut self, items: &mut [SortItem], homes: &mut [Home]) -> i32 {
         if self.how.opts & OPT_MERGE != 0 && self.homes_only == 0 {
@@ -611,9 +621,10 @@ impl SortRun {
             if self.homes_only != 0 {
                 pages.sort_by_key(|&p| Some(p) != it.at().map(|(p, _)| p));
             }
-            let spot = [true, false]
-                .into_iter()
-                .find_map(|own| pages.iter().filter(|&&p| self.suits(p, &it, own)).find_map(|&p| Some((p, board.free_from(p, it.w, it.h, self.how.pack, from[p])?))));
+            let spot = (0..3).find_map(|best| {
+                let fit = |&p: &usize| Some((p, board.free_from(p, it.w, it.h, self.how.pack, from[p])?));
+                pages.iter().filter(|&&p| self.suits(p, &it) == Some(best)).find_map(fit)
+            });
             let Some((page, (n, x, y))) = spot else {
                 return Some(i);
             };
@@ -976,10 +987,11 @@ pub fn unlock(homes: &mut Vec<Home>, page: i32) {
     homes.retain(|h| page >= 0 && h.y / BAG_ROWS != page);
 }
 
-/// What a page is for once the player ticks or unticks `kind`: with every kind ticked, or none, anything.
-pub fn toggle_role(role: u8, kind: u8) -> u8 {
-    let ticked = (if role == ROLE_LEAVE { 0 } else { role }) ^ 1 << kind.min(KIND_REST);
-    if ticked == (1 << KIND_COUNT) - 1 { 0 } else { ticked }
+/// What a page is for once the player ticks or unticks `bit`, that of a kind or of a group: with every kind ticked and no
+/// group, or nothing, anything.
+pub fn toggle_role(role: u32, bit: u32) -> u32 {
+    let ticked = (if role == ROLE_LEAVE { 0 } else { role }) ^ bit & (ROLE_KINDS | ROLE_GROUPS);
+    if ticked == ROLE_KINDS { 0 } else { ticked }
 }
 
 // ---- what the player set, as cx.cfg holds it ----
@@ -1015,16 +1027,16 @@ pub fn decode_homes(text: &str) -> Vec<Home> {
 }
 
 /// One number for each page, `.` between them.
-pub fn encode_roles(roles: &[u8; PAGES]) -> String {
-    roles.iter().map(u8::to_string).collect::<Vec<_>>().join(".")
+pub fn encode_roles(roles: &[u32; PAGES]) -> String {
+    roles.iter().map(u32::to_string).collect::<Vec<_>>().join(".")
 }
 
-pub fn decode_roles(text: &str) -> [u8; PAGES] {
+pub fn decode_roles(text: &str) -> [u32; PAGES] {
     let mut out = [0; PAGES];
     for (slot, part) in out.iter_mut().zip(text.split('.')) {
         *slot = match part.parse() {
             Ok(ROLE_LEAVE) => ROLE_LEAVE,
-            Ok(role) if role < 1 << KIND_COUNT => role,
+            Ok(role) if role & !(ROLE_KINDS | ROLE_GROUPS) == 0 => role,
             _ => 0,
         };
     }
@@ -1047,16 +1059,21 @@ mod tests {
         }
     }
 
-    const ANYTHING: [u8; PAGES] = [0; PAGES];
+    /// The role bit of the player's group `n`.
+    const fn group(n: u32) -> u32 {
+        1 << (ROLE_GROUP_BIT + n)
+    }
+
+    const ANYTHING: [u32; PAGES] = [0; PAGES];
     const EVERY: u8 = 0x3f;
 
-    fn sorting(only: i32, roles: [u8; PAGES], homes_only: bool) -> SortRun {
+    fn sorting(only: i32, roles: [u32; PAGES], homes_only: bool) -> SortRun {
         let mut run = SortRun::default();
         run.start(only, BAG_PAGES, roles, homes_only, SortHow::default());
         run
     }
 
-    fn all(roles: [u8; PAGES]) -> SortRun {
+    fn all(roles: [u32; PAGES]) -> SortRun {
         sorting(-1, roles, false)
     }
 
@@ -1064,7 +1081,7 @@ mod tests {
         sorting(only, ANYTHING, false)
     }
 
-    fn back(roles: [u8; PAGES]) -> SortRun {
+    fn back(roles: [u32; PAGES]) -> SortRun {
         sorting(-1, roles, true)
     }
 
@@ -1380,12 +1397,16 @@ mod tests {
 
     #[test]
     fn ticking_kinds_makes_a_page_for_them_and_all_of_them_is_anything() {
-        assert_eq!(toggle_role(0, 1), 0b10);
-        assert_eq!(toggle_role(0b10, 2), 0b110);
-        assert_eq!(toggle_role(0b10, 1), 0);
-        assert_eq!(toggle_role(0b1_1101, 1), 0);
-        assert_eq!(toggle_role(ROLE_LEAVE, 4), 0b1_0000);
-        assert_eq!(toggle_role(0, 200), 0b1_0000, "an unknown kind is the rest");
+        assert_eq!(toggle_role(0, 0b10), 0b10);
+        assert_eq!(toggle_role(0b10, 0b100), 0b110);
+        assert_eq!(toggle_role(0b10, 0b10), 0);
+        assert_eq!(toggle_role(0b1_1101, 0b10), 0);
+        assert_eq!(toggle_role(ROLE_LEAVE, 0b1_0000), 0b1_0000);
+        assert_eq!(toggle_role(0b10, group(2)), 0b10 | group(2));
+        assert_eq!(toggle_role(0b1_1101 | group(2), 0b10), 0b1_1111 | group(2), "every kind, but the group first");
+        assert_eq!(toggle_role(0b1_1111 | group(2), group(2)), 0);
+        assert_eq!(toggle_role(ROLE_LEAVE, group(0)), group(0));
+        assert_eq!(toggle_role(0b10, 1 << 5 | ROLE_LEAVE | 1 << 24), 0b10, "no such kind or group");
     }
 
     #[test]
@@ -1498,6 +1519,34 @@ mod tests {
         assert_eq!((items[0].x, run.left), (5, 0));
         // Asked for by itself, the page left alone is sorted too.
         let mut items = [of(1, 1, 5, 0)];
+        play(&mut sorting(0, roles, false), &mut items, &mut [], EVERY, 0);
+        assert_eq!(at(&items), [(0, 0)]);
+    }
+
+    #[test]
+    fn an_item_goes_to_a_page_for_its_group_before_one_for_its_kind() {
+        // Page I for anything, page II for the first group, page III for potions, page IV for the first two groups.
+        let roles = [0, group(0), 1 << 2, group(0) | group(1), ROLE_LEAVE, ROLE_LEAVE];
+        let of = |oid, kind, groups, x| SortItem { kind, groups, ..item(oid, x, 0, 1, 1) };
+        let mut items = [
+            of(1, 2, group(0), 1),            // a potion in the first group
+            of(2, 2, 0, 2),                   // one in no group
+            of(3, 1, group(1), 3),            // a weapon in the second group
+            of(4, 1, group(0) | group(1), 4), // in both: the first page that takes one of them
+            of(5, 2, group(7), 5),            // a potion in a group that has no page
+            of(6, 1, group(7), 6),            // a weapon in it: no page is for weapons either
+        ];
+        play(&mut all(roles), &mut items, &mut [], EVERY, 0);
+        assert_eq!(items.map(|i| i.y / BAG_ROWS), [1, 2, 3, 1, 2, 0]);
+
+        // With its pages full it goes to the page for its kind, then to one for anything.
+        let full = |oid, page| SortItem { kind: 0, groups: group(0), ..item(oid, 0, page * BAG_ROWS, 10, 6) };
+        let mut items = [full(1, 1), full(2, 3), of(3, 2, group(0), 5), of(4, 1, group(0), 7)];
+        play(&mut all(roles), &mut items, &mut [], EVERY, 0);
+        assert_eq!(items.map(|i| i.y / BAG_ROWS), [1, 3, 2, 0]);
+
+        // A page sorted by itself keeps what is on it, whatever that is.
+        let mut items = [of(1, 2, group(0), 5)];
         play(&mut sorting(0, roles, false), &mut items, &mut [], EVERY, 0);
         assert_eq!(at(&items), [(0, 0)]);
     }
@@ -1667,6 +1716,14 @@ mod tests {
             let mut roles = ANYTHING;
             if round % 3 == 0 {
                 roles[rng.below(6) as usize] = 1 << rng.below(5);
+            }
+            if round % 5 == 0 {
+                roles[rng.below(6) as usize] |= group(0);
+                roles[rng.below(6) as usize] |= group(1);
+                // The name decides, so what is called the same is in the same groups.
+                for it in &mut items {
+                    it.groups = [0, group(0), group(0) | group(1)][it.name_hash as usize];
+                }
             }
             let mut plain = SortRun::default();
             plain.start(-1, room, roles, false, SortHow::default());
@@ -1874,9 +1931,9 @@ mod tests {
         assert_eq!(decode_homes("0.0.2.2.1.1;1.1.1.1.2.2").len(), 1, "one inside another");
         let many = (0..400).map(|i| format!("{}.{}.1.1.1.1", i % 10, i / 10)).collect::<Vec<_>>().join(";");
         assert_eq!(decode_homes(&many).len(), HOME_MAX);
-        let roles = [ROLE_LEAVE, 0, 1 << 1, 31, 0, 6];
-        assert_eq!(encode_roles(&roles), "128.0.2.31.0.6");
-        assert_eq!(decode_roles("128.0.2.31.0.6"), roles);
-        assert_eq!(decode_roles("300.x.64.129"), [0; PAGES]);
+        let roles = [ROLE_LEAVE, 0, 1 << 1, 31, group(0) | 1, group(15)];
+        assert_eq!(encode_roles(&roles), "128.0.2.31.257.8388608");
+        assert_eq!(decode_roles("128.0.2.31.257.8388608"), roles);
+        assert_eq!(decode_roles("-1.x.64.129.16777216"), [0; PAGES]);
     }
 }

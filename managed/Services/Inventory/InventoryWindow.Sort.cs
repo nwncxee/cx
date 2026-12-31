@@ -20,7 +20,7 @@ internal sealed partial class InventoryWindow
     private sealed class SortState
     {
         public readonly RustHome[] Homes = new RustHome[RustHost.InvSortMax];
-        public readonly byte[] Roles = new byte[InventoryModel.Pages];
+        public readonly uint[] Roles = new uint[InventoryModel.Pages];
         public readonly RustSortItem[] Items = new RustSortItem[RustHost.InvSortMax];
         public int HomeCount, Count;
         /// <summary>The page the menu was opened for, and the pages shown when the sort began.</summary>
@@ -55,8 +55,8 @@ internal sealed partial class InventoryWindow
     private static readonly string[] KindNames = { "Armor and clothing", "Weapons", "Potions and scrolls", "Jewelry and wands", "Everything else" };
 
     private const int TagPage = 1, TagAll = 2, TagBack = 3, TagLock = 4, TagUnlock = 5, TagUnlockAll = 6, TagRoles = 7,
-                      TagAnything = 8, TagLeave = 9, TagSingle = 10, TagOrder = 11, TagFrom = 12, TagMerge = 13, TagKind = 16,
-                      TagBy = 32, TagUnusable = 40, TagUnknown = 41, TagCorner = 48, TagColumns = 56;
+                      TagAnything = 8, TagLeave = 9, TagSingle = 10, TagOrder = 11, TagFrom = 12, TagMerge = 13, TagEdit = 14, TagKind = 16,
+                      TagBy = 32, TagUnusable = 40, TagUnknown = 41, TagCorner = 48, TagColumns = 56, TagGroup = 64;
 
     private readonly SortState _sort = new();
     private string _sortText = "";
@@ -72,6 +72,9 @@ internal sealed partial class InventoryWindow
     /// <summary>The player changed a locked place or a page's role: the service saves <see cref="HomesText"/> and
     /// <see cref="RolesText"/>.</summary>
     public Action? SortSaved;
+    /// <summary>The player's own groups of items, which a page can be for; and they were changed: the service saves them.</summary>
+    public ItemGroups ItemGroups = new();
+    public Action? GroupsSaved;
 
     public string HomesText => RustHost.InvHomesText(_sort.Places);
     public string RolesText => RustHost.InvRolesText(_sort.Roles);
@@ -81,7 +84,42 @@ internal sealed partial class InventoryWindow
     {
         _sort.HomeCount = RustHost.InvHomesRead(homes, _sort.Homes);
         RustHost.InvRolesRead(roles, _sort.Roles);
+        ForgetGone();
         _sort.Met = 0;
+    }
+
+    /// <summary>A page that was for a group there is no longer is for what else it was for.</summary>
+    private void ForgetGone()
+    {
+        foreach (ref uint role in _sort.Roles.AsSpan()) role = ItemGroups.Known(role);
+    }
+
+    /// <summary>The player changed the groups.</summary>
+    internal void GroupsChanged()
+    {
+        ForgetGone();
+        GroupsSaved?.Invoke();
+    }
+
+    internal bool PageTakes(int page, int group) => (_sort.Roles[page] & ItemGroups.Bit(group)) != 0;
+
+    /// <summary>Make page <paramref name="page"/> one for the group, or no longer.</summary>
+    internal void TogglePage(int page, int group)
+    {
+        _sort.Roles[page] = RustHost.InvRoleToggle(_sort.Roles[page], ItemGroups.Bit(group));
+        SortSaved?.Invoke();
+    }
+
+    /// <summary>The names of the backpack's items that are in the group, each once, as far as the pages have been seen. Cold.</summary>
+    internal List<string> NamesIn(int group)
+    {
+        var names = new List<string>();
+        for (int i = 0; i < Model.Count; i++)
+        {
+            string name = PlainName(Model.Items[i].Oid).Trim();
+            if (!names.Contains(name) && (ItemGroups.Bits(name) & ItemGroups.Bit(group)) != 0) names.Add(name);
+        }
+        return names;
     }
 
     // ---- the menu ----
@@ -139,7 +177,8 @@ internal sealed partial class InventoryWindow
         return rows;
     }
 
-    /// <summary>What the menu's page is for: any number of kinds, or anything, or not to be sorted; the orders; or the corners.</summary>
+    /// <summary>What the menu's page is for: any number of kinds and of the player's groups, or anything, or not to be sorted; the
+    /// orders; or the corners.</summary>
     internal CascadeItem[] SortSubmenu(object? tag)
     {
         if (tag is TagOrder)
@@ -156,25 +195,32 @@ internal sealed partial class InventoryWindow
             return corners.ToArray();
         }
         if (tag is not TagRoles) return Array.Empty<CascadeItem>();
-        byte role = _sort.Roles[_sort.MenuPage];
-        var rows = new List<CascadeItem>(KindNames.Length + 2) { Row("Anything", role == 0, TagAnything) };
+        uint role = _sort.Roles[_sort.MenuPage];
+        var rows = new List<CascadeItem>(KindNames.Length + 3) { Row("Anything", role == 0, TagAnything) };
         for (int k = 0; k < KindNames.Length; k++) rows.Add(Row(KindNames[k], role != RustHost.InvRoleLeave && (role & 1 << k) != 0, TagKind + k));
+        int kinds = rows.Count;
+        for (int g = 0; g < ItemGroups.Max; g++)
+            if (ItemGroups.Name(g) is { Length: > 0 } name)
+                rows.Add(Row(name, PageTakes(_sort.MenuPage, g), TagGroup + g) with { RuleAbove = rows.Count == kinds });
         rows.Add(Row("Leave it alone", role == RustHost.InvRoleLeave, TagLeave) with { RuleAbove = true });
+        rows.Add(new CascadeItem("Edit item groups...", tag: TagEdit) { RuleAbove = true });
         return rows.ToArray();
     }
 
-    private static string RoleText(byte role)
+    private string RoleText(uint role)
     {
         if (role == 0) return "anything";
         if (role == RustHost.InvRoleLeave) return "left alone";
-        return BitOperations.IsPow2(role) ? KindNames[BitOperations.TrailingZeroCount(role)] : $"{BitOperations.PopCount(role)} kinds";
+        if (!BitOperations.IsPow2(role)) return $"{BitOperations.PopCount(role)} kinds";
+        int bit = BitOperations.TrailingZeroCount(role);
+        return bit < KindNames.Length ? KindNames[bit] : ItemGroups.Name(bit - RustHost.InvRoleGroupBit);
     }
 
     /// <summary>A row of the menu, for the page it was opened for: the view may have turned since.</summary>
     internal void PickSort(object? tag)
     {
         int page = _sort.MenuPage;
-        ref byte role = ref _sort.Roles[page];
+        ref uint role = ref _sort.Roles[page];
         switch (tag)
         {
             case TagPage: StartSort(page, homesOnly: false); return;
@@ -186,7 +232,9 @@ internal sealed partial class InventoryWindow
             case TagUnlockAll: _sort.HomeCount = 0; break;
             case TagAnything: role = 0; break;
             case TagLeave: role = RustHost.InvRoleLeave; break;
-            case int kind and >= TagKind and < TagKind + RustHost.InvKinds: role = RustHost.InvRoleToggle(role, kind - TagKind); break;
+            case int kind and >= TagKind and < TagKind + RustHost.InvKinds: role = RustHost.InvRoleToggle(role, 1u << kind - TagKind); break;
+            case int g and >= TagGroup and < TagGroup + ItemGroups.Max: TogglePage(page, g - TagGroup); return;
+            case TagEdit: Act?.Invoke(new InvAction(InvActKind.EditGroups)); return;
             case int by and >= TagBy and < TagUnusable: InventoryKnobs.SortBy.Set(InventoryKnobs.SortOrders[by - TagBy]); return;
             case int at and >= TagCorner and < TagColumns: InventoryKnobs.SortFrom.Set(InventoryKnobs.SortCorners[at - TagCorner]); return;
             case TagUnusable: Flip(InventoryKnobs.SortUnusableLast); return;
@@ -274,7 +322,9 @@ internal sealed partial class InventoryWindow
                 Oid = oid, Base = (uint)Math.Max(0, it.BaseId), Stack = it.Stack, X = it.X, Y = it.Y, W = Math.Max(1, it.W), H = Math.Max(1, it.H),
                 Flags = (byte)flags, Apart = s.Apart.GetValueOrDefault(oid),
             };
-            RustHost.InvSortName(ref to, PlainName(oid));
+            string name = PlainName(oid);
+            RustHost.InvSortName(ref to, name);
+            to.Groups = ItemGroups.Bits(name);
         }
     }
 

@@ -375,6 +375,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
                 return;
             case InvActKind.Refresh: Refresh(); return;
             case InvActKind.SortMenu: InventorySort.OpenMenu(a.X, a.Y); return;
+            case InvActKind.EditGroups: ItemGroupsPanel.Open(); return;
             case InvActKind.SellMulti:
                 if (ServerPolicy.Route("inventory.sell") == PolicyRoute.Deny)
                 {

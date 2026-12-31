@@ -1,11 +1,14 @@
+using System;
+using System.Collections.Generic;
 using CX.Framework;
 using CX.Services.Spellbook;
 using CX.Ui;
 
 namespace CX.Services.Inventory;
 
-/// <summary>The Sort button's menu, and the places and page roles each character saved (<see cref="InventoryKnobs.Places"/>),
-/// filed under the server's host and the character as the spellbook's are.</summary>
+/// <summary>The Sort button's menu, the places and page roles each character saved (<see cref="InventoryKnobs.Places"/>), filed
+/// under the server's host and the character as the spellbook's are, and the player's groups of items
+/// (<see cref="InventoryKnobs.Groups"/>), which every character has.</summary>
 internal static class InventorySort
 {
     private const string HomesKey = ".at", RolesKey = ".pages", NoRoles = "0.0.0.0.0.0";
@@ -27,6 +30,9 @@ internal static class InventorySort
         _s.Log = log;
         _s.Inv = inv;
         inv.SortSaved = static () => { if (_s.Inv is { } w) Save(_s.Who, w.HomesText, w.RolesText); };
+        inv.ItemGroups = SavedGroups();
+        inv.GroupsSaved = static () => { if (_s.Inv is { } w) SaveGroups(w.ItemGroups); };
+        ItemGroupsPanel.Init(inv);
         _s.Win = new Window(0, 0, 0, 0)
         {
             Layer = UiLayer.Popup,
@@ -51,8 +57,12 @@ internal static class InventorySort
         UiHost.BringToFront(win);
     }
 
-    /// <summary>The inventory closed: so does its menu.</summary>
-    internal static void CloseMenu() { if (_s.Menu.Open) _s.Menu.Close(); }
+    /// <summary>The inventory closed: so do its menu and the panel of the groups.</summary>
+    internal static void CloseMenu()
+    {
+        if (_s.Menu.Open) _s.Menu.Close();
+        ItemGroupsPanel.Close();
+    }
 
     private static void OnClosed()
     {
@@ -79,6 +89,33 @@ internal static class InventorySort
         if (who.Length == 0) return;
         Keep(who + HomesKey, homes);
         Keep(who + RolesKey, roles == NoRoles ? "" : roles);
+    }
+
+    internal static ItemGroups SavedGroups()
+    {
+        int skip = InventoryKnobs.Groups.Prefix.Length + 1;
+        return new ItemGroups(string.Join('\n', Array.ConvertAll(InventoryKnobs.Groups.Pairs, p => p.Key[skip..] + "=" + p.Value)));
+    }
+
+    /// <summary>Keep the groups. With every character, a page that was for one that is gone is for what else it was for.</summary>
+    internal static void SaveGroups(ItemGroups groups)
+    {
+        var pairs = new List<KeyValuePair<string, string>>();
+        foreach (string line in groups.Saved.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            int eq = line.IndexOf('=');
+            pairs.Add(new(InventoryKnobs.Groups.Prefix + "." + line[..eq], line[(eq + 1)..]));
+        }
+        InventoryKnobs.Groups.Replace(pairs);
+
+        var roles = new uint[InventoryModel.Pages];
+        foreach ((string key, string text) in InventoryKnobs.Places.Pairs)
+        {
+            if (!key.EndsWith(RolesKey, StringComparison.Ordinal)) continue;
+            RustHost.InvRolesRead(text, roles);
+            string left = RustHost.InvRolesText(Array.ConvertAll(roles, groups.Known));
+            Keep(key[(InventoryKnobs.Places.Prefix.Length + 1)..], left == NoRoles ? "" : left);
+        }
     }
 
     private static void Keep(string key, string value)

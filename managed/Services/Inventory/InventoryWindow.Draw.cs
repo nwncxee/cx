@@ -76,6 +76,7 @@ internal sealed partial class InventoryWindow
     /// <summary>Background tint for an item's cells: blue when unidentified, else red when unusable, 0 when normal.</summary>
     private static uint ItemTint(in InvItem it) => it.Unidentified ? UnidentifiedTint : it.Unusable ? UnusableTint : 0u;
     private static readonly string[] TabText = { "I", "II", "III", "IV", "V", "VI" };
+    internal static string PageName(int page) => TabText[page];
     /// <summary>Stack counts drawn as numbers; larger ones read "999+".</summary>
     private const int MaxCountText = 999;
     private static readonly string[] Counts = new string[MaxCountText + 1];

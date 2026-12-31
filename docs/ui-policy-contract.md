@@ -1182,6 +1182,9 @@ take a button away, or route `inventory.move`, `inventory.take` and `inventory.p
 properties of two stacks, not what those others are, so hold `inventory.sortmerge=0` if your items differ in nothing else. CX does
 not ask for a merge when the names or the prices for one differ.
 
+The player can also give a page to a group of items they know by name, which CX matches with the name as shown, its color tokens
+taken out. The groups are the player's own (`inventory.group.*` in `cx.cfg`): a server can neither read nor hold them.
+
 Components, each with `.visible` (bool), `.label` (string), `.dx` / `.dy` (design px, the vanilla panel's scale:
 one backpack cell is 33):
 

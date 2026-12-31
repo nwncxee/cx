@@ -22,7 +22,8 @@ internal struct RustSortItem
     private byte _state;
     /// <summary>How many stacks like it the server did not put it together with; kept from one sort to the next.</summary>
     public byte Apart;
-    private int _p0;
+    /// <summary>The player's groups its name is in (<see cref="ItemGroups.Bits"/>).</summary>
+    public uint Groups;
 }
 
 /// <summary>What the engine knows of an item that a sort orders by: the whole stack's worth in gold and weight in tenths of a pound,
@@ -56,14 +57,14 @@ internal struct RustHome
 /// <summary>A sort under way (<c>cx_core::services::arrange::SortRun</c>). <see cref="Far"/>: items the plan moves;
 /// <see cref="Left"/>: those not in place yet; <see cref="Stuck"/>: those with no room where they belong.</summary>
 [StructLayout(LayoutKind.Sequential)]
-internal struct RustSortRun
+internal unsafe struct RustSortRun
 {
     /// <summary>0 none under way, 1 its pages are being read, <see cref="RustHost.InvSortRuns"/>,
     /// <see cref="RustHost.InvSortMerges"/>.</summary>
     public byte Phase;
     public byte Halted, End;
-    private byte _replans, _only, _pages, _homesOnly, _unread;
-    private ulong _roles;
+    private byte _replans, _only, _pages, _homesOnly, _unread, _used, _rested;
+    private fixed uint _roles[6];
     public int Current, AtX, AtY, Sends, Budget, Far, Left, Stuck, Refused;
     public RustSortHow How;
     /// <summary>0 the order asked for was kept, <see cref="RustHost.InvTierGaps"/>, <see cref="RustHost.InvTierSize"/>.</summary>
@@ -93,9 +94,10 @@ public static unsafe partial class RustHost
     internal const byte InvOptUnusableLast = 1, InvOptUnknownTogether = 2, InvOptMerge = 4;
     /// <summary><see cref="RustSortRun.End"/>.</summary>
     internal const byte InvSortDone = 0, InvSortNoRoom = 1, InvSortChanged = 2, InvSortSilent = 3, InvSortNoPage = 4, InvSortHalted = 5;
-    /// <summary>What a page is for: 0 anything, else a bit for each of the <see cref="InvKinds"/> kinds, or left alone.</summary>
-    internal const byte InvRoleLeave = 128;
-    internal const int InvKinds = 5;
+    /// <summary>What a page is for: 0 anything, else a bit for each of the <see cref="InvKinds"/> kinds, from the lowest, and for
+    /// each of the player's own groups, from bit <see cref="InvRoleGroupBit"/>; or left alone.</summary>
+    internal const uint InvRoleLeave = 128;
+    internal const int InvKinds = 5, InvRoleGroupBit = 8;
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_inv_sort_name(RustSortItem* item, byte* text, nuint len);
@@ -104,7 +106,7 @@ public static unsafe partial class RustHost
     private static extern void cxrs_inv_sort_facts(uint* oids, nuint count, RustSortFacts* facts);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_inv_sort_start(RustSortRun* run, int only, int pages, byte* roles, byte homesOnly, RustSortHow* how);
+    private static extern void cxrs_inv_sort_start(RustSortRun* run, int only, int pages, uint* roles, byte homesOnly, RustSortHow* how);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_inv_sort_halt(RustSortRun* run);
@@ -133,7 +135,7 @@ public static unsafe partial class RustHost
     private static extern nuint cxrs_inv_homes_unlock(RustHome* homes, nuint count, int page);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_inv_role_toggle(byte role, byte kind);
+    private static extern uint cxrs_inv_role_toggle(uint role, uint bit);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern nuint cxrs_inv_homes_encode(RustHome* homes, nuint count, byte* dst, nuint cap);
@@ -142,10 +144,10 @@ public static unsafe partial class RustHost
     private static extern nuint cxrs_inv_homes_decode(byte* text, nuint len, RustHome* homes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern nuint cxrs_inv_roles_encode(byte* roles, byte* dst, nuint cap);
+    private static extern nuint cxrs_inv_roles_encode(uint* roles, byte* dst, nuint cap);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_inv_roles_decode(byte* text, nuint len, byte* roles);
+    private static extern void cxrs_inv_roles_decode(byte* text, nuint len, uint* roles);
 
     /// <summary>Give the item its name, as a sort orders by it and as a locked place knows its item again.</summary>
     internal static void InvSortName(ref RustSortItem item, string name)
@@ -166,10 +168,10 @@ public static unsafe partial class RustHost
 
     /// <summary>Start a sort of page <paramref name="only"/>, or of the first <paramref name="pages"/> when it is negative;
     /// <paramref name="homesOnly"/>: put nothing but the locked places right.</summary>
-    internal static void InvSortStart(ref RustSortRun run, int only, int pages, ReadOnlySpan<byte> roles, bool homesOnly, RustSortHow how)
+    internal static void InvSortStart(ref RustSortRun run, int only, int pages, ReadOnlySpan<uint> roles, bool homesOnly, RustSortHow how)
     {
         fixed (RustSortRun* r = &run)
-        fixed (byte* p = roles)
+        fixed (uint* p = roles)
             cxrs_inv_sort_start(r, only, pages, p, homesOnly ? (byte)1 : (byte)0, &how);
     }
 
@@ -207,8 +209,8 @@ public static unsafe partial class RustHost
         }
     }
 
-    /// <summary>What a page is for once the player ticks or unticks <paramref name="kind"/>.</summary>
-    internal static byte InvRoleToggle(byte role, int kind) => cxrs_inv_role_toggle(role, (byte)kind);
+    /// <summary>What a page is for once the player ticks or unticks <paramref name="bit"/>, that of a kind or a group.</summary>
+    internal static uint InvRoleToggle(uint role, uint bit) => cxrs_inv_role_toggle(role, bit);
 
     /// <summary>Lock <paramref name="items"/> to the places they are in, into <paramref name="homes"/> (room for
     /// <see cref="InvSortMax"/>); returns how many places there are then.</summary>
@@ -268,19 +270,19 @@ public static unsafe partial class RustHost
             return (int)cxrs_inv_homes_decode(t, (nuint)bytes.Length, h);
     }
 
-    internal static string InvRolesText(ReadOnlySpan<byte> roles)
+    internal static string InvRolesText(ReadOnlySpan<uint> roles)
     {
         Span<byte> text = stackalloc byte[64];
-        fixed (byte* r = roles)
+        fixed (uint* r = roles)
         fixed (byte* t = text)
             return Encoding.UTF8.GetString(text[..(int)cxrs_inv_roles_encode(r, t, (nuint)text.Length)]);
     }
 
-    internal static void InvRolesRead(string text, Span<byte> roles)
+    internal static void InvRolesRead(string text, Span<uint> roles)
     {
         byte[] bytes = Encoding.UTF8.GetBytes(text);
         fixed (byte* t = bytes)
-        fixed (byte* r = roles)
+        fixed (uint* r = roles)
             cxrs_inv_roles_decode(t, (nuint)bytes.Length, r);
     }
 }
