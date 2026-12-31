@@ -219,3 +219,34 @@ fn whatever_is_looked_at_is_in_use() {
     }
     assert_eq!((s.stated[&0], s.stated[&1]), (sampled, played));
 }
+
+/// That an animation has nothing for a hat is asked once as well.
+#[test]
+fn a_piece_without_a_node_is_asked_for_once() {
+    let (mut s, body) = wardrobe(ROOMY, 1, 1);
+    let hat = s.chain(&[500, 9]);
+    let (id, c) = (s.make(body), s.make(hat));
+    s.wear(id, 1, c);
+    for pass in 1..4 {
+        s.pass = pass;
+        s.w.flag(index(id), flag::POSE_OWED);
+        s.pose(id, 0, 0.0, 1.0);
+        assert_eq!((s.asked.len(), s.p.tracks.held().fits), (2, 2), "pass {pass}");
+    }
+}
+
+/// Where every pass plays more that is new than a pass lets go at least, as much goes as comes.
+#[test]
+fn what_comes_and_goes_in_every_pass_does_not_pile_up() {
+    let (mut s, all) = choir(Limits { kept: 3 * LARGE, most: 1 << 24, pass_rows: 1, pass_bytes: 1, ..ROOMY }, 60);
+    for pass in 0..60 {
+        s.pass = pass + 1;
+        for k in 0..6 {
+            let a = (pass as usize * 6 + k) % all.len();
+            s.pose(all[a], a, 0.0, 1.0);
+        }
+        let held = s.p.tracks.held().anims;
+        assert!(held <= 6 * (ROOMY.in_use as i32 + 1), "{held} in pass {pass}");
+    }
+    assert_eq!(s.p.head.crammed, 0);
+}
