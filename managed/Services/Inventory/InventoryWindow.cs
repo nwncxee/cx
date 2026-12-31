@@ -24,7 +24,7 @@ internal readonly record struct InvAction(InvActKind Kind, uint Oid = 0, uint Ma
 internal readonly record struct InvIcon(uint Oid, float X, float Y, float W, float H, float Alpha, int CellsW, int CellsH, int Clip);
 
 /// <summary>What a point in the window is. The <c>Loot*</c> kinds are the loot pane's.</summary>
-internal enum InvHitKind { None, Title, Close, Search, SearchClear, Tab, Scroll, Cell, Slot, Gold, Chrome, Loot, LootTitle, LootClose, LootTakeAll, LootCell, LootScroll, Refresh }
+internal enum InvHitKind { None, Title, Close, Search, SearchClear, Tab, Scroll, Cell, Slot, Gold, Chrome, Loot, LootTitle, LootClose, LootTakeAll, LootCell, LootScroll, Refresh, MovePage, LootMovePage }
 
 internal readonly record struct InvHit(InvHitKind Kind, int Index = -1, int X = -1, int Y = -1);
 
@@ -124,6 +124,8 @@ internal sealed partial class InventoryWindow
     public bool ReadOnly { get; private set; }
     public bool SearchOn { get; private set; } = true;
     public bool Dragging => _grab.Phase is RustHost.InvGrabDragging or RustHost.InvGrabSticky;
+    /// <summary>An item or a group is on the pointer.</summary>
+    private bool Carrying => Dragging || Holding;
     /// <summary>True while an item was picked up by a single click (<see cref="ClickGrab"/>) and is following the pointer
     /// with the button up until the next click places/drops it or Escape/right-click cancels it.</summary>
     public bool StickyDragging => _grab.Phase == RustHost.InvGrabSticky;
@@ -144,7 +146,7 @@ internal sealed partial class InventoryWindow
 
     // ---- components (design rects before scale; policy-adjusted) ----
     private struct Box { public float X0, Y0, X1, Y1; public bool On; public string Label; }
-    private Box _title, _close, _refresh, _search, _equip, _grid, _tabs, _scroll, _ac, _gold, _goldButton, _weight;
+    private Box _title, _close, _refresh, _search, _equip, _grid, _tabs, _scroll, _ac, _gold, _goldButton, _weight, _movePage;
     private static readonly int Chest = Array.FindIndex(InventoryModel.Slots, d => d.Id == "chest");
     private readonly Box[] _slots = new Box[InventoryModel.Slots.Length];
 
@@ -216,6 +218,10 @@ internal sealed partial class InventoryWindow
     {
         Open = false;
         CancelGrab();
+        CancelHold();
+        StopGroups();
+        _moving.Clear();
+        _band = _pressedPicked = false; _pickedCount = 0;
         _scrolling = _lootScrolling = _passedRight = false; _ownedButtons = 0; SearchFocused = false; _tip.Cut();
         Mover.Cancel();
         _takeFrom = _takeOid = InventoryModel.Invalid;
@@ -223,11 +229,13 @@ internal sealed partial class InventoryWindow
     }
 
     /// <summary>Focus loss (alt-tab, minimise) mid-gesture, whose release never comes: end every gesture as Esc does
-    /// (an item drag drops nothing) and leave the search box as a click away does. A title drag stops where the last
+    /// (an item drag drops nothing; a group held with the button up stays held) and leave the search box as a click away does. A title drag stops where the last
     /// motion put it; the window stays open.</summary>
     public void CancelGestures()
     {
         CancelGrab();
+        if (_heldByDrag) CancelHold();
+        _band = _pressedPicked = false;
         _scrolling = _lootScrolling = _passedRight = false; _ownedButtons = 0; SearchFocused = false;
         Mover.Cancel();
     }
@@ -254,6 +262,7 @@ internal sealed partial class InventoryWindow
         ReadOnly = ServerPolicy.Bool("inventory.readonly", false);
         SearchOn = search && ServerPolicy.Bool("inventory.search.visible", true);
         TakeAllOn = InventoryKnobs.TakeAll.V && !ReadOnly;
+        GroupsOn = InventoryKnobs.MovePage.V && !ReadOnly;
         DragScroll = InventoryKnobs.DragScroll.V;
         ClickGrab = InventoryKnobs.ClickGrab.V;
         if (ReadOnly || (!ClickGrab && StickyDragging)) CancelGrab();
@@ -291,6 +300,8 @@ internal sealed partial class InventoryWindow
         _goldButton = Comp("goldbutton", _wDesign - Pad - BarH, barY, _wDesign - Pad, barY + BarH, "Drop gold");
         _gold = Comp("gold", _wDesign / 2f, barY, _goldButton.X0 - Gap, barY + BarH, "gp");
         _goldButton.On &= _gold.On;
+        _movePage = Comp("movepage", MoveX0, barY, MoveX0 + MoveW, barY + BarH, MovePageText);
+        _movePage.On &= GroupsOn;
 
         float fitW = Loot.Open ? _wDesign + LootWDesign : _wDesign;
         float fit = Math.Min(vw > 0 ? (vw - 8f) / fitW : scale, vh > 0 ? (vh - 8f) / _hDesign : scale);
@@ -371,6 +382,7 @@ internal sealed partial class InventoryWindow
         if (SearchOn && In(_search, px, py)) return new(OnSearchClear(px, py) ? InvHitKind.SearchClear : InvHitKind.Search);
         if (In(_title, px, py)) return new(InvHitKind.Title);
         if (In(_goldButton, px, py)) return new(InvHitKind.Gold);
+        if (In(_movePage, px, py)) return new(InvHitKind.MovePage);
         for (int i = 0; i < _slots.Length; i++) if (In(_slots[i], px, py)) return new(InvHitKind.Slot, i);
         if (In(_grid, px, py))
             return new(InvHitKind.Cell, -1, Math.Min(InventoryModel.Cols - 1, (int)((px - Sx(_grid.X0)) / (Cell * S))),
@@ -400,8 +412,8 @@ internal sealed partial class InventoryWindow
     /// container, so until then an empty slot is one not sent yet and draws the loader.</summary>
     private bool _wornSent;
 
-    /// <summary>A new login: the worn slots wait for the server again.</summary>
-    public void WornUnsent() => _wornSent = false;
+    /// <summary>A new login: the worn slots wait for the server again, and no bag's contents are known.</summary>
+    public void WornUnsent() { _wornSent = false; _bags.Clear(); _moving.Clear(); CancelHold(); }
 
     /// <summary>Whether the server has sent the worn slots this module session.</summary>
     public bool WornSent => _wornSent;
@@ -436,7 +448,7 @@ internal sealed partial class InventoryWindow
     /// off the strip, starts the wait again.</summary>
     private void TabDwellTick(long now)
     {
-        int over = Dragging && _tabs.On && HitTest(_mx, _my) is { Kind: InvHitKind.Tab } t ? t.Index : -1;
+        int over = Carrying && _tabs.On && HitTest(_mx, _my) is { Kind: InvHitKind.Tab } t ? t.Index : -1;
         if (over != _tabHover) { _tabHover = over; _tabHoverAt = now; return; }
         if (over >= 0 && over != Page && now - _tabHoverAt >= (long)(TabDwellSec * Stopwatch.Frequency)) SetPage(over);
     }
@@ -456,20 +468,21 @@ internal sealed partial class InventoryWindow
         if (Model.BackpackChanged(out bool equipChanged))
         {
             if (equipChanged) RefreshBackpackForEquip();
-            else Model.Stale(now);
+            else if (!GroupsMoving) Model.Stale(now);
         }
         if (Loot.Open)
         {
-            if (_lootEpoch >= 0 && _lootEpoch != Loot.Epoch) Model.Stale(now);
+            if (_lootEpoch >= 0 && _lootEpoch != Loot.Epoch && !GroupsMoving) Model.Stale(now);
             _lootEpoch = Loot.Epoch;
         }
         else _lootEpoch = -1;
+        GroupsTick(now);
         TakeAllTick(now);
         SearchPagesTick();
         LootTick(dt);
         TabDwellTick(now);
         if (!Scrolled) return;
-        if (DragScroll && Dragging && _mx >= Sx(_grid.X0) && _mx < Sx(_grid.X1) && _my >= Sy(_grid.Y0) && _my < Sy(_grid.Y1))
+        if (DragScroll && Carrying && _mx >= Sx(_grid.X0) && _mx < Sx(_grid.X1) && _my >= Sy(_grid.Y0) && _my < Sy(_grid.Y1))
         {
             float edge = Cell * S / 2f;
             int run = _my < Sy(_grid.Y0) + edge ? -1 : _my > Sy(_grid.Y1) - edge ? 1 : 0;
@@ -569,6 +582,7 @@ internal sealed partial class InventoryWindow
         }
         if (!Contains(px, py)) { if (SearchFocused) SearchFocused = false; return false; }
         _tip.Cut();
+        if (Holding && HeldPress(button, px, py, clicks)) return true;
         InvHit h = HitTest(px, py);
         if (h.Kind is not (InvHitKind.Search or InvHitKind.SearchClear)) SearchFocused = false;
         if (h.Kind != InvHitKind.LootTakeAll) _takeFrom = InventoryModel.Invalid;
@@ -618,6 +632,7 @@ internal sealed partial class InventoryWindow
             case InvHitKind.LootClose: UiSound.PlayButton(); Act?.Invoke(new InvAction(InvActKind.CloseLoot, Other: Loot.Oid)); return true;
             case InvHitKind.LootTakeAll: StartTakeAll(); return true;
             case InvHitKind.Refresh: PressRefresh(); return true;
+            case InvHitKind.MovePage or InvHitKind.LootMovePage: PressMovePage(h.Kind == InvHitKind.LootMovePage); return true;
             case InvHitKind.Search: SearchFocused = true; return true;
             case InvHitKind.SearchClear: PressSearchClear(); return true;
             case InvHitKind.Tab: if (h.Index != Page) UiSound.PlaySelect(); SetPage(h.Index); return true;
@@ -636,7 +651,12 @@ internal sealed partial class InventoryWindow
                 Mover.Grab(px, py, 0);
                 return true;
         }
-        if (oid == InventoryModel.Invalid) return true;
+        if (oid == InventoryModel.Invalid)
+        {
+            _pickedCount = 0;
+            if (GroupsOn && !Targeting() && h.Kind is InvHitKind.Cell or InvHitKind.LootCell) BandStart(h);
+            return true;
+        }
         bool loot = h.Kind == InvHitKind.LootCell;
 
         if ((mods & (SdlKeymod.Shift | SdlKeymod.Ctrl)) != 0)
@@ -678,6 +698,9 @@ internal sealed partial class InventoryWindow
             Act?.Invoke(new InvAction(InvActKind.Split, oid, X: stack.Stack / 2));
             return true;
         }
+        if (GroupsOn && h.Kind == InvHitKind.Cell && (mods & SdlKeymod.Shift) != 0 && Info(oid).Container) { LiftBag(oid); return true; }
+        _pressedPicked = GroupsOn && Picked(oid);
+        if (!_pressedPicked) _pickedCount = 0;
 
         RustHost.InvGrabPressLeft(ref _grab, onItem: true, sameItem: false, clicks: clicks);
         _pressX = px; _pressY = py; _pressMods = mods; _dragOid = oid;
@@ -700,13 +723,15 @@ internal sealed partial class InventoryWindow
         if (Mover.Motion(px, py)) return true;   // a title drag: the frame places the window (NewFrame)
         if (_scrolling) { ScrollTo(py); return true; }
         if (_lootScrolling) { LootScrollTo(py); return true; }
+        if (_band) { BandTo(px, py); return true; }
         if (_grab.Phase == RustHost.InvGrabPressed
             && (MathF.Abs(px - _pressX) > DragSlop * S || MathF.Abs(py - _pressY) > DragSlop * S))
         {
+            if (_pressedPicked) { LiftPicked(_pressX, _pressY, byDrag: true); return true; }
             RustHost.InvGrabMotion(ref _grab, crossedSlop: true, isGhost: Info(_dragOid).Ghost);
             SyncSticky();
         }
-        if (Dragging)
+        if (Carrying)
         {
             return Contains(px, py);   // outside, the engine hovers as usual: the quickbar button and world object light up
         }
@@ -733,7 +758,7 @@ internal sealed partial class InventoryWindow
     }
 
     /// <summary>Keys: typing into a focused search box; Ctrl+F focuses it; Esc closes (or clears and leaves the box,
-    /// or ends a drag, or closes the open container, as its X does);
+    /// or ends a drag or a group's moves, or closes the open container, as its X does);
     /// PageUp/PageDown turn a page. <paramref name="mods"/> is the SDL modifier state. Returns consumed.</summary>
     public bool Key(uint key, int mods = 0)
     {
@@ -741,7 +766,8 @@ internal sealed partial class InventoryWindow
         if (key == KeyEscape && Targeting() && !SearchFocused) return false;
         if (key == KeyEscape)
         {
-            if (CancelGrab()) return true;
+            if (CancelGrab() || CancelHold() || StopGroups()) return true;
+            if (_pickedCount > 0) { _pickedCount = 0; return true; }
             if (SearchFocused) { Search = ""; SearchFocused = false; return true; }
             if (LootShown && InventoryKnobs.EscClosesContainerFirst.V) { Act?.Invoke(new InvAction(InvActKind.CloseLoot, Other: Loot.Oid)); return true; }
             Act?.Invoke(new InvAction(InvActKind.Close));
@@ -803,12 +829,21 @@ internal sealed partial class InventoryWindow
         if (Mover.Active) { Mover.Release(px, py); return true; }
         if (_scrolling) { _scrolling = false; return true; }
         if (_lootScrolling) { _lootScrolling = false; return true; }
+        if (_band) { BandEnd(); return true; }
+        if (_heldByDrag)
+        {
+            InvHit held = HitTest(px, py);
+            if (held.Kind is InvHitKind.Cell or InvHitKind.LootCell or InvHitKind.Tab) DropHeld(held);
+            CancelHold();
+            return true;
+        }
         int effMods = _pressMods | mods;
         _pressMods = 0;
         if (_grab.Phase == RustHost.InvGrabPressed)
         {
             _lastClickOid = _dragOid;
             bool quickSellHandled = TryQuickSellClick(px, py, effMods);
+            if (_pressedPicked && ClickGrab && !quickSellHandled) { LiftPicked(px, py, byDrag: false); return true; }
             InvItem cur = Info(_dragOid);
             bool canSticky = !ReadOnly && cur.Oid == _dragOid && !cur.Ghost;
             byte ract = RustHost.InvGrabReleaseLeft(ref _grab, ClickGrab, canSticky, quickSellHandled);
@@ -996,7 +1031,7 @@ internal sealed partial class InventoryWindow
         return InventoryModel.Invalid;
     }
 
-    /// <summary>The backpack, worn or loot item <paramref name="oid"/>; default when none.</summary>
+    /// <summary>The backpack, worn or loot item <paramref name="oid"/>, or one on its way out of a closed bag; default when none.</summary>
     internal InvItem Info(uint oid)
     {
         int i = Model.Find(oid);
@@ -1004,14 +1039,14 @@ internal sealed partial class InventoryWindow
         int s = Model.SlotOf(oid);
         if (s >= 0) return Model.Equipped[s];
         i = Loot.Find(oid);
-        return i >= 0 ? Loot.Items[i] : default;
+        return i >= 0 ? Loot.Items[i] : MovingInfo(oid);
     }
 
     /// <summary>The item currently under (<paramref name="px"/>, <paramref name="py"/>) and its screen rectangle (for rich cards). Zero-alloc.</summary>
     public bool TryGetHoveredItem(float px, float py, out uint oid, out float x, out float y, out float w, out float h)
     {
         oid = InventoryModel.Invalid; x = y = w = h = 0f;
-        if (!Open || Dragging || Mover.Active || _scrolling || _lootScrolling || Targeting() || EngineDragging() || !Contains(px, py))
+        if (!Open || Carrying || _band || Mover.Active || _scrolling || _lootScrolling || Targeting() || EngineDragging() || !Contains(px, py))
             return false;
         InvHit hit = HitTest(px, py);
         if (hit.Kind == InvHitKind.Cell && Model.ItemAt(hit.X, hit.Y) is int i and >= 0)
@@ -1078,6 +1113,12 @@ internal sealed partial class InventoryWindow
             return;
         }
         if (h.Kind == InvHitKind.Slot) { _tip.Hover(_slots[h.Index].Label, _slots[h.Index].Label, px, py, py + 16f * S); return; }
+        if (h.Kind is InvHitKind.MovePage or InvHitKind.LootMovePage)
+        {
+            string say = GroupsMoving ? MoveStopTip : MovePageTip;
+            _tip.Hover(say, say, px, py, py + 16f * S);
+            return;
+        }
         if (h.Kind == InvHitKind.Gold) { _tip.Hover(_goldButton.Label, _goldButton.Label, px, py, py + 16f * S); return; }
         if (InventoryKnobs.Kilograms.V && In(_weight, px, py))
         {
@@ -1111,9 +1152,9 @@ internal sealed partial class InventoryWindow
         if (a.Kind == InvActKind.Equip && it.Unusable) return;
         byte to = a.Kind switch
         {
-            _ when a.X == AutoCell => AtNone,
+            _ when a.X == AutoCell || OnTheMove(oid) => AtNone,
             InvActKind.Move or InvActKind.Unequip or InvActKind.Take => AtBag,
-            InvActKind.Put => AtLoot,
+            InvActKind.Put when a.Other == Loot.Oid => AtLoot,
             InvActKind.Equip => AtSlot,
             _ => AtNone,
         };
@@ -1125,10 +1166,13 @@ internal sealed partial class InventoryWindow
     /// page (asked for next): a move's or a buy's target, the loot page a take empties, the stack a merge grows, the page a
     /// use, split, drop, aim, target or radial changes. An item the server places or removes itself (a Take it picks the cell
     /// for, the new half of a split, a store's buy, a container use, radial or target script) may touch any page, so every
-    /// other backpack page goes stale.</summary>
+    /// other backpack page goes stale. A group's moves name every cell they change, so while they run only the page they go
+    /// to is asked for, and the others once at the end (<see cref="EndGroup"/>).</summary>
     private void Touch(in InvAction a)
     {
         long now = Clock();
+        if (a.Other != 0 && a.X == AutoCell && a.Kind is InvActKind.Put or InvActKind.Unequip) _bags.Forget(a.Other);
+        if (OnTheMove(a.Oid)) return;
         switch (a.Kind)
         {
             case InvActKind.Move or InvActKind.Unequip or InvActKind.Take or InvActKind.Put when a.X == AutoCell:

@@ -241,6 +241,7 @@ internal sealed partial class InventoryWindow
                 if (ItemTint(it) is uint tint and not 0) Fill(gridUnder, ix + 1f, iy + 1f, ix + iw, iy + ih, tint, 0.32f);
                 icons[n++] = new InvIcon(it.Oid, ix, iy, iw, ih, ItemAlpha(it), it.W, it.H, ClipGrid);
                 StackCount(gridOver, small, it, ix + iw, iy + ih, s);
+                if (PickedShown(loot: false, it)) Outline(gridOver, ix, iy, ix + iw, iy + ih, Accent2);
             }
         }
         if (skin != null)
@@ -282,6 +283,11 @@ internal sealed partial class InventoryWindow
                 for (int c = 0; c < 3; c++) Fill(under, cx + (c == 1 ? ch : 0f), cy - (c + 1) * ch * 1.6f, cx + cw + (c == 1 ? ch : 0f), cy - (c + 1) * ch * 1.6f + ch, Warn);
             }
         }
+        if (_movePage.On)
+        {
+            string label = MoveLabel(loot: false, _movePage.Label, out bool on);
+            TextButton(under, skin, small, label, Sx(_movePage.X0), Sy(_movePage.Y0), Sx(_movePage.X1), Sy(_movePage.Y1), on);
+        }
         if (_gold.On)
         {
             if (_goldFor != Model.Gold) { _goldFor = Model.Gold; _goldText = $"{Model.Gold:N0} {_gold.Label}"; }
@@ -299,7 +305,7 @@ internal sealed partial class InventoryWindow
 
         n = EmitLoot(under, lootUnder, lootOver, skin, text, small, icons, n);
         EmitOver(over, gridOver, lootOver, small);
-        return n;
+        return EmitGroups(over, gridOver, lootOver, icons, n);
     }
 
     /// <summary>A close button over the rect: the NUI X inside the frame's border (brighter when hot), or a flat "x" on the
@@ -435,6 +441,7 @@ internal sealed partial class InventoryWindow
                         it.Unusable || Drop(h, true, describe: false) is { Kind: InvActKind.Refused } ? ChromeCol.Opaque(UnusableTint) : Ok);
             return;
         }
+        if (Holding || _band) return;
         if (BoxDrag(out _) is (uint oid, int sw, int sh) && sw > 0 && StoreCell(_mx, _my, oid, sw, sh, out int bx, out int by))
             FootprintFill(gridOver, bx, by, sw, sh, Ok);
         if (Contains(_mx, _my))
@@ -470,6 +477,7 @@ internal sealed partial class InventoryWindow
         float cr = clampRight < float.MaxValue ? clampRight : Math.Max(X + W, LootShown ? LootX + LootW : 0f) + 400f * S;
         float cb = clampBottom < float.MaxValue ? clampBottom : Y + H + 200f * S;
         _tip.Draw(b, small, small.Ascent, C(SubBg), Tx, cr, cb, skin, maxW: MathF.Max(Tooltip.MaxW, 300f * S), centered: true);
+        HeldBadge(b, small, cr, cb);
     }
 
     /// <summary>The drag ghost: the dragged item's icon under the pointer, where the grabbed cell was.</summary>
@@ -484,7 +492,7 @@ internal sealed partial class InventoryWindow
 
     private float ItemAlpha(in InvItem it)
     {
-        if (it.Ghost) return 0.4f;
+        if (it.Ghost || _held is { } h && h.Has(it.Oid) || OnTheMove(it.Oid)) return 0.4f;
         if (_dim.Count > 0 && _dim.Contains(it.Oid)) return 0.22f;
         return 1f;
     }

@@ -564,6 +564,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
             LootStream(panel, now);
         }
         _inv.ApplyPending();
+        if (_inv.Holding && RustHost.UiMouseState(out int mx, out int my)) _inv.PointerAt(mx, my);
         _inv.Tick();
         InventoryNative.RefreshLabels(_inv.Model);
         _inv.RefreshSearch();

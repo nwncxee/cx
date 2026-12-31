@@ -367,7 +367,7 @@ fn is_multiplayer() -> bool {
 /// Minimum spacing between consecutive bulk-trade server requests: `MULTI_BUY_MP_PACE_MS` (500 ms,
 /// matching Take All's human-click cadence) on multiplayer servers, `0` in single-player.
 #[inline]
-fn trade_pace_ms() -> i64 {
+pub(super) fn trade_pace_ms() -> i64 {
     if is_multiplayer() {
         MULTI_BUY_MP_PACE_MS
     } else {

@@ -11,7 +11,7 @@ namespace CX.Services.Inventory;
 internal static class InventoryKnobs
 {
     internal static readonly KnobGroup G;
-    internal static readonly Knob<bool> Enabled, DragDrop, Search, Kilograms, AboveNui, Placed, TakeAll, DragScroll, ClickGrab, EscClosesContainerFirst;
+    internal static readonly Knob<bool> Enabled, DragDrop, Search, Kilograms, AboveNui, Placed, TakeAll, MovePage, DragScroll, ClickGrab, EscClosesContainerFirst;
     internal static readonly Knob<string> Mode;
     internal static readonly Knob<float> Size, Opacity, X, Y;
     internal static readonly TextStyle Text;
@@ -45,6 +45,9 @@ internal static class InventoryKnobs
         TakeAll = G.Toggle("takeall", "Take all button", true,
                            help: "Adds a Take all button to open containers that transfers items into your backpack one at a time.",
                            changed: InventoryService.Relayout).AllowServer();
+        MovePage = G.Toggle("movepage", "Move several items at once", true,
+                            help: "Adds a Move page button to the backpack and open containers, and lets you drag a box around items. What you pick up keeps its layout where you put it down: another page, a container, or a bag in your backpack.",
+                            changed: InventoryService.Relayout).AllowServer();
         DragScroll = G.Toggle("dragscroll", "Auto-scroll while dragging", false,
                               help: "In Scroll mode, holding a dragged item near the top or bottom edge scrolls the inventory automatically.",
                               changed: InventoryService.Relayout).AllowServer();

@@ -14,4 +14,5 @@ pub mod quickbar;
 pub mod radial;
 pub mod spellbook_hooks;
 pub mod store;
+pub mod transfer;
 pub mod voice_menu;
