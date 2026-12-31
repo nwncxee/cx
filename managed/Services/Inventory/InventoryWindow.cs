@@ -265,6 +265,7 @@ internal sealed partial class InventoryWindow
         TakeAllOn = InventoryKnobs.TakeAll.V && !ReadOnly;
         GroupsOn = InventoryKnobs.MovePage.V && !ReadOnly;
         SortOn = InventoryKnobs.Sort.V && !ReadOnly;
+        ReturnOn = SortOn && InventoryKnobs.SortReturn.V && ServerPolicy.Route("inventory.move") != PolicyRoute.Deny;
         DragScroll = InventoryKnobs.DragScroll.V;
         ClickGrab = InventoryKnobs.ClickGrab.V;
         if (ReadOnly || (!ClickGrab && StickyDragging)) CancelGrab();
@@ -427,7 +428,7 @@ internal sealed partial class InventoryWindow
     private bool _wornSent;
 
     /// <summary>A new login: the worn slots wait for the server again, and no bag's contents are known.</summary>
-    public void WornUnsent() { _wornSent = false; _bags.Clear(); _moving.Clear(); ForgetSort(); CancelHold(); }
+    public void WornUnsent() { _wornSent = false; _bags.Clear(); _moving.Clear(); ForgetSort(); ForgetGains(); CancelHold(); }
 
     /// <summary>Whether the server has sent the worn slots this module session.</summary>
     public bool WornSent => _wornSent;
@@ -495,6 +496,7 @@ internal sealed partial class InventoryWindow
         GroupsTick(now);
         SortTick(now);
         MeetTick();
+        KeepTick(now);
         TakeAllTick(now);
         SearchPagesTick();
         LootTick(dt);
@@ -998,7 +1000,7 @@ internal sealed partial class InventoryWindow
         InvItem it = Info(oid);
         if (slot >= 0)
         {
-            if (Model.FirstFree(Math.Max(1, it.W), Math.Max(1, it.H), Page, PageLimit, out int x, out int y))
+            if (WaitingCell(oid, out int x, out int y) || Model.FirstFree(Math.Max(1, it.W), Math.Max(1, it.H), Page, PageLimit, out x, out y))
                 Act?.Invoke(new InvAction(InvActKind.Unequip, oid, X: x, Y: y));
             else Act?.Invoke(new InvAction(InvActKind.Refused, oid, Text: "Your backpack is full."));
             return;
@@ -1024,7 +1026,7 @@ internal sealed partial class InventoryWindow
 
     private byte ClassifyQuickSell(InvHit h, uint oid, bool rightClick, int mods)
     {
-        if (oid == InventoryModel.Invalid) return RustHost.StoreActNone;
+        if (oid == InventoryModel.Invalid || Locking) return RustHost.StoreActNone;
         bool isEquipped = h.Kind == InvHitKind.Slot;
         if (!isEquipped && h.Kind != InvHitKind.Cell && !(h.Kind == InvHitKind.LootCell && Loot.IsItem))
             return RustHost.StoreActNone;
@@ -1154,6 +1156,7 @@ internal sealed partial class InventoryWindow
             _tip.Hover(kg, kg, px, py, py + 16f * S);
             return;
         }
+        if (PlaceTip(h) is { } place) { _tip.Hover(place, place, px, py, py + 16f * S); return; }
         _tip.Leave();
     }
 
@@ -1171,6 +1174,7 @@ internal sealed partial class InventoryWindow
     /// write the engine's pending fields. The pages the action lands on are touched (<see cref="Touch"/>).</summary>
     public void MarkPending(in InvAction a)
     {
+        NoteNamed(a);
         // The sort watches its own merge, and asks for pages at its own pace.
         if (Sorting && a.Kind == InvActKind.Merge) return;
         Touch(a);

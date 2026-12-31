@@ -61,20 +61,25 @@ internal static unsafe partial class IconFrames
                 var composite = new CCompositeIcon(icon);
                 return Union(Union(Read(resref, false), Read(composite.Resref2, false)), Read(composite.Resref3, false));
             case IconKind.Armor:
-                Span<byte> names = new CArmorIcon(icon).Resrefs;
-                Frame f = default;
-                bool deferred = false;
-                for (int slot = 0; slot < EngineLayout.ArmorIconLayers; slot++)
-                {
-                    Span<byte> name = names.Slice(slot * EngineLayout.ArmorIconResRefStride, EngineLayout.ArmorIconResRefStride);
-                    if (name[0] == 0) continue;
-                    f = Union(f, Read(name, true, out bool d));
-                    deferred |= d;
-                }
-                return !f.Known && !deferred ? Read(RadialIcons.DefaultArmorResRef, true) : f;
+                return OfArmor(new CArmorIcon(icon).Resrefs, EngineLayout.ArmorIconResRefStride);
             default:
                 return Read(resref, false);
         }
+    }
+
+    /// <summary>The frame of an armour icon's layers, whose names are <paramref name="stride"/> apart.</summary>
+    internal static Frame OfArmor(ReadOnlySpan<byte> names, int stride)
+    {
+        Frame f = default;
+        bool deferred = false;
+        for (int slot = 0; slot < EngineLayout.ArmorIconLayers; slot++)
+        {
+            ReadOnlySpan<byte> name = names.Slice(slot * stride, stride);
+            if (name[0] == 0) continue;
+            f = Union(f, Read(name, true, out bool d));
+            deferred |= d;
+        }
+        return !f.Known && !deferred ? Read(RadialIcons.DefaultArmorResRef, true) : f;
     }
 
     /// <summary>The frame of one plain or PLT resref, read on the first ask and cached, a miss included.</summary>

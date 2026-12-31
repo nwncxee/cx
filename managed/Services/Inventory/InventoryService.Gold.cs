@@ -175,6 +175,7 @@ public sealed unsafe partial class InventoryService
         }
         if (InventoryWindow.SellsOn(a, tag == InventoryNative.StoreBoxTag, fromBag))
         {
+            if (RefusesSale(a.Oid)) return;
             if (!Routed("inventory.sell", a.Oid, a.Mask, 0, default)) return;
             InventoryNative.Sell(a.Oid);
             _inv.MarkPending(a);

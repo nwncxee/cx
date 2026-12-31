@@ -174,10 +174,13 @@ public sealed unsafe class StoreService : IExtenderService
         SyncModal();
     }
 
+    /// <summary>The player is being asked how many to buy or sell.</summary>
+    internal static bool Prompting => S.Prompt.Open;
+
     /// <summary>Open the bulk-sell prompt for stacked player item <paramref name="oid"/> (called from stock hooks and CX Inventory).</summary>
     internal static void OpenSellPrompt(uint oid)
     {
-        if (!S.Ready || !RustHost.StoreIsOpen()) return;
+        if (!S.Ready || !RustHost.StoreIsOpen() || InventoryService.RefusesSale(oid)) return;
         if (!RustHost.StoreSellQuote(oid, out RustStoreSellQuote q)) return;
         string cleanName = CleanItemName(oid);
 
@@ -384,6 +387,7 @@ public sealed unsafe class StoreService : IExtenderService
     internal static string SellTooltipLine(uint oid)
     {
         if (!StoreKnobs.Tooltips.V || !RustHost.StoreIsOpen()) return "";
+        if (InventoryService.Protects(oid)) return "Locked in its place: it will not be sold";
         if (!RustHost.StoreSellQuote(oid, out RustStoreSellQuote q)) return "";
         return FormatSellTooltip(in q, StoreKnobs.Enabled.V, StoreKnobs.GuardEquipped.V,
                                  StoreKnobs.QuickSellHint, StoreKnobs.MultiSell.V ? StoreKnobs.MultiSellHint : "");

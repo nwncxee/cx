@@ -57,6 +57,9 @@ internal sealed partial class InventoryWindow
         Suite(log, "InventoryWindow.SortSelfCheck.TakesOver", SortTakesOver);
         Suite(log, "InventoryWindow.SortSelfCheck.Singles", SortSingles);
         Suite(log, "InventoryWindow.SortSelfCheck.Settings", SortSettings);
+        Suite(log, "InventoryWindow.KeepSelfCheck.Returns", KeepReturns);
+        Suite(log, "InventoryWindow.KeepSelfCheck.Waits", KeepWaits);
+        Suite(log, "InventoryWindow.KeepSelfCheck.Sales", KeepSales);
         Suite(log, "InventoryWindow.SortSelfCheck.Orders", SortOrders);
         Suite(log, "InventoryWindow.SortSelfCheck.Merges", SortMerges);
         Suite(log, "InventoryWindow.ItemGroupsSelfCheck.Sort", ItemGroupsSort);

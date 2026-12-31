@@ -180,6 +180,10 @@ pub enum LayoutId {
     ItemPropertyType,
     ItemPropertySubType,
     ItemArmorValue,
+    ItemPropertyCostValue,
+    ItemPropertyParamValue,
+    CcMessageStrings,
+    CcMessageStringCount,
     BaseItemEquipSlots,
     BaseItemInvSlotWidth,
     BaseItemInvSlotHeight,
@@ -1240,7 +1244,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1212] = [
+pub const LAYOUT_META: [LayoutMeta; 1216] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1395,6 +1399,10 @@ pub const LAYOUT_META: [LayoutMeta; 1212] = [
     LayoutMeta { row: "ItemPropertyType", class_name: "CNWItemProperty", field_name: "propertyName", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ItemPropertySubType", class_name: "CNWItemProperty", field_name: "subType", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ItemArmorValue", class_name: "CNWCItem", field_name: "armorValue", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "ItemPropertyCostValue", class_name: "CNWItemProperty", field_name: "costTableValue", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "ItemPropertyParamValue", class_name: "CNWItemProperty", field_name: "param1Value", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "CcMessageStrings", class_name: "CNWCCMessageData", field_name: "strings", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "CcMessageStringCount", class_name: "CNWCCMessageData", field_name: "stringCount", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "BaseItemEquipSlots", class_name: "CNWBaseItem", field_name: "equipSlots", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "BaseItemInvSlotWidth", class_name: "CNWBaseItem", field_name: "invSlotWidth", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "BaseItemInvSlotHeight", class_name: "CNWBaseItem", field_name: "invSlotHeight", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2456,7 +2464,7 @@ pub const LAYOUT_META: [LayoutMeta; 1212] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1212;
+    pub const COUNT: usize = 1216;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2617,6 +2625,10 @@ impl LayoutId {
             "ItemPropertyType" => Some(Self::ItemPropertyType),
             "ItemPropertySubType" => Some(Self::ItemPropertySubType),
             "ItemArmorValue" => Some(Self::ItemArmorValue),
+            "ItemPropertyCostValue" => Some(Self::ItemPropertyCostValue),
+            "ItemPropertyParamValue" => Some(Self::ItemPropertyParamValue),
+            "CcMessageStrings" => Some(Self::CcMessageStrings),
+            "CcMessageStringCount" => Some(Self::CcMessageStringCount),
             "BaseItemEquipSlots" => Some(Self::BaseItemEquipSlots),
             "BaseItemInvSlotWidth" => Some(Self::BaseItemInvSlotWidth),
             "BaseItemInvSlotHeight" => Some(Self::BaseItemInvSlotHeight),
@@ -13413,6 +13425,42 @@ pub mod views {
 
     #[repr(transparent)]
     #[derive(Copy, Clone)]
+    pub struct CNWCCMessageData {
+        pub ptr: isize,
+    }
+    impl CNWCCMessageData {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub unsafe fn strings(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::CcMessageStrings)) as *const isize) }
+        }
+        #[inline]
+        pub fn strings_ptr(&self) -> *mut isize {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::CcMessageStrings)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_strings(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::CcMessageStrings)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn string_count(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::CcMessageStringCount)) as *const i32) }
+        }
+        #[inline]
+        pub fn string_count_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::CcMessageStringCount)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_string_count(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::CcMessageStringCount)) as *mut i32, val) };
+        }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
     pub struct CNWCCombatAttackData {
         pub ptr: isize,
     }
@@ -16294,6 +16342,30 @@ pub mod views {
         #[inline]
         pub unsafe fn set_sub_type(&self, val: u16) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::ItemPropertySubType)) as *mut u16, val) };
+        }
+        #[inline]
+        pub unsafe fn cost_table_value(&self) -> u16 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::ItemPropertyCostValue)) as *const u16) }
+        }
+        #[inline]
+        pub fn cost_table_value_ptr(&self) -> *mut u16 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::ItemPropertyCostValue)) as *mut u16
+        }
+        #[inline]
+        pub unsafe fn set_cost_table_value(&self, val: u16) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::ItemPropertyCostValue)) as *mut u16, val) };
+        }
+        #[inline]
+        pub unsafe fn param1_value(&self) -> u8 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::ItemPropertyParamValue)) as *const u8) }
+        }
+        #[inline]
+        pub fn param1_value_ptr(&self) -> *mut u8 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::ItemPropertyParamValue)) as *mut u8
+        }
+        #[inline]
+        pub unsafe fn set_param1_value(&self, val: u8) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::ItemPropertyParamValue)) as *mut u8, val) };
         }
     }
 

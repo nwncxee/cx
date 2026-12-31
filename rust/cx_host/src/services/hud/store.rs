@@ -787,6 +787,10 @@ pub fn start_bulk_sell(oid: u32, qty: i32, hint_page: i32) -> bool {
     if K_GUARD_EQUIPPED.bool_or(true) && is_item_equipped(oid) {
         return false;
     }
+    // The part split off for a sale is another item, so a locked stack is refused here.
+    if super::keep::refuses_sale(oid) {
+        return false;
+    }
     let it = item_ptr(oid);
     if it == 0 {
         return false;

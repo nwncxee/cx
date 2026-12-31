@@ -2670,6 +2670,19 @@ public readonly unsafe partial struct CNWCArea(IntPtr ptr)
     public ref int UsesDayNightCycle => ref *(int*)(Ptr + EngineLayout.AreaUsesDayNightCycle);
 }
 
+/// <summary>Typed view of an engine <c>CNWCCMessageData*</c>.</summary>
+public readonly unsafe partial struct CNWCCMessageData(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.CcMessageStringCount"/>
+    public ref int StringCount => ref *(int*)(Ptr + EngineLayout.CcMessageStringCount);
+    /// <inheritdoc cref="EngineLayout.CcMessageStrings"/>
+    public ref IntPtr Strings => ref *(IntPtr*)(Ptr + EngineLayout.CcMessageStrings);
+}
+
 /// <summary>Typed view of an engine <c>CNWCCombatAttackData*</c>.</summary>
 public readonly unsafe partial struct CNWCCombatAttackData(IntPtr ptr)
 {
@@ -3382,6 +3395,10 @@ public readonly unsafe partial struct CNWItemProperty(IntPtr ptr)
     public readonly IntPtr Ptr = ptr;
     /// <summary>No object.</summary>
     public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.ItemPropertyCostValue"/>
+    public ref ushort CostTableValue => ref *(ushort*)(Ptr + EngineLayout.ItemPropertyCostValue);
+    /// <inheritdoc cref="EngineLayout.ItemPropertyParamValue"/>
+    public ref byte Param1Value => ref *(byte*)(Ptr + EngineLayout.ItemPropertyParamValue);
     /// <inheritdoc cref="EngineLayout.ItemPropertyType"/>
     public ref ushort PropertyName => ref *(ushort*)(Ptr + EngineLayout.ItemPropertyType);
     /// <inheritdoc cref="EngineLayout.ItemPropertySubType"/>

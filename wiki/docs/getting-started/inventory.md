@@ -85,9 +85,26 @@ server has items that look the same and differ in a hidden way, leave this off.
 
 The quickest way to lock an item is **Alt+click** (the left Alt key). Alt+click it again to unlock it. While a store is open, use the menu instead: Alt+click belongs to the store then.
 
-A locked place has a padlock in its corner, and an outline while it is empty. **Sort this page** and **Sort all pages** put no other item there. If you use up, sell or put on the item, its place waits. Sort all pages, or put locked items back, and an item of the same type and name goes there. An item you identify stays the same item, if its page was in view in the inventory window after you logged in and before you identified it.
+A locked place has a padlock in its corner. **Sort this page** and **Sort all pages** put no other item there. An item you identify stays the same item, if its page was in view in the inventory window after you logged in and before you identified it.
+
+When the item leaves the backpack, for whatever reason, its place waits for it and shows a faint picture of it. Point at the picture to read the item's name. Sort all pages, or put locked items back, and an item of the same type and name goes there.
+
+**CX does not sell a locked item.** While a store is open, a click, a right-click, a drag onto the store and the sell-several prompt all leave it alone and tell you why, wherever the item is in your backpack or on your character. To sell it, unlock it first. You can still drop it, trade it or give it away.
 
 The game does not know about locked places, so something you pick up can still land in one. The next sort moves it out.
+
+#### Items that come back
+
+When you gain the item again, CX moves it back to its place by itself, if the place is free. That works for an item you dropped and picked up, traded away and got back, or bought back from a store. It also works for another item that is the same as far as the game tells your client: the same type, name, picture, price and usable properties. The number in a stack does not count. The game does not tell your client of everything, such as the item's attack bonus, but a better item has a higher price.
+
+- It happens while the inventory window is open. The game does not tell your client where things are in the backpack while the window is closed, so an item you gain then goes back when you next open it.
+- An item you move by hand stays where you put it.
+- It waits while you sort, move a page, drag something, trade, or sell several things at once.
+- Something that joins a stack you already carry becomes part of that stack, and stays there.
+- After you log in again, every item counts as new to the game. An item that was away then is known by its looks only.
+- If an item comes and goes over and over, CX brings it back three times and then leaves it alone for a few minutes.
+
+Turn this off with `inventory.sortreturn`. A server can hold this setting, and can refuse the moves.
 
 You can move a locked item by hand. Its place stays locked until you unlock it, lock the item somewhere else, or lock another item over it.
 
