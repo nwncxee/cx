@@ -332,6 +332,20 @@ impl Skins {
         Ok(under.is_some())
     }
 
+    /// What is wrong about part `p`: it is gone and has something here still; its slot is not one that was taken for a part; it hangs on bones of
+    /// neither its own tree nor that of whoever wears it. For the audit.
+    pub fn amiss(&self, w: &World, p: usize) -> [bool; 3] {
+        let (table, slot) = (self.tables[p].as_ref(), usize::try_from(w.bone_base(p)).ok().filter(|_| self.cells[p] == 0));
+        if !w.p.part_lives(p) {
+            return [table.is_some() || slot.is_some() || self.sewn[p].is_some(), false, false];
+        }
+        // (one of a tree that was made anew since is looked up again before it is used)
+        let strays = table.filter(|t| w.x.lives(t.key.root) && self.trees[super::steps::index(t.key.root)] == t.key.made).is_some_and(|t| {
+            t.bones[..t.slots.min(BONES)].iter().filter_map(|&b| usize::try_from(b).ok()).any(|b| w.p.part_obj(b) != t.key.root && w.p.part_obj(b) != w.p.part_obj(p))
+        });
+        [false, slot.is_some_and(|s| w.poses().owner_of(s / BONES) != OWNER), strays]
+    }
+
     // ---- what is sewn ----
 
     /// What part `p` was sewn into is given back.

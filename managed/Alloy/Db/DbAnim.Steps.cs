@@ -340,8 +340,9 @@ public static unsafe partial class DbAnim
         }
     }
 
-    /// <summary>What the last whole walk through the objects found that plays and is not stepped, or is held by nobody who plays it, by kind; the
-    /// kinds it found none of are left out. Every eighth frame's end looks at a share of them, and 4096 frames at all of them.</summary>
+    /// <summary>What the last whole walk through the objects and parts found that plays and is not stepped, is held by nobody who plays it, or has a
+    /// skin that is another's, by kind; the kinds it found none of are left out. Every eighth frame's end looks at a share of them, and 4096 frames at
+    /// all of them.</summary>
     internal static string StepsAudited()
     {
         var said = new System.Text.StringBuilder();

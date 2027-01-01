@@ -595,6 +595,34 @@ fn what_is_put_on_does_not_take_its_seam_apart() {
     assert_eq!(t.skins.view.creatures, had, "and that is the end of it");
 }
 
+/// A bone, a slot and a part that are not whose they should be, each found as what it is.
+#[test]
+fn the_audit_finds_what_is_anothers() {
+    let m = Rc::new(Worn::chain(&[2, 3]).with(by_name(0, &[3])));
+    let mut t = Town::new(8, 32);
+    let [a, b] = [make(&mut t, &m), make(&mut t, &m)];
+    t.frame(FRAME);
+    let (p, q) = (t.x.part(a, 0), t.x.part(b, 0));
+    let found = |t: &mut Town| {
+        let w = t.w();
+        t.s.audit_all(&w);
+        t.audited()
+    };
+    assert_eq!(found(&mut t), []);
+    let was = core::mem::replace(&mut t.skins.tables[p].as_mut().unwrap().bones[0], q as i32 + 1);
+    assert_eq!(found(&mut t), [(9, 1)]);
+    t.skins.tree(index(a));
+    assert_eq!(found(&mut t), [], "it is looked up anew");
+    t.skins.tables[p].as_mut().unwrap().bones[0] = was;
+    let slot = t.base[p] as usize / BONES;
+    t.poses.give(slot);
+    assert_eq!(found(&mut t), [(8, 1)]);
+    t.skins.cells[p] = 2;
+    assert_eq!(found(&mut t), [], "cloth's are not looked at");
+    t.drop(b);
+    assert_eq!(found(&mut t), [(7, 1)]);
+}
+
 /// C# is asked once for what a model says, and one that it does not state has no skin.
 #[test]
 fn a_model_is_stated_once() {

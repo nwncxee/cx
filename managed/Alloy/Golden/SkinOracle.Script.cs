@@ -39,6 +39,7 @@ internal sealed unsafe partial class SkinScript : TransformScript
         foreach ((string kind, string what) in _skins.Rows(_said, key)) Tell(kind, key, what);
         Tell("answers", key, _answers.Count == 0 ? "-" : string.Join(", ", _answers));
         Tell("said", key, _heard.Count == 0 ? "-" : string.Join(" | ", _heard.Select(static h => h.Replace('\n', ' ').Replace('\t', ' '))));
+        _check.Expect(DbAnim.StepsAuditedNow().Length == 0, $"{key}: every palette, seam and bone is whose it says, not{DbAnim.StepsAudited()}");
         _answers.Clear(); _heard.Clear();
     }
 

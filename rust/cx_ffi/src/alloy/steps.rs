@@ -393,6 +393,7 @@ mod tests {
         let (xf, ps, sk, po) = (&raw mut xforms, &raw mut poser, &raw mut skins, &raw mut poses);
         // SAFETY: every row written is one of the columns above, every pointer handed over is to a local with room, and the step is freed once.
         unsafe {
+            base.write_bytes(0xFF, PARTS);
             x.obj_rot.add(m).write([0.0, 0.0, 0.0, 1.0]);
             x.obj_scale.cast_mut().add(m).write(1.0);
             x.obj_attach_part.cast_mut().add(m).write(-1);
@@ -409,7 +410,6 @@ mod tests {
                 of.add(first + k).write(7);
                 node.add(first + k).write(k as i32);
                 enabled.add(first + k).write(1);
-                base.add(first + k).write(-1);
             }
             x.scene_is_world.cast_mut().add(1).write(1);
             scene_on.write_bytes(1, 2);
@@ -526,7 +526,7 @@ mod tests {
             assert!((*x.part_rot.add(first))[2] != 0.0, "the head turned");
             let (mut called, mut len) = (null(), 0);
             cxrs_steps_audit(t);
-            assert_eq!((-1..=7).map(|k| cxrs_steps_audited(t, k, &mut called, &mut len)).collect::<Vec<_>>(), [-1, 0, 0, 0, 0, 0, 0, 0, -1]);
+            assert_eq!((-1..=10).map(|k| cxrs_steps_audited(t, k, &mut called, &mut len)).collect::<Vec<_>>(), [-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1]);
             cxrs_steps_look_end(t, me);
             assert_eq!((*view.rows.add(m)).look, 3);
             cxrs_steps_look_clear(t, me);
