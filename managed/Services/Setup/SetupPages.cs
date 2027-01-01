@@ -46,7 +46,8 @@ internal static partial class SetupPages
 
     /// <summary>The graphics effects that are off until somebody asks for them. A card with <see cref="SetupCard.Effects"/>
     /// turns them on and Fixes only off; the others leave them as the player has them. Written, not rungs, so a player
-    /// who never chose keeps them off. Frame generation is not one: it trades input lag for speed.</summary>
+    /// who never chose keeps them off. Frame generation is not one: it trades input lag for speed.
+    /// Nor is cloak physics: it takes the place of the game's own animation, so it is left to whoever asks for it.</summary>
     private static readonly string[] Effects = ["vfog.enabled", "water.fluid", "air.enabled", "light.ssrplanar", "dof.enabled", "silhouette.enabled"];
 
     /// <summary>The rung of <see cref="SetupKnobs.Interface"/> with every CX window on.</summary>

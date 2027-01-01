@@ -16,6 +16,7 @@ use crate::alloy::db::skins::Skins;
 use crate::alloy::db::skins::tests::Worn;
 
 mod audit;
+mod cloaks;
 mod gate;
 mod look;
 mod runs;

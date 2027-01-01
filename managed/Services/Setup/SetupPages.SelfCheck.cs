@@ -102,7 +102,7 @@ internal static partial class SetupPages
         Apply(Cards[3], rows, plain, 1);
         foreach (string key in Effects) check.Expect(!Flag(key).V, $"Recommended without the extra effects: {key} is off");
         foreach (Knob<bool> k in KnobGroup.All.Where(static g => g.Category == "Graphics").SelectMany(static g => g.Knobs).OfType<Knob<bool>>())
-            if (k.Tier == Tier.User && !k.Default && k.Key != "post.framegen")
+            if (k.Tier == Tier.User && !k.Default && k.Key is not ("post.framegen" or "dangly.cloak"))
                 check.Expect(Effects.Contains(k.Key), $"{k.Key} is an effect players have to find by themselves: list it in SetupPages.Effects, or here with frame generation");
 
         // A card with CX's windows says where they are: moved ones go there. One without leaves them alone.

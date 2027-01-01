@@ -107,6 +107,14 @@ impl Skins {
         }).unwrap_or(-1)
     }
 
+    /// The parts of object `id` by those names, below 0 for one that it has not.
+    pub(in crate::alloy::db) fn parts_named(&self, w: &World, id: u32, names: &[u32], to: &mut [i32]) -> Result<(), Need> {
+        for (to, &same) in to.iter_mut().zip(names) {
+            *to = self.part_named(w, id, Name { spelt: 0, same })?;
+        }
+        Ok(())
+    }
+
     /// The part of object `id` by that name.
     fn part_named(&self, w: &World, id: u32, name: Name) -> Result<i32, Need> {
         if !w.x.lives(id) {

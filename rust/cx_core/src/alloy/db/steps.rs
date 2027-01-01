@@ -17,6 +17,7 @@ use super::piece_links::Walk as Pieces;
 use super::transforms::{Nought, One, Rows, V3, flag, mark};
 
 mod audit;
+mod cloaks;
 mod clips;
 mod job;
 mod look;
@@ -70,7 +71,9 @@ pub struct Row {
     /// The models it shows from afar.
     pub far: [u32; 2],
     pub queued: u8,
-    pub pad: [u8; 3],
+    pub pad: u8,
+    /// See [`cloaks`].
+    pub cloak: u16,
 }
 
 const _: () = assert!(size_of::<Row>() == 64);
@@ -192,7 +195,9 @@ pub struct Head {
     pub curved: u8,
     pub eased: u8,
     pub driven: u8,
-    pub pad: [u8; 3],
+    /// Cloaks swing by themselves, in the air of the world at [`Self::air`].
+    pub cloaks: u8,
+    pub pad: [u8; 2],
     pub ask: Ask,
     // counted until C# has said them
     pub objects: i32,
@@ -211,6 +216,10 @@ pub struct Head {
     pub world_steps: i32,
     pub world_held: i32,
     pub clips_n: i32,
+    pub cloaks_swung: i32,
+    /// The wind of the area in metres a second, and the time its gusts go by.
+    pub air: V3,
+    pub air_clock: f32,
 }
 
 /// Where C# finds all of it. None of it ever moves but the runs, whose place [`Head::runs`] is.
@@ -268,6 +277,7 @@ pub struct Steps {
     /// Something was told that has to be heard before anybody is composed again.
     urgent: bool,
     audit: audit::Audit,
+    cloaks: cloaks::Cloaks,
 }
 
 /// How long a walk over the world has sewn. Whoever's turn comes after the time is up waits for the next one, but the first never does.
@@ -287,9 +297,9 @@ impl Steps {
     pub fn new(objects: usize, scenes: usize, clock: fn() -> i64) -> Self {
         let runs = runs::Runs::new(objects);
         let head = Head {
-            told: core::ptr::null(), runs: runs.lent(), told_n: 0, runs_n: runs.len() as i32, out: 0, depth: 0, frame: 1, settling: 0, layer: 0, curved: 0, eased: 0, driven: 0, pad: [0; 3],
+            told: core::ptr::null(), runs: runs.lent(), told_n: 0, runs_n: runs.len() as i32, out: 0, depth: 0, frame: 1, settling: 0, layer: 0, curved: 0, eased: 0, driven: 0, cloaks: 0, pad: [0; 2],
             ask: Ask::default(), objects: 0, skipped: 0, idle: 0, runs_done: 0, crossfades: 0, dropped: 0, look_ats: 0, queue_full: 0, no_block: 0, traced: 0, skin_only: 0, world_walks: 0,
-            panel_walks: 0, world_steps: 0, world_held: 0, clips_n: 0,
+            panel_walks: 0, world_steps: 0, world_held: 0, clips_n: 0, cloaks_swung: 0, air: [0.0; 3], air_clock: 0.0,
         };
         Self {
             head: One::new(head),
@@ -315,6 +325,7 @@ impl Steps {
             hits: Vec::with_capacity(64),
             urgent: false,
             audit: audit::Audit::default(),
+            cloaks: cloaks::Cloaks::default(),
         }
     }
 
@@ -372,11 +383,11 @@ impl Steps {
         self.dirty_to = n;
     }
 
-    /// An animation, a behaviour, a look, a ramp, cloth or skins to sew: what a step does something about whether the object moved or not.
+    /// An animation, a behaviour, a look, a ramp, cloth, a cloak or skins to sew: what a step does something about whether the object moved or not.
     #[inline(always)]
     fn has_work(&self, i: usize) -> bool {
         let r = &self.rows[i];
-        u32::from(r.run_n) | u32::from(r.look) | u32::from(r.behaves) | u32::from(r.dangly) | u32::from(r.stitch) != 0 || !(r.speed_rate <= 0.0) || !(r.vis_rate <= 0.0)
+        u32::from(r.run_n) | u32::from(r.look) | u32::from(r.behaves) | u32::from(r.dangly) | u32::from(r.stitch) | u32::from(r.cloak > cloaks::NONE) != 0 || !(r.speed_rate <= 0.0) || !(r.vis_rate <= 0.0)
     }
 
     /// Whether a step of object `i` would do nothing. That it moved is no reason: it is composed off the list of marks.
@@ -405,6 +416,7 @@ impl Steps {
     pub fn seat(&mut self, i: usize) {
         self.stop(i);
         self.look_clear(i);
+        self.cloak_forget(i);
         let r = &mut self.rows[i];
         // (the two lists it may be on still have it)
         *r = Row { speed: 1.0, speed_to: 1.0, vis_to: 1.0, active_at: r.active_at, queued: r.queued, ..Row::default() };
@@ -412,6 +424,7 @@ impl Steps {
 
     /// The tree of object `i` is another one.
     pub fn scanned(&mut self, w: &World, i: usize, dangly: bool, skin: bool, light: u8) {
+        self.cloak_forget(i);
         let r = &mut self.rows[i];
         (r.dangly, r.skin, r.light) = (dangly.into(), skin.into(), light);
         w.p.flag(i, flag::POSE_OWED);
