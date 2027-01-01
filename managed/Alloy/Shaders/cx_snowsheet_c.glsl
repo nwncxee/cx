@@ -10,7 +10,8 @@ uniform vec3 uEyePos;
 uniform mat4 uCoverVpInv;
 uniform vec4 uWeather;         // y = the snow cover
 uniform vec4 uSnowLook;        // w = the slope snow stops at
-uniform vec4 uWxRun;           // the prints' clock (cx_wx_track)
+uniform vec4 uSnowPom;         // w = the clock prints in lying snow fill by
+uniform vec4 uWxRun;           // the other prints' clock (cx_wx_track)
 uniform vec4 uSheetGrid[2];    // xy = a grid's corner, z = its spacing
 uniform vec4 uSheetFocus;      // xyz = the camera's focus, w = the deepest the snow stands (m)
 uniform vec4 uSheetArea;       // the area's corners
@@ -159,7 +160,7 @@ vec4 CxSheetVertex(vec2 xy, float cell, bool outer)
     float packed = min(depth * CX_SHEET_PACKED.x, CX_SHEET_PACKED.y);
     float h = min(depth - trodden * (depth - packed) + rim * depth * 0.4, uSheetFocus.w);
     h -= CX_SHEET_DIVE_M * (1.0 - smoothstep(0.0, 0.03, depth));
-    float broken = max(g.broken, max(smoothstep(0.62, 0.95, g.drift) * 0.6, max(rim, 4.0 * trodden * (1.0 - trodden))));
+    float broken = max(g.broken, max(smoothstep(0.62, 0.95, g.drift) * 0.6, rim));
     return vec4(z, h, broken * smoothstep(0.015, 0.04, depth), CxSheetPackN(N));
 }
 

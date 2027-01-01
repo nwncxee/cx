@@ -106,7 +106,9 @@ public sealed unsafe partial class AlloyRenderer
             if (!SheetFixtureTerms(fullM, out RustAlloySnowSheetTerms terms)) { why = "the plan was refused"; return null; }
             var f = new SheetFixtureFrame();
             why = SheetFixtureRecord(vk, f, s, wx, io, in terms, log);
-            return why.Length == 0 ? f : null;
+            if (why.Length == 0) return f;
+            why += $" ({vk.LastFault})";
+            return null;
         }
         finally
         {

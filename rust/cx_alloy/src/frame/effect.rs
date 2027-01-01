@@ -547,6 +547,7 @@ effects! {
         cover_inv: mat4 = "uCoverVpInv",
         weather: vec4 = "uWeather",
         snow_look: vec4 = "uSnowLook",
+        snow_pom: vec4 = "uSnowPom",
         cover_layer: vec4 = "uCoverLayer",
         edge: vec4 = "uWxEdge",
         run: vec4 = "uWxRun",

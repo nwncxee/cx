@@ -36,6 +36,7 @@ internal static unsafe partial class Weather
         t.CoverVp = l.CoverVp;
         t.Weather = l.Weather;
         t.SnowLook = l.SnowLook;
+        t.SnowPom = l.SnowPom;
         t.CoverLayer = l.CoverLayer;
         t.WxEdge = l.WxEdge;
         t.WxRun = l.WxRun;
