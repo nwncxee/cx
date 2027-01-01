@@ -55,7 +55,11 @@ public static unsafe partial class DbAnim
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct PoseNode { public int Tracks, Morphs; }
+    private struct PoseNode { public int Tracks, Morphs, Places, Uv; public float Period; }
+
+    /// <summary>A form an animation gives a mesh: where its vertices are, or where on their picture.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PoseShape { public void* At; public int N, Pad; }
 
     /// <summary>What a node of a model has before an animation drives it.</summary>
     [StructLayout(LayoutKind.Sequential)]
@@ -84,7 +88,7 @@ public static unsafe partial class DbAnim
     }
 
     [DllImport("cxrs")] private static extern IntPtr cxrs_posing_new(IntPtr emitters, XformRow* rows, PoseHead** head, int* layout, int n);
-    [DllImport("cxrs")] private static extern ulong cxrs_posing_state(IntPtr t, PoseNode* nodes, int nodesN, PoseTrack* tracks, int tracksN);
+    [DllImport("cxrs")] private static extern ulong cxrs_posing_state(IntPtr t, PoseNode* nodes, int nodesN, PoseTrack* tracks, int tracksN, PoseShape* shapes, int shapesN);
     [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_posing_knows(IntPtr t, ulong anim);
     [DllImport("cxrs")] private static extern ulong cxrs_posing_fit(IntPtr t, uint model, ulong anim, int* drives, int drivesN, int bound, int nodes, PoseRest* rests, int restsN);
     [DllImport("cxrs")] private static extern void cxrs_posing_forget(IntPtr t, ulong anim);
@@ -93,7 +97,7 @@ public static unsafe partial class DbAnim
 
     private static IntPtr OpenPosing(out PoseHead* head)
     {
-        PoseRequest r; PoseQuestion q; PoseHead h; PoseTrack t; PoseNode n; PoseRest e; PoseHeld l;
+        PoseRequest r; PoseQuestion q; PoseHead h; PoseTrack t; PoseNode n; PoseShape s; PoseRest e; PoseHeld l;
         ReadOnlySpan<int> layout =
         [
             sizeof(PoseRequest), Lies(&r, &r.Anim), Lies(&r, &r.Obj), Lies(&r, &r.Far), Lies(&r, &r.T), Lies(&r, &r.Scale), Lies(&r, &r.W), Lies(&r, &r.Pass), Lies(&r, &r.Curved), Lies(&r, &r.Driven), Lies(&r, &r.Pad0),
@@ -101,7 +105,8 @@ public static unsafe partial class DbAnim
             sizeof(PoseHead), Lies(&h, &h.Request), Lies(&h, &h.Question), Lies(&h, &h.Moved), Lies(&h, &h.MovedN), Lies(&h, &h.Wrote), Lies(&h, &h.Placed), Lies(&h, &h.Posed), Lies(&h, &h.Controllers),
             Lies(&h, &h.Pieces), Lies(&h, &h.Unbound), Lies(&h, &h.Beziers), Lies(&h, &h.Untaken), Lies(&h, &h.Lit), Lies(&h, &h.Unlit), Lies(&h, &h.Crammed),
             sizeof(PoseTrack), Lies(&t, &t.Times), Lies(&t, &t.Values), Lies(&t, &t.TimesN), Lies(&t, &t.ValuesN), Lies(&t, &t.Kind), Lies(&t, &t.Columns), Lies(&t, &t.Bezier), Lies(&t, &t.Varies), Lies(&t, &t.Pad0),
-            sizeof(PoseNode), Lies(&n, &n.Tracks), Lies(&n, &n.Morphs),
+            sizeof(PoseNode), Lies(&n, &n.Tracks), Lies(&n, &n.Morphs), Lies(&n, &n.Places), Lies(&n, &n.Uv), Lies(&n, &n.Period),
+            sizeof(PoseShape), Lies(&s, &s.At), Lies(&s, &s.N), Lies(&s, &s.Pad),
             sizeof(PoseRest), Lies(&e, &e.Node), Lies(&e, &e.Burst), Lies(&e, &e.Colour), Lies(&e, &e.Radius), Lies(&e, &e.Mul), Lies(&e, &e.Pad), Lies(&e, &e.Block),
             sizeof(PoseHeld), Lies(&l, &l.Anims), Lies(&l, &l.Fits), Lies(&l, &l.Bytes), Lies(&l, &l.Stated), Lies(&l, &l.Gone),
             sizeof(EmitterTable.Block),
@@ -186,10 +191,17 @@ public static unsafe partial class DbAnim
         if (anim.PoseRow != 0 && cxrs_posing_knows(_poser, anim.PoseRow) != 0) return anim.PoseRow;
         var nodes = new PoseNode[anim.Nodes.Length];
         var tracks = new List<PoseTrack>();
+        var shapes = new List<PoseShape>();
         for (int a = 0; a < nodes.Length; a++)
         {
             AnimNode n = anim.Nodes[a];
             nodes[a] = new PoseNode { Tracks = n.Controllers.Length, Morphs = n.AnimMesh != null ? 1 : 0 };
+            if (n.AnimMesh is { } forms)
+            {
+                (nodes[a].Places, nodes[a].Uv, nodes[a].Period) = (forms.Positions.Length, forms.Uvs.Length, forms.SamplePeriod);
+                foreach (Kept<Vector3> of in forms.Positions) Shape<Vector3>(of);
+                foreach (Kept<Vector2> of in forms.Uvs) Shape<Vector2>(of);
+            }
             foreach (ControllerTrack c in n.Controllers)
             {
                 ReadOnlySpan<float> times = c.Times, values = c.Values;   // (which stay where they are for as long as the track is held)
@@ -200,9 +212,12 @@ public static unsafe partial class DbAnim
                 });
             }
         }
-        fixed (PoseNode* n = nodes) fixed (PoseTrack* t = CollectionsMarshal.AsSpan(tracks)) anim.PoseRow = cxrs_posing_state(_poser, n, nodes.Length, t, tracks.Count);
+        fixed (PoseNode* n = nodes) fixed (PoseTrack* t = CollectionsMarshal.AsSpan(tracks)) fixed (PoseShape* s = CollectionsMarshal.AsSpan(shapes))
+            anim.PoseRow = cxrs_posing_state(_poser, n, nodes.Length, t, tracks.Count, s, shapes.Count);
         GC.KeepAlive(anim);
         return anim.PoseRow;
+
+        void Shape<T>(ReadOnlySpan<T> of) where T : unmanaged => shapes.Add(new PoseShape { At = Unsafe.AsPointer(ref MemoryMarshal.GetReference(of)), N = of.Length });
     }
 
     /// <summary>States <paramref name="bind"/>, which was asked for: Rust knows by its question where in the animation the model hangs.</summary>

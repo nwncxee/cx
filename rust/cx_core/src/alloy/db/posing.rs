@@ -29,7 +29,7 @@ pub(super) mod tests;
 mod tracks;
 mod world;
 
-pub use tracks::{Held, LIMITS, Limits, NodeIn, Rest, TrackIn, Tracks};
+pub use tracks::{Held, LIMITS, Limits, NodeIn, Rest, ShapeIn, Shapes, TrackIn, Tracks};
 pub(super) use world::index;
 pub use world::{World, dirty};
 
@@ -438,6 +438,7 @@ impl Posing {
         self.job.tree = tree;
         Ok(())
     }
+
 
     /// The place, turn and scale that node `node` of animation `anim` has at `t`, each where it drives one: 1, 2 and 4 say which.
     pub fn sample<M: Maths>(&mut self, anim: u64, node: i32, t: f32, scale: f32, curved: bool, to: (&mut V3, &mut Quat, &mut f32)) -> i32 {
