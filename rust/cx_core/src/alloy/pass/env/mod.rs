@@ -27,6 +27,7 @@ pub mod particles;
 pub mod snow_ground;
 #[cfg(not(verus_keep_ghost))]
 pub mod snow_area;
+pub mod snow_tread;
 pub mod types;
 pub mod weather_storm;
 pub mod weather_surface;
@@ -34,6 +35,7 @@ pub mod weather_surface;
 pub use grass_field::*;
 pub use halos_beams::*;
 pub use particles::*;
+pub use snow_tread::*;
 pub use types::*;
 pub use weather_storm::*;
 pub use weather_surface::*;

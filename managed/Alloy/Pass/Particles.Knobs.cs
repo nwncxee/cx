@@ -34,11 +34,11 @@ internal static unsafe partial class Particles
         FootDust = G.Dropdown("footdust", "Footstep dust",
                               new[] { FootDust3D, FootDustClassic, FootDustOff }, FootDust3D,
                               new[] { "3D wisps & grains", "Classic", "Off" },
-                              help: "Dust kicked up when walking on dry dirt or sand. 3D replaces classic flat puffs with layered dust wisps and kicked grains; Classic keeps the game's original puffs; Off hides footstep dust.",
+                              help: "Dust kicked up when walking on dry dirt or sand, and snow when walking through lying snow. 3D replaces classic flat puffs with layered dust wisps, kicked grains and small lumps of snow; Classic keeps the game's original puffs; Off hides footstep dust.",
                               changed: Weather.OnFootDustChanged)
                     .AllowServer();
         FootDustStrength = G.Slider("footduststrength", "Footstep dust intensity", 0f, 1f, 0.05f, 0.7f,
-                                    help: "How visible the 3D footstep dust wisps and kicked grains are on dry dirt or sand. 0 turns 3D dust off.",
+                                    help: "How much 3D dust, sand and snow footsteps kick up. 0 turns it off.",
                                     changed: Weather.OnFootDustChanged)
                             .Ladder(Quality.Effects, 0f, 0.45f, 0.7f, 1f).AllowServer();
         FootDustStrength.ShowIf = static () => FootDust.V == FootDust3D;

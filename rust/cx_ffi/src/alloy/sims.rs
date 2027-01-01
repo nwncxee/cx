@@ -1389,6 +1389,24 @@ pub unsafe extern "C" fn cxrs_foot_dust_emit(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_foot_dust_emit_snow(
+    ptr: *mut FootDustSim,
+    x: f32,
+    y: f32,
+    z: f32,
+    hx: f32,
+    hy: f32,
+    intensity: f32,
+    scale: f32,
+    crust: f32,
+    speed: f32,
+) {
+    if mut_ptr_ok(ptr) {
+        unsafe { (*ptr).emit_snow_step([x, y, z], [hx, hy], intensity, scale, crust, speed) };
+    }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_foot_dust_step(
     ptr: *mut FootDustSim,
     dt: f32,
@@ -1790,6 +1808,10 @@ mod tests {
             assert_eq!(cxrs_foot_dust_pack(fd, ba.mut_ptr::<FootDustPackedRec>(), 1), 0);
             cxrs_foot_dust_clear(fd);
             assert_eq!(cxrs_foot_dust_count(fd), 0);
+            cxrs_foot_dust_emit_snow(ptr::null_mut(), 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 4.0);
+            cxrs_foot_dust_emit_snow(fd, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 4.0);
+            assert!(cxrs_foot_dust_count(fd) > 0);
+            cxrs_foot_dust_clear(fd);
             cxrs_foot_dust_free(fd);
         }
     }

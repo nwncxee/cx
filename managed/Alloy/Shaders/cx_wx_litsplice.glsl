@@ -223,7 +223,7 @@
                         vec2 wxLean = vec2(dot(uCoverVp[0].xy, wxDriftUnit), dot(uCoverVp[1].xy, wxDriftUnit));
                         wxLean /= max(length(uCoverVp[0].xy), 1e-5);
                         N = normalize(mix(N, Ng, wxThick * 0.75) - vec3(wxG * (uSnowLook.y * 3.4 * wxBumpFade), 0.0) - vec3(wxLean * (wxPile * 0.42 * wxThick * min(wxDepthScale, 1.5)), 0.0));
-                        if (wxTrack.x > 0.0)
+                        if (wxTrack.x > 0.0 || cxTrackRim > 0.0)
                         {
                             N = normalize(N + vec3(wxTrack.yz * (CX_WX_TRACK_DENT * wxSnow), 0.0));
                             albedo *= mix(vec3(1.0), vec3(0.70, 0.78, 0.90), wxTrack.x * wxSnow);

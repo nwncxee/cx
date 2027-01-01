@@ -891,6 +891,10 @@ public static unsafe partial class RustHost
                                                    byte surfaceKind, float intensity, float scale, float wetness);
 
     [DllImport("cxrs"), SuppressGCTransition]
+    private static extern void cxrs_foot_dust_emit_snow(nint ptr, float x, float y, float z, float hx, float hy,
+                                                        float intensity, float scale, float crust, float speed);
+
+    [DllImport("cxrs"), SuppressGCTransition]
     private static extern uint cxrs_foot_dust_step(nint ptr, float dt, float windX, float windY);
 
     [DllImport("cxrs"), SuppressGCTransition]
@@ -904,6 +908,8 @@ public static unsafe partial class RustHost
     internal static void FootDustEmit(nint ptr, Vector3 pos, Vector2 heading, byte surfaceKind,
                                       float intensity, float scale, float wetness)
         => cxrs_foot_dust_emit(ptr, pos.X, pos.Y, pos.Z, heading.X, heading.Y, surfaceKind, intensity, scale, wetness);
+    internal static void FootDustEmitSnow(nint ptr, Vector3 pos, Vector2 heading, float intensity, float scale, float crust, float speed)
+        => cxrs_foot_dust_emit_snow(ptr, pos.X, pos.Y, pos.Z, heading.X, heading.Y, intensity, scale, crust, speed);
     internal static int FootDustStep(nint ptr, float dt, Vector2 wind)
         => (int)cxrs_foot_dust_step(ptr, dt, wind.X, wind.Y);
     internal static int FootDustCount(nint ptr) => (int)cxrs_foot_dust_count(ptr);

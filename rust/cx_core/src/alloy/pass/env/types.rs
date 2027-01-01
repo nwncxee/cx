@@ -282,6 +282,8 @@ pub const LEAF_SOAK: f32 = 0.5;
 pub const WET_STEP_MIN: f32 = 0.35;
 pub const SNOW_STEP_MIN: f32 = 0.35;
 pub const PRINT_FLAT_RADIUS: f32 = 0.40;
+/// A radius outside every outline.
+pub const PRINT_RADIUS_NONE: f32 = 1e6;
 pub const PRINT_ARCH_SMOOTH: f32 = 0.24;
 pub const PLANTED_TOL: f32 = 0.025;
 pub const GRADE_MAX: f32 = 1.0;
@@ -656,7 +658,8 @@ pub struct PrintShapePod {
     pub heel_wide: f32,
 }
 
-/// RGBA32F track texel matching `CX.Alloy.TrackTexel` (16 bytes).
+/// RGBA32F track texel matching `CX.Alloy.TrackTexel` (16 bytes). `depth` is the print's depth 0..1, plus twice the rim
+/// step (0..63) of loose snow standing there, or -1 beside a print; `stamp` is on the clock of the tag's kind.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
@@ -664,6 +667,31 @@ pub struct TrackTexelPod {
     pub depth: f32,
     pub stamp: f32,
     pub tag: f32,
+    pub foot_z: f32,
+}
+
+/// The clocks prints fade by: soft ground fills back in over seconds, lying weather snow only as fresh snow falls on it.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct TrackClockPod {
+    /// Seconds since the area edge, and the share of a soft-ground print that fills in each second.
+    pub now: f32,
+    pub rate: f32,
+    /// How many times over the snow fallen so far would have filled a print: what a print in lying snow is stamped with.
+    pub snow_fill: f32,
+}
+
+/// One foot coming down in lying weather snow: where, which way (a unit vector), the player's place, the metres the foot
+/// reaches from its centre, and its height.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct SnowFootPod {
+    pub at: EnvVec2,
+    pub heading: EnvVec2,
+    pub focus: EnvVec2,
+    pub reach: f32,
     pub foot_z: f32,
 }
 

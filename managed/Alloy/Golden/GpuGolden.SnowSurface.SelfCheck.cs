@@ -629,34 +629,40 @@ internal static partial class GpuGolden
 
     /// <summary>Shipped <c>cx_wx_track</c> <c>CxTrackRow</c>/<c>CxTrack</c>: verifies on GPU that the 3x3 quadratic
     /// B-spline filter is C1-continuous across texel boundaries (no bilinear normal jump), stays bounded in [0, 1] with
-    /// zero ringing, points its gradient into the print, and skips work outside <c>uTrackBounds</c>.</summary>
+    /// zero ringing, points its gradient into the print, skips work outside <c>uTrackBounds</c>, and reports the loose snow
+    /// beside a print with its slope in the gradient.</summary>
     private static void TrackFilterSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
     {
-        const int InN = 4, OutN = 4;
+        const int InN = 4, OutN = 5;
         string track = ShaderSource.Get("cx_wx_track.glsl");
         string sizeConst = Declaration(track, "const int CX_TRACK_SIZE");
         string periodConst = Declaration(track, "const float CX_TRACK_PERIOD_M");
         string weatherSnowConst = Declaration(track, "const int CX_TRACK_WEATHER_SNOW");
         string sandConst = Declaration(track, "const int CX_TRACK_SAND");
-        string rowFn = Function(track, "vec2 CxTrackRow(");
+        string dentConst = Declaration(track, "const float CX_WX_TRACK_DENT");
+        string rimConst = Declaration(track, "const float CX_WX_TRACK_RIM_M");
+        string rowFn = Function(track, "vec4 CxTrackRow(");
         string trackFn = Function(track, "vec3 CxTrack(");
         bool have = sizeConst.Length > 0 && periodConst.Length > 0 && weatherSnowConst.Length > 0
-                 && sandConst.Length > 0 && rowFn.Length > 0 && trackFn.Length > 0;
-        check.Expect(have, "track filter: cx_wx_track declares size/period constants, CxTrackRow and CxTrack");
+                 && sandConst.Length > 0 && dentConst.Length > 0 && rimConst.Length > 0 && rowFn.Length > 0 && trackFn.Length > 0;
+        check.Expect(have, "track filter: cx_wx_track declares size/period/height constants, CxTrackRow and CxTrack");
         if (!have) return;
 
         PipelineId pipe = vk.CreateCompute(Version + "layout(local_size_x = 1) in;\n"
             + CaseBlocks(InN, OutN)
             + "const vec4 uWxRun = vec4(0.0, 0.0, 10.0, 0.01);\n"
             + "const vec4 uTrackBounds = vec4(0.0, 0.0, 1.0, 1.0);\n"
-            + sizeConst + periodConst + weatherSnowConst + sandConst
-            + "float CxTrackTexel(ivec2 g, float worldZ, inout float bestDepth, inout int bestKind)\n{\n"
+            + sizeConst + periodConst + weatherSnowConst + sandConst + dentConst + rimConst
+            + "float cxTrackRim = 0.0;\n"
+            + "vec2 CxTrackTexel(ivec2 g, float worldZ, inout float bestDepth, inout int bestKind)\n{\n"
             + "    if (g.x >= 4 && g.x <= 6 && g.y >= 4 && g.y <= 6)\n"
             + "    {\n"
             + "        if (1.0 > bestDepth) { bestDepth = 1.0; bestKind = CX_TRACK_SAND; }\n"
-            + "        return 1.0;\n"
+            + "        return vec2(1.0, 0.0);\n"
             + "    }\n"
-            + "    return 0.0;\n"
+            // loose snow with no print in it
+            + "    if (g.x >= 20 && g.x <= 22) return vec2(0.0, 1.0);\n"
+            + "    return vec2(0.0);\n"
             + "}\n"
             + rowFn + trackFn
             + "void main()\n{\n"
@@ -664,7 +670,7 @@ internal static partial class GpuGolden
             + "    uint o = gl_WorkGroupID.x * uint(CX_GOLD_OUT);\n"
             + "    int kind;\n"
             + "    vec3 tr = CxTrack(vec3(uIn[i], uIn[i + 1u], uIn[i + 2u]), kind);\n"
-            + "    uOut[o + 0u] = tr.x; uOut[o + 1u] = tr.y; uOut[o + 2u] = tr.z; uOut[o + 3u] = float(kind);\n"
+            + "    uOut[o + 0u] = tr.x; uOut[o + 1u] = tr.y; uOut[o + 2u] = tr.z; uOut[o + 3u] = float(kind); uOut[o + 4u] = cxTrackRim;\n"
             + "}\n", "golden track filter");
 
         float tpm = Weather.TrackSize / Weather.TrackPeriodM;
@@ -673,6 +679,7 @@ internal static partial class GpuGolden
         // 2: plateau centre x = 5.5/tpm (full depth, zero gradient)
         // 3: far outside slab x = 2.0/tpm (exact zero, no ringing)
         // 4: outside uTrackBounds (early-out zero)
+        // 5 & 6: on the near side of a ridge of loose snow, and on its crest
         float[] cases =
         [
             (4.0f - 0.001f) / tpm, midY, 0f, 0f,
@@ -680,8 +687,10 @@ internal static partial class GpuGolden
             5.5f / tpm,            midY, 0f, 0f,
             2.0f / tpm,            midY, 0f, 0f,
             2.0f,                  midY, 0f, 0f,
+            20.0f / tpm,           midY, 0f, 0f,
+            21.5f / tpm,           midY, 0f, 0f,
         ];
-        const int nCases = 5;
+        const int nCases = 7;
         float[]? got = pipe.IsNull ? null : RunCases(vk, log, pipe, nCases, cases, nCases * OutN, "golden track filter");
         vk.Destroy(pipe);
         check.Expect(got != null, "track filter: the stage was refused (logged above)");
@@ -696,5 +705,61 @@ internal static partial class GpuGolden
             FormattableString.Invariant($"track filter plateau: d={got[mid]:F4}, g=({got[mid + 1]:F4},{got[mid + 2]:F4}), kind={got[mid + 3]:F0}"));
         check.Expect(got[far] == 0f && got[far + 1] == 0f && got[oob] == 0f && got[oob + 1] == 0f,
             "track filter zero ringing outside support and clean bounds early-out");
+        int side = 5 * OutN, crest = 6 * OutN;
+        check.Expect(got[mid + 4] == 0f && got[far + 4] == 0f && got[oob + 4] == 0f
+          && got[side] == 0f && got[side + 4] > 0.3f && got[side + 4] < 0.7f && got[side + 1] < -5f && got[side + 1] > -got[l + 1]
+          && MathF.Abs(got[crest + 4] - 1f) < 1e-4f && MathF.Abs(got[crest + 1]) < 1e-3f,
+            FormattableString.Invariant($"track filter rim: {got[side + 4]:F3} on its side with gx={got[side + 1]:F2} falling away from it, {got[crest + 4]:F3} on its crest, none in a print"));
+        TrackTexelSelfCheck(vk, check, log);
+    }
+
+    /// <summary>Shipped <c>cx_wx_track</c> <c>CxTrackEval</c>: one texel, unpacked on GPU as Rust packed it. A print in lying
+    /// snow carries its rim and fills by the snow's clock alone, one in sand by the seconds, and neither shows at another
+    /// height or, for snow, once the cover is gone.</summary>
+    private static void TrackTexelSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
+    {
+        const int InN = 8, OutN = 4;
+        string track = ShaderSource.Get("cx_wx_track.glsl");
+        string head = string.Concat(Array.ConvertAll(
+            new[] { "int CX_TRACK_TILE_BIAS", "int CX_TRACK_TILE_MASK", "int CX_TRACK_KIND_SHIFT", "int CX_TRACK_KIND_MASK", "float CX_TRACK_Z_TOL",
+                    "int CX_TRACK_WEATHER_SNOW", "float CX_TRACK_RIM_STEPS" }, n => Declaration(track, "const " + n)));
+        string evalFn = Function(track, "vec2 CxTrackEval(");
+        check.Expect(evalFn.Length > 0, "track texel: cx_wx_track declares CxTrackEval");
+        if (evalFn.Length == 0) return;
+        PipelineId pipe = vk.CreateCompute(Version + "layout(local_size_x = 1) in;\n"
+            + CaseBlocks(InN, OutN)
+            + "vec4 uWxRun, uWeather;\n#define CX_TRACK_SNOW_CLOCK uIn[gl_WorkGroupID.x * uint(CX_GOLD_IN) + 6u]\n"
+            + head + evalFn
+            + "void main()\n{\n"
+            + "    uint i = gl_WorkGroupID.x * uint(CX_GOLD_IN);\n"
+            + "    uint o = gl_WorkGroupID.x * uint(CX_GOLD_OUT);\n"
+            + "    uWxRun = vec4(0.0, 0.0, uIn[i + 5u], 0.01);\n"
+            + "    uWeather = vec4(0.0, uIn[i + 7u], 0.0, 0.0);\n"
+            + "    float best = 0.0;\n    int kind = 7;\n"
+            + "    vec2 d = CxTrackEval(vec4(uIn[i], uIn[i + 1u], uIn[i + 2u], uIn[i + 3u]), ivec2(-3, 4), uIn[i + 4u], best, kind);\n"
+            + "    uOut[o] = d.x; uOut[o + 1u] = d.y; uOut[o + 2u] = best; uOut[o + 3u] = float(kind);\n"
+            + "}\n", "golden track texel");
+        float snow = Weather.PackTag(-3, 4, Weather.PrintKind.WeatherSnow), sand = Weather.PackTag(-3, 4, Weather.PrintKind.Sand);
+        // depth, stamp, tag, foot height | point's height, seconds now, snow's clock, cover
+        float[] cases =
+        [
+            0.25f + 2f * 63f, 2f, snow, 0f,   0.1f, 500f, 2f,    1f,   // an hour-old print with a full rim, no snow since
+            0.25f + 2f * 63f, 2f, snow, 0f,   0.1f, 500f, 2.5f,  1f,   // half filled
+            0.25f + 2f * 63f, 2f, snow, 0f,   0.1f, 500f, 2f,    0f,   // the cover melted
+            0.25f + 2f * 63f, 2f, snow, 0f,   3.0f, 500f, 2f,    1f,   // a roof above it
+            1f,               10f, sand, 0f,  0.1f, 60f,  900f,  1f,   // sand, half its time gone
+            -1f,              0f, 0f, 0f,     0.1f, 60f,  0f,    1f,   // beside a print
+        ];
+        const int nCases = 6;
+        float[]? got = pipe.IsNull ? null : RunCases(vk, log, pipe, nCases, cases, nCases * OutN, "golden track texel");
+        vk.Destroy(pipe);
+        check.Expect(got != null, "track texel: the stage was refused (logged above)");
+        if (got == null) return;
+        int fresh = 0 * OutN, half = 1 * OutN, melted = 2 * OutN, roof = 3 * OutN, old = 4 * OutN, beside = 5 * OutN;
+        bool Is(int at, float depth, float rim) => MathF.Abs(got[at] - depth) < 1e-3f && MathF.Abs(got[at + 1] - rim) < 1e-3f;
+        check.Expect(Is(fresh, 0.25f, 1f) && got[fresh + 3] == 0f && Is(half, 0.125f, 0.5f) && Is(melted, 0f, 0f) && Is(roof, 0f, 0f),
+            FormattableString.Invariant($"track texel snow: ({got[fresh]:F3},{got[fresh + 1]:F3}) fresh, ({got[half]:F3},{got[half + 1]:F3}) half filled, ({got[melted]:F3},{got[melted + 1]:F3}) melted, ({got[roof]:F3},{got[roof + 1]:F3}) on the roof"));
+        check.Expect(Is(old, 0.5f, 0f) && got[old + 3] == 2f && Is(beside, 0f, 0f),
+            FormattableString.Invariant($"track texel sand: ({got[old]:F3},{got[old + 1]:F3}) kind {got[old + 3]:F0} at half its time"));
     }
 }

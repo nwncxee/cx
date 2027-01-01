@@ -103,7 +103,7 @@ internal static unsafe partial class Weather
         Span<Foot> feet = stackalloc Foot[FeetMax];
         int n = ReadFeet(s.Body, h, feet, out int rFoot, out int lFoot);
         if (n == 0 || !Plant(feet[..n], Vector2.Dot(new Vector2(s.At.X, s.At.Y), h), s.At.Z)) return false;
-        if (!Footfall(s.Id, now, out _)) return true;
+        if (!Footfall(s.Id, s.At, now, out _, out float speed)) return true;
         bool weatherOn = !_off && Enabled.V;
         bool pressed = false, splashed = false, dusted = false;
         for (int i = 0; i < n; i++)
@@ -117,7 +117,7 @@ internal static unsafe partial class Weather
             PrintKind kind = ResolvePrintKind(s.Open, surf, AlloyRenderer.FootprintOverrideAt(footPos));
             if (weatherOn && kind != PrintKind.None)
             {
-                if (f.RigSide != 0 && TryPressBipedFoot(s.Body, rFoot, lFoot, f.RigSide, f.Low, at, now, kind, out bool meshPressed))
+                if (f.RigSide != 0 && TryPressBipedFoot(s.Body, rFoot, lFoot, in f, at, h, now, kind, out bool meshPressed))
                 {
                     pressed |= meshPressed;
                 }
@@ -130,6 +130,11 @@ internal static unsafe partial class Weather
             if (!dusted && (kind == PrintKind.Dirt || kind == PrintKind.Sand))
             {
                 ThrowDust(footPos, h, kind, s.Open, MathF.Max(f.Len, f.Wide) / 0.085f);
+                dusted = true;
+            }
+            else if (!dusted && weatherOn && kind == PrintKind.WeatherSnow)
+            {
+                ThrowClods(footPos, h, s.Open, MathF.Max(f.Len, f.Wide) / HumanSole.Reach, speed);
                 dusted = true;
             }
             if (weatherOn && s.Open && !splashed) { ThrowSplash(footPos, now); splashed = true; }
@@ -400,14 +405,16 @@ internal static unsafe partial class Weather
     private static Vector3 LevelPoint(Vector3 wp, Vector3 pivot, Quaternion untilt, bool hasTilt)
         => hasTilt ? pivot + Vector3.Transform(wp - pivot, untilt) : wp;
 
-    /// <summary>Rasterizes the actual ground-contact triangles of biped foot <paramref name="wantSide"/> into the track
+    /// <summary>Rasterizes the actual ground-contact triangles of biped foot <paramref name="foot"/> into the track
     /// map, un-pitching instantaneous stride tilt around the ground contact point so running heel-strike / toe-off frames
     /// imprint the full sole rather than a clipped stub while keeping flared upper cuffs clipped away. Returns false when
     /// no triangle mesh is available or the foot exceeds <see cref="MaxRasterDim"/>, letting the caller fall back to a pad.</summary>
-    private static bool TryPressBipedFoot(DbId body, int rFoot, int lFoot, byte wantSide, float lowZ, Vector2 at,
+    private static bool TryPressBipedFoot(DbId body, int rFoot, int lFoot, in Foot foot, Vector2 at, Vector2 h,
                                           float now, PrintKind kind, out bool pressed)
     {
         pressed = false;
+        byte wantSide = foot.RigSide;
+        float lowZ = foot.Low;
         int footPart = wantSide == 1 ? rFoot : lFoot;
         Quaternion untilt = FootUntilt(footPart);
         bool hasTilt = untilt != Quaternion.Identity;
@@ -482,7 +489,7 @@ internal static unsafe partial class Weather
             for (int p = first; p < first + count; p++)
                 RasterizeFootPart(p, side, wantSide, rBone, lBone, pivot, untilt, hasTilt, flatLowZ, ceilZ, gx0, gy0, gw, gh, grid);
         }
-        pressed = PressRaster(gx0, gy0, gw, gh, grid, at, lowZ, now, kind);
+        pressed = PressRaster(gx0, gy0, gw, gh, grid, at, h, MathF.Max(foot.Len, foot.Wide), lowZ, now, kind);
         return true;
     }
 

@@ -166,6 +166,7 @@ internal static unsafe partial class Weather
         _wet = next.Wet;
         _snow = next.Snow;
         _puddle = next.Puddle;
+        TickSnowFill(dt);
     }
 
     /// <summary>The footprints' clock and box as the frame's first lit bind read them: a clock that ran on would refill every
@@ -198,7 +199,7 @@ internal static unsafe partial class Weather
         t.SnowLook = new Vector4(SnowSparkle.V, SnowBump.V, SnowPile.V, MathF.Cos(SnowSlope.V * MathF.PI / 180f));
         // z = the drift width in cover-view uv (the fit is 2 x radius across), w = ground variation
         t.SnowLight = new Vector4(SnowWrap.V, SnowSky.V, SnowPileWidth.V * 0.5f / radius, SnowVary.V);
-        t.SnowPom = new Vector4(SnowDepth.V, SnowSteps.V, TilesetSkipsSnow ? 1f : 0f, 0f);
+        t.SnowPom = new Vector4(SnowDepth.V, SnowSteps.V, TilesetSkipsSnow ? 1f : 0f, SnowFillNow);
         SnowTerms(ref t, on);
         bool cover = on && Cover.V && CasterPass.CoverFresh;
         t.CoverVp = cover ? CasterPass.CoverVp : default;
@@ -351,6 +352,7 @@ internal static unsafe partial class Weather
         RippleSelfCheck(check);
         SplashSelfCheck(check);
         TrackSelfCheck(check);
+        SnowTreadSelfCheck(check);
         FootDustSelfCheck(check);
         SnowStepApprovedExamples(check);
         ExtenderLog? wasLog = _log;

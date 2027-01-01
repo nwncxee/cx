@@ -59,39 +59,38 @@ internal static unsafe partial class Weather
     /// <summary>Stamped texel rows not yet uploaded, in unwrapped texel coordinates; lo &gt; hi = none.</summary>
     private static int _trackLo = int.MaxValue, _trackHi = int.MinValue;
     private static long _trackEpoch = Stopwatch.GetTimestamp();
-    /// <summary>Which foot each recent creature put down last and when, direct-mapped by id: a bucket that
-    /// changes hands restarts its parity rather than sharing it.</summary>
+    /// <summary>The world box of prints pressed close together in time, first to last.</summary>
     private struct PrintBound
     {
         public float MinX, MinY, MaxX, MaxY, FirstAt, LastAt;
     }
 
-    private sealed class FootSideState
+    /// <summary>The world boxes of the prints still showing, merged by when they were pressed: a ring in the order of one
+    /// clock. A print lasts <c>life</c> of that clock.</summary>
+    private sealed class PrintBounds
     {
-        public const int BoundCap = 64;
-        public readonly uint[] Id = new uint[SideBuckets];
-        public readonly float[] At = new float[SideBuckets];
-        public readonly PrintBound[] Bounds = new PrintBound[BoundCap];
-        public ulong Bits;
-        public float LastPrint = float.NegativeInfinity;
-        public int BoundHead, BoundCount;
+        public const int Cap = 64;
+        public readonly PrintBound[] Ring = new PrintBound[Cap];
+        public int Head, Count;
+        /// <summary>When the newest print was pressed.</summary>
+        public float Last = float.NegativeInfinity;
 
-        /// <summary>Merges a newly stamped footprint AABB into the time-bucketed active-bounds ring with zero allocations.</summary>
-        public void RecordBound(float minX, float minY, float maxX, float maxY, float now, float fill)
+        /// <summary>Takes a new print's box in, one within <paramref name="minSpan"/> or a 48th of a life of the newest box's
+        /// first joining it. Allocates nothing.</summary>
+        public void Record(float minX, float minY, float maxX, float maxY, float now, float life, float minSpan)
         {
-            LastPrint = float.IsFinite(LastPrint) ? MathF.Max(LastPrint, now) : now;
-            while (BoundCount > 0)
+            Last = float.IsFinite(Last) ? MathF.Max(Last, now) : now;
+            while (Count > 0)
             {
-                ref readonly PrintBound head = ref Bounds[BoundHead];
-                if (now < head.LastAt || now - head.LastAt < fill) break;
-                BoundHead = (BoundHead + 1) % BoundCap;
-                BoundCount--;
+                ref readonly PrintBound head = ref Ring[Head];
+                if (now < head.LastAt || now - head.LastAt < life) break;
+                Head = (Head + 1) % Cap;
+                Count--;
             }
-            float span = MathF.Max(fill * (1f / 48f), 0.25f);
-            if (BoundCount > 0)
+            float span = MathF.Max(life * (1f / 48f), minSpan);
+            if (Count > 0)
             {
-                int tailIdx = (BoundHead + BoundCount - 1) % BoundCap;
-                ref PrintBound tail = ref Bounds[tailIdx];
+                ref PrintBound tail = ref Ring[(Head + Count - 1) % Cap];
                 if (now >= tail.FirstAt && now - tail.FirstAt < span)
                 {
                     tail.MinX = MathF.Min(tail.MinX, minX);
@@ -102,38 +101,73 @@ internal static unsafe partial class Weather
                     return;
                 }
             }
-            if (BoundCount == BoundCap)
+            if (Count == Cap)
             {
-                int nextHead = (BoundHead + 1) % BoundCap;
-                ref readonly PrintBound old = ref Bounds[BoundHead];
-                ref PrintBound dst = ref Bounds[nextHead];
+                int nextHead = (Head + 1) % Cap;
+                ref readonly PrintBound old = ref Ring[Head];
+                ref PrintBound dst = ref Ring[nextHead];
                 dst.MinX = MathF.Min(dst.MinX, old.MinX);
                 dst.MinY = MathF.Min(dst.MinY, old.MinY);
                 dst.MaxX = MathF.Max(dst.MaxX, old.MaxX);
                 dst.MaxY = MathF.Max(dst.MaxY, old.MaxY);
                 dst.FirstAt = MathF.Min(dst.FirstAt, old.FirstAt);
                 dst.LastAt = MathF.Max(dst.LastAt, old.LastAt);
-                BoundHead = nextHead;
-                BoundCount--;
+                Head = nextHead;
+                Count--;
             }
-            int slot = (BoundHead + BoundCount) % BoundCap;
-            Bounds[slot] = new PrintBound
+            Ring[(Head + Count) % Cap] = new PrintBound
             {
                 MinX = minX, MinY = minY, MaxX = maxX, MaxY = maxY,
                 FirstAt = now, LastAt = now,
             };
-            BoundCount++;
+            Count++;
         }
+
+        /// <summary>Whether any print still shows at <paramref name="now"/>.</summary>
+        public bool Live(float now, float life) => float.IsFinite(Last) && now >= Last && now - Last < life;
+
+        /// <summary>Widens <paramref name="box"/> (min xy, max xy) by every box whose prints still show.</summary>
+        public void Widen(ref Vector4 box, float now, float life)
+        {
+            for (int i = 0; i < Count; i++)
+            {
+                ref readonly PrintBound b = ref Ring[(Head + i) % Cap];
+                if (now < b.FirstAt || now - b.LastAt >= life) continue;
+                box = new(MathF.Min(box.X, b.MinX), MathF.Min(box.Y, b.MinY), MathF.Max(box.Z, b.MaxX), MathF.Max(box.W, b.MaxY));
+            }
+        }
+
+        public void Reset()
+        {
+            Last = float.NegativeInfinity;
+            Head = Count = 0;
+        }
+    }
+
+    /// <summary>Which foot each recent creature put down last, when and where, direct-mapped by id: a bucket that
+    /// changes hands restarts its parity rather than sharing it. And the prints that still show: those in soft ground go by
+    /// <see cref="TrackNow"/>, those in lying snow by <see cref="SnowFill"/>.</summary>
+    private sealed class FootSideState
+    {
+        public readonly uint[] Id = new uint[SideBuckets];
+        public readonly float[] At = new float[SideBuckets];
+        public readonly Vector2[] Pos = new Vector2[SideBuckets];
+        public ulong Bits;
+        public readonly PrintBounds Ground = new(), Snow = new();
+        /// <summary>How many times over the snow fallen on this area's prints would have filled one: the clock prints in
+        /// lying snow are stamped in. It stands still while no snow falls.</summary>
+        public double SnowFill;
 
         /// <summary>Clears recorded footfalls and print bounds in place without allocating on the weather hook path.</summary>
         public void Reset()
         {
             Array.Clear(Id);
             Array.Clear(At);
+            Array.Clear(Pos);
             Bits = 0;
-            LastPrint = float.NegativeInfinity;
-            BoundHead = 0;
-            BoundCount = 0;
+            Ground.Reset();
+            Snow.Reset();
+            SnowFill = 0.0;
         }
     }
     private static FootSideState _side = new();
@@ -141,6 +175,8 @@ internal static unsafe partial class Weather
     /// <summary>Seconds under which a creature's second footstep is the same footfall: the stock walk and run carry
     /// each <c>snd_footstep</c> event twice at one time, and a sprint steps every ~0.25 s.</summary>
     private const float SameStepSec = 0.12f;
+    /// <summary>Seconds past which two steps are not one walk, so the ground between them gives no pace.</summary>
+    private const float StrideMaxSec = 1.5f;
     /// <summary>Metres from the camera's follow target a print may land: past it, it could only take a texel from
     /// a print nearer the player.</summary>
     private const float TrackRangeM = 24f;
@@ -158,7 +194,7 @@ internal static unsafe partial class Weather
                               help: "Kicks up water splashes when creatures step through rain-wet ground or puddles. 0 turns splashes off.").AllowServer();
         G.Section("");
         TrackFill = G.Slider("trackfill", "Footprint refill time", 10f, 1800f, 10f, 240f, "s", Tier.ChatOnly,
-                             help: "Seconds a footprint takes to fade or fill back in.").AllowServer();
+                             help: "Seconds a footprint in sand, dirt or mud takes to fade. Footprints in lying snow fill in this time under the heaviest snowfall, slower in lighter snow, and stay when none falls until the snow melts.").AllowServer();
     }
 
     /// <summary>Seconds since the area edge: the clock prints and foot splashes are stamped in.</summary>
@@ -240,7 +276,7 @@ internal static unsafe partial class Weather
     {
         if (!float.IsFinite(p.X) || !float.IsFinite(p.Y) || !float.IsFinite(p.Z)) return;
         Vector2 h = Heading(facing);
-        if (!Footfall(id, now, out bool right)) return;
+        if (!Footfall(id, p, now, out bool right, out float speed)) return;
         Vector2 at = new Vector2(p.X, p.Y) + h * FootAhead + new Vector2(h.Y, -h.X) * (right ? FootSide : -FootSide);
         Vector3 footPos = new(at, p.Z);
         SpillFoot kindOf = shape.HeelAt == 0f ? SpillFoot.Pad : right ? SpillFoot.Right : SpillFoot.Left;
@@ -250,51 +286,73 @@ internal static unsafe partial class Weather
         bool weatherOn = !_off && Enabled.V;
         if (weatherOn && kind != PrintKind.None && PressInto(at, p.Z, h, now, in shape, kind)) _prints++;
         if (kind == PrintKind.Dirt || kind == PrintKind.Sand) ThrowDust(footPos, h, kind, open, shape.Reach / HumanSole.Reach);
+        else if (weatherOn && kind == PrintKind.WeatherSnow) ThrowClods(footPos, h, open, shape.Reach / HumanSole.Reach, speed);
         if (weatherOn && open) ThrowSplash(footPos, now);
     }
 
     /// <summary>The unit heading <paramref name="facing"/> points along; +y when it points nowhere.</summary>
     private static Vector2 Heading(Vector2 facing) => facing.LengthSquared() > 1e-6f ? Vector2.Normalize(facing) : Vector2.UnitY;
 
-    /// <summary>Whether creature <paramref name="id"/>'s step at <paramref name="now"/> is a new footfall, and which
-    /// side it comes down on: a second event inside <see cref="SameStepSec"/> is the same one.</summary>
-    private static bool Footfall(uint id, float now, out bool right)
+    /// <summary>Whether creature <paramref name="id"/>'s step at <paramref name="p"/> and <paramref name="now"/> is a new
+    /// footfall, which side it comes down on, and the metres a second walked since the last one (0 when it is the first of a
+    /// walk): a second event inside <see cref="SameStepSec"/> is the same footfall.</summary>
+    private static bool Footfall(uint id, Vector3 p, float now, out bool right, out float speed)
     {
         int bit = RustHost.P18EnvFootSideBucket(id);
         FootSideState fs = _side;
+        var at = new Vector2(p.X, p.Y);
         right = false;
+        speed = 0f;
+        float since = now - fs.At[bit];
         if (fs.Id[bit] != id) { fs.Id[bit] = id; fs.Bits &= ~(1UL << bit); }
-        else if (now - fs.At[bit] < SameStepSec) return false;
+        else if (since < SameStepSec) return false;
+        else if (since < StrideMaxSec) speed = Vector2.Distance(at, fs.Pos[bit]) / since;
         fs.At[bit] = now;
+        fs.Pos[bit] = at;
         fs.Bits ^= 1UL << bit;
         right = ((fs.Bits >> bit) & 1) != 0;
         return true;
     }
 
+    /// <summary>Whether a foot at <paramref name="at"/> may press a print of <paramref name="kind"/>: tracks are on and it is in
+    /// range of the camera's follow target, <paramref name="focus"/>.</summary>
+    private static bool TakesPrint(Vector2 at, PrintKind kind, out Vector2 focus)
+    {
+        focus = FrameInputs.HasFocus ? new Vector2(FrameInputs.Focus.X, FrameInputs.Focus.Y) : at;
+        return _track != null && Tracks.V && kind != PrintKind.None && Vector2.Distance(at, focus) < TrackRangeM;
+    }
+
     /// <summary>Presses <paramref name="shape"/> of <paramref name="kind"/> at <paramref name="at"/> and height
-    /// <paramref name="footZ"/> while tracks are enabled and the spot is in range of the camera's follow target.</summary>
+    /// <paramref name="footZ"/>; false where no print is taken.</summary>
     private static bool PressInto(Vector2 at, float footZ, Vector2 h, float now, in PrintShape shape, PrintKind kind)
     {
-        Vector2 focus = FrameInputs.HasFocus ? new Vector2(FrameInputs.Focus.X, FrameInputs.Focus.Y) : at;
-        if (_track == null || !Tracks.V || kind == PrintKind.None || Vector2.Distance(at, focus) >= TrackRangeM) return false;
+        if (!TakesPrint(at, kind, out Vector2 focus)) return false;
         float fill = MathF.Max(TrackFill.V, 1e-3f);
-        Print(_track, at, h, now, 1f / fill, focus, ref _trackLo, ref _trackHi, in shape, footZ, kind);
-        float pad = shape.Reach + 0.10f;
-        _side.RecordBound(at.X - pad, at.Y - pad, at.X + pad, at.Y + pad, now, fill);
+        float r = Print(_track!, at, h, now, 1f / fill, focus, ref _trackLo, ref _trackHi, in shape, footZ, kind);
+        if (r <= 0f) return false;
+        if (kind == PrintKind.WeatherSnow) _side.Snow.Record(at.X - r, at.Y - r, at.X + r, at.Y + r, SnowFillNow, 1f, 0f);
+        else _side.Ground.Record(at.X - r, at.Y - r, at.X + r, at.Y + r, now, fill, 0.25f);
         return true;
     }
 
     /// <summary>Presses a rasterized ground-contact depth grid spanning unwrapped texels <c>[gx0..gx0+w)</c> by
-    /// <c>[gy0..gy0+h)</c> at height <paramref name="footZ"/> into the track field while tracks are enabled and
-    /// <paramref name="at"/> is in range of the camera's follow target.</summary>
+    /// <c>[gy0..gy0+h)</c>, a foot that reaches <paramref name="reach"/> metres from <paramref name="at"/> and points along
+    /// <paramref name="dir"/>, at height <paramref name="footZ"/>; false where no print is taken.</summary>
     private static bool PressRaster(int gx0, int gy0, int w, int h, ReadOnlySpan<float> grid,
-                                    Vector2 at, float footZ, float now, PrintKind kind)
+                                    Vector2 at, Vector2 dir, float reach, float footZ, float now, PrintKind kind)
     {
-        Vector2 focus = FrameInputs.HasFocus ? new Vector2(FrameInputs.Focus.X, FrameInputs.Focus.Y) : at;
-        if (_track == null || !Tracks.V || kind == PrintKind.None || w <= 0 || h <= 0 || Vector2.Distance(at, focus) >= TrackRangeM)
-            return false;
+        if (w <= 0 || h <= 0 || !TakesPrint(at, kind, out Vector2 focus)) return false;
+        float fill = MathF.Max(TrackFill.V, 1e-3f);
+        RustP18TrackClock clock = TrackClock(now, 1f / fill);
+        if (kind == PrintKind.WeatherSnow)
+        {
+            float r = RustHost.P18EnvTrackPressSnow(Texels(_track!), SnowFoot(at, dir, focus, reach, footZ), gx0, gy0, w, h, grid, clock,
+                                                    ref _trackLo, ref _trackHi);
+            if (r <= 0f) return false;
+            _side.Snow.Record(at.X - r, at.Y - r, at.X + r, at.Y + r, SnowFillNow, 1f, 0f);
+            return true;
+        }
         const float tpm = TrackSize / TrackPeriodM;
-        float rate = 1f / MathF.Max(TrackFill.V, 1e-3f);
         bool stamped = false;
         for (int ry = 0; ry < h; ry++)
         {
@@ -304,16 +362,21 @@ internal static unsafe partial class Weather
             {
                 float d = grid[row + rx];
                 if (d <= 0.01f) continue;
-                stamped |= StampTexel(_track, gx0 + rx, gy, d, now, rate, focus, ref _trackLo, ref _trackHi, footZ, kind);
+                stamped |= RustHost.P18EnvTrackStampTexel(Texels(_track!), gx0 + rx, gy, d, clock, focus, footZ, (byte)kind, ref _trackLo, ref _trackHi);
             }
         }
         if (!stamped) return false;
-        StampHaloBox(_track, gx0, gy0, gx0 + w - 1, gy0 + h - 1, now, ref _trackLo, ref _trackHi);
+        StampHaloBox(_track!, gx0, gy0, gx0 + w - 1, gy0 + h - 1, now, ref _trackLo, ref _trackHi);
         const float pad = 0.10f;
-        _side.RecordBound(gx0 / tpm - pad, gy0 / tpm - pad, (gx0 + w) / tpm + pad, (gy0 + h) / tpm + pad,
-                          now, MathF.Max(TrackFill.V, 1e-3f));
+        _side.Ground.Record(gx0 / tpm - pad, gy0 / tpm - pad, (gx0 + w) / tpm + pad, (gy0 + h) / tpm + pad, now, fill, 0.25f);
         return true;
     }
+
+    private static Span<RustP18TrackTexel> Texels(TrackTexel[] t) => MemoryMarshal.Cast<TrackTexel, RustP18TrackTexel>(t.AsSpan());
+
+    /// <summary>The clocks a print is stamped and read by at <paramref name="now"/>, soft ground filling at
+    /// <paramref name="rate"/> a second.</summary>
+    private static RustP18TrackClock TrackClock(float now, float rate) => new() { Now = now, Rate = rate, SnowFill = SnowFillNow };
 
     /// <summary>Throws a footfall's splash at <paramref name="at"/> while the ground shows wet.</summary>
     private static void ThrowSplash(Vector3 at, float now)
@@ -359,11 +422,13 @@ internal static unsafe partial class Weather
     /// <summary><paramref name="shape"/>'s depth, 0..1, at <paramref name="rel"/> metres from the foot's centre along heading
     /// <paramref name="h"/> (unit): toe and heel lobes smoothly joined across the arch, beveled over the outer 60%.</summary>
     internal static float PrintDepth(Vector2 rel, Vector2 h, in PrintShape shape)
-        => RustHost.P18EnvTrackPrintDepth(rel, h, new RustP18PrintShape
-        {
-            ToeAt = shape.ToeAt, ToeLen = shape.ToeLen, ToeWide = shape.ToeWide,
-            HeelAt = shape.HeelAt, HeelLen = shape.HeelLen, HeelWide = shape.HeelWide,
-        });
+        => RustHost.P18EnvTrackPrintDepth(rel, h, ShapePod(in shape));
+
+    private static RustP18PrintShape ShapePod(in PrintShape shape) => new()
+    {
+        ToeAt = shape.ToeAt, ToeLen = shape.ToeLen, ToeWide = shape.ToeWide,
+        HeelAt = shape.HeelAt, HeelLen = shape.HeelLen, HeelWide = shape.HeelWide,
+    };
 
     /// <summary>Pack tile repeat (<paramref name="tx"/>, <paramref name="ty"/>) and <paramref name="kind"/> into one
     /// exact float32 tag matching <c>cx_wx_track.glsl</c>.</summary>
@@ -382,21 +447,19 @@ internal static unsafe partial class Weather
     /// <summary>Stamp one print of <paramref name="shape"/> into <paramref name="t"/>. A texel of the same tile repeat
     /// and height layer takes it where it is at least as deep as what the texel still shows; one holding another repeat
     /// or height layer takes it only when that print has faded or lies farther from <paramref name="focus"/>, so a step
-    /// one period away never erases the trail at the player's feet. The rows touched widen <paramref name="lo"/>..<paramref name="hi"/>.</summary>
-    internal static void Print(TrackTexel[] t, Vector2 at, Vector2 h, float now, float rate, Vector2 focus, ref int lo, ref int hi,
+    /// one period away never erases the trail at the player's feet. A print in lying snow treads the ground round it too. The
+    /// rows touched widen <paramref name="lo"/>..<paramref name="hi"/>. Returns the metres round <paramref name="at"/> that may
+    /// have changed, 0 for none.</summary>
+    internal static float Print(TrackTexel[] t, Vector2 at, Vector2 h, float now, float rate, Vector2 focus, ref int lo, ref int hi,
                                in PrintShape shape, float footZ = 0f, PrintKind kind = PrintKind.WeatherSnow)
     {
+        RustP18TrackClock clock = TrackClock(now, rate);
+        if (kind == PrintKind.WeatherSnow)
+            return RustHost.P18EnvTrackPressSnow(Texels(t), SnowFoot(at, h, focus, shape.Reach, footZ), ShapePod(in shape), clock, ref lo, ref hi);
         int pLo = int.MaxValue, pHi = int.MinValue;
-        RustHost.P18EnvTrackPrintShape(
-            MemoryMarshal.Cast<TrackTexel, RustP18TrackTexel>(t.AsSpan()),
-            at, h, now, rate, focus,
-            new RustP18PrintShape
-            {
-                ToeAt = shape.ToeAt, ToeLen = shape.ToeLen, ToeWide = shape.ToeWide,
-                HeelAt = shape.HeelAt, HeelLen = shape.HeelLen, HeelWide = shape.HeelWide,
-            },
-            footZ, (byte)kind, ref pLo, ref pHi);
-        if (pLo > pHi) return;
+        RustHost.P18EnvTrackPrintShape(Texels(t), at, h, clock, focus, ShapePod(in shape), footZ, (byte)kind, ref pLo, ref pHi);
+        float reach = shape.Reach + 0.10f;
+        if (pLo > pHi) return reach;
         const float tpm = TrackSize / TrackPeriodM;
         float cxF = MathF.Floor(at.X * tpm);
         if (float.IsFinite(cxF) && MathF.Abs(cxF) <= 5e5f)
@@ -407,6 +470,7 @@ internal static unsafe partial class Weather
         }
         if (pLo < lo) lo = pLo;
         if (pHi > hi) hi = pHi;
+        return reach;
     }
 
     /// <summary>Marks a 1-texel sentinel halo (<c>Depth = -1</c>) around every texel stamped at <paramref name="now"/>
@@ -444,20 +508,12 @@ internal static unsafe partial class Weather
         }
     }
 
-    /// <summary>Stamps one unwrapped texel (<paramref name="gx"/>, <paramref name="gy"/>) at depth <paramref name="d"/>,
-    /// honouring tile-repeat, height-layer, and focus-distance ownership. Returns true when the texel was written.</summary>
-    private static bool StampTexel(TrackTexel[] t, int gx, int gy, float d, float now, float rate, Vector2 focus,
-                                   ref int lo, ref int hi, float footZ, PrintKind kind)
-        => RustHost.P18EnvTrackStampTexel(
-            MemoryMarshal.Cast<TrackTexel, RustP18TrackTexel>(t.AsSpan()),
-            gx, gy, d, now, rate, focus, footZ, (byte)kind, ref lo, ref hi);
-
     /// <summary>What texel <paramref name="e"/> shows to a point in tile (<paramref name="tx"/>, <paramref name="ty"/>)
     /// at height <paramref name="worldZ"/>: <c>CxTrackTexel</c>'s read, on the CPU.</summary>
     private static float TexelShows(in TrackTexel e, int tx, int ty, float worldZ, float now, float rate)
         => RustHost.P18EnvTrackTexelShows(
             new RustP18TrackTexel { Depth = e.Depth, Stamp = e.Stamp, Tag = e.Tag, FootZ = e.FootZ },
-            tx, ty, worldZ, now, rate);
+            tx, ty, worldZ, TrackClock(now, rate));
 
     private static int FloorDiv(int g) => RustHost.P18EnvTrackFloorDiv(g);
 
@@ -491,14 +547,18 @@ internal static unsafe partial class Weather
         if (_track == null && Tracks.V && !_off && Enabled.V) _track = new TrackTexel[TrackSize * TrackSize];
     }
 
-    /// <summary><c>uWxRun.zw</c>: the stamp clock now, and the refill rate (0 = no live prints to read).</summary>
+    /// <summary><c>uWxRun.zw</c>: the stamp clock now, and the refill rate (0 = no live prints to read). With prints in lying
+    /// snow alone the clock stands past the last one in soft ground, so a lit block is not refilled every frame for it.</summary>
     private static Vector2 TrackUniform(bool on) => TrackUniformAt(on, TrackNow);
 
     private static Vector2 TrackUniformAt(bool on, float now)
     {
         float fill = MathF.Max(TrackFill.V, 1e-3f);
-        return on && Tracks.V && _track != null && float.IsFinite(_side.LastPrint) && now >= _side.LastPrint && now - _side.LastPrint < fill
-            ? new(now, 1f / fill) : default;
+        if (!on || !Tracks.V || _track == null) return default;
+        PrintBounds ground = _side.Ground;
+        if (ground.Live(now, fill)) return new(now, 1f / fill);
+        if (!_side.Snow.Live(SnowFillNow, 1f)) return default;
+        return new(float.IsFinite(ground.Last) ? ground.Last + 1.01f * fill : 0f, 1f / fill);
     }
 
     /// <summary><c>uTrackBounds</c>: world-XY AABB enclosing all active footprints, or an inverted empty box
@@ -507,23 +567,13 @@ internal static unsafe partial class Weather
 
     private static Vector4 TrackBoundsUniformAt(bool on, float now)
     {
-        float fill = MathF.Max(TrackFill.V, 1e-3f);
-        FootSideState fs = _side;
-        if (!on || !Tracks.V || _track == null || !float.IsFinite(fs.LastPrint) || now < fs.LastPrint || fs.BoundCount == 0
-            || now - fs.LastPrint >= fill)
-            return new(1f, 1f, -1f, -1f);
-        float minX = float.PositiveInfinity, minY = float.PositiveInfinity;
-        float maxX = float.NegativeInfinity, maxY = float.NegativeInfinity;
-        for (int i = 0; i < fs.BoundCount; i++)
+        var box = new Vector4(float.PositiveInfinity, float.PositiveInfinity, float.NegativeInfinity, float.NegativeInfinity);
+        if (on && Tracks.V && _track != null)
         {
-            ref readonly PrintBound b = ref fs.Bounds[(fs.BoundHead + i) % FootSideState.BoundCap];
-            if (now < b.FirstAt || now - b.LastAt >= fill) continue;
-            minX = MathF.Min(minX, b.MinX);
-            minY = MathF.Min(minY, b.MinY);
-            maxX = MathF.Max(maxX, b.MaxX);
-            maxY = MathF.Max(maxY, b.MaxY);
+            _side.Ground.Widen(ref box, now, MathF.Max(TrackFill.V, 1e-3f));
+            _side.Snow.Widen(ref box, SnowFillNow, 1f);
         }
-        return float.IsFinite(minX) ? new(minX, minY, maxX, maxY) : new(1f, 1f, -1f, -1f);
+        return box.X <= box.Z ? box : new(1f, 1f, -1f, -1f);
     }
 
     /// <summary>The footfalls still throwing water, compacted into <see cref="_footLive"/> with w = their age.</summary>
@@ -567,7 +617,7 @@ internal static unsafe partial class Weather
         var t = new TrackTexel[TrackSize * TrackSize];
         int lo = int.MaxValue, hi = int.MinValue;
         Vector2 at = new(5.03f, 7.01f);
-        Print(t, at, h, 10f, 0.01f, at, ref lo, ref hi, in HumanSole);
+        Print(t, at, h, 10f, 0.01f, at, ref lo, ref hi, in HumanSole, kind: PrintKind.Sand);
         check.Expect(TrackAt(t, at + h * ToeAt, 10f, 0.01f) > 0.8f && TrackAt(t, at + new Vector2(TrackPeriodM, 0f), 10f, 0.01f) == 0f,
           "a print reads back where it was pressed and not one tile period away");
         check.Expect(TrackAt(t, at + h * ToeAt, 60f, 0.01f) is > 0.3f and < 0.6f && TrackAt(t, at + h * ToeAt, 111f, 0.01f) == 0f,
@@ -585,14 +635,14 @@ internal static unsafe partial class Weather
             }
         check.Expect(haloCount > 0 && TrackAt(t, at + side * 0.08f, 10f, 0.01f) == 0f,
           $"a stamped print rings itself with a -1 sentinel halo ({haloCount} texels) that still reads 0 depth");
-        Print(t, new Vector2(0.02f, 0.02f), h, 10f, 0.01f, new Vector2(0.02f, 0.02f), ref lo, ref hi, in HumanSole);
+        Print(t, new Vector2(0.02f, 0.02f), h, 10f, 0.01f, new Vector2(0.02f, 0.02f), ref lo, ref hi, in HumanSole, kind: PrintKind.Sand);
         check.Expect(TrackAt(t, new Vector2(-0.04f, 0.02f), 10f, 0.01f) > 0.5f,
           "a print straddling the tile edge lands on both sides of it");
         int lo2 = int.MaxValue, hi2 = int.MinValue;
-        Print(t, at + new Vector2(TrackPeriodM, 0f), h, 11f, 0.01f, at, ref lo2, ref hi2, in HumanSole);
+        Print(t, at + new Vector2(TrackPeriodM, 0f), h, 11f, 0.01f, at, ref lo2, ref hi2, in HumanSole, kind: PrintKind.Sand);
         check.Expect(TrackAt(t, at + h * ToeAt, 11f, 0.01f) > 0.8f && hi2 < lo2,
           "a step one period away does not take the texels of a live print nearer the player");
-        Print(t, at + new Vector2(TrackPeriodM, 0f), h, 11f, 0.01f, at + new Vector2(TrackPeriodM, 0f), ref lo2, ref hi2, in HumanSole);
+        Print(t, at + new Vector2(TrackPeriodM, 0f), h, 11f, 0.01f, at + new Vector2(TrackPeriodM, 0f), ref lo2, ref hi2, in HumanSole, kind: PrintKind.Sand);
         check.Expect(TrackAt(t, at + new Vector2(TrackPeriodM, 0f) + h * ToeAt, 11f, 0.01f) > 0.8f,
           "...but does once the player stands nearer it");
         check.Expect(TrackLib.Contains($"const int CX_TRACK_SIZE = {TrackSize};") && GlslConst(TrackLib, "CX_TRACK_PERIOD_M") == TrackPeriodM
@@ -659,8 +709,7 @@ internal static unsafe partial class Weather
         check.Expect(TrackAt(_track, new Vector2(20f + FootAhead + ToeAt, 20f - FootSide), 1f, 0.01f) == 0f
           && TrackAt(_track, new Vector2(20f + FootAhead + ToeAt, 20f + FootSide), 1f, 0.01f) == 0f && FootLive(0.6f) == 0,
           "a footfall on dry, bare ground leaves no print and throws no water");
-        _snow = 1f;
-        FootDown(new Vector3(20f, 20f, 0f), h, 7, 1f, true, in HumanSole);
+        FootDown(new Vector3(20f, 20f, 0f), h, 7, 1f, false, in HumanSole, surface: 20);
         Vector4 tbLive = TrackBoundsUniformAt(true, 1.5f);
         Vector4 tbExpired = TrackBoundsUniformAt(true, 1f + TrackFill.Default);
         check.Expect(TrackUniformAt(true, 1.5f).Y > 0f && TrackUniformAt(true, 1f + TrackFill.Default) == default
@@ -668,13 +717,14 @@ internal static unsafe partial class Weather
           && tbExpired.X > tbExpired.Z,
           "after a print stamps, the print uniform and enclosing AABB activate until it finishes refilling");
         // Tight active bounds: once an earlier print bucket expires, uTrackBounds shrinks to the newer live print alone.
-        FootDown(new Vector3(36f, 36f, 0f), h, 8, 100f, true, in HumanSole);
+        FootDown(new Vector3(36f, 36f, 0f), h, 8, 100f, false, in HumanSole, surface: 20);
         Vector4 tbBoth = TrackBoundsUniformAt(true, 150f);
         Vector4 tbTight = TrackBoundsUniformAt(true, 1f + TrackFill.Default + 1f);
         check.Expect(tbBoth.X < 21f && tbBoth.Z > 36f && tbTight.X > 35f && tbTight.Z > 36f && tbTight.Y > 35f,
           $"uTrackBounds shrinks around active prints once older buckets refill (both={tbBoth}, tight={tbTight})");
         _track = new TrackTexel[TrackSize * TrackSize];
         _side = new FootSideState();
+        _snow = 1f;
         FootDown(new Vector3(20f, 20f, 0f), h, 7, 1f, true, in HumanSole);
         Vector2 first = Vector2.Zero;
         for (float y = -0.2f; y <= 0.2f; y += 0.025f)

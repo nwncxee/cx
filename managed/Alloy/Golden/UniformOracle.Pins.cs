@@ -265,8 +265,8 @@ internal static unsafe partial class Weather
         // the print field itself is an image; what fills read of it is whether it is there, and its newest print
         p.Hold(_track, v => _track = v, wet ? [] : null);
         p.Hold(HeldInputs.S.TrackNow, v => HeldInputs.S.TrackNow = v, 88.5f);
-        var side = new FootSideState { LastPrint = wet ? 87.75f : float.NegativeInfinity, BoundCount = wet ? 1 : 0 };
-        if (wet) side.Bounds[0] = new PrintBound { FirstAt = 80f, LastAt = 87.75f, MinX = 31f, MinY = 32f, MaxX = 43f, MaxY = 45f };
+        var side = new FootSideState();
+        if (wet) (side.Ground.Last, side.Ground.Count, side.Ground.Ring[0]) = (87.75f, 1, new PrintBound { FirstAt = 80f, LastAt = 87.75f, MinX = 31f, MinY = 32f, MaxX = 43f, MaxY = 45f });
         p.Hold(_side, v => _side = v, side);
         p.Fill(_foot, i => new Vector4(30f + i, 40f - i, 0.5f, wet && i < 3 ? 88.375f - 0.0625f * i : float.NegativeInfinity));
         p.Hold((_splashT, _splashVel, _splashWasC, _splashWasT), v => (_splashT, _splashVel, _splashWasC, _splashWasT) = v, (0.625f, new Vector2(1.5f, -0.5f), new Vector2(39.9f, 43.8f), 0.5f));

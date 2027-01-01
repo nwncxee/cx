@@ -8,6 +8,7 @@ use vstd::prelude::*;
 
 use crate::math::{abs_f32, ceil_f32, clamp_f32, floor_f32, max_f32, min_f32, sqrt_f32};
 
+use super::snow_tread::track_depth_rim;
 use super::types::*;
 
 // ===========================================================================
@@ -799,9 +800,10 @@ pub fn splash_velocity_step(state: &mut SplashVelState, c: EnvVec2, splash_t: f3
     state.vel
 }
 
-/// Footprint sole/pad depth in `0..=1` (`Weather.PrintDepth`), fixing zero-axis div-by-zero & NaN.
+/// How far out `rel` lies in a print's outline, 1 on it: toe and heel lobes smoothly joined across the arch.
+/// `PRINT_RADIUS_NONE` for an outline with no size.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-pub fn track_print_depth(rel: EnvVec2, heading: EnvVec2, shape: &PrintShapePod) -> f32 {
+pub fn track_print_radius(rel: EnvVec2, heading: EnvVec2, shape: &PrintShapePod) -> f32 {
     if !v2_finite(rel)
         || !v2_finite(heading)
         || !shape.toe_len.is_finite()
@@ -809,7 +811,7 @@ pub fn track_print_depth(rel: EnvVec2, heading: EnvVec2, shape: &PrintShapePod) 
         || shape.toe_len <= 1e-6
         || shape.toe_wide <= 1e-6
     {
-        return 0.0;
+        return PRINT_RADIUS_NONE;
     }
     let along = rel.x * heading.x + rel.y * heading.y;
     let across = heading.y * rel.x - heading.x * rel.y;
@@ -829,8 +831,13 @@ pub fn track_print_depth(rel: EnvVec2, heading: EnvVec2, shape: &PrintShapePod) 
         let blend = clamp01_finite(0.5 + 0.5 * (r_heel - r) / PRINT_ARCH_SMOOTH);
         r = r_heel + (r - r_heel) * blend - PRINT_ARCH_SMOOTH * blend * (1.0 - blend);
     }
-    let t = clamp01_finite((r - PRINT_FLAT_RADIUS) / (1.0 - PRINT_FLAT_RADIUS));
-    1.0 - t * t * (3.0 - 2.0 * t)
+    r
+}
+
+/// Footprint sole/pad depth in `0..=1` (`Weather.PrintDepth`), its wall sloping over the outer 60% of the outline.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn track_print_depth(rel: EnvVec2, heading: EnvVec2, shape: &PrintShapePod) -> f32 {
+    1.0 - smoothstep_f32(PRINT_FLAT_RADIUS, 1.0, track_print_radius(rel, heading, shape))
 }
 
 #[cfg_attr(verus_keep_ghost, verifier::external)]
@@ -860,6 +867,32 @@ pub fn track_unpack_tag_f32(tag_float: f32) -> TrackTagUnpacked {
     track_unpack_tag_u32(raw)
 }
 
+/// How much of the print in texel `e` has not filled in yet, 0..1, on the clock of its kind.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn track_texel_left(e: &TrackTexelPod, clock: &TrackClockPod) -> f32 {
+    if !e.depth.is_finite() || e.depth <= 0.0 || !e.stamp.is_finite() {
+        return 0.0;
+    }
+    let age = if track_unpack_tag_f32(e.tag).kind == PRINT_KIND_WEATHER_SNOW {
+        clock.snow_fill - e.stamp
+    } else {
+        (clock.now - e.stamp) * max_f32(clock.rate, 0.0)
+    };
+    if age.is_finite() {
+        clamp01_finite(1.0 - age)
+    } else {
+        0.0
+    }
+}
+
+/// True when `e` was pressed at tile `(tx, ty)`, on the floor at height `world_z`.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[inline]
+pub fn track_texel_at(e: &TrackTexelPod, tx: i32, ty: i32, world_z: f32) -> bool {
+    let u = track_unpack_tag_f32(e.tag);
+    u.tx == tx && u.ty == ty && abs_f32(world_z - e.foot_z) <= TRACK_Z_TOL
+}
+
 /// What track texel `e` shows at tile `(tx, ty)` and height `world_z` (`Weather.TexelShows`).
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn track_texel_shows(
@@ -867,25 +900,42 @@ pub fn track_texel_shows(
     tx: i32,
     ty: i32,
     world_z: f32,
-    now: f32,
-    rate: f32,
+    clock: &TrackClockPod,
 ) -> f32 {
-    if !e.depth.is_finite()
-        || e.depth <= 0.0
+    let left = track_texel_left(e, clock);
+    if left <= 0.0 || !track_texel_at(e, tx, ty, world_z) {
+        return 0.0;
+    }
+    track_depth_rim(e.depth).0 * left
+}
+
+/// Whether a foot at height `foot_z` may take texel `e` at `(gx, gy)`: always on its own tile and floor, and elsewhere
+/// when that print has filled in or lies farther from `focus`, so a step one period away never erases the trail at the
+/// player's feet.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn track_texel_may_take(
+    e: &TrackTexelPod,
+    addr: &TrackTexelAddr,
+    gx: i32,
+    gy: i32,
+    foot_z: f32,
+    clock: &TrackClockPod,
+    focus: EnvVec2,
+) -> bool {
+    if track_texel_left(e, clock) <= 0.0
         || !e.foot_z.is_finite()
-        || !e.stamp.is_finite()
-        || !world_z.is_finite()
-        || !now.is_finite()
-        || !rate.is_finite()
+        || track_texel_at(e, addr.tx, addr.ty, foot_z)
     {
-        return 0.0;
+        return true;
     }
-    let u = track_unpack_tag_f32(e.tag);
-    if u.tx != tx || u.ty != ty || abs_f32(world_z - e.foot_z) > TRACK_Z_TOL {
-        return 0.0;
-    }
-    let fade = clamp01_finite(1.0 - (now - e.stamp) * max_f32(rate, 0.0));
-    e.depth * fade
+    let old = track_unpack_tag_f32(e.tag);
+    let far2 = |x: i32, y: i32| -> f32 {
+        let tpm = (TRACK_SIZE as f32) / TRACK_PERIOD_M;
+        let dx = ((x as f32) + 0.5) / tpm - focus.x;
+        let dy = ((y as f32) + 0.5) / tpm - focus.y;
+        dx * dx + dy * dy
+    };
+    far2(old.tx * TRACK_SIZE + addr.lx, old.ty * TRACK_SIZE + addr.ly) > far2(gx, gy)
 }
 
 /// Stamp one unwrapped texel `(gx, gy)` into the `1024^2` track buffer (`Weather.StampTexel`).
@@ -895,8 +945,7 @@ pub fn track_stamp_texel(
     gx: i32,
     gy: i32,
     depth: f32,
-    now: f32,
-    rate: f32,
+    clock: &TrackClockPod,
     focus: EnvVec2,
     foot_z: f32,
     kind: u8,
@@ -906,8 +955,8 @@ pub fn track_stamp_texel(
     if texels.len() < TRACK_CELLS
         || !depth.is_finite()
         || depth <= 0.0
-        || !now.is_finite()
-        || !rate.is_finite()
+        || !clock.now.is_finite()
+        || !clock.rate.is_finite()
         || !foot_z.is_finite()
         || !v2_finite(focus)
     {
@@ -919,33 +968,14 @@ pub fn track_stamp_texel(
     }
     let idx = addr.index as usize;
     let e = texels[idx];
-    if depth < track_texel_shows(&e, addr.tx, addr.ty, foot_z, now, rate) {
+    if depth < track_texel_shows(&e, addr.tx, addr.ty, foot_z, clock)
+        || !track_texel_may_take(&e, &addr, gx, gy, foot_z, clock, focus)
+    {
         return false;
     }
-    if e.depth > 0.0 && e.depth.is_finite() {
-        let old = track_unpack_tag_f32(e.tag);
-        let same_layer = old.tx == addr.tx
-            && old.ty == addr.ty
-            && e.foot_z.is_finite()
-            && abs_f32(e.foot_z - foot_z) <= TRACK_Z_TOL;
-        if !same_layer && track_texel_shows(&e, old.tx, old.ty, e.foot_z, now, rate) > 0.0 {
-            let tpm = (TRACK_SIZE as f32) / TRACK_PERIOD_M;
-            let held_x = ((old.tx * TRACK_SIZE + addr.lx) as f32 + 0.5) / tpm;
-            let held_y = ((old.ty * TRACK_SIZE + addr.ly) as f32 + 0.5) / tpm;
-            let mine_x = ((gx as f32) + 0.5) / tpm;
-            let mine_y = ((gy as f32) + 0.5) / tpm;
-            let hdx = held_x - focus.x;
-            let hdy = held_y - focus.y;
-            let mdx = mine_x - focus.x;
-            let mdy = mine_y - focus.y;
-            if hdx * hdx + hdy * hdy <= mdx * mdx + mdy * mdy {
-                return false;
-            }
-        }
-    }
     texels[idx] = TrackTexelPod {
-        depth,
-        stamp: now,
+        depth: min_f32(depth, 1.0),
+        stamp: clock.now,
         tag: track_pack_tag_f32(addr.tx, addr.ty, kind),
         foot_z,
     };
@@ -958,14 +988,22 @@ pub fn track_stamp_texel(
     true
 }
 
+/// Metres from the foot's centre past which no lobe of `shape` reaches.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn track_shape_reach(shape: &PrintShapePod) -> f32 {
+    max_f32(
+        max_f32(shape.toe_at + shape.toe_len, shape.heel_len - shape.heel_at),
+        max_f32(shape.toe_wide, shape.heel_wide),
+    )
+}
+
 /// Stamp a full `PrintShapePod` into the `1024^2` track field (`Weather.Print`).
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn track_print_shape(
     texels: &mut [TrackTexelPod],
     at: EnvVec2,
     heading: EnvVec2,
-    now: f32,
-    rate: f32,
+    clock: &TrackClockPod,
     focus: EnvVec2,
     shape: &PrintShapePod,
     foot_z: f32,
@@ -976,10 +1014,7 @@ pub fn track_print_shape(
     if texels.len() < TRACK_CELLS || !v2_finite(at) || !v2_finite(heading) || !v2_finite(focus) {
         return;
     }
-    let reach = max_f32(
-        max_f32(shape.toe_at + shape.toe_len, shape.heel_len - shape.heel_at),
-        max_f32(shape.toe_wide, shape.heel_wide),
-    );
+    let reach = track_shape_reach(shape);
     if !reach.is_finite() || reach <= 0.0 {
         return;
     }
@@ -1002,7 +1037,7 @@ pub fn track_print_shape(
             };
             let d = track_print_depth(rel, heading, shape);
             if d > 0.01 {
-                let _ = track_stamp_texel(texels, gx, gy, d, now, rate, focus, foot_z, kind, lo, hi);
+                let _ = track_stamp_texel(texels, gx, gy, d, clock, focus, foot_z, kind, lo, hi);
             }
             gx += 1;
         }

@@ -16,8 +16,9 @@ internal static unsafe partial class Weather
     private const float PrintNow = 10f;
     /// <summary>When a step's splash is read: just after the step, while it still rises.</summary>
     private const float SplashLook = PrintNow + 0.05f;
-    /// <summary>The depth from which a texel counts as pressed, and the step a print's extent is walked in.</summary>
-    private const float PressedMin = 0.1f, ExtentStep = 0.0125f;
+    /// <summary>The depth from which a texel counts as a foot's own print rather than the trough trodden round it, and the
+    /// step a print's extent is walked in.</summary>
+    private const float PressedMin = 0.5f, ExtentStep = 0.0125f;
     /// <summary>The footstep types and size categories the examples name; oracle: the stock footstepsounds.2da,
     /// creaturesize.2da and appearance.2da rows (wolf and basilisk 3 at size 3, giant spider 7 at 4, red dragon 2 at 5).</summary>
     private const int TypeNormal = 0, TypeDragon = 2, TypeSoft = 3, TypeHoof = 4, TypeSpider = 7, TypeWingA = 9, TypeWingB = 10,
@@ -82,15 +83,18 @@ internal static unsafe partial class Weather
     private static bool Pressed(Vector3 at, Vector2 rel, float now = PrintNow)
         => _track != null && TrackAt(_track, new Vector2(at.X, at.Y) + rel, now, 0.01f) > PressedMin;
 
-    /// <summary>Whether any print within <paramref name="r"/> of <paramref name="at"/> was stamped after <paramref name="t"/>:
-    /// read just after it at a refill so fast that only a later stamp still shows.</summary>
+    /// <summary>Whether any print within <paramref name="r"/> of <paramref name="at"/> was stamped after <paramref name="t"/>,
+    /// by the stamps the texels hold.</summary>
     private static bool PrintAfter(Vector3 at, float r, float t)
     {
-        float cell = TrackPeriodM / TrackSize;
+        const float tpm = TrackSize / TrackPeriodM;
         if (_track == null) return false;
-        for (float y = -r; y <= r; y += cell)
-            for (float x = -r; x <= r; x += cell)
-                if (TrackAt(_track, new Vector2(at.X + x, at.Y + y), t + 0.001f, 1e6f) > 0f) return true;
+        for (int gy = (int)((at.Y - r) * tpm); gy <= (int)((at.Y + r) * tpm); gy++)
+            for (int gx = (int)((at.X - r) * tpm); gx <= (int)((at.X + r) * tpm); gx++)
+            {
+                ref readonly TrackTexel e = ref TexelAt(_track, gx, gy, FloorDiv(gx), FloorDiv(gy));
+                if (e.Depth > 0f && e.Stamp > t) return true;
+            }
         return false;
     }
 
@@ -331,6 +335,7 @@ internal static unsafe partial class Weather
         // When no footstep event fires
         // Then no new print appears
         FreshGround(snow: true, wet: false);
+        _side.SnowFill = PrintNow;
         int before = _prints;
         StepDown(in w, PrintNow);
         int stepped = _prints;

@@ -18,8 +18,8 @@ use cx_core::alloy::pass::env::{
     BeamDirOut, ClosestTriOut, CoverDirStatePod, EnvMat4, EnvVec2, EnvVec3, EnvVec4, FootPod,
     GRASS_MASK_CELLS, GRASS_PUSH_BYTES, GrassAtlasCellPod, GrassCells, GrassPatchSpan, GrassPlanTerms, GrassRegions, GrassTerrain, GroundFoot, MapFitOut, PartBasisOut,
     PartFrameOut, PartGroupDesc, PartNextCell, PartTintModeOut, PrintShapePod, PushBounds, RecSpan,
-    SplashVelState, StormColorParsed, StormEvalIn, StormEvalOut, StormPaletteOut, StormSegRec,
-    StormStrokeDef, SurfaceIntegrators, TRACK_CELLS, TrackRowSpanOut, TrackTagUnpacked,
+    SnowFootPod, SplashVelState, StormColorParsed, StormEvalIn, StormEvalOut, StormPaletteOut, StormSegRec,
+    StormStrokeDef, SurfaceIntegrators, TRACK_CELLS, TrackClockPod, TrackRowSpanOut, TrackTagUnpacked,
     TrackTexelAddr, TrackTexelPod, TriHitOut, WEATHER_KIND_NONE, WEATHER_KIND_SNOW,
     WEATHER_MAX_ROWS, WeatherPhaseOut, beam_can_enroll, beam_direction_from_sun,
     beam_direction_of_light, feet_closest_point_on_tri_2d, feet_plant, foot_ring_next,
@@ -38,7 +38,8 @@ use cx_core::alloy::pass::env::{
     storm_effective_chance, storm_evaluate_lighting, storm_is_chromatic, storm_next_u32,
     storm_step_strength, storm_try_parse_color, surface_tick_step, track_classify_surface_text,
     track_floor_div, track_foot_live, track_pack_tag_f32, track_print_depth, track_print_shape,
-    track_resolve_print_kind, track_row_spans, track_stamp_texel, track_stock_surface_kind,
+    track_press_snow_grid, track_press_snow_shape, track_resolve_print_kind, track_row_spans, track_snow_fill,
+    track_stamp_texel, track_stock_surface_kind,
     track_texel_addr, track_texel_shows, track_unpack_tag_f32, weather_clamp_density_pct,
     weather_compute_fall, weather_cover_dir_update, weather_draws_where, weather_edge_taps_clamp,
     weather_kind_of, weather_motion_wanted, weather_parse_row_list, weather_shelter_params,
@@ -565,13 +566,123 @@ pub unsafe extern "C" fn cxrs_p18_pass_env_track_texel_shows(
     tx: i32,
     ty: i32,
     world_z: f32,
-    now: f32,
-    rate: f32,
+    clock: *const TrackClockPod,
 ) -> f32 {
-    if !ptr_ok(texel) {
+    if !ptr_ok(texel) || !ptr_ok(clock) {
         return 0.0;
     }
-    track_texel_shows(unsafe { &*texel }, tx, ty, world_z, now, rate)
+    track_texel_shows(unsafe { &*texel }, tx, ty, world_z, unsafe { &*clock })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_p18_pass_env_track_snow_fill(
+    fill: f64,
+    last: f32,
+    cover: f32,
+    falling: f32,
+    dt: f32,
+    fill_sec: f32,
+) -> f64 {
+    track_snow_fill(fill, last, cover, falling, dt, fill_sec)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_p18_pass_env_track_press_snow_shape(
+    texels_ptr: *mut TrackTexelPod,
+    texels_len: usize,
+    foot: *const SnowFootPod,
+    shape: *const PrintShapePod,
+    clock: *const TrackClockPod,
+    lo: *mut i32,
+    hi: *mut i32,
+) -> f32 {
+    if texels_len < TRACK_CELLS
+        || !ptr_ok(foot)
+        || !ptr_ok(shape)
+        || !ptr_ok(clock)
+        || !mut_ptr_ok(lo)
+        || !mut_ptr_ok(hi)
+        || !ranges_disjoint(texels_ptr, texels_len, foot, 1)
+        || !ranges_disjoint(texels_ptr, texels_len, shape, 1)
+        || !ranges_disjoint(texels_ptr, texels_len, clock, 1)
+        || !ranges_disjoint(texels_ptr, texels_len, lo, 1)
+        || !ranges_disjoint(texels_ptr, texels_len, hi, 1)
+        || !ranges_disjoint(foot, 1, lo, 1)
+        || !ranges_disjoint(foot, 1, hi, 1)
+        || !ranges_disjoint(shape, 1, lo, 1)
+        || !ranges_disjoint(shape, 1, hi, 1)
+        || !ranges_disjoint(clock, 1, lo, 1)
+        || !ranges_disjoint(clock, 1, hi, 1)
+        || !ranges_disjoint(lo, 1, hi, 1)
+    {
+        return 0.0;
+    }
+    let Some(texels) = (unsafe { slice_from_raw_mut(texels_ptr, texels_len) }) else {
+        return 0.0;
+    };
+    track_press_snow_shape(
+        texels,
+        unsafe { &*foot },
+        unsafe { &*shape },
+        unsafe { &*clock },
+        unsafe { &mut *lo },
+        unsafe { &mut *hi },
+    )
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_p18_pass_env_track_press_snow_grid(
+    texels_ptr: *mut TrackTexelPod,
+    texels_len: usize,
+    foot: *const SnowFootPod,
+    gx0: i32,
+    gy0: i32,
+    w: i32,
+    h: i32,
+    grid_ptr: *const f32,
+    grid_len: usize,
+    clock: *const TrackClockPod,
+    lo: *mut i32,
+    hi: *mut i32,
+) -> f32 {
+    if texels_len < TRACK_CELLS
+        || !ptr_ok(foot)
+        || !ptr_ok(clock)
+        || !mut_ptr_ok(lo)
+        || !mut_ptr_ok(hi)
+        || !ranges_disjoint(texels_ptr, texels_len, foot, 1)
+        || !ranges_disjoint(texels_ptr, texels_len, clock, 1)
+        || !ranges_disjoint(texels_ptr, texels_len, grid_ptr, grid_len)
+        || !ranges_disjoint(texels_ptr, texels_len, lo, 1)
+        || !ranges_disjoint(texels_ptr, texels_len, hi, 1)
+        || !ranges_disjoint(foot, 1, lo, 1)
+        || !ranges_disjoint(foot, 1, hi, 1)
+        || !ranges_disjoint(clock, 1, lo, 1)
+        || !ranges_disjoint(clock, 1, hi, 1)
+        || !ranges_disjoint(grid_ptr, grid_len, lo, 1)
+        || !ranges_disjoint(grid_ptr, grid_len, hi, 1)
+        || !ranges_disjoint(lo, 1, hi, 1)
+    {
+        return 0.0;
+    }
+    let Some(grid) = (unsafe { slice_from_raw(grid_ptr, grid_len) }) else {
+        return 0.0;
+    };
+    let Some(texels) = (unsafe { slice_from_raw_mut(texels_ptr, texels_len) }) else {
+        return 0.0;
+    };
+    track_press_snow_grid(
+        texels,
+        unsafe { &*foot },
+        gx0,
+        gy0,
+        w,
+        h,
+        grid,
+        unsafe { &*clock },
+        unsafe { &mut *lo },
+        unsafe { &mut *hi },
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -581,8 +692,7 @@ pub unsafe extern "C" fn cxrs_p18_pass_env_track_stamp_texel(
     gx: i32,
     gy: i32,
     depth: f32,
-    now: f32,
-    rate: f32,
+    clock: *const TrackClockPod,
     focus: *const EnvVec2,
     foot_z: f32,
     kind: u8,
@@ -591,9 +701,13 @@ pub unsafe extern "C" fn cxrs_p18_pass_env_track_stamp_texel(
 ) -> u8 {
     if texels_len < TRACK_CELLS
         || !ptr_ok(focus)
+        || !ptr_ok(clock)
         || !mut_ptr_ok(lo)
         || !mut_ptr_ok(hi)
         || !ranges_disjoint(texels_ptr, texels_len, focus, 1)
+        || !ranges_disjoint(texels_ptr, texels_len, clock, 1)
+        || !ranges_disjoint(clock, 1, lo, 1)
+        || !ranges_disjoint(clock, 1, hi, 1)
         || !ranges_disjoint(texels_ptr, texels_len, lo, 1)
         || !ranges_disjoint(texels_ptr, texels_len, hi, 1)
         || !ranges_disjoint(lo, 1, hi, 1)
@@ -610,8 +724,7 @@ pub unsafe extern "C" fn cxrs_p18_pass_env_track_stamp_texel(
         gx,
         gy,
         depth,
-        now,
-        rate,
+        unsafe { &*clock },
         unsafe { *focus },
         foot_z,
         kind,
@@ -626,8 +739,7 @@ pub unsafe extern "C" fn cxrs_p18_pass_env_track_print_shape(
     texels_len: usize,
     at: *const EnvVec2,
     heading: *const EnvVec2,
-    now: f32,
-    rate: f32,
+    clock: *const TrackClockPod,
     focus: *const EnvVec2,
     shape: *const PrintShapePod,
     foot_z: f32,
@@ -640,8 +752,12 @@ pub unsafe extern "C" fn cxrs_p18_pass_env_track_print_shape(
         || !ptr_ok(heading)
         || !ptr_ok(focus)
         || !ptr_ok(shape)
+        || !ptr_ok(clock)
         || !mut_ptr_ok(lo)
         || !mut_ptr_ok(hi)
+        || !ranges_disjoint(texels_ptr, texels_len, clock, 1)
+        || !ranges_disjoint(clock, 1, lo, 1)
+        || !ranges_disjoint(clock, 1, hi, 1)
         || !ranges_disjoint(texels_ptr, texels_len, at, 1)
         || !ranges_disjoint(texels_ptr, texels_len, heading, 1)
         || !ranges_disjoint(texels_ptr, texels_len, focus, 1)
@@ -661,8 +777,7 @@ pub unsafe extern "C" fn cxrs_p18_pass_env_track_print_shape(
         texels,
         unsafe { *at },
         unsafe { *heading },
-        now,
-        rate,
+        unsafe { &*clock },
         unsafe { *focus },
         unsafe { &*shape },
         foot_z,
@@ -1859,15 +1974,25 @@ mod tests {
             let mut lo = i32::MAX;
             let mut hi = i32::MIN;
             let focus = EnvVec2 { x: 0.0, y: 0.0 };
+            let clock = TrackClockPod { now: 1.0, rate: 0.0, snow_fill: 0.0 };
             let shape = PrintShapePod { toe_at: 0.05, toe_len: 0.1, toe_wide: 0.05, heel_at: -0.05, heel_len: 0.08, heel_wide: 0.04 };
             assert_eq!(
-                cxrs_p18_pass_env_track_stamp_texel(small.as_mut_ptr(), 4, 0, 0, 1.0, 1.0, 0.0, &focus, 0.0, 1, &mut lo, &mut hi),
+                cxrs_p18_pass_env_track_stamp_texel(small.as_mut_ptr(), 4, 0, 0, 1.0, &clock, &focus, 0.0, 1, &mut lo, &mut hi),
                 0
             );
             assert_eq!(
-                cxrs_p18_pass_env_track_print_shape(small.as_mut_ptr(), 4, &focus, &focus, 1.0, 0.0, &focus, &shape, 0.0, 1, &mut lo, &mut hi),
+                cxrs_p18_pass_env_track_print_shape(small.as_mut_ptr(), 4, &focus, &focus, &clock, &focus, &shape, 0.0, 1, &mut lo, &mut hi),
                 0
             );
+            let foot = SnowFootPod { heading: EnvVec2 { x: 1.0, y: 0.0 }, reach: 0.15, ..SnowFootPod::default() };
+            assert_eq!(cxrs_p18_pass_env_track_press_snow_shape(small.as_mut_ptr(), 4, &foot, &shape, &clock, &mut lo, &mut hi), 0.0);
+            let grid = [1.0f32; 4];
+            assert_eq!(
+                cxrs_p18_pass_env_track_press_snow_grid(small.as_mut_ptr(), 4, &foot, 0, 0, 2, 2, grid.as_ptr(), 4, &clock, &mut lo, &mut hi),
+                0.0
+            );
+            assert_eq!(cxrs_p18_pass_env_track_texel_shows(&small[0], 0, 0, 0.0, ba.ptr()), 0.0);
+            assert_eq!(cxrs_p18_pass_env_track_snow_fill(0.0, 0.0, 1.0, 1.0, 1.0, 10.0), 0.1);
 
             let ring = [EnvVec4 { x: 1.0, y: 2.0, z: 0.0, w: 1.0 }; 4];
             let mut live = [EnvVec4::default(); 4];

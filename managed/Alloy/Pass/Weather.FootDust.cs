@@ -6,12 +6,14 @@ using CX.Framework;
 namespace CX.Alloy;
 
 /// <summary>Layered 3D footstep dust wisps and ballistic dirt/sand grit grains replacing stock <c>fx_step_dust</c>'s
-/// flat ground pancakes. Simulation and packing run in Rust (<c>cx_core::alloy::sims::foot_dust</c>); rendered through
-/// the Vulkan air particle shader (<c>cx_airpart_v</c>/<c>cx_airpart_f</c>, kinds 7 and 8) even when <c>air</c> is off.</summary>
+/// flat ground pancakes, and the clods and powder a step throws out of lying weather snow. Simulation and packing run in Rust (<c>cx_core::alloy::sims::foot_dust</c>); rendered through
+/// the Vulkan air particle shader (<c>cx_airpart_v</c>/<c>cx_airpart_f</c>, kinds 7 to 9) even when <c>air</c> is off.</summary>
 internal static unsafe partial class Weather
 {
     private const byte FootDustDirt = 0, FootDustSand = 1;
-    private const float FootDustWispKind = 7f, FootDustGritKind = 8f;
+    private const float FootDustWispKind = 7f, FootDustGritKind = 8f, FootDustClodKind = 9f;
+    /// <summary>Lying snow under which a step throws less than its full share.</summary>
+    private const float ClodFullSnow = 0.4f;
 
     /// <summary>Lifetime owner for the native Rust <c>FootDustSim</c> handle and frame clock.</summary>
     private sealed class FootDustState
@@ -71,14 +73,28 @@ internal static unsafe partial class Weather
         else if (kind == PrintKind.Sand) surf = FootDustSand;
         else return;
 
-        if (FrameInputs.HasFocus
-            && Vector2.Distance(new Vector2(footPos.X, footPos.Y), new Vector2(FrameInputs.Focus.X, FrameInputs.Focus.Y)) >= TrackRangeM)
-            return;
-
+        if (FarFromFocus(footPos)) return;
         nint h = EnsureFootDustHandle();
         if (h == 0) return;
         float wet = open ? WetShown : 0f;
         RustHost.FootDustEmit(h, footPos, heading, surf, Particles.FootDustStrength.V, scale, wet);
+        _footDust.LiveCount = RustHost.FootDustCount(h);
+    }
+
+    private static bool FarFromFocus(Vector3 p)
+        => FrameInputs.HasFocus
+           && Vector2.Distance(new Vector2(p.X, p.Y), new Vector2(FrameInputs.Focus.X, FrameInputs.Focus.Y)) >= TrackRangeM;
+
+    /// <summary>Throws the clods, and the powder where it has not crusted, that a step at <paramref name="speed"/> metres a
+    /// second kicks out of lying weather snow; <paramref name="scale"/> is the foot's size over a human's.</summary>
+    private static void ThrowClods(Vector3 footPos, Vector2 heading, bool open, float scale, float speed)
+    {
+        float snow = SnowShown;
+        if (!open || snow <= TrackMinSnow || !FootDust3DActive || FarFromFocus(footPos)) return;
+        nint h = EnsureFootDustHandle();
+        if (h == 0) return;
+        float strength = Particles.FootDustStrength.V * MathF.Min(snow / ClodFullSnow, 1f);
+        RustHost.FootDustEmitSnow(h, footPos, heading, strength, scale, SnowCrust, speed);
         _footDust.LiveCount = RustHost.FootDustCount(h);
     }
 
