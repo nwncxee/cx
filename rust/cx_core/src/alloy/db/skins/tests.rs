@@ -337,6 +337,23 @@ fn nothing_is_taken_while_somebody_reads() {
     assert_eq!((taken(&t), late.map(|id| lifted(&mut t, id, 0, 0))), (3, [1.0; 2]));
 }
 
+/// A session has so many slots and no more. Who finds none is counted as that, and the bones he lacks are not looked for.
+#[test]
+#[cfg_attr(miri, ignore = "takes every slot there is")]
+fn who_finds_no_slot_is_counted_once() {
+    let m = Rc::new(Worn::chain(&[2, 3]).with(by_name(0, &[3, 77])));
+    let mut t = Town::new(8, 32);
+    let all: Vec<usize> = core::iter::from_fn(|| t.poses.take(-2)).collect();
+    let id = make(&mut t, &m);
+    t.frame(FRAME);
+    let counts = |t: &Town| (t.skins.view.no_slot, t.skins.view.lost, t.skins.view.no_bind, t.skins.view.palettes);
+    assert_eq!(counts(&t), (1, 0, 0, 0));
+    t.poses.give(all[all.len() / 2]);
+    moves(&mut t, id, 1, 2.0);
+    t.frame(FRAME);
+    assert_eq!((counts(&t), palette(&mut t, id, 0).map(|p| p.0)), ((1, 1, 0, 1), Some(all[all.len() / 2])));
+}
+
 /// A palette has 64; who was in the slot before leaves nothing behind.
 #[test]
 fn what_lies_behind_the_bones_stays_where_it_is() {

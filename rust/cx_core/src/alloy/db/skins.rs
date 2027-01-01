@@ -267,21 +267,25 @@ impl Skins {
         let poses = w.poses();
         // (what a part has is the number of a bone: the first of its slot)
         let had = usize::try_from(w.bone_base(p)).ok().map(|b| b / BONES);
-        if had.is_none() && self.view.quiet == 0 {
+        // who finds no free slot is counted as that, and not for what his bones lack as well
+        let Some(slot) = had.or_else(|| if self.view.quiet == 0 { None } else { poses.take(OWNER) }) else {
             self.no_slot();
-            return Ok(());
-        }
-        let Some(under) = self.seek(w, p)? else {
-            if let Some(slot) = had {
-                self.give(w, slot);
-                w.put_bone_base(p, -1);
-            }
-            self.view.no_bind += 1;
             return Ok(());
         };
-        let Some(slot) = had.or_else(|| poses.take(OWNER)) else {
-            self.no_slot();
-            return Ok(());
+        let under = match self.seek(w, p) {
+            Ok(Some(under)) => under,
+            Ok(None) => {
+                self.give(w, slot);
+                w.put_bone_base(p, -1);
+                self.view.no_bind += 1;
+                return Ok(());
+            }
+            Err(need) => {
+                if had.is_none() {
+                    self.give(w, slot);
+                }
+                return Err(need);
+            }
         };
         if let Some(to) = poses.solve(slot) {
             self.fill(w, p, to.as_matrices(), &under, Some((slot, had.is_none())));
