@@ -10,9 +10,9 @@ const float CX_SNOW_LAST = 0.8;
 const float CX_SNOW_EDGE = 0.09;
 /// Supply past a point's need up to which the snow is thin enough to lie as lumps.
 const float CX_SNOW_FRINGE = 0.18;
-/// Supply past a point's need over which the snow stands up to its depth, a good deal less than it takes to close: the lip it
-/// ends in is a step that catches the light, where a slope metres wide is not seen at all.
-const float CX_SNOW_LIP = 0.045;
+/// Snow stands up off the ground only where the ground is already white all over: it rises to its depth between these shares
+/// of the supply that closes its cover.
+const vec2 CX_SNOW_RISE = vec2(1.0, 2.2);
 /// How much faster than what the ground holds the snow left on it goes: a swept road keeps some in its ruts and no more.
 const float CX_SNOW_ROAD_CLEARS = 1.5;
 /// How high the swept-up bank beside a road stands over the snow behind it, as its cubic's weight: about a quarter more.
@@ -37,13 +37,16 @@ float CxSnowMargin(float supply, float lie, float rough)
     return supply - CX_SNOW_LAST * pow(clamp(1.0 - lie + rough, 0.0, 1.0), 1.2);
 }
 
+/// Share of its depth the snow stands at `margin`. What draws it flat and what gives it a height both go by this one, so that the
+/// light falls on the slope that is there.
+float CxSnowRise(float margin) { return smoothstep(CX_SNOW_RISE.x, CX_SNOW_RISE.y, margin / CX_SNOW_EDGE); }
+
 /// Metres of snow where `full` metres lie at full cover on even ground: deeper in the hollows, out to nothing where the cover
-/// ends, and heaped into a low bank on the way down to a swept road. `px` is the metres a pixel takes, 0 where none is asked:
-/// the lip is never so narrow that a pixel steps over it, or its slope would come out as stripes.
-float CxSnowMetres(float full, float amount, float lie, float holds, float heat, float px)
+/// ends, and heaped into a low bank on the way down to a swept road.
+float CxSnowMetres(float full, float amount, float lie, float holds, float heat)
 {
     float margin = CxSnowMargin(CxSnowSupply(amount, holds, heat), lie, 0.0);
     float bank = holds + CX_SNOW_BANK * holds * holds * (1.0 - holds);
-    return full * clamp(amount, 0.0, 1.0) * mix(0.35, 1.65, lie) * bank * (1.0 - heat) * smoothstep(0.0, CX_SNOW_LIP + 6.0 * min(px, 0.05), margin);
+    return full * clamp(amount, 0.0, 1.0) * mix(0.35, 1.65, lie) * bank * (1.0 - heat) * CxSnowRise(margin);
 }
 #endif

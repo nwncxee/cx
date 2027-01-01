@@ -168,6 +168,8 @@ internal static unsafe class StageTable
         Casts = 1 << 12,
         /// <summary>Its part is gone, and only its seat is still there: it casts nothing.</summary>
         Gone = 1 << 13,
+        /// <summary>It is leaves or blades low over the ground, which hold next to no snow. Asked when <see cref="Effect"/> is.</summary>
+        Plant = 1 << 14,
     }
 
     /// <summary>One part to stage in full. Rust answers <see cref="Why"/>: a bit per reason its record was written, with
@@ -175,8 +177,8 @@ internal static unsafe class StageTable
     [StructLayout(LayoutKind.Sequential)]
     internal struct Todo { public int Rank; public Fact Facts; public int Feat; public float Slack; public uint Why; }
 
-    /// <summary>One seat the fold stages ahead of a pass, with what only C# knows of it: <see cref="Fact.Effect"/>, <see cref="Fact.Bare"/>,
-    /// <see cref="Fact.Deforms"/>, <see cref="Fact.Casts"/> and <see cref="Fact.Gone"/>, and the mask of the maps that are bound.</summary>
+    /// <summary>One seat the fold stages ahead of a pass, with what only C# knows of it: <see cref="Fact.Effect"/>, <see cref="Fact.Plant"/>,
+    /// <see cref="Fact.Bare"/>, <see cref="Fact.Deforms"/>, <see cref="Fact.Casts"/> and <see cref="Fact.Gone"/>, and the mask of the maps that are bound.</summary>
     [StructLayout(LayoutKind.Sequential)]
     internal struct Seated { public int Slot; public Fact Facts; public int Feat; public float Slack; public int Maps; }
 

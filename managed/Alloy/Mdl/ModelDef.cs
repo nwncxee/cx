@@ -39,6 +39,10 @@ public sealed class ModelDef
     internal ModelId StoreId;
     /// <summary>The file's classification byte (effect, tile, character, door, ...).</summary>
     public byte Classification;
+
+    /// <summary>Is this one of the markers the game lays on the ground: where a click sends the character (<c>gui_walkto</c>), or the
+    /// ring round an action's target (<c>gui_hostile*</c>, <c>gui_nonhostile*</c>)? Their files call them nothing.</summary>
+    internal bool IsMarker => Name.StartsWith("gui_", StringComparison.OrdinalIgnoreCase);
     /// <summary>The model is affected by fog.</summary>
     public bool Fog = true;
     /// <summary><c>setanimationscale</c>; 1 when absent.</summary>
@@ -267,6 +271,8 @@ public sealed class MeshDef
     internal int ArenaRefused;
     /// <summary>The arena's shortcut from this mesh to its range, 0 for none; the arena alone reads it.</summary>
     internal ulong ArenaKey;
+    /// <summary><c>DrawRecipe.IsFloor</c>'s answer for this mesh: 0 not asked yet, 1 yes, -1 no.</summary>
+    internal sbyte Floor;
 
     /// <summary>What the file authored, before the post-process paired positions with UVs. Non-null whenever
     /// the source stated it (every ASCII mesh, and a binary one for the arrays it still carries).</summary>

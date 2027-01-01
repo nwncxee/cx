@@ -12,9 +12,11 @@ namespace CX.Alloy;
 /// <summary>
 /// The near snow surface on Vulkan (<see cref="Weather.SnowSheet"/>): snow as geometry over the ground round the camera's
 /// focus. Rust decides whether and where a frame draws it (<c>cx_core::alloy::pass::snow_sheet</c>) and records its compute
-/// stage (<c>cx_alloy::snow_sheet</c>), which works the vertices out into an image; the world's passes then draw it twice, into
-/// the prepass's depth and, with the lit ground's own stage, into the G-buffer, so that everything after takes it for ground.
-/// Only the player's own view draws it. Whatever is refused or still being built leaves the ground as it is without it.
+/// stage (<c>cx_alloy::snow_sheet</c>), which works the vertices out into an image, over a map of the ground's height that
+/// <see cref="VkSheetGround"/> draws now and then of the tiles' own ground alone: neither a plant nor a thing nor a marker shapes
+/// the snow. The world's passes then draw the surface twice, into the prepass's depth and, with the lit ground's own stage, into the
+/// G-buffer, so that everything after takes it for ground. Only the player's own view draws it. What the game marks the ground with is
+/// raised onto it (<see cref="VkSheetRaise"/>). Whatever is refused or still being built leaves the ground as it is without it.
 /// </summary>
 public sealed unsafe partial class AlloyRenderer
 {
@@ -35,6 +37,16 @@ public sealed unsafe partial class AlloyRenderer
         public bool Holds;
         /// <summary>This frame draws the surface.</summary>
         public bool Live;
+        /// <summary>The ground's height from above, where it lies, and the area and the scenery it was drawn of.</summary>
+        public ImageId Ground;
+        public RustAlloySheetGround Lies;
+        public ulong Epoch;
+        public (int Set, int Box, int Keys) Scenery;
+        /// <summary>The map's draw lists, gathered as the fluid water's are.</summary>
+        public readonly VkFluidWaterState Gather = new();
+        /// <summary>The markers on the snow this frame and the last.</summary>
+        public int[] Raised = new int[16], Raises = new int[16];
+        public int NRaised;
         /// <summary>How high it may stand over the ground, with a lump on top (m).</summary>
         public float TopM;
         /// <summary>The player's last view had it all round the eye. Kept from view to view: the grass is placed anew when it changes.</summary>
@@ -84,18 +96,33 @@ public sealed unsafe partial class AlloyRenderer
         s.Live = false;
         if (_capturing || _planar) return;
         s.RoundEye = false;
-        if (!Weather.SnowSheet.V) return;
+        int raises = 0;
+        if (Weather.SnowSheet.V) VkSheetWork(vk, cl, ref s, colour, view, out raises);
+        VkSheetLower(s, raises);
+    }
+
+    /// <summary><see cref="VkSheetArm"/> with the setting on. <paramref name="raises"/>: how many markers it put into
+    /// <see cref="VkSheetState.Raises"/>.</summary>
+    private static void VkSheetWork(VkBackend vk, CommandList cl, ref VkSheetState s, VkTargets colour, bool view, out int raises)
+    {
+        raises = 0;
         RustAlloySheetAsk ask = Weather.SheetAsk(view && _depthPrepass);
         byte draws = RustHost.cxrs_alloy_snow_sheet_draws(&ask);
         if (draws == 0) return;
-        if (s.Dev != vk) _vkSheet = s = new VkSheetState { Dev = vk };
+        if (s.Dev != vk)
+        {
+            VkSheetLower(s, 0);
+            _vkSheet = s = new VkSheetState { Dev = vk };
+            s.Gather.Dev = vk;
+        }
         s.Colour = colour;
-        if (!VkSheetEnsure(vk, s)) return;
+        if (!VkSheetEnsure(vk, s) || !VkSheetGround(vk, cl, s, &ask)) return;
         RustAlloySnowSheetTerms t = default;
-        int things = VkSheetThings(s, ask.Focus), waters = VkSheetWaters(s, ask.Focus);
+        int things = VkSheetThings(s, in ask, out raises), waters = VkSheetWaters(s, ask.Focus);
         fixed (RustAlloySheetBox* pt = s.Things, pw = s.Waters)
             if (RustHost.cxrs_alloy_snow_sheet_plan(&ask, pt, (uint)things, pw, (uint)waters, &t.Plan) == 0) return;
-        if (!Weather.SheetTerms(ref s.Tracks, ref t)) return;
+        Weather.SheetTerms(ref s.Tracks, ref t);
+        t.Ground = new Vector4(s.Lies.At, RustHost.SheetGroundDeepM);
         cl.BeginLabel("near snow"u8);
         s.Live = VkSheetDispatch(cl, s, in t);
         s.TopM = t.Plan.Focus.W + SheetLumpM;
@@ -123,6 +150,9 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Vertices.IsNull)
             s.Vertices = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba32F, RustHost.SheetImageW, RustHost.SheetImageH, 1, 1, 1, 1,
                                                       ImageUse.Sampled | ImageUse.Storage, "vk near snow surface"));
+        if (s.Ground.IsNull)
+            s.Ground = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.D32F, RustHost.SheetGroundTexels, RustHost.SheetGroundTexels, 1, 1, 1, 1,
+                                                    ImageUse.Sampled | ImageUse.DepthTarget, "vk near snow ground"));
         if (!s.Tried)
         {
             s.Tried = true;
@@ -133,7 +163,7 @@ public sealed unsafe partial class AlloyRenderer
         s.Depth = VkFirstReady(vk, s.Depth, static p => VkSheetPipe(p, VkTargets.Prepass) != WorldPipe.Refused);
         // lit by the shipped stage beside a ground that an area lights by its own, the surface would show where it ends
         bool seam = s.Lit is { Embedded: true } && _vkc.Progs[(int)ProgId.LitDeferred] is { Embedded: false };
-        if (s.Vertices.IsNull || s.Lit == null || s.Depth == null || seam)
+        if (s.Vertices.IsNull || s.Ground.IsNull || s.Lit == null || s.Depth == null || seam)
         {
             VkSheetFreePrograms(vk, s);
             RustHost.cxrs_alloy_snow_sheet_stand_down(vk.Handle);
@@ -149,14 +179,48 @@ public sealed unsafe partial class AlloyRenderer
         return VkWorldPipeline(_vkSheet.Dev!, p, false, targets, 0, default, wait: false);
     }
 
-    /// <summary>Metres from the focus the surface reaches, out to its corners; the furthest an effect's sprites lie from its middle;
-    /// and how high a lump stands on the snow (<c>CxSheetLump</c>).</summary>
-    private const float SheetReachM = 21f, SheetSpritesM = 12f, SheetLumpM = 0.03f;
-
-    /// <summary>The boxes of what lies near <paramref name="focus"/>, creatures and what they carry aside, into
-    /// <see cref="VkSheetState.Things"/>: of every thing, whatever it is, and of what an effect's emitters cover. How many.</summary>
-    private static int VkSheetThings(VkSheetState s, Vector3 focus)
+    /// <summary>The map of the ground's height round the focus, drawn into <paramref name="cl"/> first when it is due: the area's
+    /// tiles from straight above, and nothing that stands on them, be it one of a tile's own meshes. False while there is none: no tile has come up yet, or a part of the
+    /// draw was refused or is still being built, and it is asked for again.</summary>
+    private static bool VkSheetGround(VkBackend vk, CommandList cl, VkSheetState s, RustAlloySheetAsk* ask)
     {
+        if (s.Epoch != AreaClock.Epoch) (s.Epoch, s.Lies) = (AreaClock.Epoch, default);
+        (int, int, int) scenery = (StaticDbSetGen, StaticBoxGen, OrderTable.StillKeys);
+        RustAlloySheetGround next = s.Lies;
+        if (RustHost.cxrs_alloy_snow_sheet_ground(ask, _frameSeq, s.Scenery != scenery ? (byte)1 : (byte)0, &next) == 0) return true;
+        s.Lies = default;
+        if (_vkc.Progs[(int)ProgId.Depth] is not { } depth) return false;
+        VkFluidWaterState g = s.Gather;
+        Span<int> count = stackalloc int[MeshArena.Formats], start = stackalloc int[MeshArena.Formats], none = stackalloc int[MeshArena.Formats];
+        Span<int> noneAt = stackalloc int[MeshArena.Formats], noneAt2 = stackalloc int[MeshArena.Formats];
+        count.Clear(); none.Clear();
+        const float side = RustHost.SheetGroundSideM;
+        VkFluidEnsureObsStaticCands(g);
+        int n = 0;
+        VkFluidCollectStaticCandSlice(g, 0, g.Area.Current.ObsCandOpaqueEnd, isCutout: false, next.At.X, next.At.X + side, next.At.Y, next.At.Y + side,
+                                      ref n, count, sheets: true, floorOnly: true);
+        if (n == 0 || !VkFluidObsOrder(vk, cl, g, n, n, n, count, none, none, start, noneAt, noneAt2)) return false;
+        Matrix4x4 vp = MakeObsOrthoVp(next.At.X, next.At.Y, side, next.At.Z, next.At.Z + RustHost.SheetGroundDeepM);
+        int* whole = stackalloc int[4] { 0, 0, RustHost.SheetGroundTexels, RustHost.SheetGroundTexels };
+        cl.BeginLabel("near snow ground"u8);
+        bool drawn = VkFluidObsDepth(cl, g, _vkc, depth, in vp, whole, start, count, default, default, s.Ground);
+        cl.ReadImages([s.Ground]);
+        cl.EndLabel();
+        if (drawn) (s.Lies, s.Scenery) = (next, scenery);
+        return drawn;
+    }
+
+    /// <summary>Metres from the focus the surface reaches, out to its corners; the furthest an effect's sprites lie from its middle;
+    /// how high a lump stands on the snow (<c>CxSheetLump</c>); and the tallest mark on the ground, and how far up it may start.</summary>
+    private const float SheetReachM = 21f, SheetSpritesM = 12f, SheetLumpM = 0.03f, SheetMarkM = 0.2f;
+
+    /// <summary>The boxes of what lies near the focus and the snow is to stay clear of, into <see cref="VkSheetState.Things"/>: of every thing
+    /// that is no creature, no scenery and no plant, and of what an effect's emitters cover. How many; and how many marks on the ground, which
+    /// are raised onto the snow instead.</summary>
+    private static int VkSheetThings(VkSheetState s, in RustAlloySheetAsk ask, out int raises)
+    {
+        raises = 0;
+        Vector3 focus = ask.Focus;
         DbId scene = _dbPassScene;
         if (!SceneDb.Scenes.Valid(scene)) return 0;
         Span<CullPlane> around = stackalloc CullPlane[6];
@@ -180,25 +244,61 @@ public sealed unsafe partial class AlloyRenderer
                 || !SceneDb.ObjVisible[o] || (SceneDb.ObjFlags[o] & Not) != 0)
                 continue;
             byte cls = SceneDb.HitObjClass[o];
-            bool effect = (cls & HitTest.ClassEffect) != 0;
+            bool marker = SceneDb.ObjModel[o] is { IsMarker: true }, effect = marker || (cls & HitTest.ClassEffect) != 0;
             DbId on = SceneDb.ObjAttachTo[o];
             bool rides = SceneDb.Objects.Valid(on);
-            if (rides && (!effect || (SceneDb.ObjFlags[on.Index] & ObjFlag.Creature) != 0)) continue;
+            if (rides && !marker && (!effect || (SceneDb.ObjFlags[on.Index] & ObjFlag.Creature) != 0)) continue;
             Vector3 min = SceneDb.HitObjBMin[o], max = SceneDb.HitObjBMax[o];
             bool mesh = min.X <= max.X;
-            if (mesh)
+            float foot = SceneDb.ObjWorld[rides ? on.Index : o].M43;
+            if (effect && mesh && (marker || (max.Z - min.Z <= SheetMarkM && MathF.Abs(min.Z - foot) <= SheetMarkM + FluidWater.RaisedBy(o))))
+                raises = VkSheetRaise(s, raises, o, new Vector3(0.5f * (min.X + max.X), 0.5f * (min.Y + max.Y), foot), in ask);
+            if (mesh && !effect && (SceneDb.ObjFlags[o] & ObjFlag.Static) == 0 && !VkSheetPlant(o))
             {
                 VkRustRoom(ref s.Things, found + 1);
                 s.Things[found++] = new RustAlloySheetBox
                 {
                     Min = min, Max = max,
-                    Kind = effect ? RustAlloySheetKind.Effect : (cls & HitTest.ClassDoor) != 0 ? RustAlloySheetKind.Door
-                         : (SceneDb.ObjFlags[o] & ObjFlag.Static) != 0 ? RustAlloySheetKind.Fixed : RustAlloySheetKind.Thing,
+                    Kind = (cls & HitTest.ClassDoor) != 0 ? RustAlloySheetKind.Door : RustAlloySheetKind.Thing,
                 };
             }
-            if (effect || !mesh) found = VkSheetSprites(s, found, o, SceneDb.ObjWorld[rides ? on.Index : o].M43, focus);
+            if (effect || !mesh) found = VkSheetSprites(s, found, o, foot, focus);
         }
         return found;
+    }
+
+    /// <summary>Is object <paramref name="o"/> all leaves and blades, which snow falls through and lies among?</summary>
+    private static bool VkSheetPlant(int o)
+    {
+        bool plant = false;
+        for (int p = SceneDb.ObjPartFirst[o], end = p + SceneDb.ObjPartCount[o]; p < end; p++)
+        {
+            int recipe = SceneDb.PartRecipe[p];
+            if (recipe < 0) continue;
+            if (DrawRecipe.Cls(recipe) == (int)AlloyClass.Opaque) return false;
+            plant |= DrawRecipe.Cls(recipe) is (int)AlloyClass.Cutout or (int)AlloyClass.Blended;
+        }
+        return plant;
+    }
+
+    /// <summary>Raises object <paramref name="o"/>, a mark on the ground at <paramref name="at"/>, by the snow that lies there. How many were, with
+    /// <paramref name="n"/> before it.</summary>
+    private static int VkSheetRaise(VkSheetState s, int n, int o, Vector3 at, in RustAlloySheetAsk ask)
+    {
+        float up = CasterPass.CoverOpen(at + new Vector3(0f, 0f, SheetMarkM)) ? MathF.Min(Weather.SnowStandsM(at.X, at.Y), RustHost.SheetMaxDepthM) : 0f;
+        if (up < 0.005f || Vector2.Distance(new Vector2(at.X, at.Y), new Vector2(ask.Focus.X, ask.Focus.Y)) > SheetReachM || !FluidWater.Raise(o, up)) return n;
+        if (n == s.Raises.Length) Array.Resize(ref s.Raises, 2 * n);
+        s.Raises[n] = o;
+        return n + 1;
+    }
+
+    /// <summary>What was raised the frame before and is not among the <paramref name="n"/> of this one lies on the ground again.</summary>
+    private static void VkSheetLower(VkSheetState s, int n)
+    {
+        ReadOnlySpan<int> now = s.Raises.AsSpan(0, n);
+        foreach (int o in s.Raised.AsSpan(0, s.NRaised))
+            if (!now.Contains(o)) FluidWater.Lower(o);
+        (s.Raised, s.Raises, s.NRaised) = (s.Raises, s.Raised, n);
     }
 
     /// <summary>What each emitter of object <paramref name="o"/>, which stands at height <paramref name="foot"/>, covers of the ground joins

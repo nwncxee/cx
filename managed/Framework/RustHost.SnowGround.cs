@@ -75,6 +75,9 @@ public static unsafe partial class RustHost
     [DllImport("cxrs"), SuppressGCTransition]
     private static extern byte* cxrs_snow_ground_pixels(nint map, CxSnowShown* shown);
 
+    [DllImport("cxrs"), SuppressGCTransition]
+    private static extern float cxrs_snow_ground_stands(nint map, float x, float y, float cover, float fullM, float roads);
+
     /// <summary>A map for an area of <paramref name="w"/> by <paramref name="h"/> tiles; 0 for a size no area has.</summary>
     internal static nint SnowGroundNew(int w, int h) => cxrs_snow_ground_new(w, h);
 
@@ -131,6 +134,11 @@ public static unsafe partial class RustHost
 
     /// <summary><paramref name="rows"/> rows of work; true once the map is whole.</summary>
     internal static bool SnowGroundStep(nint map, int rows) => cxrs_snow_ground_step(map, (uint)rows) != 0;
+
+    /// <summary>Metres of snow nearly anywhere round <paramref name="at"/> under open sky, for what is to lie on top of it: at
+    /// <paramref name="cover"/>, with <paramref name="fullM"/> at full cover and roads kept clear by <paramref name="roads"/>.</summary>
+    internal static float SnowGroundStands(nint map, Vector2 at, float cover, float fullM, float roads)
+        => cxrs_snow_ground_stands(map, at.X, at.Y, cover, fullM, roads);
 
     /// <summary>The whole map, four bytes a texel, rows from the south; empty while it is not. Good until the next call.</summary>
     internal static ReadOnlySpan<byte> SnowGroundPixels(nint map, out CxSnowShown shown)

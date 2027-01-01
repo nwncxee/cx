@@ -18,9 +18,18 @@ internal struct RustAlloySheetAsk
     public Vector2 Eye;
 }
 
-/// <summary>What a <see cref="RustAlloySheetBox"/> is of: a thing that can move, a door, a thing that never moves, an effect's mesh,
-/// and the sprites one emitter throws (<c>cx_core::alloy::pass::snow_sheet</c>'s <c>THING</c> and after).</summary>
-internal enum RustAlloySheetKind : uint { Thing, Door, Fixed, Effect, Sprites }
+/// <summary>What a <see cref="RustAlloySheetBox"/> is of: a thing that can move, a door, and the sprites one emitter throws
+/// (<c>cx_core::alloy::pass::snow_sheet</c>'s <c>THING</c> and after).</summary>
+internal enum RustAlloySheetKind : uint { Thing, Door, Sprites }
+
+/// <summary>Where the map of the ground's height lies, matching <c>cx_core::alloy::pass::snow_sheet::SheetGround</c> (20 bytes): its
+/// corner and the height its depth begins at, the frame it was last drawn and how often it was. Zero before the first.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloySheetGround
+{
+    public Vector3 At;
+    public int Frame, Draws;
+}
 
 /// <summary>The world box of something on the ground, or of a part that is water, matching
 /// <c>cx_core::alloy::pass::snow_sheet::SheetBox</c> (28 bytes). That of sprites runs from the foot of the object they belong to up
@@ -77,6 +86,10 @@ public static unsafe partial class RustHost
     /// <summary><c>cx_core::alloy::pass::snow_sheet</c>'s <c>IMAGE_W</c> and <c>IMAGE_H</c>, the image the vertices are worked out
     /// into, and <c>VERTICES</c>, what one draw of the surface runs over.</summary>
     internal const int SheetImageW = 254, SheetImageH = 128, SheetVertices = 265776;
+    /// <summary>A side of the map of the ground's height in texels and in metres, the metres it looks down through, and the deepest the
+    /// snow stands.</summary>
+    internal const int SheetGroundTexels = 1024;
+    internal const float SheetGroundSideM = 38.4f, SheetGroundDeepM = 24f, SheetMaxDepthM = 0.25f;
 
     /// <summary>What <see cref="cxrs_alloy_snow_sheet_draws"/> answers when the surface would cover all that is near the eye.</summary>
     internal const byte SheetRoundEye = 2;
@@ -86,6 +99,8 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     internal static extern byte cxrs_alloy_snow_sheet_plan(RustAlloySheetAsk* ask, RustAlloySheetBox* things, uint nThings,
                                                            RustAlloySheetBox* waters, uint nWaters, RustAlloySheetPlan* output);
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
+    internal static extern byte cxrs_alloy_snow_sheet_ground(RustAlloySheetAsk* ask, int frame, byte stirred, RustAlloySheetGround* map);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_snow_sheet_begin(nint dev);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

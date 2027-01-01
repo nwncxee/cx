@@ -42,7 +42,7 @@ public sealed unsafe partial class AlloyRenderer
         bool posed = _oBone[i] >= 0, lit = _oLit[i];
         bool fresh = _gate[i].RecGen != _recEpoch || _gate[i].RecEnroll != _gate[i].EnrollGen;
         StageTable.Fact facts = 0;
-        if (fresh && ((SceneDb.PartModel[part]?.Classification ?? 0) & HitTest.ClassEffect) != 0) facts |= StageTable.Fact.Effect;
+        if (fresh) facts |= DbSnowFacts(part);
         if (lit && DbUntextured(i)) facts |= StageTable.Fact.Bare;
         if (ContentPrograms.MayMove(feat)) facts |= StageTable.Fact.Deforms;
         if (posed && _oCls[i] == (byte)AlloyClass.Blended && CasterContentFeature(i, blended: true) != 0) facts |= StageTable.Fact.Casts;

@@ -18,8 +18,9 @@ internal static unsafe partial class Weather
     /// <summary>Soft depth transition thickness (metres) around <c>d_top</c> and <c>d_bot</c>, strictly below
     /// <see cref="SnowBaseLiftM"/> so open ground and roof tops read exact 1.0.</summary>
     private const float SnowSoftZM = 0.22f;
-    /// <summary>Vertical bias (metres) lifting sample height slightly above ground/roof surfaces.</summary>
-    private const float SnowBaseLiftM = 0.30f;
+    /// <summary>How far above a surface (metres) the sky over it is asked for: over the grass, the crops and the flowers that stand on the
+    /// ground, which shelter none of it, or each would leave a bare patch the shape of itself.</summary>
+    private const float SnowBaseLiftM = 0.65f;
     /// <summary>Additional vertical slope compensation per tan(slope) proportional to blur sigma.</summary>
     private const float SnowSlopeLiftScale = 1.15f;
     /// <summary>Maps <see cref="CoverSoft"/> (metres feather) to separable Gaussian sigma (metres).</summary>

@@ -48,12 +48,16 @@ float CxSnowLumpNear(float px, float dist)
 }
 
 /// The side the snow ends in, where its depth falls by `slope` metres a metre: seen through more snow, it is bluer and darker.
-vec3 CxSnowSideTint(float slope) { return mix(vec3(1.0), vec3(0.66, 0.77, 0.93), smoothstep(0.12, 0.6, slope)); }
+vec3 CxSnowSideTint(float slope) { return mix(vec3(1.0), vec3(0.80, 0.87, 0.96), smoothstep(0.15, 0.9, slope)); }
 
-/// How broken a footprint leaves the snow, 0..1: its walls and the crumbs round it, less its packed floor.
+/// A slope as steep as `g` while it is gentle, and never steeper than `most`: it bends over on the way, where a cut would leave a
+/// crease for the light to draw.
+vec2 CxSnowSoft(vec2 g, float most) { return g / sqrt(1.0 + dot(g, g) / (most * most)); }
+
+/// How broken a footprint leaves the snow, 0..1: the crumbs round it, a little of its walls, and nothing of its packed floor.
 float CxSnowPrintLumps(float print, float rim)
 {
-    return max(smoothstep(0.02, 0.25, print) * (1.0 - 0.6 * smoothstep(0.55, 0.95, print)), smoothstep(0.0, 0.35, rim));
+    return max(0.35 * smoothstep(0.05, 0.3, print) * (1.0 - smoothstep(0.5, 0.9, print)), 0.8 * smoothstep(0.05, 0.6, rim));
 }
 
 /// How disturbed the snow is, 0..1: what trod on it, or lying too thin to close. Untouched snow of any depth is 0.

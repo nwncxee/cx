@@ -12,8 +12,9 @@ use super::weather_surface::{
 
 /// Steps a rim's height is kept in above a texel's depth; CX_TRACK_RIM_STEPS in `cx_wx_track.glsl`.
 pub const TRACK_RIM_STEPS: f32 = 63.0;
-/// Share of a print's outline its floor keeps in snow: the rest is the wall, far steeper than a print in sand or mud.
-pub const SNOW_PRINT_FLAT_RADIUS: f32 = 0.80;
+/// Metres of ground a print's wall takes, half of them to either side of its outline: three texels, or the light would go by the
+/// steps between them and not by the wall.
+const WALL_M: f32 = 0.04;
 /// Fills past the last print after which every print is full: a little over one, so rounding leaves none a trace.
 pub const SNOW_FILL_DONE: f64 = 1.01;
 
@@ -139,10 +140,10 @@ fn cell_hash(x: i32, y: i32) -> f32 {
     (h >> 8) as f32 * (1.0 / 16_777_216.0)
 }
 
-/// How much snow lies loose in the lump at texel `(gx, gy)`, 0..1, by position: lumps are about three texels across.
+/// How much snow lies loose in the lump at texel `(gx, gy)`, 0..1, by position: lumps are some six centimetres across.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 fn looseness(gx: i32, gy: i32) -> f32 {
-    const CELL: i32 = 3;
+    const CELL: i32 = 5;
     let (ix, iy) = (gx.div_euclid(CELL), gy.div_euclid(CELL));
     let ease = |v: i32| -> f32 { smoothstep_f32(0.0, 1.0, ((v.rem_euclid(CELL)) as f32 + 0.5) / CELL as f32) };
     let (fx, fy) = (ease(gx), ease(gy));
@@ -237,11 +238,11 @@ fn press(
             depth = max_f32(depth, floor);
 
             // a foot flattens the loose snow it lands on, and pushes what it moves up beside it, in lumps with gaps between
-            let lumps = smoothstep_f32(0.28, 0.58, loose);
+            let lumps = smoothstep_f32(0.34, 0.72, loose);
             let mut rim = was_rim * (1.0 - max_f32(trod, floor));
             let untrod = 1.0 - clamp01_finite(was_depth / 0.12);
             rim += BANK_PER_PASS * bank * lumps * untrod * max_f32(1.0 - rim / BANK_MOST, 0.0);
-            rim = max_f32(rim, edge * lumps * (0.7 + 0.3 * cell_hash(gx, gy)));
+            rim = max_f32(rim, edge * lumps);
 
             if abs_f32(depth - was_depth) < MARK_MIN && abs_f32(rim - was_rim) < RIM_MIN {
                 continue;
@@ -282,19 +283,21 @@ pub fn track_press_snow_shape(
     let radius = |x: f32, y: f32| track_print_radius(EnvVec2 { x, y }, foot.heading, shape);
     let print = |_: i32, _: i32, rel: EnvVec2| -> (f32, f32) {
         let r = radius(rel.x, rel.y);
-        if r <= 1.0 {
-            return (1.0 - smoothstep_f32(SNOW_PRINT_FLAT_RADIUS, 1.0, r), 0.0);
-        }
         // the radius grows by at most 1 / thin a metre, so this is the nearest the edge can be
-        if (r - 1.0) * thin >= RIM_MAX_M {
+        let near = (r - 1.0) * thin;
+        if near >= RIM_MAX_M + 0.5 * WALL_M {
             return (0.0, FAR_M);
+        }
+        if near <= -0.5 * WALL_M {
+            return (1.0, 0.0);
         }
         let step = 0.5 / TPM;
         let gx = radius(rel.x + step, rel.y) - r;
         let gy = radius(rel.x, rel.y + step) - r;
-        (0.0, (r - 1.0) * step / max_f32(sqrt_f32(gx * gx + gy * gy), 1e-4))
+        let out_m = (r - 1.0) * step / max_f32(sqrt_f32(gx * gx + gy * gy), 1e-4);
+        (1.0 - smoothstep_f32(-0.5 * WALL_M, 0.5 * WALL_M, out_m), max_f32(out_m, 0.0))
     };
-    press(texels, foot, clock, track_shape_reach(shape), print, lo, hi)
+    press(texels, foot, clock, track_shape_reach(shape) + 0.5 * WALL_M, print, lo, hi)
 }
 
 /// Presses a foot drawn as a `w` by `h` grid of depths, its corner at texel `(gx0, gy0)`, into lying weather snow
@@ -318,15 +321,19 @@ pub fn track_press_snow_grid(
     let at = |x: i32, y: i32| -> f32 {
         if x < 0 || y < 0 || x >= w || y >= h { 0.0 } else { grid[(y * w + x) as usize] }
     };
+    let soft = |x: i32, y: i32| -> f32 {
+        let row = |dy: i32| (at(x - 2, y + dy) + at(x + 2, y + dy)) + 4.0 * (at(x - 1, y + dy) + at(x + 1, y + dy)) + 6.0 * at(x, y + dy);
+        (row(-2) + row(2) + 4.0 * (row(-1) + row(1)) + 6.0 * row(0)) * (1.0 / 256.0)
+    };
     let rim = ceil_f32(Tread::of(foot.reach).rim_m * TPM) as i32;
     let print = |gx: i32, gy: i32, _: EnvVec2| -> (f32, f32) {
         let (x, y) = (gx - gx0, gy - gy0);
         if x < -rim || y < -rim || x >= w + rim || y >= h + rim {
             return (0.0, FAR_M);
         }
-        let here = at(x, y);
-        let floor = smoothstep_f32(0.15, 0.85, here);
-        if here >= 0.5 {
+        // the grid has the sole's outline in whole texels: spread over its neighbours it has the wall of a shape's
+        let floor = min_f32(1.2 * soft(x, y), 1.0);
+        if at(x, y) >= 0.5 {
             return (floor, 0.0);
         }
         let mut near = i32::MAX;
@@ -341,7 +348,7 @@ pub fn track_press_snow_grid(
     };
     let reach = |lo: i32, n: i32, c: f32| max_f32(abs_f32(lo as f32 / TPM - c), abs_f32((lo + n) as f32 / TPM - c));
     let (ex, ey) = (reach(gx0, w, foot.at.x), reach(gy0, h, foot.at.y));
-    press(texels, foot, clock, sqrt_f32(ex * ex + ey * ey), print, lo, hi)
+    press(texels, foot, clock, sqrt_f32(ex * ex + ey * ey) + 2.0 / TPM, print, lo, hi)
 }
 
 #[cfg(test)]
@@ -387,6 +394,17 @@ mod tests {
 
     fn clock(snow_fill: f32) -> TrackClockPod {
         TrackClockPod { now: 50.0, rate: 0.01, snow_fill }
+    }
+
+    /// The largest difference in depth between two texels that touch, round `AT`.
+    fn steepest(f: &Field) -> f32 {
+        let depth = |x: i32, y: i32| track_depth_rim(f.t[track_texel_addr(x, y).index as usize].depth).0;
+        let c = floor_f32(AT.x * TPM) as i32;
+        let near = (c - 40..c + 40).flat_map(|y| (c - 40..c + 40).map(move |x| (x, y)));
+        near.fold(0.0, |most, (x, y)| {
+            let d = depth(x, y);
+            max_f32(most, max_f32(abs_f32(depth(x + 1, y) - d), abs_f32(depth(x, y + 1) - d)))
+        })
     }
 
     /// One walk along y = 6 from x = 4 to x = 8: feet 0.7 m apart, 0.1 m to either side.
@@ -446,15 +464,14 @@ mod tests {
 
     #[test]
     #[cfg_attr(miri, ignore)]
-    fn a_print_in_snow_has_steep_walls_and_a_broken_rim_and_one_in_mud_has_neither() {
+    fn a_print_in_snow_has_a_broken_rim_and_one_in_mud_has_none() {
         let mut snow = Field::new();
         snow.step(AT, &SOLE, 0.0);
         let mut mud = Field::new();
         track_print_shape(&mut mud.t, AT, ALONG_X, &clock(0.0), AT, &SOLE, 0.0, PRINT_KIND_MUD, &mut mud.lo, &mut mud.hi);
         let c = clock(0.0);
-        // a third of the way in from the toe's side the snow's floor is already flat, the mud's wall still climbs
-        let inside = AT.y + 0.034;
-        assert!(snow.shows(AT.x + 0.05, inside, &c).0 > 0.99 && mud.shows(AT.x + 0.05, inside, &c).0 < 0.9);
+        assert!(snow.shows(AT.x + 0.05, AT.y + 0.02, &c).0 > 0.99, "flat in the middle");
+        assert!(steepest(&snow) < 0.5, "no wall within a texel: {}", steepest(&snow));
 
         let (mut high, mut gaps, mut ring) = (0, 0, 0);
         for i in 0..360 {
@@ -466,9 +483,9 @@ mod tests {
             ring += 1;
             let (_, rim) = snow.shows(x, y, &c);
             high += i32::from(rim > 0.5);
-            gaps += i32::from(rim < 0.1);
+            gaps += i32::from(rim < 0.3);
         }
-        assert!(high * 5 > ring && gaps * 20 > ring, "loose snow stands along the edge with gaps in it: {high} high, {gaps} bare of {ring}");
+        assert!(high * 5 > ring && gaps * 20 > ring, "loose snow stands along the edge with gaps in it: {high} high, {gaps} low of {ring}");
         assert!(mud.t.iter().all(|e| track_depth_rim(e.depth).1 == 0.0), "mud keeps no rim");
         // ahead of the toe, past the rim and off the trough's own banks, the snow stands as it lay
         for (x, y) in [(0.24, 0.0), (0.3, 0.05), (-0.3, -0.04), (0.35, 0.3)] {
@@ -494,6 +511,7 @@ mod tests {
         let c = clock(0.0);
         assert!(track_press_snow_grid(&mut f.t, &foot, gx0, gy0, w, h, &grid, &c, &mut f.lo, &mut f.hi) > 0.0);
         assert!(f.shows(at.x, at.y, &c).0 > 0.99);
+        assert!(steepest(&f) <= 0.5, "no wall within a texel: {}", steepest(&f));
         let rims = (gx0..gx0 + w).filter(|&gx| track_depth_rim(f.t[track_texel_addr(gx, gy0 - 1).index as usize].depth).1 > 0.4).count();
         assert!(rims >= 3, "loose snow stands beside it ({rims} texels)");
         // a grid shorter than it says is refused

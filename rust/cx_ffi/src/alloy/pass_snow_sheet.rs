@@ -1,10 +1,13 @@
 //! The near snow surface's C ABI (`cx_alloy::snow_sheet`, `cx_core::alloy::pass::snow_sheet`), for the shim's
 //! `AlloyRenderer.VkSnowSheet`: whether and where a frame draws it, its stage begun, and its dispatch recorded.
 //!
-//! **Thread:** every export is the game thread's. Three calls a frame while the surface draws, none while it is off.
+//! **Thread:** every export is the game thread's. Four calls a frame while the surface draws, none while it is off.
 
 use cx_alloy::snow_sheet::{SNOW_SHEET, SheetOut};
-use cx_core::alloy::pass::snow_sheet::{IMAGE_H, IMAGE_W, SheetAsk, SheetBox, SheetPlan, VERTICES, draws, plan, round_eye};
+use cx_core::alloy::pass::snow_sheet::{
+    GROUND_DEEP_M, GROUND_SIDE_M, GROUND_TEXELS, IMAGE_H, IMAGE_W, SheetAsk, SheetBox, SheetGround, SheetPlan, VERTICES, draws, ground_next,
+    plan, round_eye,
+};
 use cx_vk::Device;
 use cx_vk::types::ImageId;
 
@@ -73,6 +76,22 @@ pub unsafe extern "C" fn cxrs_alloy_snow_sheet_begin(dev: *const Device) -> u8 {
     SNOW_SHEET.lock().begin(d)
 }
 
+/// Where the map of the ground's height goes for the surface of the frame asked for as `*ask`, the `frame`th, into `*map`: 1 when it is
+/// to be drawn there, 0 (nothing written) while the one `*map` tells of does, or for a bad argument. `stirred`: the scenery has
+/// changed since that one was drawn.
+///
+/// # Safety
+/// `ask` readable and aligned; `map` readable, writable and aligned, and not part of `ask`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_alloy_snow_sheet_ground(ask: *const SheetAsk, frame: i32, stirred: u8, map: *mut SheetGround) -> u8 {
+    if ask.is_null() || !ask.is_aligned() || !out_ok(map) {
+        return 0;
+    }
+    let Some(next) = ground_next(unsafe { &*map }, unsafe { ask.read() }.focus, frame, stirred != 0) else { return 0 };
+    unsafe { map.write(next) };
+    1
+}
+
 /// The shim was refused the surface's image or one of its draws: it stands down, which is said once.
 ///
 /// # Safety
@@ -103,7 +122,8 @@ pub unsafe extern "C" fn cxrs_alloy_snow_sheet_record(set: *const FogBindSet, im
 }
 
 /// The byte size of a shared struct, for the shim's mirror check: 0 `SheetAsk`, 1 `SheetPlan`, 2 `SheetBox`, 3
-/// `SheetOut`; then the numbers it holds of its own: 4 and 5 the sides of the image, 6 the vertices of a draw. 0 for another.
+/// `SheetOut`, 7 `SheetGround`; then the numbers it holds of its own: 4 and 5 the sides of the image, 6 the vertices of a draw, 8 the
+/// texels a side of the map of the ground, 9 and 10 the centimetres of its side and its depth. 0 for another.
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_alloy_snow_sheet_abi_size(which: u8) -> usize {
     match which {
@@ -114,6 +134,10 @@ pub extern "C" fn cxrs_alloy_snow_sheet_abi_size(which: u8) -> usize {
         4 => IMAGE_W as usize,
         5 => IMAGE_H as usize,
         6 => VERTICES as usize,
+        7 => size_of::<SheetGround>(),
+        8 => GROUND_TEXELS as usize,
+        9 => (GROUND_SIDE_M * 100.0 + 0.5) as usize,
+        10 => (GROUND_DEEP_M * 100.0 + 0.5) as usize,
         _ => 0,
     }
 }
@@ -152,6 +176,16 @@ mod tests {
     }
 
     #[test]
+    fn the_map_of_the_ground_is_asked_for_once() {
+        let mut map = SheetGround::default();
+        let mut ask = |frame, stirred| unsafe { cxrs_alloy_snow_sheet_ground(&ASK, frame, stirred, &mut map) };
+        assert_eq!([ask(5, 0), ask(6, 0), ask(20, 1), ask(21, 0)], [1, 0, 1, 0]);
+        assert_eq!((map.frame, map.draws), (20, 2));
+        assert_eq!(unsafe { cxrs_alloy_snow_sheet_ground(core::ptr::null(), 9, 1, &mut map) }, 0);
+        assert_eq!(unsafe { cxrs_alloy_snow_sheet_ground(&ASK, 9, 1, core::ptr::null_mut()) }, 0);
+    }
+
+    #[test]
     fn bad_pointers_are_refused() {
         let (mut p, mut o) = (SheetPlan::default(), SheetOut::default());
         assert_eq!(unsafe { cxrs_alloy_snow_sheet_draws(core::ptr::null()) }, 0);
@@ -161,6 +195,7 @@ mod tests {
         unsafe { cxrs_alloy_snow_sheet_stand_down(core::ptr::null()) };
         assert_eq!(unsafe { cxrs_alloy_snow_sheet_record(core::ptr::null(), 1, &mut o) }, FAILED);
         let of = |which| cxrs_alloy_snow_sheet_abi_size(which);
-        assert_eq!([0, 1, 2, 3, 4, 5, 6, 7].map(of), [40, 1432, 28, 8, 254, 128, 265_776, 0]);
+        assert_eq!([0, 1, 2, 3, 4, 5, 6].map(of), [40, 1432, 28, 8, 254, 128, 265_776]);
+        assert_eq!([7, 8, 9, 10, 11].map(of), [20, 1024, 3840, 2400, 0]);
     }
 }

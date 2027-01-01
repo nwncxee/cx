@@ -8,7 +8,7 @@ namespace CX.Alloy;
 /// <summary>
 /// The near snow surface's vertices over a ground made by hand (<see cref="AlloyRenderer.VkSnowSheetFixture"/>): the snow stands
 /// as deep as it was asked to on open ground and never deeper than its cap, every vertex that shows snow is on the ground or on
-/// the block beside it and not between the two, and there is none under the roof, over the block's edge, on a bag, a rune or a spell's
+/// the block beside it and not between the two, and there is none under the roof, over the block's edge, on a bag or a spell's
 /// mark, on water or at the rim of the grids. Blood that lies under it shows on top of it.
 /// </summary>
 internal static partial class GpuGolden
@@ -19,7 +19,7 @@ internal static partial class GpuGolden
 
     private static void SnowSheetSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
     {
-        // Given level ground with a block, a roof, a bag, a rune, a spell's mark and a pond, under a fall that leans
+        // Given level ground with a block, a roof, a bag, a spell's mark and a pond, under a fall that leans
         // When Alloy works out the near surface over ten centimetres of snow
         // Then it stands over the open ground as deep as it lies there, and is gone wherever it must not be
         AlloyRenderer.SheetFixtureFrame? f = AlloyRenderer.VkSnowSheetFixture(vk, log, SheetFullM, out string why);
@@ -42,11 +42,9 @@ internal static partial class GpuGolden
                 bool up = MathF.Abs(s.X - AlloyRenderer.SheetFixtureBlockZ) < 2e-3f;
                 if (!up && MathF.Abs(s.X) > 2e-3f) between++;
                 if (p.Y > AlloyRenderer.SheetFixtureRoofY) roof++;
-                // the block stands where the fall that strikes it comes from, which is off to the side of where the map has it
-                if (up && p.X < AlloyRenderer.SheetFixtureBlockX - AlloyRenderer.SheetFixtureLean * AlloyRenderer.SheetFixtureBlockZ + at.Z) edge++;
+                if (up && p.X < AlloyRenderer.SheetFixtureBlockX + at.Z) edge++;
                 var bag = new Vector2(AlloyRenderer.SheetFixtureBag.X, AlloyRenderer.SheetFixtureBag.Y);
-                if (Vector2.Distance(p, bag) < AlloyRenderer.SheetFixtureBag.W || In(p, AlloyRenderer.SheetFixturePond)
-                    || In(p, AlloyRenderer.SheetFixtureRune) || In(p, AlloyRenderer.SheetFixtureSpell)) thing++;
+                if (Vector2.Distance(p, bag) < AlloyRenderer.SheetFixtureBag.W || In(p, AlloyRenderer.SheetFixturePond) || In(p, AlloyRenderer.SheetFixtureSpell)) thing++;
                 if (grid == 1 && (x is < 2 or > SheetVerts - 3 || y is < 2 or > SheetVerts - 3)) rim++;
                 if (grid == 0 && Vector2.Distance(p, new Vector2(16f, 16f)) < 0.5f) open = MathF.Max(open, MathF.Abs(s.Y - SheetOpenM));
                 if (up) block = MathF.Max(block, s.Y);
@@ -58,7 +56,7 @@ internal static partial class GpuGolden
         check.Expect(between == 0, $"snow surface golden: {between} vertices hang between the ground and the block");
         check.Expect(roof == 0, $"snow surface golden: {roof} vertices show snow at the roof");
         check.Expect(edge == 0, $"snow surface golden: {edge} vertices show snow over the block's edge");
-        check.Expect(thing == 0, $"snow surface golden: {thing} vertices show snow on the bag, the rune, the spell's mark or the water");
+        check.Expect(thing == 0, $"snow surface golden: {thing} vertices show snow on the bag, the spell's mark or the water");
         check.Expect(rim == 0, $"snow surface golden: {rim} vertices end in the air at the grid's rim");
 
         SheetDrawn(check, f, log);

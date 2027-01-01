@@ -11,6 +11,8 @@
 const int CX_SHEET_CELLS = 126;               // a side, in cells: the inner grid is 42 cells of the outer one
 const int CX_SHEET_VERTS = CX_SHEET_CELLS + 1;
 const float CX_SHEET_NONE = -1000.0;
+/// Metres a side of the map of the ground's height (alloy::pass::snow_sheet's GROUND_SIDE_M).
+const float CX_SHEET_GROUND_M = 38.4;
 /// How far under the ground the surface runs where it has no snow to show.
 const float CX_SHEET_DIVE_M = 0.045;
 /// Neighbours further apart in height than this are a step or a wall, not a slope; a wide cell allows a steep slope's rise.

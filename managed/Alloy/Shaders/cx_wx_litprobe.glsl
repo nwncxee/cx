@@ -17,9 +17,9 @@
                 if (wxRim > 0.001)
                 {
 #ifndef CX_DEFERRED_SUN
-                    diffuse += uAreaDiffuse * (sunVis * 0.16 * wxRim);
+                    diffuse += uAreaDiffuse * (sunVis * 0.06 * wxRim);
 #endif
-                    ambient += wxSkyCol * (0.06 * occl * wxRim * uSnowLight.y);
+                    ambient += wxSkyCol * (0.03 * occl * wxRim * uSnowLight.y);
                 }
                 // sparkle: jittered circular crystal glints under direct sun/torch light only (never ambient dust)
                 if (uSnowLook.x > 0.0)

@@ -496,7 +496,7 @@ internal static partial class GpuGolden
                         float c = CxSnowCover(margin, 0.5, 0.0);
                         cover += c; least = min(least, c); most = max(most, c);
                         white += c * CxSnowPackedHides(amount, 1.0 - holds, n.y);
-                        metres += CxSnowMetres(0.1, amount, lie, holds, heat, 0.0);
+                        metres += CxSnowMetres(0.1, amount, lie, holds, heat);
                         whole += CxSnowBroken(margin, 0.0) == 0.0 ? 1.0 : 0.0;
                     }
                 uOut[o] = cover / 2304.0;

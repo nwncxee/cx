@@ -80,6 +80,10 @@ internal static unsafe partial class Weather
     /// <summary>Metres of snow at full cover.</summary>
     internal static float SnowCoverM => SnowThick.V;
 
+    /// <summary>Metres of snow standing at <paramref name="x"/>, <paramref name="y"/> under open sky.</summary>
+    internal static float SnowStandsM(float x, float y)
+        => RustHost.SnowGroundStands(SnowMapXf == default ? 0 : _ground.Map, new Vector2(x, y), SnowShown, SnowCoverM, SnowRoadClear);
+
     /// <summary>Whether snow lies, or will once the player is placed: the map is under way before they see the ground.</summary>
     private static bool SnowGroundDue => SnowShown > 0f || (SnowTarget > 0f && !_off && Enabled.V && SnowStrength.V > 0f);
 

@@ -66,6 +66,21 @@ fn a_map_fits_the_longer_side_and_stays_within_its_size() {
 }
 
 #[test]
+fn what_rides_on_the_snow_is_raised_by_what_stands_there() {
+    let g = done(country());
+    let of = |x: f32, cover: f32, roads: f32| g.stands([x, 17.0], cover, 0.1, roads);
+    let open = of(25.0, 1.0, 1.0);
+    assert!((0.08..0.18).contains(&open), "{open}");
+    let (swept, left) = (of(15.0, 1.0, 1.0), of(15.0, 1.0, 0.0));
+    assert!(swept < 0.8 * left && left > 0.8 * open, "a road is swept: {swept}, left alone {left}, a field {open}");
+    assert!(of(25.0, 0.5, 1.0) < open && of(25.0, 0.0, 1.0) == 0.0);
+    // past the map's edge, and before there is one, the ground is open
+    let none = SnowGround::new(4, 4).unwrap();
+    assert!((0.08..0.18).contains(&g.stands([-500.0, 1e9], 1.0, 0.1, 1.0)) && none.stands([5.0; 2], 1.0, 0.1, 1.0) > 0.08);
+    assert!(none.stands([f32::NAN; 2], 1.0, 0.1, 1.0).is_finite());
+}
+
+#[test]
 fn a_strip_of_dirt_is_a_road_with_banks_and_the_open_is_not() {
     let g = done(country());
     for y in [3.0, 17.0, 33.0] {

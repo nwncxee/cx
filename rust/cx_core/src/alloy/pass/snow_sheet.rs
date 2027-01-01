@@ -28,7 +28,7 @@ pub const WATERS: usize = 4;
 
 /// Snow thinner than this has no surface of its own: the ground's shading shows it.
 const MIN_DEPTH_M: f32 = 0.015;
-/// Under this cover not even the deepest hollow closes, and nothing rises over the ground (`CX_SHEET_RISE` of `CX_SNOW_EDGE`).
+/// Under this cover not even the deepest hollow closes, and nothing rises over the ground (`CxSnowRise`).
 const MIN_COVER: f32 = 0.1;
 /// What lies in a full hollow on the bank beside a road, as a share of what lies on even ground (`CxSnowMetres`).
 const DEEPEST: f32 = 2.1;
@@ -41,6 +41,19 @@ const SMALL_M: f32 = 0.8;
 const BURIED_M: f32 = 0.2;
 /// Something flat and wider than this (from its middle) is a floor: the snow lies on it as on any ground.
 const FLOOR_M: f32 = 12.0;
+/// The map of the ground's height the vertices stand on: its texels and metres a side (`CX_SHEET_GROUND_M`), six texels to a cell
+/// of the outer grid, which it moves by, so that a place keeps its texels when the map moves; how far down it reaches; and how
+/// far over the focus, which is under most eaves and over all the ground the surface goes up to.
+pub const GROUND_TEXELS: i32 = 1024;
+pub const GROUND_SIDE_M: f32 = 38.4;
+pub const GROUND_DEEP_M: f32 = 24.0;
+const GROUND_OVER_M: f32 = 3.5;
+/// How far the focus goes, along the ground and up or down, before the map is drawn anew.
+const GROUND_SLACK_M: [f32; 2] = [4.0, 0.75];
+/// Frames until it is drawn again where it lies, soon at first and then seldom, as a tile's mesh comes up after the tile does; and
+/// how many it lies at least when the scenery changes.
+const GROUND_AGAIN: [i64; 2] = [30, 960];
+const GROUND_STIRRED: i64 = 8;
 /// Sprites that cover less than this (from their middle) are not to be seen, or stand in the air.
 const SPECK_M: f32 = 0.05;
 /// A place that reaches no further than this out of another one needs no room of its own.
@@ -79,13 +92,11 @@ pub struct SheetAsk {
     pub eye: [f32; 2],
 }
 
-/// What a [`SheetBox`] is of (C# mirror `RustAlloySheetKind`): a thing that can move, a door, a thing that never moves, a
-/// spell's or another effect's mesh, and the sprites one of its emitters throws.
+/// What a [`SheetBox`] is of (C# mirror `RustAlloySheetKind`): a thing that can move, a door, and the sprites an effect's emitter
+/// throws. Scenery is not among them, for snow buries what is low of it, nor an effect's own mesh, which rides on the snow.
 pub const THING: u32 = 0;
 pub const DOOR: u32 = 1;
-pub const FIXED: u32 = 2;
-pub const EFFECT: u32 = 3;
-pub const SPRITES: u32 = 4;
+pub const SPRITES: u32 = 2;
 
 /// The world box of something on the ground, or of a part that is water (C# mirror `RustAlloySheetBox`, 28 bytes). That of
 /// [`SPRITES`] runs from the foot of the object they belong to up to their emitter.
@@ -173,7 +184,7 @@ struct Spot {
     at: [f32; 4],
     /// The height of its foot.
     z: f32,
-    /// Scenery, which gives way to what was dropped and to what a spell laid down.
+    /// Large, so that it gives way to what was dropped and to what a spell laid down.
     late: bool,
     /// How far its edge is from the focus, squared.
     away: f32,
@@ -206,7 +217,6 @@ fn spot(b: &SheetBox, focus: [f32; 3]) -> Option<Spot> {
     let flat = tall <= BURIED_M && wide <= FLOOR_M;
     let buried = match b.kind {
         DOOR => true,
-        FIXED => flat,
         SPRITES => flat && wide >= SPECK_M,
         _ => flat || (small && tall <= LOW_M),
     };
@@ -217,12 +227,12 @@ fn spot(b: &SheetBox, focus: [f32; 3]) -> Option<Spot> {
     let at = [b.min[0] + 0.5 * (b.max[0] - b.min[0]), b.min[1] + 0.5 * (b.max[1] - b.min[1]), half[0], half[1]];
     let gap = |k: usize| ((at[k] - focus[k]).abs() - half[k]).max(0.0);
     let away = gap(0) * gap(0) + gap(1) * gap(1);
-    let late = b.kind == FIXED || (b.kind == THING && !small);
+    let late = b.kind == THING && !small;
     (buried && away < REACH_M * REACH_M).then_some(Spot { at, z: b.min[2], late, away })
 }
 
-/// Works out where the surface of a frame that [`draws`] it lies: round the focus, clear of the nearest of `things`, scenery
-/// last, and of `waters`. Hot: allocates nothing.
+/// Works out where the surface of a frame that [`draws`] it lies: round the focus, clear of the nearest of `things`, large
+/// ones last, and of `waters`. Hot: allocates nothing.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn plan(a: &SheetAsk, things: &[SheetBox], waters: &[SheetBox]) -> SheetPlan {
     let [x, y, z] = a.focus;
@@ -290,6 +300,39 @@ fn join_water(boxes: &mut [[f32; 4]], z: &mut [f32], n: usize, b: [f32; 4], heig
     }
     (boxes[n], z[n]) = (b, height);
     n + 1
+}
+
+/// Where the map of the ground's height lies and when it was drawn (C# mirror `RustAlloySheetGround`, 20 bytes); no draws is none.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
+pub struct SheetGround {
+    /// Its corner, and the height its depths count from.
+    pub at: [f32; 3],
+    pub frame: i32,
+    pub draws: i32,
+}
+
+/// Where the map of the ground goes for a surface round `focus` in frame `frame`, when `was` does not do: there is none, the
+/// focus left its middle, the scenery changed (`stirred`), or it is due again.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn ground_next(was: &SheetGround, focus: [f32; 3], frame: i32, stirred: bool) -> Option<SheetGround> {
+    if !focus.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    const HALF_M: f32 = 0.5 * GROUND_SIDE_M;
+    const UNDER_M: f32 = GROUND_DEEP_M - GROUND_OVER_M;
+    let away = |k: usize, mid: f32, slack: f32| !((focus[k] - was.at[k] - mid).abs() <= slack);
+    let [along, up] = GROUND_SLACK_M;
+    let moved = was.draws <= 0 || away(0, HALF_M, along) || away(1, HALF_M, along) || away(2, UNDER_M, up);
+    let every = (GROUND_AGAIN[0] << (was.draws.clamp(1, 16) - 1)).min(GROUND_AGAIN[1]);
+    let lain = i64::from(frame) - i64::from(was.frame);
+    if !moved && (0..if stirred { GROUND_STIRRED } else { every }).contains(&lain) {
+        return None;
+    }
+    let corner = |v: f32| lattice(v - HALF_M) as f32 * OUTER_M;
+    // where it lies already it stays: only a move needs another place
+    let at = if moved { [corner(focus[0]), corner(focus[1]), focus[2] - UNDER_M] } else { was.at };
+    Some(SheetGround { at, frame, draws: was.draws.max(0).saturating_add(1) })
 }
 
 #[cfg(test)]
@@ -392,9 +435,9 @@ mod tests {
     }
 
     #[test]
-    fn scenery_gives_way_to_what_was_dropped_and_to_spells() {
+    fn what_is_large_gives_way_to_what_was_dropped_and_to_spells() {
         // more rugs than there is room for, then a bag and a spell further off than all of them
-        let mut all: [SheetBox; ITEMS + 2] = core::array::from_fn(|i| SheetBox { kind: FIXED, ..thing(40.0 + i as f32 * 0.2, 1.0, 0.02) });
+        let mut all: [SheetBox; ITEMS + 2] = core::array::from_fn(|i| thing(40.0 + i as f32 * 0.2, 1.0, 0.02));
         all[ITEMS] = thing(56.0, 0.3, 0.3);
         all[ITEMS + 1] = SheetBox { kind: SPRITES, ..thing(58.5, 1.5, 0.04) };
         let p = plan(&ASK, &all, &[]);
@@ -410,7 +453,7 @@ mod tests {
             let p = plan(&ASK, &both, &[]);
             assert_eq!((p.count[0], p.items[0]), (1, [41.0, 31.0, 3.0, 3.0]));
         }
-        let rug = SheetBox { kind: FIXED, ..wide };
+        let rug = SheetBox { kind: THING, ..wide };
         assert_eq!(plan(&ASK, &[rug, in_it], &[]).count[0], 2, "the rug may yet give way, and the bag stays");
         let above = SheetBox { min: [41.7, 30.7, 5.0], max: [42.3, 31.3, 5.3], kind: THING };
         assert_eq!(plan(&ASK, &[wide, above], &[]).count[0], 2, "another storey");
@@ -427,13 +470,11 @@ mod tests {
 
     #[test]
     fn what_is_nearly_flat_stays_clear_however_wide_and_a_floor_does_not() {
-        // a rune circle eight metres wide, standing or fixed; a plank bridge of the same height; a low wall; a whole floor
-        let rune = thing(40.0, 4.0, 0.01);
-        assert_eq!(clear(&[rune]), [[40.0, 31.0, 4.0, 4.0]]);
-        assert_eq!(clear(&[SheetBox { kind: FIXED, ..rune }]), [[40.0, 31.0, 4.0, 4.0]]);
-        let rug = SheetBox { min: [38.0, 30.5, 2.0], max: [42.0, 31.5, 2.02], kind: FIXED };
+        // a rune circle eight metres wide; a rug; a low wall; a whole floor
+        assert_eq!(clear(&[thing(40.0, 4.0, 0.01)]), [[40.0, 31.0, 4.0, 4.0]]);
+        let rug = SheetBox { min: [38.0, 30.5, 2.0], max: [42.0, 31.5, 2.02], kind: THING };
         assert_eq!(clear(&[rug]), [[40.0, 31.0, 2.0, 0.5]]);
-        assert!(clear(&[thing(40.0, 4.0, 0.5), thing(40.0, 15.0, 0.01), SheetBox { kind: FIXED, ..thing(40.0, 0.3, 0.3) }]).is_empty());
+        assert!(clear(&[thing(40.0, 4.0, 0.5), thing(40.0, 15.0, 0.01)]).is_empty());
     }
 
     #[test]
@@ -468,5 +509,45 @@ mod tests {
         assert_eq!(p.water_z[1], 0.5);
         let many: [_; 6] = core::array::from_fn(|i| tile(40.0, i as f32));
         assert_eq!(plan(&ASK, &[], &many).count[1], WATERS as i32);
+    }
+
+    /// A map drawn at `ASK`'s focus in frame 100.
+    fn drawn() -> SheetGround {
+        ground_next(&SheetGround::default(), ASK.focus, 100, false).expect("there was none")
+    }
+
+    #[test]
+    fn the_map_of_the_ground_is_drawn_again_only_for_a_reason() {
+        let was = drawn();
+        assert_eq!((was.frame, was.draws), (100, 1));
+        let next = |by: [f32; 3], frame: i32, stirred: bool| ground_next(&was, core::array::from_fn(|k| ASK.focus[k] + by[k]), frame, stirred);
+        assert_eq!(next([3.0, -3.0, 0.5], 101, false), None, "within its slack");
+        for by in [[4.5, 0.0, 0.0], [0.0, -4.5, 0.0], [0.0, 0.0, 0.9], [0.0, 0.0, -0.9], [500.0, 0.0, 0.0]] {
+            assert!(next(by, 101, false).is_some_and(|n| n.at != was.at), "{by:?}");
+        }
+        assert_eq!((next([0.0; 3], 103, true), next([0.0; 3], 129, false)), (None, None), "it waits for the scenery to settle");
+        for (frame, stirred) in [(108, true), (130, false), (3, false)] {
+            assert_eq!(next([1.0, 1.0, 0.1], frame, stirred), Some(SheetGround { at: was.at, frame, draws: 2 }), "where it lies");
+        }
+        assert_eq!(next([f32::NAN, 0.0, 0.0], 500, true), None);
+        let late = SheetGround { draws: i32::MAX, ..was };
+        assert_eq!(ground_next(&late, ASK.focus, 1059, false), None);
+        assert_eq!(ground_next(&late, ASK.focus, 1060, false), Some(SheetGround { frame: 1060, ..late }));
+    }
+
+    #[test]
+    fn the_map_of_the_ground_holds_all_the_surface_reads_and_moves_by_whole_texels() {
+        let (was, texel) = (drawn(), GROUND_SIDE_M / GROUND_TEXELS as f32);
+        assert!((OUTER_M / texel - 6.0).abs() < 1e-3);
+        // as far from its middle as the focus gets, with the three cells a vertex looks past itself for a ledge
+        for by in [-GROUND_SLACK_M[0], GROUND_SLACK_M[0]] {
+            let [_, outer] = grids([ASK.focus[0] + by, ASK.focus[1]]);
+            assert!(outer[0] - 3.0 * OUTER_M > was.at[0] && outer[0] + (CELLS + 3) as f32 * OUTER_M < was.at[0] + GROUND_SIDE_M, "{by}");
+        }
+        let (foot, top) = (was.at[2], was.at[2] + GROUND_DEEP_M);
+        assert!(top - GROUND_SLACK_M[1] > ASK.focus[2] + 1.5 + 0.08 * WHOLE_M && foot < ASK.focus[2] - 10.0);
+        let moved = ground_next(&was, [ASK.focus[0] + 7.1, ASK.focus[1], ASK.focus[2]], 101, false).expect("it left the middle");
+        let texels = (moved.at[0] - was.at[0]) / texel;
+        assert!((texels - texels.round()).abs() < 1e-2 && texels > 100.0, "{texels}");
     }
 }

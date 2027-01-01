@@ -183,12 +183,13 @@ fn who_stands_still_settles_and_who_does_not_does_not() {
     assert_eq!(settled(|_| (), |_| ()), Some(0));
     assert_eq!(settled(|_| (), |t| t.facts = facts::GROUND), Some(1));
     assert_eq!(settled(|_| (), |t| t.facts = facts::RESTATED), None);
-    let out: [fn(&mut World); 9] = [
+    let out: [fn(&mut World); 10] = [
         |w| w.full.alpha[3] = 0.5,
         |w| w.unseen[3].on = 1,
         |w| (w.unseen[1].on, w.root[3]) = (1, w.root[1]),
         |w| (w.rest.any_bobs, w.bobs[3]) = (1, 1),
         |w| (w.rest.any_bobs, w.bobs[1], w.root[3]) = (1, 1, w.root[1]),
+        |w| (w.rest.any_bobs, w.bobs[3], w.root[3]) = (1, 1, w.root[1]),
         |w| w.bone[2] = 0,
         |w| (w.full.dangly_at[2], w.full.dangly_frame) = (2, 2),
         |w| w.textures[2] = 0,
@@ -426,6 +427,11 @@ fn who_is_afloat_rocks_with_whom_it_rides() {
     let mut up = at(3.0);
     up[14] = 0.5;
     assert_eq!(of(|w| (w.bobs[3], w.full.bob_up[3]) = (1, 0.5)), (up, 2.0));
+    let rides = |w: &mut World| (w.root[3], w.bobs[3], w.full.bob_up[3]) = (w.root[1], 1, 0.5);
+    assert_eq!(of(rides), (up, 2.0), "raised itself, and whom it rides is not");
+    up[14] = 0.75;
+    let both = |w: &mut World| (w.root[3], w.bobs[3], w.full.bob_up[3], w.bobs[1], w.full.bob_up[1]) = (w.root[1], 1, 0.5, 1, 0.25);
+    assert_eq!(of(both), (up, 2.0));
     // a quarter turn about the third axis, then two along the second: from its place on, as a row of the matrix goes
     let turned = |w: &mut World| {
         let mut m = at(0.0);
@@ -453,15 +459,16 @@ fn who_receives_snow_and_shadows() {
 
 #[test]
 fn a_record_says_how_much_snow_its_part_holds() {
-    let of = |tile: bool, flags: u16, slot_flags: i32| {
+    let as_said = |tile: bool, flags: u16, slot_flags: i32, facts: u32| {
         let mut w = world();
         recipe(&w, flags, [0.0; 6], 5);
         w.flags[3] = if tile { TILE } else { 0 };
         w.params[2].slot_flags = slot_flags;
         let mut stage = stage_of(&w);
-        go(&mut w, &mut stage, 1, |_| ());
+        go(&mut w, &mut stage, 1, |t| t.facts = facts);
         w.record[2].feat[3] as i32
     };
+    let of = |tile, flags, slot_flags| as_said(tile, flags, slot_flags, 0);
     let bare = of(true, 0, 0);
     assert_eq!(of(true, 0, 3 << SNOW_LESS_SHIFT), bare + 3 * FEAT_W_SNOW_STEP, "a material's own share");
     assert_eq!(of(true, GROUND_SHEET, 0), bare + FEAT_W_SHEET_BIT, "a road over its tile's ground");
@@ -469,6 +476,7 @@ fn a_record_says_how_much_snow_its_part_holds() {
     assert_eq!(of(false, GROUND_SHEET, 0), bare, "a rug is no road");
     assert_eq!(of(true, GROUND_SHEET | FADES, 0), bare, "nor is a roof");
     assert_eq!(of(true, GROUND_SHEET & !recipe_class::HINT_BLENDED, 0), bare);
+    assert_eq!(as_said(true, 0, 3 << SNOW_LESS_SHIFT, facts::PLANT), bare + 7 * FEAT_W_SNOW_STEP, "a flower, whatever its material says");
 }
 
 #[test]

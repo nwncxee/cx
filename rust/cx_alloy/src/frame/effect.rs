@@ -545,7 +545,7 @@ effects! {
         item_z: each_vec4 [16] = "uSheetItemZ",
         count: ivec2 = "uSheetCount",
         cover_vp: mat4 = "uCoverVp",
-        cover_inv: mat4 = "uCoverVpInv",
+        ground: vec4 = "uSheetGround",
         weather: vec4 = "uWeather",
         snow_look: vec4 = "uSnowLook",
         snow_light: vec4 = "uSnowLight",

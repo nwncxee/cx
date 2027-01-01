@@ -9,8 +9,8 @@ using CX.Rhi;
 namespace CX.Alloy;
 
 /// <summary>The near snow surface golden's fixture: a cover map made by hand -- level ground, a block a metre high beside it and
-/// a roof over its far side, seen along a fall that leans -- filtered into the snow field as a frame filters it, and the
-/// surface's vertices worked out over the two. Then the surface is drawn from straight above into an empty frame's prepass and
+/// a roof over its far side, seen along a fall that leans -- filtered into the snow field as a frame filters it, a map of the same
+/// ground from straight above without the roof, and the surface's vertices worked out over the two. Then the surface is drawn from straight above into an empty frame's prepass and
 /// G-buffer, as a frame draws it, and what both wrote is read back beside the vertices.</summary>
 public sealed unsafe partial class AlloyRenderer
 {
@@ -23,8 +23,10 @@ public sealed unsafe partial class AlloyRenderer
     internal const float SheetFixtureBlockX = 19f, SheetFixtureRoofY = 27f, SheetFixtureBlockZ = 1f, SheetFixtureRoofZ = 4f;
     /// <summary>A bag on the ground, and a square of water level with it.</summary>
     internal static readonly Vector4 SheetFixtureBag = new(14f, 14f, 0f, 0.3f), SheetFixturePond = new(10f, 10f, 12f, 12f);
-    /// <summary>A rune painted on the ground that never moves, and a spell's sprites four centimetres over it: two corners each.</summary>
-    internal static readonly Vector4 SheetFixtureRune = new(12f, 18f, 15f, 21f), SheetFixtureSpell = new(16f, 22f, 17f, 23f);
+    /// <summary>A spell's sprites four centimetres over the ground: two corners.</summary>
+    internal static readonly Vector4 SheetFixtureSpell = new(16f, 22f, 17f, 23f);
+    /// <summary>Where the map of the ground lies, and the height its depth begins at.</summary>
+    private static readonly Vector3 SheetFixtureGround = new(0.5f * (SheetFixtureM - RustHost.SheetGroundSideM), 0.5f * (SheetFixtureM - RustHost.SheetGroundSideM), -1f);
     /// <summary>How deep the snow lies on open ground, as a share of what lies at full cover: with no noise tile the noise is 0
     /// everywhere, and CxSnowLie makes even drifts of it a quarter deep.</summary>
     internal const float SheetFixtureLies = 0.675f;
@@ -49,7 +51,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The fixture's own resources.</summary>
     private sealed class SheetFixtureIo
     {
-        public ImageId Cover, Heights;
+        public ImageId Cover, Heights, Block;
         public BufferId Vertices, Depth, Lanes;
         public PipelineId LanePipe;
 
@@ -60,6 +62,9 @@ public sealed unsafe partial class AlloyRenderer
             const ImageUse Depths = ImageUse.Sampled | ImageUse.DepthTarget | ImageUse.CopySrc | ImageUse.CopyDst;
             Cover = vk.CreateImage(new ImageDesc(ImageKind.Tex2DArray, Format.D32F, n, n, 1, 1, 1, 1, Depths, "golden snow surface cover"));
             Heights = vk.CreateImage(new ImageDesc(ImageKind.Tex2DArray, Format.D32F, n, n, 1, 1, 2, 1, Depths, "golden snow surface heights"));
+            const int ground = RustHost.SheetGroundTexels;
+            s.Ground = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.D32F, ground, ground, 1, 1, 1, 1, Depths, "golden snow surface ground"));
+            Block = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.D32F, ground, ground, 1, 1, 1, 1, Depths, "golden snow surface block"));
             s.Vertices = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba32F, RustHost.SheetImageW, RustHost.SheetImageH, 1, 1, 1, 1,
                                                       ImageUse.Sampled | ImageUse.Storage | ImageUse.CopySrc, "golden snow surface"));
             long vertices = (long)RustHost.SheetImageW * RustHost.SheetImageH * sizeof(Vector4);
@@ -68,12 +73,12 @@ public sealed unsafe partial class AlloyRenderer
             Lanes = vk.CreateBuffer(new BufferDesc(side * side * sizeof(WorldFixtureTexel), BufferUse.Storage | BufferUse.CopySrc, MemoryKind.Device,
                                                    "golden snow surface lanes"));
             LanePipe = vk.CreateCompute(WorldFixtureLaneCs, "golden snow surface lanes");
-            return !(Cover.IsNull || Heights.IsNull || s.Vertices.IsNull || Vertices.IsNull || Depth.IsNull || Lanes.IsNull || LanePipe.IsNull);
+            return !(Cover.IsNull || Heights.IsNull || s.Ground.IsNull || Block.IsNull || s.Vertices.IsNull || Vertices.IsNull || Depth.IsNull || Lanes.IsNull || LanePipe.IsNull);
         }
 
         public void Free(VkBackend vk)
         {
-            vk.Destroy(Cover); vk.Destroy(Heights); vk.Destroy(Vertices); vk.Destroy(Depth); vk.Destroy(Lanes); vk.Destroy(LanePipe);
+            vk.Destroy(Cover); vk.Destroy(Heights); vk.Destroy(Block); vk.Destroy(Vertices); vk.Destroy(Depth); vk.Destroy(Lanes); vk.Destroy(LanePipe);
         }
     }
 
@@ -123,6 +128,7 @@ public sealed unsafe partial class AlloyRenderer
             VkDefStageFree(vk, ref s.Stage);
             VkSheetFreePrograms(vk, s);
             vk.Destroy(s.Vertices);
+            vk.Destroy(s.Ground);
             io.Free(vk);
             VkWxsFixtureFree(vk, wx);
             saved.Restore();
@@ -147,6 +153,12 @@ public sealed unsafe partial class AlloyRenderer
         int bx = (int)(SheetFixtureBlockX / SheetFixtureM * n), ry = (int)(SheetFixtureRoofY / SheetFixtureM * n);
         cl.CopyImage(new CopyImageCmd(io.Heights, new ImageRegion(0, 0, 0, 0), io.Cover, new ImageRegion(0, bx, 0, 0), n - bx, n, 1));
         cl.CopyImage(new CopyImageCmd(io.Heights, new ImageRegion(0, 0, 0, 1), io.Cover, new ImageRegion(0, 0, ry, 0), n, n - ry, 1));
+        const int ground = RustHost.SheetGroundTexels;
+        cl.ClearDepthLayers(new ClearDepthCmd(s.Ground, 0, 1, GroundDepth(0f)));
+        cl.ClearDepthLayers(new ClearDepthCmd(io.Block, 0, 1, GroundDepth(SheetFixtureBlockZ)));
+        int gx = (int)MathF.Round((SheetFixtureBlockX - SheetFixtureGround.X) / RustHost.SheetGroundSideM * ground);
+        cl.CopyImage(new CopyImageCmd(io.Block, new ImageRegion(0, 0, 0, 0), s.Ground, new ImageRegion(0, gx, 0, 0), ground - gx, ground, 1));
+        cl.ReadImages([s.Ground]);
         if (!VkWxFilterRecord(cl, wx, io.Cover, 0, n, wx.EsmSize) || !VkWxFlush(cl, wx)) return "the snow field was refused";
         wx.EsmHolds = true;
         if (!VkSheetDispatch(cl, s, in terms)) return "the surface's dispatch was refused";
@@ -183,6 +195,8 @@ public sealed unsafe partial class AlloyRenderer
         cl.Dispatch(side / 8, side / 8);
         return vk.Submit(cl) && vk.ReadBack(io.Vertices, MemoryMarshal.AsBytes(f.Vertices.AsSpan())) && vk.ReadBack(io.Depth, MemoryMarshal.AsBytes(f.Depth.AsSpan()))
                && vk.ReadBack(io.Lanes, MemoryMarshal.AsBytes(f.Lanes.AsSpan())) ? "" : "the submit or a readback was refused";
+
+        static float GroundDepth(float z) => (z - SheetFixtureGround.Z) / RustHost.SheetGroundDeepM;
     }
 
     /// <summary>The cover map's depth of a height.</summary>
@@ -199,7 +213,6 @@ public sealed unsafe partial class AlloyRenderer
         ReadOnlySpan<RustAlloySheetBox> things =
         [
             new() { Min = foot - r, Max = foot + r },
-            new() { Min = new(SheetFixtureRune.X, SheetFixtureRune.Y, 0f), Max = new(SheetFixtureRune.Z, SheetFixtureRune.W, 0.01f), Kind = RustAlloySheetKind.Fixed },
             new() { Min = new(SheetFixtureSpell.X, SheetFixtureSpell.Y, 0f), Max = new(SheetFixtureSpell.Z, SheetFixtureSpell.W, 0.04f), Kind = RustAlloySheetKind.Sprites },
         ];
         var pond = new RustAlloySheetBox { Min = new(SheetFixturePond.X, SheetFixturePond.Y, 0f), Max = new(SheetFixturePond.Z, SheetFixturePond.W, 0f) };
@@ -208,12 +221,13 @@ public sealed unsafe partial class AlloyRenderer
             if (RustHost.cxrs_alloy_snow_sheet_plan(&ask, at, (uint)things.Length, &pond, 1, &plan) == 0) return false;
         t.Plan = plan;
         t.CoverVp = new Matrix4x4(1f / Half, 0f, 0f, 0f, 0f, 1f / Half, 0f, 0f, SheetFixtureLean / Half, 0f, -2f / SheetFixtureTallM, 0f, -1f, -1f, 0f, 1f);
+        t.Ground = new Vector4(SheetFixtureGround, RustHost.SheetGroundDeepM);
         t.Weather = new Vector4(0f, 1f, 0f, 0f);
         t.SnowLook = new Vector4(0f, 0f, 0f, 0.6f);
         t.CoverEsm = new Vector4(0.2f / SheetFixtureTallM, 0.15f / SheetFixtureTallM, 1f, 0.2f / SheetFixtureTallM);
         t.WxEdge = new Vector4(1f / SheetFixtureM, 0.3f, 0f, 4f);
         t.SnowForm = new Vector4(0f, 0f, fullM, 0f);
         t.Eye = new Vector3(Half, Half, SheetFixtureEyeZ);
-        return Matrix4x4.Invert(t.CoverVp, out t.CoverInv);
+        return true;
     }
 }

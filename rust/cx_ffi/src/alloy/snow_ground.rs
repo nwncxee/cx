@@ -6,7 +6,7 @@
 
 use alloc::boxed::Box;
 
-use cx_core::alloy::pass::env::snow_ground::{Face, SnowGround, Tile, word};
+use cx_core::alloy::pass::env::snow_ground::{Face, SnowGround, Tile, stands, word};
 
 use super::fluid_water::slice_from_raw;
 
@@ -163,6 +163,16 @@ pub unsafe extern "C" fn cxrs_snow_ground_step(map: *mut SnowGround, rows: u32) 
     unsafe { of(map) }.is_some_and(|map| map.step(rows as usize)).into()
 }
 
+/// [`SnowGround::stands`] at a place; open ground's without a map.
+///
+/// # Safety
+/// As [`of`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_snow_ground_stands(map: *mut SnowGround, x: f32, y: f32, cover: f32, full_m: f32, roads: f32) -> f32 {
+    // SAFETY: the caller's contract.
+    unsafe { of(map) }.map_or_else(|| stands(1.0, 0.5, 0.0, cover, full_m), |map| map.stands([x, y], cover, full_m, roads))
+}
+
 /// A whole map.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -219,6 +229,7 @@ mod tests {
             let mut shown = Shown { side: 7, ..Shown::default() };
             assert!(cxrs_snow_ground_step(map, 1) == 0 && cxrs_snow_ground_pixels(map, &mut shown).is_null() && shown.side == 0);
             assert_eq!(cxrs_snow_ground_step(map, 100_000), 1);
+            assert!(cxrs_snow_ground_stands(map, -900.0, 15.0, 1.0, 0.1, 1.0) > 0.05 && cxrs_snow_ground_stands(null_mut(), 1.0, 1.0, 1.0, 0.1, 1.0) > 0.05);
             let bytes = cxrs_snow_ground_pixels(map, &mut shown);
             let (margin, texels) = if cfg!(miri) { (2, 1) } else { (20, 3) };
             let (metres, corner) = (10 + 2 * margin, -margin as f32);

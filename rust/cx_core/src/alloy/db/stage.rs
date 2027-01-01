@@ -559,16 +559,13 @@ impl Stage {
         }
     }
 
-    /// Does object `o` rock on the water, or whom it rides?
+    /// Does object `o` rock on the water or ride on the snow, or whom it rides?
     ///
     /// # Safety
     /// An object of the scene.
     unsafe fn afloat(&self, p: &Pass, o: usize) -> bool {
         // SAFETY: as said, and one the pass has.
-        p.any_bobs != 0 && unsafe {
-            let root = self.root(o);
-            root < p.objects as usize && p.bobs.add(root).read() != 0
-        }
+        p.any_bobs != 0 && unsafe { [o, self.root(o)].into_iter().any(|o| o < p.objects as usize && p.bobs.add(o).read() != 0) }
     }
 
     /// Is object `o`, or whom it rides, a silhouette or about to be one?

@@ -524,7 +524,8 @@ internal static unsafe partial class Weather
 
         // Given a humanoid wearing flat pointed/spiked shoes with no heel
         // When a footstep event fires
-        // Then the print is one continuous pointed footprint (no arch gap or fake heel dot) tapering toward the tip
+        // Then the print is one continuous pointed footprint (no arch gap or fake heel dot) tapering toward the tip, where its soft edges meet
+        // and it is a little shallower
         DbId spiked = Keep(placed, Place(Biped("cx_pr_spiked", StockLegs, RightUp, LeftDown, bareFeet: true), PrintAt));
         ModelDef spikedShoe = SpikedShoe();
         bool spikedHung = !Keep(placed, HangBoot(spiked, StockLegs.Left.Foot, PrintAt + LeftDown, spikedShoe)).IsNull
@@ -537,7 +538,7 @@ internal static unsafe partial class Weather
             spMinCentre = MathF.Min(spMinCentre, _track != null ? TrackAt(_track, new Vector2(PrintAt.X, PrintAt.Y) + left + new Vector2(0f, dy), PrintNow, 0.01f) : 0f);
         float spMidW = Extent(PrintAt, left + new Vector2(0f, -0.02f), Vector2.UnitX);
         float spTipW = Extent(PrintAt, left + new Vector2(0f, 0.13f), Vector2.UnitX);
-        check.Expect(spikedHung && spMinCentre > 0.85f && spTipW > 0f && spTipW < spMidW - 0.03f
+        check.Expect(spikedHung && spMinCentre > 0.7f && spTipW > 0f && spTipW < spMidW - 0.03f
                      && !Pressed(PrintAt, new Vector2(RightUp.X, RightUp.Y)),
                      $"a humanoid in flat spiked shoes: one continuous pointed print with no fake heel (minCentre={spMinCentre:F2}, midW={spMidW:F3}, tipW={spTipW:F3} m)");
 

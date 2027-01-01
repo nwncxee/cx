@@ -12,7 +12,7 @@
 use alloc::vec::Vec;
 
 use crate::alloy::sims::fluid_water::next_2da_token;
-use crate::math::scalar::{clamp_f32, cos_f32, floor_f32, round_ties_even_f32, sin_f32, sqrt_f32};
+use crate::math::scalar::{clamp_f32, cos_f32, floor_f32, pow_f32, round_ties_even_f32, sin_f32, sqrt_f32};
 
 /// Metres of a tile's side.
 const TILE_M: i32 = 10;
@@ -369,6 +369,19 @@ impl SnowGround {
     /// The map, once [`SnowGround::step`] says it is done: rows from the south, four bytes a texel.
     pub fn pixels(&self) -> Option<&[u8]> {
         (self.stage == Stage::Done).then_some(&self.out[..])
+    }
+
+    /// About the most snow that stands at a place, in metres: what rides on top of it is raised by so much. `cover`, `full_m` and
+    /// `roads` are the stage's `uWeather.y`, `uSnowForm.z` and `uSnowForm.y`. Open ground where the map has nothing to say.
+    pub fn stands(&self, at: [f32; 2], cover: f32, full_m: f32, roads: f32) -> f32 {
+        let texel = at.map(|v| floor_f32((v + MARGIN_M as f32) / self.texel_m()));
+        let inside = texel.iter().all(|t| (0.0..self.side as f32).contains(t));
+        let here = self.pixels().filter(|_| inside).map(|p| {
+            let k = 4 * (texel[1] as usize * self.side + texel[0] as usize);
+            [p[k], p[k + 1], p[k + 3]].map(|v| f32::from(v) / 255.0)
+        });
+        let [holds, drift, heat] = here.unwrap_or([1.0, 0.5, 0.0]);
+        stands(1.0 + (holds - 1.0) * clamp_f32(roads, 0.0, 1.0), drift, heat, clamp_f32(cover, 0.0, 1.0), full_m)
     }
 
     /// "surfacemat.2da", before any face.
@@ -979,6 +992,15 @@ fn curve(t: f32) -> [f32; 4] {
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
+}
+
+/// `CxSnowMetres` of `cx_wx_snowlay.glsl`, for ground the noise, which is the stage's alone, lays as deep as it does nearly anywhere.
+pub fn stands(holds: f32, drift: f32, heat: f32, cover: f32, full_m: f32) -> f32 {
+    const NOISE: f32 = 0.25;
+    let lie = clamp_f32(drift + NOISE, 0.0, 1.0);
+    let margin = cover * pow_f32(holds, 1.5) * (1.0 - heat) - 0.8 * pow_f32(1.0 - lie, 1.2);
+    let bank = holds + 3.6 * holds * holds * (1.0 - holds);
+    full_m * cover * lerp(0.35, 1.65, lie) * bank * (1.0 - heat) * smooth(1.0, 2.2, margin / 0.09)
 }
 
 fn smooth(from: f32, to: f32, v: f32) -> f32 {

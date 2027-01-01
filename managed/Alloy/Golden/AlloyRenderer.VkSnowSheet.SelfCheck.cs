@@ -1,6 +1,7 @@
 using System;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using CX.Alloy.Db;
 using CX.Framework;
 using CX.Rhi;
 
@@ -16,13 +17,20 @@ public sealed unsafe partial class AlloyRenderer
         check.Expect(RustHost.cxrs_alloy_snow_sheet_abi_size(0) == (nuint)Unsafe.SizeOf<RustAlloySheetAsk>()
                      && RustHost.cxrs_alloy_snow_sheet_abi_size(1) == (nuint)Unsafe.SizeOf<RustAlloySheetPlan>()
                      && RustHost.cxrs_alloy_snow_sheet_abi_size(2) == (nuint)Unsafe.SizeOf<RustAlloySheetBox>()
-                     && RustHost.cxrs_alloy_snow_sheet_abi_size(3) == (nuint)Unsafe.SizeOf<RustAlloySheetOut>(),
-                     "the near snow surface's ask, plan, box and record answer are the size Rust reads and writes");
+                     && RustHost.cxrs_alloy_snow_sheet_abi_size(3) == (nuint)Unsafe.SizeOf<RustAlloySheetOut>()
+                     && RustHost.cxrs_alloy_snow_sheet_abi_size(7) == (nuint)Unsafe.SizeOf<RustAlloySheetGround>(),
+                     "the near snow surface's ask, plan, box, record answer and ground map are the size Rust reads and writes");
         check.Expect(RustHost.cxrs_alloy_snow_sheet_abi_size(4) == RustHost.SheetImageW && RustHost.cxrs_alloy_snow_sheet_abi_size(5) == RustHost.SheetImageH
                      && RustHost.cxrs_alloy_snow_sheet_abi_size(6) == RustHost.SheetVertices,
                      "the near snow surface's image and its draw have the sides and the vertices Rust counts on");
+        check.Expect(RustHost.cxrs_alloy_snow_sheet_abi_size(8) == RustHost.SheetGroundTexels
+                     && RustHost.cxrs_alloy_snow_sheet_abi_size(9) == (nuint)MathF.Round(RustHost.SheetGroundSideM * 100f)
+                     && RustHost.cxrs_alloy_snow_sheet_abi_size(10) == (nuint)MathF.Round(RustHost.SheetGroundDeepM * 100f)
+                     && ShaderSource.Get("cx_snowsheet.glsl").Contains("CX_SHEET_GROUND_M = 38.4;"),
+                     "the map of the ground is as wide and as deep for Rust, for the draw and for the stage that reads it");
         SheetOffSelfCheck(check);
         SheetPlanSelfCheck(check);
+        SheetRaiseSelfCheck(check);
         log.Info(check.Ok ? "SnowSheet.SelfCheck: passed" : "SnowSheet.SelfCheck: FAILED");
     }
 
@@ -77,11 +85,29 @@ public sealed unsafe partial class AlloyRenderer
         check.Expect(RustHost.cxrs_alloy_snow_sheet_draws(&ask) == 0, "a reflection, a probe or another secondary view draws no surface");
     }
 
+    private static void SheetRaiseSelfCheck(Checker check)
+    {
+        // Given a marker on the snow for a frame, and another in its place the next
+        // When Alloy raises what is on the snow and lowers what no longer is
+        // Then each stands up only while it is there, and nothing is left raised
+        const int first = SceneDb.MaxObjects - 1, second = SceneDb.MaxObjects - 2;
+        bool had = FluidWater.HasAnyBob;
+        var s = new VkSheetState();
+        bool up = FluidWater.Raise(first, 0.1f) && FluidWater.Raise(second, 0.1f) && FluidWater.Raise(first, 0.12f) && FluidWater.HasAnyBob;
+        (s.Raises[0], s.Raises[1]) = (first, second);
+        VkSheetLower(s, 2);
+        s.Raises[0] = second;
+        VkSheetLower(s, 1);
+        bool one = FluidWater.HasAnyBob && s.NRaised == 1 && FluidWater.RaisedBy(first) == 0f && FluidWater.RaisedBy(second) == 0.1f;
+        VkSheetLower(s, 0);
+        check.Expect(up && one && FluidWater.HasAnyBob == had && FluidWater.RaisedBy(second) == 0f, "a marker stands on the snow while it is there, and no longer");
+    }
+
     private static void SheetClearSelfCheck(Checker check, RustAlloySheetAsk ask)
     {
-        // Given grease on the ground, a wide rune that never moves, a boulder that never moves and a barrel near the focus
+        // Given grease on the ground, a wide rug, a chest and a barrel near the focus
         // When Alloy asks where the surface lies
-        // Then it keeps the snow off the grease first, then off the rune, and lets it lie round the other two
+        // Then it keeps the snow off the grease first, then off the rug, and lets it lie round the other two
         Vector3 at = ask.Focus;
         RustAlloySheetBox Box(float x, float half, float tall, RustAlloySheetKind kind) => new()
         {
@@ -89,7 +115,7 @@ public sealed unsafe partial class AlloyRenderer
         };
         ReadOnlySpan<RustAlloySheetBox> things =
         [
-            Box(-4f, 4f, 0.01f, RustAlloySheetKind.Fixed), Box(1f, 0.5f, 0.9f, RustAlloySheetKind.Fixed), Box(2f, 0.4f, 1.1f, RustAlloySheetKind.Thing),
+            Box(-4f, 4f, 0.01f, RustAlloySheetKind.Thing), Box(1f, 0.5f, 0.9f, RustAlloySheetKind.Thing), Box(2f, 0.4f, 1.1f, RustAlloySheetKind.Thing),
             Box(9f, 3f, 0.04f, RustAlloySheetKind.Sprites),
         ];
         RustAlloySheetPlan p = default;

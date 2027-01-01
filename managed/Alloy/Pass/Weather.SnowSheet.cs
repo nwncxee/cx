@@ -30,8 +30,8 @@ internal static unsafe partial class Weather
     };
 
     /// <summary>The weather's terms of the surface's vertices, which are the lit stage's own, so that both put the snow in one
-    /// place. False when the cover view has no inverse.</summary>
-    internal static bool SheetTerms(ref TrackLatch tracks, ref RustAlloySnowSheetTerms t)
+    /// place.</summary>
+    internal static void SheetTerms(ref TrackLatch tracks, ref RustAlloySnowSheetTerms t)
     {
         RustAlloyLitTerms l = default;
         LitTerms(ref l, false, ref tracks);
@@ -50,6 +50,5 @@ internal static unsafe partial class Weather
         t.SnowForm = l.SnowForm;
         t.WxCache = l.WxCache;
         t.Eye = AlloyRenderer.EyePos;
-        return Matrix4x4.Invert(l.CoverVp, out t.CoverInv);
     }
 }
