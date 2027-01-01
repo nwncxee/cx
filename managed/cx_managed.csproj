@@ -131,6 +131,8 @@
     <EmbeddedResource Include="Alloy/Golden/Fixtures/TransformOracle.tsv" LogicalName="golden/TransformOracle" />
     <!-- What everybody plays in a fixed script, how it poses them and which events it fires, recorded once (PoseOracle). -->
     <EmbeddedResource Include="Alloy/Golden/Fixtures/PoseOracle.tsv" LogicalName="golden/PoseOracle" />
+    <!-- Which bones move which vertex in a fixed script, where they were found, and which seams are sewn, recorded once (SkinOracle). -->
+    <EmbeddedResource Include="Alloy/Golden/Fixtures/SkinOracle.tsv" LogicalName="golden/SkinOracle" />
     <!-- What of the draw records a frame sends (SendOracle.SelfCheck). -->
     <EmbeddedResource Include="Alloy/Golden/Fixtures/SendOracle.tsv" LogicalName="golden/SendOracle" />
     <!-- What the recipe table, the content rows and the material parser make of a fixed script, recorded once (RecipeOracle). -->

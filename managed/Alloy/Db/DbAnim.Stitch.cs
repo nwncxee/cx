@@ -41,6 +41,8 @@ public static unsafe partial class DbAnim
         public readonly Dictionary<int, RecipeId> Held = new();
         public long Creatures, Vertices, Refused, Deferred;
         public int Said;
+        /// <summary><see cref="StitchBudgetMs"/>, but where a check has a frame sew everybody, or one.</summary>
+        public double BudgetMs = StitchBudgetMs;
         public bool BudgetActive;
         public int FrameCount;
         public long FrameTicks;
@@ -81,7 +83,7 @@ public static unsafe partial class DbAnim
         if (!_stitch.Due[i]) return false;
         if (_stitch.BudgetActive)
         {
-            long budget = (long)(StitchBudgetMs * Stopwatch.Frequency / 1000.0);
+            long budget = (long)(_stitch.BudgetMs * Stopwatch.Frequency / 1000.0);
             if (_stitch.FrameCount > 0 && _stitch.FrameTicks >= budget)
             {
                 _stitch.Deferred++;
