@@ -25,11 +25,12 @@ mod churn_tests;
 mod curve;
 mod sample;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 mod tracks;
 mod world;
 
 pub use tracks::{Held, LIMITS, Limits, NodeIn, Rest, TrackIn, Tracks};
+pub(super) use world::index;
 pub use world::{World, dirty};
 
 /// Where the sine and its kin come from: to the last bit what C# had.
@@ -205,6 +206,22 @@ impl Posing {
         self.job.asked = false;
         self.job.tree = Tree::default();
         self.go::<M>(w)
+    }
+
+    /// As [`Self::pose`], by this one.
+    pub fn pose_by<M: Maths>(&mut self, w: &World, request: Request) -> i32 {
+        self.head.request = request;
+        self.pose::<M>(w)
+    }
+
+    /// What became of the last one that is done.
+    pub fn done(&self) -> &Head {
+        &self.head
+    }
+
+    /// The `k`th of who moved in it.
+    pub fn moved_at(&self, k: usize) -> Option<usize> {
+        usize::try_from(*self.moved[..self.head.moved_n as usize].get(k)?).ok()
     }
 
     /// Goes on with the answer in [`Head::question`].

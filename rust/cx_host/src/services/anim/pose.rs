@@ -422,8 +422,15 @@ struct RunInfo {
     denied: bool,
 }
 
-static ARMED: AtomicBool = AtomicBool::new(false);
-static DB_MODE: AtomicBool = AtomicBool::new(false);
+/// What is asked without the state's lock, which is held while the layer calls C#.
+struct Says {
+    armed: AtomicBool,
+    db_mode: AtomicBool,
+    /// Somebody was corrected once this session, and may have it to take back.
+    claimed: AtomicBool,
+}
+
+static SAYS: Says = Says { armed: AtomicBool::new(false), db_mode: AtomicBool::new(false), claimed: AtomicBool::new(false) };
 static CREATURES: AtomicBool = AtomicBool::new(false);
 static ANIM_NEXT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static DB_VTBL: SpinMutex<PoseDbVtable> = SpinMutex::new(PoseDbVtable {
@@ -576,6 +583,7 @@ impl PoseState {
                 rate_next: 1.0,
                 ..PoseSlot::default()
             };
+            SAYS.claimed.store(true, Ordering::Relaxed);
             return Some(idx);
         }
         None
@@ -593,7 +601,13 @@ fn gob_hash(gob: isize) -> usize {
 
 #[inline]
 pub fn armed() -> bool {
-    ARMED.load(Ordering::Acquire)
+    SAYS.armed.load(Ordering::Acquire)
+}
+
+/// Whether [`db_before`] and [`db_after`] would do nothing for anybody: all is off, and nobody was ever corrected.
+#[inline]
+pub fn rests() -> bool {
+    !armed() || !SAYS.claimed.load(Ordering::Relaxed) && !any_on()
 }
 
 pub fn init(ctx: &mut HostContext<'_>, db_mode: bool, vtbl: PoseDbVtable) -> bool {
@@ -635,7 +649,7 @@ pub fn init(ctx: &mut HostContext<'_>, db_mode: bool, vtbl: PoseDbVtable) -> boo
         return false;
     }
     let creatures = ctx.builds.require_classes(&["CNWCObject", "CNWCCreature"]);
-    DB_MODE.store(db_mode, Ordering::Release);
+    SAYS.db_mode.store(db_mode, Ordering::Release);
     CREATURES.store(creatures, Ordering::Release);
     *DB_VTBL.lock() = vtbl;
     {
@@ -670,11 +684,11 @@ pub fn init(ctx: &mut HostContext<'_>, db_mode: bool, vtbl: PoseDbVtable) -> boo
         if next.is_null() {
             ctx.log
                 .info("Pose: standing down (Gob::Animate chain refused)");
-            ARMED.store(false, Ordering::Release);
+            SAYS.armed.store(false, Ordering::Release);
             return false;
         }
     }
-    ARMED.store(true, Ordering::Release);
+    SAYS.armed.store(true, Ordering::Release);
     true
 }
 
@@ -3442,6 +3456,14 @@ pub fn report() -> &'static str {
 mod tests {
     use super::*;
     use core::sync::atomic::{AtomicI32, AtomicU32};
+
+    /// Nobody is asked before the layer is armed, and whoever was corrected once is noted for good: it may have that to take back.
+    #[test]
+    fn who_was_corrected_is_noted() {
+        assert!(rests(), "nothing is armed in a test");
+        assert!(PoseState::new().claim(0x4000, 1, i64::MAX).is_some());
+        assert!(SAYS.claimed.load(Ordering::Relaxed));
+    }
 
     #[test]
     fn stride_sync_uses_body_run_id_not_attachment_run_id() {

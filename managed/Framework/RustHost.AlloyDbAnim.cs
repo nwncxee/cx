@@ -27,13 +27,6 @@ internal struct RustP18StitchPackResult
 }
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct RustP18AnimRampOut
-{
-    public float Value, Rate;
-    public byte Changed, _p0, _p1, _p2;
-}
-
-[StructLayout(LayoutKind.Sequential)]
 internal struct RustP18AnimVisScaleOut
 {
     public float Value, Target, Rate;
@@ -41,43 +34,10 @@ internal struct RustP18AnimVisScaleOut
 }
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct RustP18AnimRebindOut
-{
-    public float Time, Prev;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustP18AnimAdvancePhase
-{
-    public float Prev, Time, Weight, Blend;
-    public byte Done, WrapEvent, NeedStartQueued, RemoveAndDone;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustP18AnimWeightRampOut
-{
-    public float Weight, Blend;
-    public byte Crossfaded, EvictOlder, _p0, _p1;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustP18LookAtLimits
-{
-    public float YawLimit, PitchLimit, MaxDist;
-}
-
-[StructLayout(LayoutKind.Sequential)]
 internal struct RustP18LookAtAnglesOut
 {
     public float Yaw, Pitch;
     public byte Valid, _p0, _p1, _p2;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustP18LookAtFadeOut
-{
-    public float Weight;
-    public byte Finished, _p0, _p1, _p2;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -115,67 +75,17 @@ internal struct RustP18RateRankCutoffs
     public float Rank1MaxSq, Rank2MaxSq, Rank4MaxSq;
 }
 
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustP18RateStepOut
-{
-    public float StepDt, NextHeld;
-    public byte Action, _p0, _p1, _p2;
-}
-
 /// <summary>Phase 18 Slice 2 (<c>alloy_db_anim</c>) thin P/Invoke bridge for Verus-verified <c>DbAnim*</c>
 /// animation run queue, pose sampling, look-at, behavior, skin/weave/stitch, dangly/LOD/morph, and event/rate cores.</summary>
 public static unsafe partial class RustHost
 {
-    internal const byte P18RateActRun = 0;
-    internal const byte P18RateActDefer = 1;
-    internal const byte P18RateActRunChargeOverdue = 2;
-
     // ---- 1. Pose, Runs, LookAt & Behavior (`cxrs_p18_db_anim_run_*`, `pose_*`, `lookat_*`, `beh_*`) ----
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p18_db_anim_run_next_pass(int curFrame);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_run_gates_allow(byte sceneValid, byte sceneAnimOn, uint objFlags);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_run_ramp_step(float cur, float target, float rate, float dt, RustP18AnimRampOut* outRamp);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_db_anim_run_vis_scale_setup(float cur, float scale, float over, RustP18AnimVisScaleOut* outVis);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern float cxrs_p18_db_anim_run_clamp_fade(float fadeTime, float clipLen);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern float cxrs_p18_db_anim_run_play_init_time(float speed, float clipLen, float fade);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_run_rebind_time(float curTime, float curPrev, float newLen, byte isLoop, RustP18AnimRebindOut* outRebind);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_run_advance_phase1(float time, float rate, float blend, int flags, byte done, float dt, float clipLen, RustP18AnimAdvancePhase* outPhase);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_run_advance_fade_decrement(float blend, float fade, float dt, RustP18AnimAdvancePhase* outPhase);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_run_weight_ramp(float w, float blend, float fade, float dt, byte done, int flags, RustP18AnimWeightRampOut* outRamp);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_lookat_sanitize_limits(float yawDeg, float pitchDeg, float maxDist, RustP18LookAtLimits* outLim);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern float cxrs_p18_db_anim_lookat_ease(float dt);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_db_anim_lookat_angles(float dx, float dy, float dz, RustP18LookAtAnglesOut* outAng);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_lookat_step_rot(Quaternion* curRot, float yawDeg, float pitchDeg, float yawLim, float pitchLim, float ease, Quaternion* outRot);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_lookat_fade_step(float weight, float dt, RustP18LookAtFadeOut* outFade);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_db_anim_beh_is_attach_family(int kind);
@@ -189,67 +99,12 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_db_anim_beh_on_a_stick_step(Vector3* cam, Vector3* tgt, float height, float stick, float gain, float pitch, int mode, Vector3* dir, float dt, RustP18BehaviorPoseOut* outPose);
 
-    internal static int P18DbAnimNextPass(int curFrame) => cxrs_p18_db_anim_run_next_pass(curFrame);
-
-    internal static bool P18DbAnimGatesAllow(bool sceneValid, bool sceneAnimOn, uint objFlags)
-        => cxrs_p18_db_anim_run_gates_allow(sceneValid ? (byte)1 : (byte)0, sceneAnimOn ? (byte)1 : (byte)0, objFlags) != 0;
-
-    internal static RustP18AnimRampOut P18DbAnimRampStep(float cur, float target, float rate, float dt)
-    {
-        RustP18AnimRampOut r = default;
-        cxrs_p18_db_anim_run_ramp_step(cur, target, rate, dt, &r);
-        return r;
-    }
-
     internal static RustP18AnimVisScaleOut P18DbAnimVisScaleSetup(float cur, float scale, float over)
     {
         RustP18AnimVisScaleOut r = default;
         cxrs_p18_db_anim_run_vis_scale_setup(cur, scale, over, &r);
         return r;
     }
-
-    internal static float P18DbAnimClampFade(float fadeTime, float clipLen)
-        => cxrs_p18_db_anim_run_clamp_fade(fadeTime, clipLen);
-
-    internal static float P18DbAnimPlayInitTime(float speed, float clipLen, float fade)
-        => cxrs_p18_db_anim_run_play_init_time(speed, clipLen, fade);
-
-    internal static RustP18AnimRebindOut P18DbAnimRebindTime(float curTime, float curPrev, float newLen, bool isLoop)
-    {
-        RustP18AnimRebindOut r = default;
-        cxrs_p18_db_anim_run_rebind_time(curTime, curPrev, newLen, isLoop ? (byte)1 : (byte)0, &r);
-        return r;
-    }
-
-    internal static RustP18AnimAdvancePhase P18DbAnimAdvancePhase1(float time, float rate, float blend, int flags, byte done, float dt, float clipLen)
-    {
-        RustP18AnimAdvancePhase r = default;
-        cxrs_p18_db_anim_run_advance_phase1(time, rate, blend, flags, done, dt, clipLen, &r);
-        return r;
-    }
-
-    internal static RustP18AnimAdvancePhase P18DbAnimAdvanceFadeDecrement(float blend, float fade, float dt)
-    {
-        RustP18AnimAdvancePhase r = default;
-        cxrs_p18_db_anim_run_advance_fade_decrement(blend, fade, dt, &r);
-        return r;
-    }
-
-    internal static RustP18AnimWeightRampOut P18DbAnimWeightRamp(float w, float blend, float fade, float dt, byte done, int flags)
-    {
-        RustP18AnimWeightRampOut r = default;
-        cxrs_p18_db_anim_run_weight_ramp(w, blend, fade, dt, done, flags, &r);
-        return r;
-    }
-
-    internal static RustP18LookAtLimits P18DbAnimLookAtLimits(float yawDeg, float pitchDeg, float maxDist)
-    {
-        RustP18LookAtLimits r = default;
-        cxrs_p18_db_anim_lookat_sanitize_limits(yawDeg, pitchDeg, maxDist, &r);
-        return r;
-    }
-
-    internal static float P18DbAnimLookAtEase(float dt) => cxrs_p18_db_anim_lookat_ease(dt);
 
     internal static bool P18DbAnimLookAtAngles(Vector3 d, out float yaw, out float pitch)
     {
@@ -261,20 +116,6 @@ public static unsafe partial class RustHost
         }
         yaw = r.Yaw; pitch = r.Pitch;
         return true;
-    }
-
-    internal static Quaternion P18DbAnimLookAtStepRot(Quaternion curRot, float yawDeg, float pitchDeg, float yawLim, float pitchLim, float ease)
-    {
-        Quaternion r = default;
-        cxrs_p18_db_anim_lookat_step_rot(&curRot, yawDeg, pitchDeg, yawLim, pitchLim, ease, &r);
-        return r;
-    }
-
-    internal static RustP18LookAtFadeOut P18DbAnimLookAtFadeStep(float weight, float dt)
-    {
-        RustP18LookAtFadeOut r = default;
-        cxrs_p18_db_anim_lookat_fade_step(weight, dt, &r);
-        return r;
     }
 
     internal static bool P18DbAnimBehIsAttachFamily(int kind) => cxrs_p18_db_anim_beh_is_attach_family(kind) != 0;
@@ -536,9 +377,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_p18_db_anim_event_depth_ok(int depth);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern nuint cxrs_p18_db_anim_event_collect_window(float* timesPtr, nuint timesLen, float from, float to, byte reverse, uint* outPtr, nuint outCap);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_db_anim_rate_rests_dangly(byte rateOn, byte band);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
@@ -559,17 +397,7 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern int cxrs_p18_db_anim_rate_choose_effective_band(float dist, float near, float far, float veryFar, float rankDistSq, float r1, float r2, float r4, byte isCreature, byte isPlayer, int cur);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_rate_step_time(float dt, float held, int band, int due, int pass, int rootIdx, byte overdueSamePass, int overdueFlushes, RustP18RateStepOut* outStep);
-
     internal static bool P18DbAnimEventDepthOk(int depth) => cxrs_p18_db_anim_event_depth_ok(depth) != 0;
-
-    internal static int P18DbAnimEventCollectWindow(ReadOnlySpan<float> times, float from, float to, bool reverse, Span<uint> outIndices)
-    {
-        fixed (float* tp = times)
-        fixed (uint* op = outIndices)
-            return unchecked((int)cxrs_p18_db_anim_event_collect_window(tp, (nuint)times.Length, from, to, reverse ? (byte)1 : (byte)0, op, (nuint)outIndices.Length));
-    }
 
     internal static float P18DbAnimRateCrowdScale(int activeCreatures) => cxrs_p18_db_anim_rate_crowd_scale(activeCreatures);
 
@@ -597,14 +425,6 @@ public static unsafe partial class RustHost
         => cxrs_p18_db_anim_rate_choose_effective_band(
             dist, near, far, veryFar, rankDistSq, r1, r2, r4,
             isCreature ? (byte)1 : (byte)0, isPlayer ? (byte)1 : (byte)0, cur);
-
-    internal static RustP18RateStepOut P18DbAnimRateStepTime(
-        float dt, float held, int band, int due, int pass, int rootIdx, bool overdueSamePass, int overdueFlushes)
-    {
-        RustP18RateStepOut r = default;
-        cxrs_p18_db_anim_rate_step_time(dt, held, band, due, pass, rootIdx, overdueSamePass ? (byte)1 : (byte)0, overdueFlushes, &r);
-        return r;
-    }
 
     internal static bool P18DbAnimRateRestsDangly(bool rateOn, byte band)
         => cxrs_p18_db_anim_rate_rests_dangly(rateOn ? (byte)1 : (byte)0, band) != 0;

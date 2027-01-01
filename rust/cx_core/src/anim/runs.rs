@@ -12,7 +12,7 @@ use vstd::prelude::*;
 pub const MAX_BLOCKS: usize = 65_536;
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const MAX_RUNS: u8 = 8;
+pub const MAX_RUNS: u8 = 64;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

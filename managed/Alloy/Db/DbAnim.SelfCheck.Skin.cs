@@ -442,7 +442,7 @@ public static unsafe partial class DbAnim
         check.Expect(MathF.Abs(Yaw() - 60f) < 2f, $"...and settles on the clamped aim (yaw {Yaw():F1})");
         LookAtEnd(obj);
         for (int k = 0; k < 10; k++) LookAtStep(obj, 0.05f);
-        check.Expect(!_lookAt[obj.Index].Active, "an ended look fades out and lets go");
+        check.Expect(_stepRows[obj.Index].Look == StepLooks.None, "an ended look fades out and lets go");
 
         fixed (byte* leaf = "leaf\0"u8)
         {
@@ -455,6 +455,21 @@ public static unsafe partial class DbAnim
             check.Expect(Yaw() < -20f, $"byte* LookAtAim steers head toward -45 yaw (got {Yaw():F1})");
             LookAtClear(obj.Index);
         }
+
+        // Whom it looks at has other clothes on, and the part it held is nobody's or a stranger's: the one of the same name takes its place.
+        LookAtBegin(obj, target, "leaf", "leaf", 60f, 30f, 0f);
+        ref StepLook look = ref _looks[obj.Index];
+        DbId leafNow = look.At;
+        DbId dead = DbId.Make(leafNow.Index, leafNow.Gen + 1);
+        look.At = dead;
+        LookAtStep(obj, 0.05f);
+        check.Expect(look.At == leafNow && _stepRows[obj.Index].Look == StepLooks.Active, $"a look goes on at the part of the same name ({look.At.Value:X}, want {leafNow.Value:X})");
+        LookAtBegin(obj, target, "leaf", "mid", 60f, 30f, 0f);
+        SceneDb.ObjModel[target.Index] = null;
+        look.At = dead;
+        LookAtStep(obj, 0.05f);
+        check.Expect(_stepRows[obj.Index].Look == (StepLooks.Active | StepLooks.Ending), "...and is over when there is none");
+        LookAtClear(obj.Index);
 
         Drop(target);
         Drop(obj);

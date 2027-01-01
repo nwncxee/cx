@@ -14,6 +14,13 @@ public static unsafe partial class DbAnim
     /// Each answers whether it wrote a pose column. Null until the layer arms.</summary>
     internal static delegate*<DbId, float, bool> PoseBefore, PoseAfter;
 
+    internal sealed class LayerState
+    {
+        /// <summary>Whether neither call has anything to do for anybody now, so that neither is made. Null when both always are.</summary>
+        internal delegate*<bool> Rests;
+    }
+    internal static readonly LayerState Layer = new();
+
     /// <summary>A part's world transform from the LOCAL columns up its chain and the composed object matrix --
     /// not <see cref="SceneDb.PartWorld"/>, which is stale the moment the layer writes a local. The caller
     /// composes the object first (the layer's step does).</summary>
@@ -81,8 +88,5 @@ public static unsafe partial class DbAnim
 
     /// <summary>Is a look-at running (not fading back) on <paramref name="obj"/>?</summary>
     internal static bool LookingAt(DbId obj)
-        => SceneDb.Objects.Valid(obj) && _lookAt[obj.Index].Active && !_lookAt[obj.Index].Ending;
-
-    /// <summary>The layer's two calls inside <see cref="StepObject"/>, for a creature only.</summary>
-    private static bool PoseLayer(int i) => PoseBefore != null && (SceneDb.ObjFlags[i] & ObjFlag.Creature) != 0;
+        => SceneDb.Objects.Valid(obj) && _stepRows[obj.Index].Look == StepLooks.Active;
 }

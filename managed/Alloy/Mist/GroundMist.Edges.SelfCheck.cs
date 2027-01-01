@@ -97,7 +97,7 @@ internal static partial class GroundMistSelfCheck
             DbFeed.InitObject(o);
             SceneDb.ObjFlags[o] = ObjFlag.Creature;
             SceneDb.ObjWorld[o] = Matrix4x4.CreateTranslation(0.5f, 0.5f, 0f);
-            DbAnim.MovedMist(o);
+            DbAnim.StirsForCheck(o);
         }
         finally
         {

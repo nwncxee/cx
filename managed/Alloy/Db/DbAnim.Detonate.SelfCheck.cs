@@ -12,7 +12,7 @@ public static unsafe partial class DbAnim
     internal static bool FireEventsForCheck(DbId obj, AnimDef anim, float from, float to)
     {
         EventPathState keep = _events;
-        _events = new EventPathState { StormSaid = true, NoFacadeSaid = true, NamesFullSaid = true };
+        _events = new EventPathState { StormSaid = true, NoFacadeSaid = true };
         try { return FireEvents(obj, anim, from, to, false); }
         finally { _events = keep; }
     }

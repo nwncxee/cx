@@ -42,6 +42,11 @@ internal sealed unsafe partial class PoseScript
         Chapter("panels", Panels);
         Chapter("levels", Levels);
         Chapter("a long session", LongSession);
+        Chapter("what they leave behind", Behind);
+        Chapter("lamps that settle", Settling);
+        Chapter("skins", SkinsInOrder);
+        Chapter("lines of a panel", Lines);
+        Chapter("what keeps one awake", Awake);
         Chapter(Tracks, EveryTrack);
     }
 
@@ -152,9 +157,9 @@ internal sealed unsafe partial class PoseScript
             ModelDef m = ModelCache.Acquire("pfo_base")!;
             AnimDef run = m.Anims.First(static x => x.Name == "pause");
             float was = run.TransTime;
-            run.TransTime = takes;
+            run.TransTime = takes; DbAnim.RestateClip(run);
             DbId man = One("pfo_man"); Does(man, "walk", 1f, Loop | NoFade); Frame($"before one that takes {F(takes)}"); Does(man, "pause", 1f, Loop); Frames($"one that takes {F(takes)}", 5); AsOne($"one that takes {F(takes)}, on", () => Frames("on", 40)); Frame($"one that takes {F(takes)}, then");
-            Ends(man); run.TransTime = was; ModelCache.Release(m);
+            Ends(man); run.TransTime = was; DbAnim.RestateClip(run); ModelCache.Release(m);
         }
         // in the time of the one before, which nobody ends: the newest is the first to be all there, and two go at once. One whose steps end on 1
         // to the last bit takes nobody along.
@@ -163,12 +168,12 @@ internal sealed unsafe partial class PoseScript
         float quickly = quick.TransTime;
         foreach (float takes in (float[])[0.1f, 0.125f])
         {
-            quick.TransTime = takes;
+            quick.TransTime = takes; DbAnim.RestateClip(quick);
             DbId last = One("pfo_man");
             Does(last, "walk", 1f, Loop | NoFade); Frame($"one of three, {F(takes)}"); Does(last, "run", 1f, Loop | Same); Frame($"two of three, {F(takes)}"); Does(last, "pause", 1f, Loop | Same); Frames($"three, {F(takes)}", 6);
             Ends(last);
         }
-        quick.TransTime = quickly; ModelCache.Release(of);
+        quick.TransTime = quickly; DbAnim.RestateClip(quick); ModelCache.Release(of);
     }
 
     private void Supers()
@@ -382,7 +387,7 @@ internal sealed unsafe partial class PoseScript
             DbAnim.PoseSaid.Puts(man, 0, x); Then($"at the time {F(x)}"); DbAnim.PoseSaid.Puts(man, 0, 0.5f, x); Then($"at the weight {F(x)}");
             DbAnim.SetVisualScale(man, x, 0.1f); Then($"looks of {F(x)}"); DbAnim.SetVisualScale(man, 2f, x); Then($"looks over {F(x)}"); DbAnim.SetVisualScale(man, 1f, 0f);
             ModelDef m = ModelCache.Acquire("pfo_base")!; AnimDef run = m.Anims.First(static a => a.Name == "pause"); (float length, float takes) = (run.Length, run.TransTime);
-            run.Length = x; Does(man, "pause", 1f, Loop); Then($"one as long as {F(x)}"); run.Length = length; run.TransTime = x; Does(man, "pause", 1f, Loop); Then($"one that takes {F(x)}"); run.TransTime = takes; ModelCache.Release(m);
+            run.Length = x; DbAnim.RestateClip(run); Does(man, "pause", 1f, Loop); Then($"one as long as {F(x)}"); run.Length = length; DbAnim.RestateClip(run); run.TransTime = x; DbAnim.RestateClip(run); Does(man, "pause", 1f, Loop); Then($"one that takes {F(x)}"); run.TransTime = takes; DbAnim.RestateClip(run); ModelCache.Release(m);
             int p = PartOf(man, 2); SceneDb.PartRot[p] = new Quaternion(x, 0, 0, 1); SceneDb.PartPos[p] = new Vector3(x, 0, 0); SceneDb.PartScale[p] = x; Does(man, "run", 1f, Loop); Then($"a part at {F(x)}");
             DbId at = One("pfo_man", new Vector3(3, 3, 0)); Goes(at, new Vector3(x, 0, 0)); DbAnim.BeginLookAt(man, at, "head", "head", 60f, 60f, 0f, 0f); Then($"looks at {F(x)}"); Ends(at); AsOne($"looked at {F(x)}", () => Frames("on", 12));
         }
@@ -494,7 +499,82 @@ internal sealed unsafe partial class PoseScript
         _then.Clear(); _was.Clear();
     }
 
+    /// <summary>The wind and the mist of those who move, the air of a strike: who walks, what he wears and rides, a thing, one who is not seen.</summary>
+    private void Behind()
+    {
+        DbId man = One("pfo_man", new Vector3(0, 4, 0)), crate = Thing("tfo_crate", new Vector3(3, 3, 0)), far = One("pfo_small", new Vector3(0, 70, 0));
+        DbId hand = Grows(man, "pfo_hand", "rhand"), sword = Thing("tfo_sword"), imp = One("pfo_small"); Rides(sword, man, "grip"); Rides(imp, man, "wings");
+        foreach (DbId id in (DbId[])[man, crate, sword, far]) { SceneDb.ObjSeamFlags[id.Index] |= (uint)SeamFlag.Wind; SceneDb.ObjSeamWind[id.Index] = 1f + id.Index; }
+        Frames("nobody has moved", 2);
+        for (int k = 1; k <= 4; k++) { Goes(man, new Vector3(k * 0.25f, 4, 0)); Goes(crate, new Vector3(3, 3 + k * 0.5f, 0)); Goes(far, new Vector3(k, 70, 0)); Frame($"they move {k}"); }
+        Frames("and stand", 2);
+        Goes(man, new Vector3(40, 4, 0)); Frame("he is set down elsewhere"); Goes(man, new Vector3(0, 4, 0)); Frame("and back");
+        Does(man, "hit", 1f, NoFade); Does(far, "hit", 1f, NoFade); Does(imp, "hit", 1f, NoFade); Frames("strikes", 12);
+        Eye(new Vector3(0, -20, 6), -Vector3.UnitY); for (int k = 1; k <= 3; k++) { Goes(man, new Vector3(-k, 4, 0)); Frame($"nobody sees him move {k}"); } Eye(new Vector3(0, -20, 6), Vector3.UnitY); Frames("and one does", 2);
+        Does(man, "walk", 1f, Loop); Leaves(imp); for (int k = 1; k <= 4; k++) { Goes(man, new Vector3(0, 4 + k * 0.25f, 0)); Frame($"walks {k}"); }
+        _then["snd_footstep"] = id => Goes(id, SceneDb.ObjPos[id.Index] + new Vector3(0, 0.125f, 0)); Frames("a step moves him", 30); _then.Clear();
+        SceneDb.ObjSeamFlags[man.Index] &= ~(uint)SeamFlag.Wind; Goes(man, new Vector3(1, 1, 0)); Frames("he blows no more", 2); Ends(man); man = One("pfo_man", new Vector3(5, 5, 0)); Frames("the next stands elsewhere", 3);
+        Say($"{hand.IsNull}"); Frame("then");
+    }
+
+    /// <summary>Lamps whose animation comes in while a lightmap is baked: they are stepped at once, seen or not, until they are all there.</summary>
+    private void Settling()
+    {
+        DbId[] lamps = [.. Enumerable.Range(0, 4).Select(k => Thing("tfo_torch", new Vector3(2 * k, k == 3 ? 150 : k == 2 ? -40 : 4, 0)))]; DbId man = One("pfo_man", new Vector3(1, 100, 0)), behind = One("pfo_man", new Vector3(1, -50, 0));
+        foreach (bool bakes in (bool[])[false, true])
+        {
+            LightmapBake.Hold = bakes;
+            foreach (DbId id in lamps) { Does(id, null); Does(id, "burn", 1f, Loop); }
+            foreach (DbId id in (DbId[])[man, behind]) { Does(id, null); Does(id, "still", 1f, Loop | Same); Does(id, "walk", 1f, Loop | Same); }
+            Frames(bakes ? "a map is baked" : "no map is baked", 14);
+        }
+        LightmapBake.Hold = false; Frames("it is baked", 3);
+    }
+
+    /// <summary>Those who wear a skin, and what one's event does to one who was stepped before him or comes after.</summary>
+    private void SkinsInOrder()
+    {
+        DbId[] three = [.. Enumerable.Range(0, 3).Select(k => One("tfo_skinned", new Vector3(3 * k, 4, 0)))]; DbId a = three[0], b = three[1], c = three[2];
+        Frames("they stand", 2);
+        foreach (DbId id in three) Does(id, "walk", 1f, Loop | NoFade); Frames("they walk", 6);
+        DbId sword = Thing("tfo_sword"), head = Grows(b, "tfo_skinned", "head"); Rides(sword, a, "rhand"); Frames("one wears another", 4);
+        void On(string name, Action<DbId> what) { _then["snd_footstep"] = what; Frames(name, 20); _then.Clear(); Frames($"{name}, and no more", 2); foreach (DbId id in three) if (SceneDb.Objects.Valid(id)) Does(id, "walk", 1f, Loop | NoFade); }
+        On("a step moves the two others", id => { foreach (DbId o in three) if (o.Value != id.Value) Goes(o, SceneDb.ObjPos[o.Index] + new Vector3(0, 0.125f, 0)); });
+        On("a step turns a bone of the two others", id => { foreach (DbId o in three) if (o.Value != id.Value) { SceneDb.PartRot[PartOf(o, 2)] = Turn(Vector3.UnitZ, _events.Count % 3); DbAnim.PoseWritten(o); } });
+        On("a step asks where the two others are", id => { foreach (DbId o in three) if (o.Value != id.Value) { AsksPose(o); Goes(o, SceneDb.ObjPos[o.Index] + new Vector3(0.125f, 0, 0)); AsksPose(o); } });
+        On("a step starts another on the two others", id => { foreach (DbId o in three) if (o.Value != id.Value) Does(o, "pause", 1f, Loop); });
+        On("a step has the others stepped", id => { foreach (DbId o in three) if (o.Value != id.Value && _events.Count < 30) DbAnim.AnimateObject(o, 0.03125f); });
+        SceneDb.PartEnabled[PartOf(b, 13)] = false; Frames("a robe is off", 3); SceneDb.PartEnabled[PartOf(b, 13)] = true; Frames("and on", 3);
+        Rides(c, b, "rhand"); Frames("one rides another", 5); Rides(b, a, "rhand"); Frames("and he the third", 5); DbAnim.SetVisualScale(a, 2f, 0.25f); Frames("who grows", 10);
+        Becomes(b, "tfo_ogre"); Frames("one is another", 3); Becomes(b, "tfo_skinned"); Frames("and himself again", 3); if (SceneDb.Objects.Valid(head)) Ends(head); Frames("without the other", 3);
+        On("a step ends the two others", id => { foreach (DbId o in three) if (o.Value != id.Value) Ends(o); });
+    }
+
+    /// <summary>What stands on the lines of a panel's text is stepped by no time, with the panel.</summary>
+    private void Lines()
+    {
+        DbId chat = Label("a line", _panel), hidden = Label("another", _panel), world = Label("in the world", _world); SceneDb.ObjVisible[hidden.Index] = false; _panels = true;
+        DbId[] on = [.. Enumerable.Range(0, 4).Select(_ => Listens(Make("pfo_man", default, default(DbId))))];
+        (DbId Text, DbId[] Has)[] texts = [(chat, [on[0], on[1]]), (hidden, [on[2]]), (world, [on[3]])];
+        foreach ((DbId text, DbId[] has) in texts) TextObjects.Of(text)!.PublishedQuads = new QuadList { Attached = [.. has.Select(static id => (id, 0f, 0f))], AttachedCount = has.Length };
+        Frames("they stand", 2); foreach (DbId id in on) { Does(id, "walk", 1f, Loop); Does(id, "hit", 1f, Over); } Frames("they are asked to walk", 4);
+        SceneDb.ObjVisible[hidden.Index] = true; Frames("one is shown", 3); foreach (DbId id in on) Does(id, "cast", 1f, NoFade | Loop); Frames("another", 3); DbAnim.PoseSaid.Puts(on[0], 0, 0.6f); Frames("at another time", 2);
+        Ends(on[1]); Frames("one goes", 2); foreach ((DbId text, _) in texts) TextObjects.Of(text)!.ResetQuads(); Frames("nobody stands on them", 2); foreach (DbId id in on) Ends(id);
+    }
+
     private static readonly float[] Moments = [0f, 1e-6f, 0.1f, 0.25f, 0.2500001f, 0.3f, 0.4f, 0.5f, 0.5000059f, 0.55f, 0.63f, 0.7f, 0.75f, 0.9f, 0.99f, 1f];
+
+    /// <summary>Those who play nothing: one that grows for a while, one whose looks are on their way, and one who ends others on the walk that
+    /// steps them all, so that the list they stand in is another when he is done.</summary>
+    private void Awake()
+    {
+        DbId crate = Thing("tfo_crate"), rider = Thing("tfo_sword"), far = Thing("tfo_crate", new Vector3(4, 0, 0)); Rides(rider, crate, "tfo_crate"); Frames("at rest", 3);
+        DbAnim.SetVisualScale(crate, 2f, 0.25f); Frames("one grows", 12);
+        _at.Visual[far.Value] = (new Vector3(0, 0, 1), Quaternion.Identity, 2f, true); DbAnim.SetVisualTransformed(far); Frames("one is on its way", 4);
+        _at.Visual[far.Value] = (new Vector3(0, 0, 2), Quaternion.Identity, 2f, true); Frames("and goes on", 3); _at.Visual[far.Value] = (new Vector3(0, 0, 3), Quaternion.Identity, 2f, false); Frames("and is there", 3);
+        DbId[] row = [.. Enumerable.Range(0, 5).Select(k => One("pfo_small", new Vector3(k, 4, 0)))]; foreach (DbId id in row) Does(id, "pause", 1f, Loop); Frames("five wait", 2);
+        _then["donehit"] = id => { Ends(row[0]); Ends(row[2]); }; Does(row[4], null); Does(row[4], "hit", 4f, NoFade | Fades); Frames("two go as one ends", 24); _then.Clear();
+    }
 
     /// <summary>Every shape of a track at many moments, in full and as a blend, by the game's own step; and past its ends, asked for by hand.</summary>
     private void EveryTrack()
@@ -507,7 +587,7 @@ internal sealed unsafe partial class PoseScript
             DbId id = Make(name, new Vector3(0, 4, 0));
             int first = PartOf(id, 1);
             AnimDef all = SceneDb.ObjModel[id.Index]!.Anims[0];
-            all.TransTime = 1e9f;   // (so that a weight stays what it is put at)
+            all.TransTime = 1e9f; DbAnim.RestateClip(all);   // (so that a weight stays what it is put at)
             Does(id, "all", 1f, Loop | NoFade);
             foreach (bool curves in (bool[])[true, false])
             {

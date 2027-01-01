@@ -1633,6 +1633,12 @@ pub extern "C" fn cxrs_anim_pose_armed() -> u8 {
     u8::from(pose::armed())
 }
 
+/// See [`pose::rests`].
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_anim_pose_rests() -> u8 {
+    u8::from(pose::rests())
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_anim_pose_db_before(obj_id: u32, dt: f32) -> u8 {
     u8::from(pose::db_before(obj_id, dt))
@@ -1932,6 +1938,7 @@ mod tests {
     #[test]
     fn anim_p13_ffi_pose_and_motion() {
         assert_eq!(cxrs_anim_pose_armed(), 0);
+        assert_eq!(cxrs_anim_pose_rests(), 1);
         assert_eq!(
             unsafe {
                 cxrs_anim_pose_init(core::ptr::null_mut(), core::ptr::null_mut(), 0, core::ptr::null())

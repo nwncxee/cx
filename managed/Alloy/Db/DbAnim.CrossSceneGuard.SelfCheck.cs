@@ -248,7 +248,7 @@ public static unsafe partial class DbAnim
                 if (!wSide.IsNull) Drop(wSide);
                 SceneDestroyed(world);
                 SceneDestroyed(panel);
-                check.Expect(_serial.SceneFrame[world.Index] == 0 && _serial.SceneFrame[panel.Index] == 0,
+                check.Expect(AnimSerialState.SceneFrame[world.Index] == 0 && AnimSerialState.SceneFrame[panel.Index] == 0,
                              "SceneDestroyed clears the scene's animation pass serial before the slot is recycled");
                 SceneDb.Scenes.Free(world);
                 SceneDb.Scenes.Free(panel);

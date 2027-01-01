@@ -28,7 +28,11 @@ public static unsafe partial class DbAnim
             internal static Once Now
             {
                 get => new(_queueFull, _noBlock, _unbound, _events);
-                set => (_queueFull, _noBlock, _unbound, _events) = (value.QueueFull, value.NoBlock, value.Unbound, (EventPathState)value.Events);
+                set
+                {
+                    (_queueFull, _noBlock, _unbound, _events) = (value.QueueFull, value.NoBlock, value.Unbound, (EventPathState)value.Events);
+                    (_fullSaid.Queue, _fullSaid.Blocks) = (value.QueueFull != 0, value.NoBlock != 0);
+                }
             }
             internal static Once Never => new(0, 0, 0, new EventPathState());
         }
@@ -37,6 +41,8 @@ public static unsafe partial class DbAnim
         {
             public int Runs, Crossfades, Dropped, LookAts, Posed, Controllers, QueueFull, Unbound, NoBlock, Bezier, Traced, OffChannel, LitWrites, LitUncarried, Grafts, NoHead, Solved, Dispatched;
             public int Fired, Starts, Loops, Dones, NoFacade, Storms;
+            public int Steps, Twice, Idle, World, Held, Ungated, SkinOnly, Skinned, FoldSkips;
+            public long Gusts, Folds;
         }
 
         private static Counts Counted() => new()
@@ -44,6 +50,8 @@ public static unsafe partial class DbAnim
             Runs = _runs, Crossfades = _crossfades, Dropped = _dropped, LookAts = _lookAts, Posed = _posed, Controllers = _controllers, QueueFull = _queueFull, Unbound = _unbound, NoBlock = _noBlock, Bezier = _bezier,
             Traced = _traced, OffChannel = _offChannel, LitWrites = _litWrites, LitUncarried = _litUncarried, Grafts = _graftPosed, NoHead = _lookAtNoHead, Solved = _solved, Dispatched = _dispatched,
             Fired = _events.Fired, Starts = _events.Starts, Loops = _events.Loops, Dones = _events.Dones, NoFacade = _events.NoFacade, Storms = _events.Storms,
+            Steps = _objects, Twice = _skipped, Idle = _idle, World = AnimCensusState.WorldSteps, Held = AnimCensusState.WorldStepsHeld, Ungated = _census.UngatedWalks, SkinOnly = _skinOnly, Skinned = _skinned, FoldSkips = _foldSkipped,
+            Gusts = _gusts, Folds = HitFeed.Folds,
         };
 
         /// <summary>The rows of what happened since the last call; a kind that says what it said before is left out by the caller.</summary>
@@ -55,11 +63,14 @@ public static unsafe partial class DbAnim
             _had = now;
             yield return ("pose", Moving(live, "p", Pose, all));
             yield return ("runs", Moving(live, "r", Plays, all));
-            yield return ("rate", $"pass {_rate.Pass} of {_rate.WorldPass}, late {_rate.OverdueFlushes}, crowd {_rate.LastCreatures} then {_rate.SeenCreatures} x{ForCheck.F(_rate.CrowdScale)}, ranks {Root(_rate.Rank1MaxSq)}/{Root(_rate.Rank2MaxSq)}/{Root(_rate.Rank4MaxSq)}, player o{_rate.PlayerRoot}; {Moving(live, "b", Rate, all)}");
+            yield return ("rate", $"pass {RateState.It.Pass} of {RateState.It.WorldPass}, late {RateState.It.OverdueFlushes}, crowd {RateState.It.LastSeen} then {RateState.It.Seen} x{ForCheck.F(RateState.It.CrowdScale)}, ranks {Root(RateState.It.Rank1)}/{Root(RateState.It.Rank2)}/{Root(RateState.It.Rank4)}, player o{RateState.It.Player}; {Moving(live, "b", Rate, all)}");
             yield return ("driven", Moving(live, "d", Driven, all));
             yield return ("looks", Moving(live, "l", Looks, all));
             yield return ("marks", $"{Marks(SceneDb.Objects, 'o', all)}; {Marks(SceneDb.Parts, 'p', all)}");
-            yield return ("steps", $"{string.Join(' ', _active.Objects.AsSpan(0, _active.Count).ToArray())}; {Moving(live, "f", static i => $"o{i}={(uint)_flags[i]:x}{(_animAt[i] != 0 && _animAt[i] == _serial.SceneFrame[SceneDb.ObjScene[i].Index & 63] ? "" : " not reached")}", all, " ")}");
+            yield return ("steps", $"{string.Join(' ', ActiveForCheck())}; {Moving(live, "f", static i => $"o{i}={(uint)_flags[i]:x}{(_animAt[i] != 0 && _animAt[i] == AnimSerialState.SceneFrame[SceneDb.ObjScene[i].Index & 63] ? "" : " not reached")}", all, " ")}");
+            yield return ("beside", $"{Told([("stepped", now.Steps - had.Steps), ("twice", now.Twice - had.Twice), ("idle", now.Idle - had.Idle), ("of the world", now.World - had.World), ("held", now.Held - had.Held), ("ungated", now.Ungated - had.Ungated),
+                ("skin only", now.SkinOnly - had.SkinOnly), ("skinned", now.Skinned - had.Skinned), ("folds", now.Folds - had.Folds), ("left out", now.FoldSkips - had.FoldSkips), ("gusts", now.Gusts - had.Gusts)])}; "
+                + $"{Moving(live, "wake", Wakes, all)}; {Moving(live, "bones", Skins, all)}; {WorldImpulses.WakesForCheck()}; {AlloyWind.GustsForCheck()}");
             yield return ("counts", Told([("runs", now.Runs - had.Runs), ("posed", now.Posed - had.Posed), ("tracks", now.Controllers - had.Controllers), ("fading", now.Crossfades - had.Crossfades), ("dropped", now.Dropped - had.Dropped), ("bezier", now.Bezier - had.Bezier),
                 ("grafts", now.Grafts - had.Grafts), ("light writes", now.LitWrites - had.LitWrites), ("tracks for nobody", now.OffChannel - had.OffChannel), ("light tracks for nobody", now.LitUncarried - had.LitUncarried), ("unbound", now.Unbound - had.Unbound), ("no block", now.NoBlock - had.NoBlock),
                 ("overflows", now.QueueFull - had.QueueFull), ("traced", now.Traced - had.Traced), ("looks", now.LookAts - had.LookAts), ("no head", now.NoHead - had.NoHead), ("solved", now.Solved - had.Solved), ("dispatched", now.Dispatched - had.Dispatched),
@@ -106,7 +117,7 @@ public static unsafe partial class DbAnim
         }
 
         private static string Rate(int i)
-            => _rate.Band[i] == 0 && _rate.Held[i] == 0f && _rate.Due[i] == 0 ? "" : $"o{i} band {_rate.Band[i]} due {_rate.Due[i] - _rate.Pass} owes {ForCheck.F(_rate.Held[i])}{(_rate.OverduePass[i] == _rate.Pass ? " late" : "")}";
+            => _rate.Band[i] == 0 && _rate.Held[i] == 0f && _rate.Due[i] == 0 ? "" : $"o{i} band {_rate.Band[i]} due {_rate.Due[i] - RateState.It.Pass} owes {ForCheck.F(_rate.Held[i])}{(_rate.OverduePass[i] == RateState.It.Pass ? " late" : "")}";
 
         /// <summary>What an animation drives of an object's parts besides where they stand.</summary>
         private static string Driven(int i)
@@ -127,10 +138,29 @@ public static unsafe partial class DbAnim
             return said.Count == 0 ? "" : $"o{i} {(said.Count <= 6 ? string.Join(", ", said) : $"{said.Count} {TexRegistry.OracleHost.Digest(string.Join('\n', said))}: {said[0]}")}";
         }
 
+        /// <summary>Where an object was when it last blew on the grass and parted the mist.</summary>
+        private static string Wakes(int i)
+        {
+            bool blows = (SceneDb.ObjSeamFlags[i] & (uint)SeamFlag.Wind) != 0 && SceneDb.ObjSeamPrevPos[i].X != SceneDb.NoPrevPos, parts = SceneDb.ObjMistPrev[i].X != SceneDb.NoPrevPos;
+            return !blows && !parts ? "" : $"o{i}{(blows ? $" blew at {ForCheck.V(SceneDb.ObjSeamPrevPos[i])}" : "")}{(parts ? $" walked at {ForCheck.V(SceneDb.ObjMistPrev[i])}" : "")}";
+        }
+
+        /// <summary>The bones its skins are drawn with.</summary>
+        private static string Skins(int i)
+        {
+            int first = SceneDb.ObjPartFirst[i], n = _hasSkin[i] ? SceneDb.ObjPartCount[i] : 0;
+            var said = new List<string>();
+            for (int p = first; p < first + n; p++)
+                if (SceneDb.PartBoneBase[p] is >= 0 and int at)
+                    said.Add($"p{p - first} {ForCheck.Bits<Matrix4x4, float>((ReadOnlySpan<Matrix4x4>)AlloyRenderer.DbBoneStage(at / BoneCount), default)}");
+            return said.Count == 0 ? "" : $"o{i} {string.Join(' ', said)}";
+        }
+
         private static string Looks(int i)
         {
-            ref LookAtState s = ref _lookAt[i];
-            return !s.Active ? "" : $"o{i} by part {s.Head - SceneDb.ObjPartFirst[i]} at o{s.Target.Index}.{s.Target.Gen}{(s.Ending ? " ending" : "")} {ForCheck.Q(s.Rot)} x{ForCheck.F(s.Weight)} within {ForCheck.F(s.YawLimit)}/{ForCheck.F(s.PitchLimit)}/{ForCheck.F(s.MaxDist)}{(s.Aimed ? $" aimed {ForCheck.F(s.AimYaw)}/{ForCheck.F(s.AimPitch)}" : "")}";
+            ref StepLook s = ref _looks[i];
+            StepLooks on = _stepRows[i].Look;
+            return on == StepLooks.None ? "" : $"o{i} by part {s.Head.Index - SceneDb.ObjPartFirst[i]} at o{s.Target.Index}.{s.Target.Gen}{((on & StepLooks.Ending) != 0 ? " ending" : "")} {ForCheck.Q(s.Rot)} x{ForCheck.F(s.Weight)} within {ForCheck.F(s.YawLimit)}/{ForCheck.F(s.PitchLimit)}/{ForCheck.F(s.MaxDist)}{(s.Aimed != 0 ? $" aimed {ForCheck.F(s.AimYaw)}/{ForCheck.F(s.AimPitch)}" : "")}";
         }
 
         private static string Marks(DbTable t, char who, Action<string>? all)

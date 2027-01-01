@@ -134,14 +134,14 @@ internal static partial class WorldImpulses
                 SceneDb.SetAttachTo(hat.Index, body);
                 SceneDb.ObjMistPrev[hat.Index] = new Vector3(0f, 0f, 1.7f);
                 SceneDb.ObjWorld[hat.Index] = Matrix4x4.CreateTranslation(0.4f, 0f, 1.7f);
-                DbAnim.MovedMist(hat.Index);
+                DbAnim.StirsForCheck(hat.Index);
                 int hatWakes = ActiveWakeCount;
                 SceneDb.ObjMistPrev[body.Index] = new Vector3(0f, 0f, 0f);
                 SceneDb.ObjWorld[body.Index] = Matrix4x4.CreateTranslation(0.4f, 0f, 0f);
-                DbAnim.MovedMist(body.Index);
+                DbAnim.StirsForCheck(body.Index);
                 int bodyWakes = ActiveWakeCount;
                 check.Expect(hatWakes == 0 && bodyWakes == 1,
-                    $"DbAnim.MovedMist skips attached creature children (hatWakes={hatWakes}, rootWakes={bodyWakes})");
+                    $"a step skips attached creature children (hatWakes={hatWakes}, rootWakes={bodyWakes})");
             }
             finally
             {

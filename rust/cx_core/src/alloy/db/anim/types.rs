@@ -10,7 +10,7 @@ use crate::alloy::sims::{QuatXyzw, Vec3F};
 // Constants (Verus-visible integer constants)
 // ===========================================================================
 
-/// Maximum stacked animation runs per object (`DbAnim.MaxRuns`).
+/// Animation runs in a short block, the unit the run pool is counted in (`DbAnim.BlockRuns`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const ANIM_MAX_RUNS: usize = 8;
 

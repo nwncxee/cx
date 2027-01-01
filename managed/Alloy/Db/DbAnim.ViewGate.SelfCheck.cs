@@ -65,7 +65,7 @@ public static unsafe partial class DbAnim
 
     private static void Step(DbId obj, float dt)
     {
-        AdvanceScenePass(SceneDb.ObjScene[obj.Index]);
+        cxrs_steps_pass(_stepper, SceneDb.ObjScene[obj.Index].Index);
         _danglyDt = dt;
         StepObject(obj, dt, 0);
     }
@@ -290,6 +290,24 @@ public static unsafe partial class DbAnim
     }
 
     private static void ViewGatherLamps(Vector3 focus, float cubeDist) => ViewLook(null, focus, cubeDist);
+
+    private static void ViewBegin(in AlloyView wv)
+    {
+        _view.On = false;
+        if (!Matrix4x4.Invert(wv.View, out Matrix4x4 inv) || !Looks(in wv, in inv, out XformLooks looks)) return;
+        ViewLook(&looks, FrameInputs.HasFocus ? FrameInputs.Focus : inv.Translation, Shadows.CubeDist.V);
+    }
+
+    /// <summary>Holds objects against <paramref name="looks"/> from now on, when there are any, and against the lamps that can shade it, as a walk does.</summary>
+    private static void ViewLook(XformLooks* looks, Vector3 focus, float cubeDist)
+    {
+        Span<Vector3> at = FrameInputs.LocalLightPos.AsSpan();
+        fixed (Vector3* pos = at) fixed (float* reach = FrameInputs.LocalLightRange.AsSpan())
+        {
+            var lit = new XformLit { Pos = pos, Reach = reach, N = Math.Min(FrameInputs.LocalLightCount, at.Length), Far = cubeDist, Focus = focus };
+            cxrs_xforms_look(_xforms, looks, &lit);
+        }
+    }
 
     /// <summary>The game asking one object to step again, from inside the walk, gets that step. Oracle: the wave's 2 m/s.</summary>
     private static void ExternalAnimateSteps(Checker check, DbId world)

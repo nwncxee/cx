@@ -8,7 +8,7 @@ const STEP: usize = if cfg!(miri) { 23 } else { 1 };
 fn keys(t: Said) -> Keys {
     let mut floats = t.times.clone();
     floats.extend_from_slice(&t.values);
-    let track = Track { kind: t.kind, columns: t.columns, n: t.times.len() as u32, values: t.values.len() as u32, at: 0, curve: UNASKED, bezier: t.bezier.into(), varies: 1 };
+    let track = Track { kind: t.kind, columns: t.columns, n: t.times.len() as u32, values: t.values.len() as u32, at: 0, curve: UNASKED, straight: UNASKED, bezier: t.bezier.into(), varies: 1 };
     Keys { tracks: vec![track], floats, ..Keys::default() }
 }
 
@@ -136,4 +136,67 @@ fn the_curves_do_not_fail_on_any_keys() {
             assert!(segment(&times, 0.5) < n - 1);
         }
     }
+}
+
+/// The blend of two turns as the engine takes it, all of it anew each time.
+fn slerp(mut a: Quat, b: Quat, w: f32) -> Quat {
+    use crate::math::scalar::{acos_f32, sin_f32};
+    let dot = |a: Quat| a[3] * b[3] + a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let mut d = dot(a);
+    if 0.0 > d {
+        a = a.map(|c| -c);
+        d = dot(a);
+    }
+    let ang = if d.abs() < 1.0 { acos_f32(d.abs()) } else { 0.0 };
+    if ang == 0.0 {
+        return a;
+    }
+    let s = sin_f32(ang);
+    let (ka, kb) = (sin_f32(ang - w * ang) / s, sin_f32(w * ang) / s);
+    core::array::from_fn(|k| a[k] * ka + b[k] * kb)
+}
+
+/// What is kept of the way between two keys changes no bit of the turn, whichever side they are on and however near, and is worked out once.
+#[test]
+fn a_kept_way_is_as_one_made_anew() {
+    let mut seed = 0x2545_F491u32;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        (seed % 2001) as f32 / 1000.0 - 1.0
+    };
+    let mut at: Vec<Quat> = (0..12).map(|_| core::array::from_fn(|_| next())).map(|q: Quat| q.map(|c| c / q.iter().map(|c| c * c).sum::<f32>().sqrt())).collect();
+    at.extend([at[11], at[11].map(|c| -c), [0.0; 4], [f32::NAN; 4], [0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1e-4, 1.0], [0.0, 0.0, -3e-3, -1.0], [2.0, 0.0, 0.0, 0.0]]);
+    for columns in [4, 5] {
+        let times: Vec<f32> = (0..at.len()).map(|k| k as f32).collect();
+        let values: Vec<f32> = at.iter().flat_map(|q| q.iter().copied().chain((4..columns).map(|_| 9.0))).collect();
+        let mut k = keys(track(CTL_ORIENTATION, columns, &times, &values));
+        for _ in 0..2 {
+            for (a, two) in at.windows(2).enumerate() {
+                for w in [0.25, 0.5, 0.96875] {
+                    let (is, want) = (k.turn::<Std>(0, a as f32 + w, false), slerp(two[0], two[1], w));
+                    assert!(is.map(f32::to_bits) == want.map(f32::to_bits) || want.iter().zip(is).all(|(w, i)| w.is_nan() && i.is_nan()), "{a} {w}: {is:?}, want {want:?}");
+                }
+            }
+        }
+        assert_eq!(k.ways.len(), at.len());
+        assert!(k.takes() <= k.bytes(), "{} of {}", k.takes(), k.bytes());
+    }
+}
+
+/// Each track has its own ways, in whatever order they are asked for.
+#[test]
+fn ways_of_two_tracks_are_two() {
+    let times = [0.0, 1.0, 2.0];
+    let spin = |by: f32| -> Vec<f32> { (0..3).flat_map(|k| [0.0, 0.0, (by * k as f32).sin(), (by * k as f32).cos()]).collect() };
+    let (one, other) = (keys(track(CTL_ORIENTATION, 4, &times, &spin(0.2))), keys(track(CTL_ORIENTATION, 4, &times, &spin(0.7))));
+    let mut both = Keys { tracks: vec![one.tracks[0], Track { at: one.floats.len() as u32, ..other.tracks[0] }], floats: [&*one.floats, &*other.floats].concat(), ..Keys::default() };
+    let mut alone = [one, other];
+    for t in [1.5, 0.25, 0.75, 1.25] {
+        for k in [1, 0] {
+            assert_eq!(both.turn::<Std>(k, t, false), alone[k].turn::<Std>(0, t, false), "track {k} at {t}");
+        }
+    }
+    assert_eq!(both.ways.len(), 6);
 }

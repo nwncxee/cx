@@ -32,7 +32,7 @@ public static unsafe partial class DbAnim
     /// numbers the period line and the one diagnostic reports.</summary>
     private sealed class StitchState
     {
-        public readonly bool[] Due = new bool[SceneDb.MaxObjects];
+        public readonly Stitches Due = default;
         /// <summary>Per part, the skin the palette must use instead of its model's -- the stitched table,
         /// whose bone names are the composition's and whose weights were unified.</summary>
         public readonly SkinDef?[] Skin = new SkinDef?[SceneDb.MaxParts];

@@ -6,7 +6,7 @@
 
 use alloc::boxed::Box;
 
-use cx_core::alloy::db::transforms::{Ask, Event, Gate, Head, Level, Looks, Row, Shell, View, World, Xforms, ask};
+use cx_core::alloy::db::transforms::{Ask, Event, Gate, Head, Level, Looks, Row, Shell, View, World, Xforms};
 use cx_core::alloy::tails::types::CullPlanePod;
 use cx_host::services::alloy::transforms::live;
 
@@ -14,8 +14,8 @@ use crate::{laid_out, layout};
 
 /// The step, and the scene it goes over.
 pub struct Transforms {
-    of: Xforms,
-    world: World,
+    pub(super) of: Xforms,
+    pub(super) world: World,
 }
 
 /// The lamps a view may be lit by: `n` places and reaches, how far from `focus` one may be.
@@ -80,15 +80,7 @@ fn row(t: &Transforms, i: i32) -> Option<usize> {
     usize::try_from(i).ok().filter(|&i| i < t.world.object_count)
 }
 
-/// Composes object `i`: see [`Xforms::one`]. What C# is asked, or 0 when it is done.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_xforms_one(t: *mut Transforms, i: i32, why: u8, way: u8) -> i32 {
-    // SAFETY: the module's.
-    let t = unsafe { &mut *t };
-    row(t, i).map_or(ask::NOTHING, |i| t.of.one(&t.world, i, why, way))
-}
-
-/// Whether [`cxrs_xforms_one`] would find nothing to do for object `i`: see [`Xforms::rests`].
+/// Whether there would be nothing to do if object `i` was composed: see [`Xforms::rests`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_xforms_rests(t: *mut Transforms, i: i32) -> u8 {
     // SAFETY: the module's.
@@ -96,36 +88,12 @@ pub unsafe extern "C" fn cxrs_xforms_rests(t: *mut Transforms, i: i32) -> u8 {
     row(t, i).map_or(0, |i| u8::from(t.of.rests(&t.world, i)))
 }
 
-/// Composes what was marked, then the object `then` unless that is 0: see [`Xforms::pending`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_xforms_pending(t: *mut Transforms, interface: f32, then: u32) -> i32 {
-    // SAFETY: the module's.
-    let t = unsafe { &mut *t };
-    t.of.pending(&t.world, interface, (then != 0).then_some(then))
-}
-
-/// See [`Xforms::settle`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_xforms_settle(t: *mut Transforms, interface: f32) -> i32 {
-    // SAFETY: the module's.
-    let t = unsafe { &mut *t };
-    t.of.settle(&t.world, interface)
-}
-
-/// For checks: whether [`cxrs_xforms_settle`] would do nothing.
+/// For checks: whether [`Xforms::settle`] would do nothing.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_xforms_settled(t: *const Transforms, interface: f32) -> u8 {
     // SAFETY: the module's.
     let t = unsafe { &*t };
     u8::from(t.of.settled(&t.world, interface))
-}
-
-/// Goes on with the answer C# wrote where the question was.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_xforms_answered(t: *mut Transforms) -> i32 {
-    // SAFETY: the module's.
-    let t = unsafe { &mut *t };
-    t.of.answered(&t.world)
 }
 
 /// Row `i` is a new object's: see [`Xforms::seat`].
@@ -166,16 +134,6 @@ pub unsafe extern "C" fn cxrs_xforms_set_levels(t: *mut Transforms, i: i32, leve
     let t = unsafe { &mut *t };
     if let Some(i) = row(t, i) {
         t.of.set_levels(i, levels);
-    }
-}
-
-/// See [`Xforms::choose_levels`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_xforms_choose_levels(t: *mut Transforms, scene: i32, x: f32, y: f32, z: f32, enabled: u8, reach: f32, band: f32) {
-    // SAFETY: the module's.
-    let t = unsafe { &mut *t };
-    if let Ok(scene) = usize::try_from(scene) {
-        t.of.choose_levels(&t.world, scene, [x, y, z], enabled != 0, reach, band);
     }
 }
 
@@ -230,9 +188,30 @@ mod tests {
     use alloc::vec::Vec;
     use core::ptr::{null, null_mut};
     use cx_core::alloy::db::record_table::RecordTable;
+    use cx_core::alloy::db::transforms::ask;
 
     const OBJECTS: usize = 6;
     const PARTS: usize = 12;
+
+    // what the step of an animated object calls
+
+    unsafe fn pending(t: *mut Transforms, interface: f32, then: u32) -> i32 {
+        // SAFETY: as every call here.
+        let t = unsafe { &mut *t };
+        t.of.pending(&t.world, interface, (then != 0).then_some(then))
+    }
+
+    unsafe fn settle(t: *mut Transforms, interface: f32) -> i32 {
+        // SAFETY: as above.
+        let t = unsafe { &mut *t };
+        t.of.settle(&t.world, interface)
+    }
+
+    unsafe fn answered(t: *mut Transforms) -> i32 {
+        // SAFETY: as above.
+        let t = unsafe { &mut *t };
+        t.of.answered(&t.world)
+    }
 
     #[test]
     fn the_calls_as_csharp_makes_them() {
@@ -297,7 +276,7 @@ mod tests {
             let view = view.assume_init();
             // no such rows
             for i in [-1, OBJECTS as i32, i32::MIN, i32::MAX] {
-                assert_eq!((cxrs_xforms_one(t, i, 0, 0), cxrs_xforms_rests(t, i)), (ask::NOTHING, 0));
+                assert_eq!(cxrs_xforms_rests(t, i), 0);
                 cxrs_xforms_seat(t, i);
                 cxrs_xforms_let_go(t, i);
                 cxrs_xforms_new_tree(t, i, i, i);
@@ -312,7 +291,7 @@ mod tests {
             }
             world.obj_attach_to.cast_mut().add(h).write(man);
             world.obj_attach_part.cast_mut().add(h).write(first as i32 + 1);
-            assert_eq!((cxrs_xforms_settled(t, 1.0), cxrs_xforms_settle(t, 1.0), cxrs_xforms_settled(t, 1.0)), (0, ask::NOTHING, 1));
+            assert_eq!((cxrs_xforms_settled(t, 1.0), settle(t, 1.0), cxrs_xforms_settled(t, 1.0)), (0, ask::NOTHING, 1));
             assert_eq!((*world.obj_pos.add(h), *world.obj_sphere.add(h)), ([m as f32, 0.0, 2.0], [m as f32, 0.0, 2.0, 1.0]));
             assert_eq!((cxrs_xforms_rests(t, m as i32), cxrs_xforms_rests(t, h as i32)), (1, 1));
             let head = &raw const *view.head;
@@ -321,17 +300,18 @@ mod tests {
             // a question, its answer, and an answer to none
             shells.add(h).cast::<u64>().write(77);
             world.obj_attach_to.cast_mut().add(h).write(0);
-            assert_eq!(cxrs_xforms_pending(t, 1.0, hat), ask::BEHAVIOUR);
+            assert_eq!(pending(t, 1.0, hat), ask::BEHAVIOUR);
             assert_eq!(((*head).ask.obj, (*head).ask.word), (h as i32, 77));
             (*view.head).ask.part = i32::MAX;
-            assert_eq!((cxrs_xforms_answered(t), (*head).no_part, cxrs_xforms_answered(t)), (ask::NOTHING, 1, ask::NOTHING));
-            assert_eq!(cxrs_xforms_pending(t, 1.0, u32::MAX), ask::NOTHING);
+            assert_eq!((answered(t), (*head).no_part, answered(t)), (ask::NOTHING, 1, ask::NOTHING));
+            assert_eq!(pending(t, 1.0, u32::MAX), ask::NOTHING);
             cxrs_xforms_new_tree(t, m as i32, first as i32, i32::MAX);
 
             cxrs_xforms_set_levels(t, m as i32, 3);
             ((*view.levels.add(m)).near, (*view.levels.add(m)).far) = (5.0, 9.0);
-            for (scene, y) in [(-1, 0.0), (99, 50.0), (1, -100.0)] {
-                cxrs_xforms_choose_levels(t, scene, 0.0, y, 0.0, 1, 1.0, 0.0);
+            for (scene, y) in [(99, 50.0), (1, -100.0)] {
+                let t = &mut *t;
+                t.of.choose_levels(&t.world, scene, [0.0, y, 0.0], true, 1.0, 0.0);
             }
             assert_eq!((*world.obj_lod_shown.add(m), (*head).lod_n, *view.lod_list), (1, 1, m as i32));
 

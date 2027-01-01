@@ -746,7 +746,7 @@ internal static partial class RecipeOracle
         {
             Lighting.Fadeout.V = 0;
             ModelDef f = Flame("orc_slow");
-            f.Anims[0].TransTime = 0.5f;
+            f.Anims[0].TransTime = 0.5f; DbAnim.RestateClip(f.Anims[0]);
             SceneDb.SceneAnimOn[_world.Index] = true;
             _rig!.Animates = true;
             LightmapBake.LightsForCheck.Charted = true;

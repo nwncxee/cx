@@ -25,7 +25,18 @@ public static unsafe partial class DbAnim
 {
     /// <summary>The behaviour the game gave each object (<c>Gob+0x450</c>, <c>Gob::SetBehavior</c>). A facade
     /// mirrors the word at that offset for the game's direct reads; this is the column the solve uses.</summary>
-    private static readonly nint[] _behavior = new nint[SceneDb.MaxObjects];
+    private static readonly BehaviorColumn _behavior = new();
+
+    /// <summary>The words, and beside each in the step's own row whether there is one.</summary>
+    private sealed class BehaviorColumn
+    {
+        private readonly nint[] _words = new nint[SceneDb.MaxObjects];
+        internal nint this[int i]
+        {
+            get => _words[i];
+            set => (_words[i], _stepRows[i].Behaves) = (value, value != 0);
+        }
+    }
 
     /// <summary>Per-object resolved <see cref="DbBehaviorKind"/>, populated in <see cref="SetBehavior"/> and
     /// cleared whenever <see cref="_behavior"/> is zeroed so per-frame HUD control steps skip vtable scans.</summary>

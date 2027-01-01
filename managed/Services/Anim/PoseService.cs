@@ -189,6 +189,7 @@ public sealed unsafe class PoseService : IExtenderService
         {
             DbAnim.PoseBefore = &DbBefore;
             DbAnim.PoseAfter = &DbAfter;
+            DbAnim.Layer.Rests = &RustHost.AnimPoseRests;
         }
         UpperBody.Install(log, hooks);
         Footfall.Install(log, hooks);

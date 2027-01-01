@@ -868,6 +868,9 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_anim_pose_init(nint hooks, nint frames, byte dbMode, PoseDbVtable* vtbl);
 
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
+    private static extern byte cxrs_anim_pose_rests();
+
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_anim_pose_db_before(uint objId, float dt);
 
@@ -901,6 +904,7 @@ public static unsafe partial class RustHost
             return cxrs_anim_pose_init(hooks.RustHandle, FrameRegistry.Global.RustHandle, dbMode ? (byte)1 : (byte)0, pv) != 0;
     }
 
+    internal static bool AnimPoseRests() => cxrs_anim_pose_rests() != 0;
     internal static bool AnimPoseDbBefore(uint objId, float dt) => cxrs_anim_pose_db_before(objId, dt) != 0;
     internal static bool AnimPoseDbAfter(uint objId, float dt) => cxrs_anim_pose_db_after(objId, dt) != 0;
     internal static bool AnimPoseSwaps(IntPtr gob) => cxrs_anim_pose_swaps(gob) != 0;

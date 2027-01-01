@@ -11,24 +11,14 @@ namespace CX.Alloy.Db;
 /// time, so the head eases dt/0.25 of the way, measured in the head part's PARENT frame.</summary>
 public static unsafe partial class DbAnim
 {
-    private struct LookAtState
+    private static void LookAtClear(int i)
     {
-        internal DbId Target;
-        internal int Head, TargetPart;
-        internal float YawLimit, PitchLimit, MaxDist;
-        internal bool Active, Ending;
-        /// <summary>Where the eased head is: the generated track's first key, carried between steps.</summary>
-        internal Quaternion Rot;
-        /// <summary>The look's share over the animation's head pose while it fades out after the end.</summary>
-        internal float Weight;
-        /// <summary>An aim handed in for the next step (<see cref="LookAtAim"/>), in degrees.</summary>
-        internal bool Aimed;
-        internal float AimYaw, AimPitch;
+        cxrs_steps_look_clear(_stepper, i);
+        _lookedAt.Remove(i);
     }
 
-    private static readonly LookAtState[] _lookAt = new LookAtState[SceneDb.MaxObjects];
-
-    private static void LookAtClear(int i) => _lookAt[i] = default;
+    /// <summary>What the part that somebody looks at is called, by who looks, so that it is found again when whom it belongs to has other clothes on.</summary>
+    private static readonly System.Collections.Generic.Dictionary<int, string> _lookedAt = [];
 
     private static void LookAtBegin(DbId obj, DbId target, string? ownPart, string? targetPart,
                                    float yawLimitDeg, float pitchLimitDeg, float maxDistance)
@@ -49,81 +39,34 @@ public static unsafe partial class DbAnim
     private static void LookAtBeginParts(DbId obj, DbId target, int head, int at,
                                          float yawLimitDeg, float pitchLimitDeg, float maxDistance)
     {
-        int i = obj.Index;
         // The engine returns without building anything when either part is missing, and so does this.
         if (head < 0 || at < 0) { _lookAtNoHead++; return; }
-        ref LookAtState s = ref _lookAt[i];
-        s.Target = target;
-        s.Head = head;
-        s.TargetPart = at;
-        RustP18LookAtLimits lim = RustHost.P18DbAnimLookAtLimits(yawLimitDeg, pitchLimitDeg, maxDistance);
-        s.YawLimit = lim.YawLimit;
-        s.PitchLimit = lim.PitchLimit;
-        s.MaxDist = lim.MaxDist;
-        // a new look starts from the head as it is now, and a look begun while one is fading picks up there
-        if (!s.Active || s.Ending) s.Rot = SceneDb.PartRot[head];
-        s.Active = true;
-        s.Ending = false;
-        s.Weight = 1f;
+        _lookedAt[obj.Index] = SceneDb.PartModel[at]!.Nodes[SceneDb.PartNode[at]].Name;
+        cxrs_steps_look_begin(_stepper, obj.Index, target, SceneDb.Parts.IdAt(head), SceneDb.Parts.IdAt(at), yawLimitDeg, pitchLimitDeg, maxDistance);
     }
 
+    /// <summary>The engine holds the head where it is and fades the run out; the animation's own pose takes it back.</summary>
     private static void LookAtEnd(DbId obj)
     {
-        if (!SceneDb.Objects.Valid(obj)) return;
-        ref LookAtState s = ref _lookAt[obj.Index];
-        if (!s.Active) return;
-        // the engine holds the head where it is and fades the run out; the animation's own pose takes it back
-        s.Ending = true;
-        Moved(obj.Index);
+        if (SceneDb.Objects.Valid(obj)) cxrs_steps_look_end(_stepper, obj.Index);
     }
 
     private static int _lookAtNoHead;
 
-    /// <summary>One look-at step, after the queue advance so it writes over the animation's head pose, as the
-    /// engine's index-0 add-in run does.</summary>
-    private static bool LookAtStep(DbId obj, float dt)
+    /// <summary>Where the head, part <paramref name="head"/> of object <paramref name="i"/>, is to be turned to so that it looks at part
+    /// <paramref name="at"/>, in the frame its local rotation lives in. When that part is gone (-1), for whom it was of is another model now, it is
+    /// the one of the same name; nowhere when there is none.</summary>
+    private static bool Aims(int i, int head, int at, out float yaw, out float pitch)
     {
-        int i = obj.Index;
-        ref LookAtState s = ref _lookAt[i];
-        if (!s.Active) return true;
-        float ease = RustHost.P18DbAnimLookAtEase(dt);
-        if (s.Ending)
+        yaw = pitch = 0f;
+        if (at < 0)
         {
-            RustP18LookAtFadeOut f = RustHost.P18DbAnimLookAtFadeStep(s.Weight, dt);
-            s.Weight = f.Weight;
-            if (f.Finished != 0 || (uint)s.Head >= (uint)SceneDb.MaxParts || !SceneDb.Parts.LiveAt(s.Head))
-            { s.Active = false; s.Ending = false; Moved(i); return true; }
-            SceneDb.PartRot[s.Head] = Slerp(SceneDb.PartRot[s.Head], s.Rot, s.Weight);
-            SceneDb.TouchPart(s.Head, Dirty.Anim);
-            Moved(i);
-            return true;
+            at = PartByName(_looks[i].Target, _lookedAt.GetValueOrDefault(i));
+            if (at < 0) return false;
+            _looks[i].At = SceneDb.Parts.IdAt(at);
         }
-        if (!SceneDb.Objects.Valid(s.Target)) { s.Ending = true; return true; }
-
-        // Control's first act: the distance between the two OBJECTS, and the run deactivates past the limit.
-        if (s.MaxDist > 0f
-            && (SceneDb.ObjPos[s.Target.Index] - SceneDb.ObjPos[i]).Length() > s.MaxDist)
-        { s.Ending = true; return true; }
-
-        int head = s.Head;
-        if ((uint)head >= (uint)SceneDb.MaxParts || !SceneDb.Parts.LiveAt(head)
-            || !SceneDb.Parts.LiveAt(s.TargetPart)) { s.Ending = true; return true; }
-        _lookAts++;
-
-        float yaw, pitch;
-        if (s.Aimed) { yaw = s.AimYaw; pitch = s.AimPitch; s.Aimed = false; }
-        else
-        {
-            // The aim, in the frame the head part's local rotation lives in.
-            if (!ParentInv(i, head, out Matrix4x4 upInv)) return true;
-            Vector3 at = Vector3.Transform(Translation(SceneDb.PartWorld[s.TargetPart]), upInv);
-            if (!Angles(at - SceneDb.PartPos[head], out yaw, out pitch)) return true;
-        }
-        s.Rot = RustHost.P18DbAnimLookAtStepRot(s.Rot, yaw, pitch, s.YawLimit, s.PitchLimit, ease);
-        SceneDb.PartRot[head] = s.Rot;
-        SceneDb.TouchPart(head, Dirty.Anim);
-        Moved(i);
-        return true;
+        return ParentInv(i, head, out Matrix4x4 upInv)
+            && Angles(Vector3.Transform(Translation(SceneDb.PartWorld[at]), upInv) - SceneDb.PartPos[head], out yaw, out pitch);
     }
 
     /// <summary>The inverse of the frame the head part's local rotation lives in: its parent part's, or the object's.</summary>
@@ -144,9 +87,8 @@ public static unsafe partial class DbAnim
     {
         yaw = pitch = 0f;
         if (!SceneDb.Objects.Valid(obj)) return false;
-        ref LookAtState s = ref _lookAt[obj.Index];
-        if (!s.Active || s.Ending || (uint)s.Head >= (uint)SceneDb.MaxParts || !SceneDb.Parts.LiveAt(s.Head)
-            || !ParentInv(obj.Index, s.Head, out Matrix4x4 inv)) return false;
+        ref StepLook s = ref _looks[obj.Index];
+        if (!LookingAt(obj) || !SceneDb.Parts.Valid(s.Head) || !ParentInv(obj.Index, s.Head.Index, out Matrix4x4 inv)) return false;
         return Angles(Vector3.TransformNormal(worldDir, inv), out yaw, out pitch);
     }
 
@@ -154,19 +96,9 @@ public static unsafe partial class DbAnim
     public static void LookAtAim(DbId obj, float yaw, float pitch)
     {
         if (!SceneDb.Objects.Valid(obj)) return;
-        ref LookAtState s = ref _lookAt[obj.Index];
-        s.Aimed = true; s.AimYaw = yaw; s.AimPitch = pitch;
+        ref StepLook s = ref _looks[obj.Index];
+        s.Aimed = 1; s.AimYaw = yaw; s.AimPitch = pitch;
     }
 
     private static Vector3 Translation(in Matrix4x4 m) => new(m.M41, m.M42, m.M43);
-
-    /// <summary><c>slerp</c> @0x5b6500, transcribed so the blend is bit-identical: the shortest arc by negating the FIRST argument, the engine's
-    /// two exact escapes, and no renormalisation.</summary>
-    private static Quaternion Slerp(Quaternion a, Quaternion b, float w)
-    {
-        CX.Engine.Quat r = AnimKeys.Slerp(
-            new CX.Engine.Quat { W = a.W, X = a.X, Y = a.Y, Z = a.Z },
-            new CX.Engine.Quat { W = b.W, X = b.X, Y = b.Y, Z = b.Z }, w);
-        return new Quaternion(r.X, r.Y, r.Z, r.W);
-    }
 }

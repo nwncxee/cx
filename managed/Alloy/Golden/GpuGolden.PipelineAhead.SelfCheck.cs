@@ -23,8 +23,10 @@ internal static partial class GpuGolden
         PipelineDesc plus = BlendDesc(vs, fs, "golden ahead", Format.Rgba16F, BlendFactor.One, BlendFactor.One),
                      over = BlendDesc(vs, fs, "golden ahead", Format.Rgba8, BlendFactor.SrcAlpha, BlendFactor.OneMinusSrcAlpha);
         VkStatus early = vk.CreatePipelineAsync(plus, out PipelineId first), beside = vk.CreatePipelineAsync(over, out PipelineId second);
-        check.Expect(early == VkStatus.NotYet && beside == VkStatus.NotYet && first.IsNull && second.IsNull,
-            $"no pipeline is linked before a worker has compiled the stages: {early}, {beside}");
+        check.Expect(early == VkStatus.NotYet && first.IsNull, $"no pipeline is linked before a worker has compiled the stages: {early}");
+        // the worker may be done with them between the two asks; what comes then is linked from its parts, which the count of the frame's own below says
+        check.Expect(beside == (second.IsNull ? VkStatus.NotYet : VkStatus.Ok), $"the other, asked for beside it, comes when they are there and not before: {beside}");
+        if (!second.IsNull) vk.Destroy(second);
         for (int i = 0; i < 2000 && vk.CreatePipelineAsync(plus, out first).AskAgain(); i++)
             BlockingWait.Sleep(5, "the ahead golden waits for the worker's parts");
         VkStatus then = vk.CreatePipelineAsync(over, out second);

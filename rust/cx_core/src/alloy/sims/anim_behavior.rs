@@ -225,34 +225,68 @@ pub fn anim_key_sample(times: &[f32], t: f32) -> AnimKeyResult {
     }
 }
 
+/// What [`anim_slerp`] takes of its two ends whatever the share is: an arc cosine and a sine.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub struct SlerpWay {
+    /// How far they are apart; 0 when it is the first all the way.
+    angle: f32,
+    /// The sine of that, below 0 when the first is taken from its other side.
+    sine: f32,
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+impl SlerpWay {
+    /// None that [`Self::of`] gives.
+    pub const UNMADE: Self = Self { angle: -1.0, sine: 0.0 };
+
+    #[inline]
+    pub fn of(a: QuatWxyz, b: QuatWxyz) -> Self {
+        let mut d = behavior_quat_dot(a, b);
+        let mut side = 1.0;
+        if 0.0 > d {
+            side = -1.0;
+            d = behavior_quat_dot(negated(a), b);
+        }
+        let ad = abs_f32(d);
+        if !(ad < 1.0) {
+            return Self { angle: 0.0, sine: side };
+        }
+        let angle = acos_f32(ad);
+        if angle == 0.0 { Self { angle, sine: side } } else { Self { angle, sine: side * sin_f32(angle) } }
+    }
+
+    /// `w` of the way from `a` to `b`, which it is of.
+    #[inline]
+    pub fn at(self, a: QuatWxyz, b: QuatWxyz, w: f32) -> QuatWxyz {
+        let a = if self.sine < 0.0 { negated(a) } else { a };
+        let ang = self.angle;
+        if ang == 0.0 {
+            return a;
+        }
+        let s = abs_f32(self.sine);
+        let ka = sin_f32(ang - w * ang) / s;
+        let kb = sin_f32(w * ang) / s;
+        QuatWxyz {
+            w: a.w * ka + b.w * kb,
+            x: a.x * ka + b.x * kb,
+            y: a.y * ka + b.y * kb,
+            z: a.z * ka + b.z * kb,
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[inline]
+fn negated(q: QuatWxyz) -> QuatWxyz {
+    QuatWxyz { w: -q.w, x: -q.x, y: -q.y, z: -q.z }
+}
+
 /// Engine `slerp(Quaternion a, Quaternion const& b, float w)` (`AnimKeys.Slerp` / `BehaviorMath.Slerp`).
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-pub fn anim_slerp(mut a: QuatWxyz, b: QuatWxyz, w: f32) -> QuatWxyz {
-    let mut d = behavior_quat_dot(a, b);
-    if 0.0 > d {
-        a.w = -a.w;
-        a.x = -a.x;
-        a.y = -a.y;
-        a.z = -a.z;
-        d = behavior_quat_dot(a, b);
-    }
-    let ad = abs_f32(d);
-    if !(ad < 1.0) {
-        return a;
-    }
-    let ang = acos_f32(ad);
-    if ang == 0.0 {
-        return a;
-    }
-    let s = sin_f32(ang);
-    let ka = sin_f32(ang - w * ang) / s;
-    let kb = sin_f32(w * ang) / s;
-    QuatWxyz {
-        w: a.w * ka + b.w * kb,
-        x: a.x * ka + b.x * kb,
-        y: a.y * ka + b.y * kb,
-        z: a.z * ka + b.z * kb,
-    }
+pub fn anim_slerp(a: QuatWxyz, b: QuatWxyz, w: f32) -> QuatWxyz {
+    SlerpWay::of(a, b).at(a, b, w)
 }
 
 #[cfg_attr(verus_keep_ghost, verifier::external)]

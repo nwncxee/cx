@@ -20,9 +20,12 @@ public static unsafe partial class DbAnim
     internal sealed class ForCheck : IDisposable
     {
         private readonly ExtenderLog? _logWas = _log;
-        private readonly (RateState, AnimCensusState, LodPeriodState) _states = (_rate, _census, _lodPeriod);
+        private readonly StepRate _rateWas = *_steps.Rate;
+        private readonly LodPeriodState _lodWas = _lodPeriod;
+        private readonly int _ungatedWas = _census.UngatedWalks;
+        private readonly (byte Band, int Due, int Overdue, float Held)[] _rates = [.. Enumerable.Range(0, SceneDb.MaxObjects).Select(static i => (_rate.Band[i], _rate.Due[i], _rate.OverduePass[i], _rate.Held[i]))];
         private readonly XformGate _gateWas = *_place.Gate;
-        private readonly bool[] _litWas = [.. _view.HasLight];
+        private readonly StepLight[] _litWas = [.. Enumerable.Range(0, SceneDb.MaxObjects).Select(static i => _stepRows[i].Light)];
         private readonly (Vector3, long, float, float, bool) _was = (_head->LodEye, _head->LodMark, _head->Interface, TestGuiScale, _controlResolved);
         private readonly (nint, bool) _lod = ((nint)_lodScale, _lodResolved);
         private readonly nint[] _controls = [.. _control];
@@ -44,9 +47,15 @@ public static unsafe partial class DbAnim
         internal ForCheck(Action<string> say)
         {
             _log = new ExtenderLog { Tap = say };
-            (_rate, _census, _lodPeriod) = (new RateState(), new AnimCensusState(), new LodPeriodState());
+            *_steps.Rate = new StepRate { CrowdScale = 1f, Rank1 = float.PositiveInfinity, Rank2 = float.PositiveInfinity, Rank4 = float.PositiveInfinity };
+            _census.Clear();
+            _lodPeriod = new LodPeriodState();
+            for (int i = 0; i < SceneDb.MaxObjects; i++)
+            {
+                (_rate.Band[i], _rate.Due[i], _rate.OverduePass[i], _rate.Held[i]) = (0, 0, 0, 0f);
+                _stepRows[i].Light = StepLight.None;
+            }
             *_place.Gate = default;
-            Array.Clear(_view.HasLight);
             ForgetPeriod();
             (_head->LodEye, _head->LodMark) = (new Vector3(float.NaN), -1);
             _head->Interface = 1f;
@@ -77,19 +86,24 @@ public static unsafe partial class DbAnim
         {
             _dirtyUpTo = 0;
             _partDirtyUpTo = 0;
-            _active.DirtyTakes = -1;
-            _active.DirtyUpTo = 0;
+            cxrs_steps_look_again(_stepper);
             _foldedAt = -1;
             (_foldStamp.Clock, _foldStamp.Composes) = (-1, -1);
-            Array.Clear(_serial.SceneFrame, 0, 64);
+            AnimSerialState.SceneFrame.AsSpan(0, 64).Clear();
         }
 
         public void Dispose()
         {
             _log = _logWas;
-            (_rate, _census, _lodPeriod) = _states;
+            *_steps.Rate = _rateWas;
+            _census.Clear();
+            (_census.UngatedWalks, _lodPeriod) = (_ungatedWas, _lodWas);
+            for (int i = 0; i < SceneDb.MaxObjects; i++)
+            {
+                (_rate.Band[i], _rate.Due[i], _rate.OverduePass[i], _rate.Held[i]) = _rates[i];
+                _stepRows[i].Light = _litWas[i];
+            }
             *_place.Gate = _gateWas;
-            _litWas.CopyTo(_view.HasLight, 0);
             ForgetPeriod();
             (_head->LodEye, _head->LodMark, _head->Interface, TestGuiScale, _controlResolved) = _was;
             _controls.CopyTo(_control, 0);
@@ -113,6 +127,18 @@ public static unsafe partial class DbAnim
         {
             ComposesBy.Clear();
             (_head->LodSwaps, _head->LodHeld, _head->LodSettled) = (0, 0, 0);
+        }
+
+        /// <summary>Does object <paramref name="i"/> sit a step out? What a step asks before anything else, once more for the table.</summary>
+        private static bool OutOfView(int i)
+        {
+            if (!_view.On) return false;
+            if (_stepRows[i].Light != StepLight.None)
+            {
+                bool moves = Enumerable.Range(SceneDb.ObjPartFirst[i], SceneDb.ObjPartCount[i]).Any(static p => DbInputs.IsLight(p) && LitMoving(p));
+                if (moves || (LightmapBake.SettlingClose && !SettledIndex(i))) return false;
+            }
+            return cxrs_xforms_out_of_view(_xforms, i) != 0;
         }
 
         // ---- what the engine would answer ----
@@ -247,16 +273,18 @@ public static unsafe partial class DbAnim
             Tell();
             yield return ("snapped", Told([("snaps", now.Snaps - had.Snaps), ("carried", now.Carried - had.Carried), ("unchanged", now.Unchanged - had.Unchanged), ("off a behaviour", now.Behaviours - had.Behaviours), ("foreign", now.ForeignOnes - had.ForeignOnes),
                 ("text offsets", now.Texts - had.Texts), ("on a graft", now.Grafts - had.Grafts), ("cycles", now.Cycle - had.Cycle), ("too deep", now.Deep - had.Deep), ("carries too deep", now.TooDeep - had.TooDeep), ("no part", now.BadPart - had.BadPart), ("reanchored", now.Reanchored - had.Reanchored)]));
-            yield return ("stepped", Told([("stepped", now.Objects - had.Objects), ("twice", now.Skipped - had.Skipped), ("idle", now.Idle - had.Idle), ("held", _census.WorldStepsHeld), ("of the world", _census.WorldSteps), ("ungated", _census.UngatedWalks), ("world passes", _census.WorldAnimates),
-                ("panel passes", _census.PanelAnimates), ("skin only", now.SkinOnly - had.SkinOnly), ("skinned", now.Skinned - had.Skinned), ("deferred", _rate.Deferred), ("no camera", _rate.NoCamera), ("rigid", _rate.Rigid)])
-                         + $"; {List([.. live.Where(static i => _runN[i] != 0 || _behavior[i] != 0 || _active.Pos[i] != 0).Select(Poses)], all, " | ")}");
+            yield return ("stepped", Told([("stepped", now.Objects - had.Objects), ("twice", now.Skipped - had.Skipped), ("idle", now.Idle - had.Idle), ("held", AnimCensusState.WorldStepsHeld), ("of the world", AnimCensusState.WorldSteps), ("ungated", _census.UngatedWalks), ("world passes", AnimCensusState.WorldAnimates),
+                ("panel passes", AnimCensusState.PanelAnimates), ("skin only", now.SkinOnly - had.SkinOnly), ("skinned", now.Skinned - had.Skinned), ("deferred", RateState.It.Deferred), ("no camera", RateState.It.NoCamera), ("rigid", RateState.It.Rigid)])
+                         + $"; {List([.. live.Where(static i => _runN[i] != 0 || _behavior[i] != 0 || _stepRows[i].ActiveAt != 0).Select(Poses)], all, " | ")}");
             yield return ("gate", Gate(live, all));
             yield return ("levels", Levels(live, now.Lod - had.Lod, all));
-            yield return ("lists", $"active {string.Join(' ', _active.Objects.AsSpan(0, _active.Count).ToArray())}, skins owed {_skinDue.Count}, flags {Moving(live, "f", static i => $"o{i}={(uint)_flags[i]:x}{(Marked(i, XformMark.Travels) ? "+travels" : "")}{(_rows[i].Carried != 0 ? "+carries" : "")}", all, " ")}");
+            yield return ("lists", $"active {string.Join(' ', ActiveForCheck())}, skins owed {cxrs_steps_skins_owed(_stepper)}, flags {Moving(live, "f", static i => $"o{i}={(uint)_flags[i]:x}{(Marked(i, XformMark.Travels) ? "+travels" : "")}{(_rows[i].Carried != 0 ? "+carries" : "")}", all, " ")}");
             yield return ("hits", $"{now.Refreshed - had.Refreshed} boxes in {now.Folds - had.Folds} folds, {now.FoldSkips - had.FoldSkips} skipped; {Moving(live, "b", static i => $"o{i} r{F(SceneDb.HitObjSphereR[i])} {Bits(SceneDb.HitObjBMin.AsSpan(i, 1), SceneDb.HitObjBMax.AsSpan(i, 1))}", all)}");
-            (_census, _lodPeriod) = (new AnimCensusState(), new LodPeriodState());
+            _census.Clear();
+            _lodPeriod = new LodPeriodState();
             ForgetPeriod();
-            (_rate.Deferred, _rate.NoCamera, _rate.Rigid, _rate.Mid, _rate.Far, _rate.VeryFar) = (0, 0, 0, 0, 0, 0);
+            ref StepRate rate = ref RateState.It;
+            (rate.Deferred, rate.NoCamera, rate.Rigid, rate.Mid, rate.Far, rate.VeryFar) = (0, 0, 0, 0, 0, 0);
         }
 
         private (int Takes, long Re, long PartRe) _base = (SceneDb.Objects.DirtyTakes, SceneDb.Objects.ReMarkClock, SceneDb.Parts.ReMarkClock);
@@ -314,7 +342,7 @@ public static unsafe partial class DbAnim
         private static string Poses(int i)
         {
             string runs = string.Join(',', Enumerable.Range(0, _runN[i]).Select(k => $"{_rAnim[Slot(i, k)]?.Name}@{F(_rTime[Slot(i, k)])}x{F(_rBlend[Slot(i, k)])}"));
-            return $"o{i}{(runs.Length == 0 ? "" : $" {runs}")} band {_rate.Band[i]} owes {F(_rate.Held[i])}{(_behavior[i] != 0 ? BehaviourPlacing(i) ? " driven" : " to be driven" : "")}{(_animAt[i] != 0 && _animAt[i] == _serial.SceneFrame[SceneDb.ObjScene[i].Index & 63] ? "" : " not reached")}";
+            return $"o{i}{(runs.Length == 0 ? "" : $" {runs}")} band {_rate.Band[i]} owes {F(_rate.Held[i])}{(_behavior[i] != 0 ? BehaviourPlacing(i) ? " driven" : " to be driven" : "")}{(_animAt[i] != 0 && _animAt[i] == AnimSerialState.SceneFrame[SceneDb.ObjScene[i].Index & 63] ? "" : " not reached")}";
         }
 
         private static string Levels(int[] live, int swaps, Action<string>? all)
@@ -327,10 +355,10 @@ public static unsafe partial class DbAnim
             string planes = Bits(new Lent<CullPlane>(&g->Near, 6).AsSpan(), ReadOnlySpan<float>.Empty);
             int was = g->On;
             g->On = 1;
-            string[] held = [.. live.Where(OffView).Select(static i => $"o{i}")];
+            string[] held = [.. live.Where(OutOfView).Select(static i => $"o{i}")];
             g->On = was;
             string[] lamps = [.. new Lent<Vector4>(&g->Lamp0, g->LampsN).AsSpan().ToArray().Select(static l => $"{V(l.AsVector3())}~{F(l.W)}")];
-            return $"planes {planes} sun {V(g->Sun)} for {F(g->Longest)}, lamps {List(lamps, all, " ")}; out of it {List(held, all, " ")}; crowd {_rate.LastCreatures} x{F(_rate.CrowdScale)}, ranks {F(_rate.Rank1MaxSq)}/{F(_rate.Rank2MaxSq)}/{F(_rate.Rank4MaxSq)}, player o{_rate.PlayerRoot}, eye {V(_rate.Eye)}";
+            return $"planes {planes} sun {V(g->Sun)} for {F(g->Longest)}, lamps {List(lamps, all, " ")}; out of it {List(held, all, " ")}; crowd {RateState.It.LastSeen} x{F(RateState.It.CrowdScale)}, ranks {F(RateState.It.Rank1)}/{F(RateState.It.Rank2)}/{F(RateState.It.Rank4)}, player o{RateState.It.Player}, eye {V(RateState.It.Eye)}";
         }
 
         private static string Told((string Name, long N)[] of) => of.All(static c => c.N == 0) ? "-" : string.Join(' ', of.Where(static c => c.N != 0).Select(static c => string.Create(CultureInfo.InvariantCulture, $"{c.Name} {c.N}")));

@@ -250,3 +250,36 @@ fn what_comes_and_goes_in_every_pass_does_not_pile_up() {
     }
     assert_eq!(s.p.head.crammed, 0);
 }
+
+/// Two play the same in one pass, and the second one's clothes are more than there is room for: what goes is what somebody else played before, and
+/// not what the second is in the middle of, though the first had used it by then.
+#[test]
+fn what_the_second_one_plays_stays_for_all_of_their_pose() {
+    let (mut s, body) = wardrobe(ROOMY, 3, 2);
+    let (other, _) = dressed(&mut s, body, None);
+    let (first, second) = (s.make(body), dressed(&mut s, body, None).0);
+    play(&mut s, other, 1, 1);
+    play(&mut s, first, 0, 1);
+    let shared = s.stated[&0];
+    s.p.tracks.limits.most = s.p.tracks.held().bytes as usize;
+    play(&mut s, second, 0, 1);
+    assert_eq!((s.stated[&0], s.p.tracks.anim(shared).is_some(), s.p.head.crammed > 0), (shared, true, true));
+    assert_eq!(s.p.tracks.held().anims, 1, "the other's went");
+    s.p.tracks.check();
+}
+
+/// In use is who was used in this pass or in one of the three before it, when that is four passes: in the fourth after it they go.
+#[test]
+fn what_is_kept_for_so_many_passes_goes_in_the_next() {
+    let (mut s, all) = choir(Limits { kept: LARGE, most: 1 << 24, ..ROOMY }, 2);
+    s.pass = 1;
+    s.pose(all[0], 0, 0.0, 1.0);
+    let held: Vec<i32> = (1..=ROOMY.in_use + 2)
+        .map(|pass| {
+            s.pass = pass;
+            s.pose(all[1], 1, 0.0, 1.0);
+            s.p.tracks.held().anims
+        })
+        .collect();
+    assert_eq!(held, [2, 2, 2, 2, 1, 1]);
+}

@@ -54,22 +54,11 @@ public static unsafe partial class DbAnim
     /// option is a player toggle for a feature nobody wants off, so only <c>alloy.authoredlod</c> in cx.cfg stands it down.</summary>
     internal static bool LodEnabled => Renderer.AuthoredLod.V;
 
-    /// <summary>Choose the level for every object of the scene that has one, from the WORLD view's eye and
-    /// the last one measured: this is the UPDATE phase, so a per-view camera here would be whichever view drew
-    /// last -- with a 3D panel open, the PANEL's. A non-world scene is not banded; its models keep level 0.</summary>
-    private static void LodChoose(int sceneIndex)
+    /// <summary>The engine's scale-factor setting, which still sets the distances; unresolved or unset reads as 1.</summary>
+    private static float LodReach()
     {
-        if (_head->LodN <= 0) return;
-        if ((uint)sceneIndex >= SceneDb.MaxScenes || !SceneDb.SceneIsWorld[sceneIndex]) return;
-        ref readonly AlloyView wv = ref AlloyCamera.WorldView;
-        // No world view measured yet, or one that does not invert: the bands cannot be measured, so every
-        // object holds the level it has and the period line counts the frame.
-        if (!wv.Valid || !Matrix4x4.Invert(wv.View, out Matrix4x4 inv)) { _lodPeriod.NoCamera++; return; }
-        Vector3 eye = inv.Translation;
         LodResolve();
-        // ponytail: the engine's scale-factor setting still sets the distances; unresolved or unset reads as 1
-        float scale = _lodScale != null && *_lodScale > 0f ? *_lodScale : 1f;
-        cxrs_xforms_choose_levels(_xforms, sceneIndex, eye.X, eye.Y, eye.Z, LodEnabled ? (byte)1 : (byte)0, scale, Renderer.LodHyst.V);
+        return _lodScale != null && *_lodScale > 0f ? *_lodScale : 1f;
     }
 
     /// <summary>The LOD layer's period numbers. A swap count that tracks camera movement and a held count that

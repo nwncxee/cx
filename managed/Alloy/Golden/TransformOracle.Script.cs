@@ -137,6 +137,7 @@ internal unsafe partial class TransformScript
         // (those write what nobody is told of, or take a part from under what hangs on it)
         if (Audited)
             _check.Expect(DbAnim.XformsAuditedNow().Length == 0, $"{_chapter}: {name}: everything is where it is, not{DbAnim.XformsAudited()}");
+        _check.Expect(DbAnim.StepsAuditedNow().Length == 0, $"{_chapter}: {name}: who plays is stepped, not{DbAnim.StepsAudited()}");
         DbFeed.FoldForCheck();
         SceneDb.Objects.TakeDirty();
         SceneDb.Parts.TakeDirty();
@@ -212,7 +213,7 @@ internal unsafe partial class TransformScript
         return id;
     }
 
-    private DbId Label(string text, DbId scene)
+    private protected DbId Label(string text, DbId scene)
     {
         DbId id = _call.NewText(2);
         ObjectSlots.JoinScene(id, Shell(id), scene, SceneDb.SceneFacade[scene.Index]);

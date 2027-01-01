@@ -78,8 +78,8 @@ public static unsafe partial class DbAnim
     /// the ordinary case.</summary>
     private sealed class EventPathState
     {
-        internal int Fired, Starts, Loops, Dones, NoFacade, Storms, NamesRefused;
-        internal bool StormSaid, NoFacadeSaid, NamesFullSaid;
+        internal int Fired, Starts, Loops, Dones, NoFacade, Storms;
+        internal bool StormSaid, NoFacadeSaid;
     }
     private static EventPathState _events = new();
 
@@ -94,29 +94,13 @@ public static unsafe partial class DbAnim
 
     // ================= the animation's own events =================
 
-    /// <summary>
-    /// <c>AnimateEvents</c> @0x497f30: every event of the run's animation in this step's window, which is
-    /// HALF-OPEN at the low end -- forward <c>(prev, now]</c>, reverse <c>[now, prev)</c> -- with a looping
-    /// wrap firing the cycle's TAIL then its head, in the animation's own array order rather than by time.
-    /// <para>Every advanced run fires, whatever its blend weight; a handler may destroy the object, so the walk re-checks.</para>
-    /// </summary>
-    private static bool FireEvents(DbId obj, AnimDef anim, float from, float to, bool reverse)
+    /// <summary><paramref name="obj"/> hears what an animation did: that it begins, starts over or ends, or which of its events
+    /// <c>AnimateEvents</c> @0x497f30 came by -- those in this step's window, HALF-OPEN at the low end, a looping wrap's TAIL and then its head, in
+    /// the animation's own array order rather than by time. Every advanced run fires, whatever its blend weight.</summary>
+    private static void Hears(DbId obj, int which, int clip)
     {
-        AnimEvent[] ev = anim.Events;
-        int n = ev.Length;
-        if (n == 0) return true;
-        AnimNames? names = Names(anim);
-        if (names == null) return true;
-        Span<float> times = n <= 64 ? stackalloc float[n] : new float[n];
-        Span<uint> hits = n <= 64 ? stackalloc uint[n] : new uint[n];
-        for (int i = 0; i < n; i++) times[i] = ev[i].Time;
-        int fired = RustHost.P18DbAnimEventCollectWindow(times, from, to, reverse, hits);
-        for (int k = 0; k < fired; k++)
-        {
-            EventFire(obj, names.Event((int)hits[k]), 0);
-            if (!SceneDb.Objects.Valid(obj)) return false;
-        }
-        return true;
+        if (which < EventKey) Lifecycle(obj, which, clip);
+        else if (Names(clip) is { } names) EventFire(obj, names.Event(which - EventKey), 0);
     }
 
     // ================= the three lifecycle events =================
@@ -126,99 +110,72 @@ public static unsafe partial class DbAnim
     /// <summary>One lifecycle event: <c>"start"</c>, <c>"loop"</c> or <c>"done"</c> followed by the animation's
     /// name, as the engine's <c>sprintf</c> builds it. The three names are built once per animation and kept
     /// with it, because this is per RUN per frame on every animating creature.</summary>
-    private static void Lifecycle(DbId obj, int which, AnimDef? anim)
+    private static void Lifecycle(DbId obj, int which, int clip)
     {
-        if (anim == null || !SceneDb.Objects.Valid(obj)) return;
+        if (ClipAt(clip) == null || !SceneDb.Objects.Valid(obj)) return;
         switch (which)
         {
             case StartPrefix: _events.Starts++; break;
             case LoopPrefix: _events.Loops++; break;
             default: _events.Dones++; break;
         }
-        AnimNames? names = Names(anim);
-        if (names == null) return;
-        EventFire(obj, names.Life(which), 0);
+        if (Names(clip) is { } names) EventFire(obj, names.Life(which), 0);
     }
 
-    /// <summary>The native, NUL-terminated names one animation needs: its three lifecycle names and one per
-    /// keyed event. Built on the animation's first event and held with it, so the event path allocates nothing
-    /// per frame and the <c>char*</c> a handler receives is stable for as long as the animation is.</summary>
+    /// <summary>The native, NUL-terminated names the animation of one row needs, its three lifecycle names and one per keyed event, and the
+    /// opaque non-null <c>void*</c> that <c>Gob::GetAnimation</c> returns for it. Said on its first event, so that no frame allocates.
+    /// <para>The memory is the row's and is never given back, for the game may hold on to a token, and a handler to the name it was called with,
+    /// for as long as it likes. When the row goes to another animation, which is when nobody plays the one it had and thousands were let go
+    /// since, the next is written over it. So there is as much as there are rows, however many animations a session plays.</para></summary>
     private sealed class AnimNames
     {
-        private readonly nint _life0, _life1, _life2, _token;
-        private readonly nint[] _events;
+        /// <summary>Whose names they are, or nobody's until they are said again.</summary>
+        internal AnimDef? Of;
+        private byte* _names;
+        private int _room;
 
-        internal AnimNames(AnimDef anim)
-        {
-            _life0 = Make("start" + anim.Name);
-            _life1 = Make("loop" + anim.Name);
-            _life2 = Make("done" + anim.Name);
-            _events = new nint[anim.Events.Length];
-            for (int i = 0; i < _events.Length; i++) _events[i] = Make(anim.Events[i].Name ?? "");
-            // The opaque non-null `void*` Gob::GetAnimation returns. ZEROED and a whole page-ish block, so a
-            // holder that dereferences it reads zeros instead of faulting or reading something else's bytes.
-            _token = (nint)NativeMemory.AllocZeroed(TokenSize);
-        }
-
-        /// <summary>The engine's <c>Animation</c> is 0xe8 bytes; the token is sized past it so a reader that
-        /// treats it as one stays inside the block.</summary>
+        /// <summary>The engine's <c>Animation</c> is 0xe8 bytes; the token is sized past it, and zero, so that a reader that treats it as one
+        /// stays inside the block.</summary>
+        internal readonly nint Token = (nint)NativeMemory.AllocZeroed(TokenSize);
         private const int TokenSize = 0x100;   // not-an-offset: a size, past the engine Animation's 0xe8
 
-        internal byte* Life(int which) => (byte*)(which == StartPrefix ? _life0 : which == LoopPrefix ? _life1 : _life2);
-        internal byte* Event(int i) => (byte*)_events[i];
-        internal nint Token => _token;
-
-        // NO FINALIZER, deliberately. The game holds the Gob::GetAnimation token as an opaque void* for as
-        // long as it likes, and a handler may still be holding the char* it was called with; both outlive the
-        // AnimDef the model cache evicts. Freeing them from a finalizer -- on the finalizer thread, at a
-        // moment nothing here chooses -- is a use-after-free in game code that would read as a random crash.
-        // These are session-lived interns instead: bounded by the distinct animations a session ever plays
-        // (about 400 bytes each), counted, and said once past the ceiling.
+        internal void Say(AnimDef anim)
+        {
+            int n = LifeNames + anim.Events.Length;
+            if (n > _room)
+            {
+                // (what it had stays, by the rule above; twice as much each time, so that it is never more than what is in use)
+                _room = Math.Max(n, _room * 2);
+                _names = (byte*)NativeMemory.AllocZeroed((nuint)_room, NameMax);
+            }
+            Put(StartPrefix, "start" + anim.Name); Put(LoopPrefix, "loop" + anim.Name); Put(DonePrefix, "done" + anim.Name);
+            for (int i = LifeNames; i < n; i++) Put(i, anim.Events[i - LifeNames].Name ?? "");
+            Of = anim;
+        }
 
         /// <summary>The engine's own bound: a lifecycle name is built in a 0x40-byte <c>sprintf</c> buffer and
         /// an event name is a 0x20-byte inline array, so neither can be longer than the engine would deliver.
         /// Single-byte, which is what the client's text codepage is (<c>Encoding::FromUTF8</c>).</summary>
-        private static nint Make(string s)
+        private void Put(int at, string s)
         {
-            int n = Math.Min(s.Length, NameMax - 1);
-            byte* p = (byte*)NativeMemory.AllocZeroed((nuint)(n + 1));
-            for (int i = 0; i < n; i++) p[i] = (byte)s[i];
-            return (nint)p;
+            byte* p = _names + at * NameMax;
+            for (int i = 0; i < NameMax - 1; i++) p[i] = i < s.Length ? (byte)s[i] : (byte)0;
         }
+
+        internal byte* Life(int which) => _names + which * NameMax;
+        internal byte* Event(int i) => _names + (LifeNames + i) * NameMax;
     }
 
-    /// <summary>A STRONG table, for the reason above: the native names and the token must outlive the
-    /// <see cref="AnimDef"/>, because the game holds them. Keyed on the animation's identity so two models'
-    /// same-named animations keep their own event names.</summary>
-    private static readonly System.Collections.Generic.Dictionary<AnimDef, AnimNames> _names =
-        new(ReferenceEqualityComparer.Instance);
-    /// <summary>Distinct animations whose names may be interned. Past this the lifecycle and keyframe events
-    /// of a new animation cannot be named, so they do not fire -- said once, counted, never silent. A long
-    /// session plays a few hundred.</summary>
-    private const int MaxAnimNames = 8192;
+    private const int LifeNames = 3;
 
-    private static AnimNames? Names(AnimDef anim)
+    /// <summary>The names of the animation that <paramref name="clip"/> is the row of, or nothing when it is none's.</summary>
+    private static AnimNames? Names(int clip)
     {
-        if (_names.TryGetValue(anim, out AnimNames? got)) return got;
-        if (_names.Count >= MaxAnimNames)
-        {
-            _events.NamesRefused++;
-            if (!_events.NamesFullSaid)
-            {
-                _events.NamesFullSaid = true;
-                _log?.Always($"DbAnim: {MaxAnimNames} distinct animations have interned their event names -- "
-                           + "a further animation's events and start/loop/done will NOT fire. Raise "
-                           + "DbAnim.MaxAnimNames; counted on [dbanim].");
-            }
-            return null;
-        }
-        var made = new AnimNames(anim);
-        _names[anim] = made;
-        return made;
+        if (ClipAt(clip) is not { } anim) return null;
+        AnimNames names = _clips.Names[clip] ??= new AnimNames();
+        if (!ReferenceEquals(names.Of, anim)) names.Say(anim);
+        return names;
     }
-
-    /// <summary>The opaque token <c>Gob::GetAnimation</c> answers with for this animation.</summary>
-    private static nint Token(AnimDef anim) => Names(anim)?.Token ?? 0;
 
     /// <summary>The event path's period numbers.</summary>
     internal static string EventPeriod()
@@ -226,7 +183,6 @@ public static unsafe partial class DbAnim
         EventPathState e = _events;
         return $"{e.Fired} event(s) raised at a callback list, {e.Starts} start, {e.Loops} loop, {e.Dones} done"
              + (e.NoFacade == 0 ? "" : $", {e.NoFacade} raised at an object with NO FACADE (no listener)")
-             + (e.NamesRefused == 0 ? "" : $", {e.NamesRefused} animation(s) past the name-intern ceiling (events NOT FIRED)")
              + (e.Storms == 0 ? "" : $", {e.Storms} event chain(s) REFUSED past depth {MaxEventDepth}");
     }
 }
