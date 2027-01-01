@@ -119,7 +119,7 @@ enum SkinAt {
 impl Skinning {
     const NEW: Self = Self { k: 0, end: 0, turns: 0, i: 0, at: SkinAt::Next };
     /// What moves by its own skins being laid would come again and again: after so many turns the rest waits for the next frame.
-    const TURNS: u32 = 16;
+    const TURNS: u32 = if cfg!(miri) { 4 } else { 16 };
 }
 
 impl Steps {
