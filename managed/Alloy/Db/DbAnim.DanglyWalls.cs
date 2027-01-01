@@ -46,7 +46,7 @@ public static unsafe partial class DbAnim
             d.Walls[part] = null;
             return null;
         }
-        long now = Stopwatch.GetTimestamp();
+        long now = DanglyTicks();
         DanglyWall? w = d.Walls[part];
         if (w == null)
         {
@@ -129,7 +129,7 @@ public static unsafe partial class DbAnim
         g.Finish(w.Faces);
         w.Ready = true;
         w.Due = now + WallTicks(WallRefresh);
-        long spent = Stopwatch.GetTimestamp() - now;
+        long spent = DanglyTicks() - now;
         d.WallSpent += spent;
         d.GatherTicks += spent;
         d.Gathers++;

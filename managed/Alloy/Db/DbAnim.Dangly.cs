@@ -62,6 +62,9 @@ public static unsafe partial class DbAnim
         /// <summary>The air clock a self-check holds, seconds, so its breeze blows the same way every run; NaN
         /// reads the wall clock.</summary>
         internal float PinnedClock = float.NaN;
+        /// <summary>The wall clock a recorded script holds, in ten-millionths of a second, and what each look at it takes; below
+        /// zero the machine's is read.</summary>
+        internal long HeldAt = -1, HeldEach;
         /// <summary>Per-scene hoisted air clock and mean wind so dangly parts share one timestamp and sin/cos read.</summary>
         internal int WindFrame = -1;
         internal float WindClock;
@@ -387,8 +390,13 @@ public static unsafe partial class DbAnim
     /// and a sum turned the breeze that many times too fast for the spring to follow.</summary>
     private static float DanglyClock()
         => !float.IsNaN(_dangly.PinnedClock) ? _dangly.PinnedClock
-         : (float)(System.Diagnostics.Stopwatch.GetTimestamp() % (System.Diagnostics.Stopwatch.Frequency * 3600L)
+         : (float)(DanglyTicks() % (System.Diagnostics.Stopwatch.Frequency * 3600L)
                    / (double)System.Diagnostics.Stopwatch.Frequency);
+
+    /// <summary>The wall clock the cloth goes by, in the stopwatch's ticks, which are ten-millionths of a second or a whole number to one.</summary>
+    private static long DanglyTicks()
+        => _dangly.HeldAt < 0 ? System.Diagnostics.Stopwatch.GetTimestamp()
+         : (_dangly.HeldAt += _dangly.HeldEach) * (System.Diagnostics.Stopwatch.Frequency / TimeSpan.TicksPerSecond);
 
     /// <summary>End of the scene walk: nothing is queued (the dispatch is inline, on the part walk, as the
     /// engine's is), so this is where the audit speaks and a lost context's bone ranges go back.</summary>
