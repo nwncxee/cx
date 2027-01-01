@@ -24,7 +24,7 @@ mod weave;
 pub use facts::{Found, Many, Mesh, Name, NodeIn, SkinIn, Stated};
 pub use weave::Sewn;
 
-pub(in crate::alloy::db) use math::{least, most, placed};
+pub(in crate::alloy::db) use math::{inverse, least, most, placed};
 use palette::{Table, View64};
 use weave::{Cloth, Weave};
 
@@ -218,6 +218,10 @@ impl Skins {
 
     pub fn knows(&self, id: u32) -> bool {
         self.models.get(super::steps::index(id)).is_some_and(|m| m.as_ref().is_some_and(|m| m.id == id))
+    }
+    /// A slot may be taken from the pool.
+    pub fn is_quiet(&self) -> bool {
+        self.view.quiet != 0
     }
 
     pub fn budget_ns(&self) -> i64 {

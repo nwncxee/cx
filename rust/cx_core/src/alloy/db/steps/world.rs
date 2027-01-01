@@ -33,7 +33,7 @@ const TREE_DEEP: usize = 8;
 impl World {
     // SAFETY of all of these: whoever made it says that it lies there; what is made of a pointer here is used up before the next is.
     #[inline(always)]
-    pub(super) fn xf(&self) -> &mut Xforms {
+    pub(in crate::alloy::db) fn xf(&self) -> &mut Xforms {
         unsafe { &mut *self.xforms }
     }
 
@@ -43,7 +43,7 @@ impl World {
     }
 
     #[inline(always)]
-    pub(super) fn skin(&self) -> &mut Skins {
+    pub(in crate::alloy::db) fn skin(&self) -> &mut Skins {
         unsafe { &mut *self.skins }
     }
 

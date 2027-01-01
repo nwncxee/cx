@@ -279,6 +279,8 @@ unsafe impl Nought for u32 {}
 // SAFETY: as above.
 unsafe impl Nought for i32 {}
 // SAFETY: as above.
+unsafe impl Nought for f32 {}
+// SAFETY: as above.
 unsafe impl Nought for Row {}
 // SAFETY: as above.
 unsafe impl Nought for Level {}
@@ -309,6 +311,11 @@ impl<T> Rows<T> {
     /// Where they lie for as long as this lives.
     pub(super) fn lent(&self) -> *mut T {
         self.at
+    }
+
+    pub(super) fn get(&self, i: usize) -> Option<&T> {
+        // SAFETY: a row; nobody writes one while this is in a call.
+        (i < self.n).then(|| unsafe { &*self.at.add(i) })
     }
 }
 
@@ -397,6 +404,12 @@ pub struct Xforms {
 }
 
 impl Xforms {
+    /// How often object `i` was composed.
+    #[cfg(test)]
+    pub(super) fn composed_of(&self, i: usize) -> i32 {
+        self.counts[i]
+    }
+
     /// For `objects` objects and `parts` parts.
     pub fn new(objects: usize, parts: usize) -> Self {
         Self {
