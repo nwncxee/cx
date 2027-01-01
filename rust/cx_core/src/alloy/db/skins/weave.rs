@@ -1,7 +1,7 @@
 //! The seams between what somebody wears, sewn together where the pieces lie at rest.
 //!
 //! Every vertex of every skinned piece is put where it is at rest. Those of different pieces that lie in one place are one from then on: they hang on
-//! the bones of the one that hangs on the most, and shine with the middle of their normals, unless the two meet at an edge. What was changed is
+//! the bones of the one that hangs on the most and whose bones the others have as well, and shine with the middle of their normals, unless the two meet at an edge. What was changed is
 //! handed to C# as a piece of its own ([`Sewn`]); the model keeps what its file says, so that sewing again begins anew.
 
 use alloc::boxed::Box;
@@ -60,6 +60,8 @@ struct Hold {
     name: [Name; 4],
     share: [f32; 4],
     bind: [Option<Mat>; 4],
+    /// One of them is nobody's but the piece's own, and no other piece finds it by its name.
+    own: bool,
 }
 
 pub(super) struct Piece {
@@ -70,6 +72,8 @@ pub(super) struct Piece {
     pub(super) mesh: Mesh,
     /// By slot: whether that is a bone at all, which, and the bind that was stated.
     there: Vec<bool>,
+    /// By slot, whether that bone is of this piece and not of who wears it.
+    own: Vec<bool>,
     names: Vec<Name>,
     binds: Vec<Option<Mat>>,
     changed: bool,
@@ -263,9 +267,12 @@ impl Skins {
             return Ok(None);
         }
         let mut piece = Piece {
-            part: p, obj, rest, undone, mesh, there: Vec::with_capacity(slots), names: Vec::with_capacity(slots), binds: Vec::with_capacity(slots), changed: false, normals: Vec::new(),
+            part: p, obj, rest, undone, mesh, there: Vec::with_capacity(slots), own: Vec::with_capacity(slots), names: Vec::with_capacity(slots), binds: Vec::with_capacity(slots), changed: false, normals: Vec::new(),
             tangents: Vec::new(), weights: Vec::new(), bones: Vec::new(), around: None, stated: Vec::new(),
         };
+        let root = w.tree_root(index(obj));
+        let worn = w.x.objects().id_at(root);
+        let own = |bone: i32| usize::try_from(bone).is_ok_and(|b| w.p.part_obj(b) != worn);
         if by == By::Name {
             if !self.named_table(w, p, of, slots)? {
                 return Ok(None);
@@ -273,13 +280,13 @@ impl Skins {
             let (Some(t), Some(skin)) = (&self.tables[p], self.own_skin(w, p)?) else { return Ok(None) };
             for b in 0..slots {
                 piece.there.push(t.bones[b] >= 0);
+                piece.own.push(own(t.bones[b]));
                 piece.names.push(skin.names.get(b).copied().unwrap_or_default());
                 piece.binds.push(skin.binds.get(b).copied().flatten());
             }
             return Ok(Some(piece));
         }
         let Some(skin) = self.own_skin(w, p)? else { return Ok(None) };
-        let root = w.tree_root(index(obj));
         let tree = if skin.by_node { root } else { index(obj) };
         let (first, n) = (w.x.obj_part_first(tree), w.x.obj_part_count(tree));
         let numbers = if !skin.by_node { of.model } else { usize::try_from(first).ok().filter(|_| n > 0).map_or(0, |p| w.p.part_model(p)) };
@@ -292,11 +299,12 @@ impl Skins {
             if let Ok(at) = usize::try_from(bone) {
                 name = self.part_model(w, at)?.and_then(|m| m.node(w.p.part_node(at))).map_or(name, |n| n.name);
                 // of two bones with one name only one can be told by it, and what hangs on the other would stay behind: worse than the seam
-                if name.is_none() || self.bone_named(w, w.x.objects().id_at(root), obj, name)? != bone {
+                if name.is_none() || self.bone_named(w, worn, obj, name)? != bone {
                     return Ok(None);
                 }
             }
             piece.there.push(bone >= 0);
+            piece.own.push(own(bone));
             piece.names.push(name);
             piece.binds.push((skin.stated && bone >= 0).then_some(b.bind));
         }
@@ -358,6 +366,7 @@ impl Piece {
                 continue;
             }
             (h.name[h.n], h.share[h.n], h.bind[h.n]) = (self.names[slot], shares[c], self.binds[slot]);
+            h.own |= self.own[slot];
             sum += shares[c];
             h.n += 1;
         }
@@ -507,17 +516,19 @@ impl Weave {
     }
 
     fn heal_one(&mut self, group: &[u32]) {
-        let (mut first, mut most_n, mut of) = (group[0], 0, 0u32);
+        let (mut first, mut most_n, mut of, mut held) = (group[0], 0, 0u32, false);
         for &v in group {
             let (k, i) = self.of[v as usize];
-            let n = self.pieces[k as usize].holds(i as usize).n;
-            if n > most_n {
-                (first, most_n) = (v, n);
+            let h = self.pieces[k as usize].holds(i as usize);
+            // what hangs on a bone that only its own piece has would hold the others where they rest, however that one is posed
+            if h.n > most_n && !h.own {
+                (first, most_n) = (v, h.n);
             }
+            held |= h.n > 0;
             of |= 1 << k;
         }
         let obj = self.piece_of(group[0]).obj;
-        if group.iter().all(|&v| self.piece_of(v).obj == obj) || of.count_ones() < 2 || most_n == 0 {
+        if group.iter().all(|&v| self.piece_of(v).obj == obj) || of.count_ones() < 2 || !held {
             return;
         }
         let (from, i) = self.of[first as usize];
@@ -548,7 +559,8 @@ impl Weave {
                 self.angle = if turned.angle_deg > self.angle { turned.angle_deg } else { self.angle };
             }
             let hold = self.carried(&hold, from as usize, k);
-            let alike = self.hangs_alike(k, i, &hold);
+            // (when there is none that all have, each hangs as it did)
+            let alike = most_n == 0 || self.hangs_alike(k, i, &hold);
             self.gaps += i32::from(!alike);
             if alike && !changes || !self.write(k, i, &hold, alike, changes.then_some(middle)) {
                 continue;

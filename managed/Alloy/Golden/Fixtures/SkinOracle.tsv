@@ -8545,33 +8545,33 @@ marks	in panels: everybody leaves, frame 1	5 1ff2eb78: o1=273; 42 eb4b1600: p1=2
 held	in panels: everybody leaves, frame 1	0 by 0 slots of 0, 1 meshes, 0 sewn; to sew nobody; to step ; skins owed 0
 counts	in panels: everybody leaves, frame 1	-
 marks	in panels: everybody leaves, frame 2	-; -
-digest	a long session: part 0	261 rows 7287aed9
-digest	a long session: part 1	249 rows 65ddbf2b
-digest	a long session: part 2	254 rows 0265ae52
-digest	a long session: part 3	246 rows b7a5a42d
-digest	a long session: part 4	246 rows 682c4f53
-digest	a long session: part 5	258 rows 7207099c
-digest	a long session: part 6	247 rows 958a71ad
-digest	a long session: part 7	246 rows d1559b44
-digest	a long session: part 8	252 rows 65bf496e
-digest	a long session: part 9	249 rows 3759fe90
-digest	a long session: part 10	246 rows a8004abe
-digest	a long session: part 11	236 rows 0b5852a5
-digest	a long session: part 12	251 rows dc9d5737
-digest	a long session: part 13	253 rows 6dd8b56c
-digest	a long session: part 14	257 rows 0d698364
-digest	a long session: part 15	264 rows 7579f083
-digest	a long session: part 16	249 rows d430549c
-digest	a long session: part 17	249 rows e1eb1e7f
-digest	a long session: part 18	251 rows 7d1a3b1f
-digest	a long session: part 19	237 rows ea2c2c48
-skins	a long session: then	61 c689b969: o5 1 slot 113 -0.2644956/0.17416954/0.07014191 297c8f89
+digest	a long session: part 0	261 rows 786ed731
+digest	a long session: part 1	249 rows 586c35e2
+digest	a long session: part 2	254 rows f1ed1237
+digest	a long session: part 3	246 rows 2db23949
+digest	a long session: part 4	246 rows 6ea10d15
+digest	a long session: part 5	260 rows 85c6cd38
+digest	a long session: part 6	247 rows cd0b423a
+digest	a long session: part 7	246 rows 081667dc
+digest	a long session: part 8	252 rows 8c930be5
+digest	a long session: part 9	249 rows 9e88cb26
+digest	a long session: part 10	246 rows 77bffd37
+digest	a long session: part 11	236 rows f1381089
+digest	a long session: part 12	251 rows 70678cae
+digest	a long session: part 13	254 rows f7136fee
+digest	a long session: part 14	257 rows efa7e2c8
+digest	a long session: part 15	264 rows d8389ab1
+digest	a long session: part 16	249 rows da3e78ab
+digest	a long session: part 17	249 rows 1003d50b
+digest	a long session: part 18	253 rows f69ef08b
+digest	a long session: part 19	237 rows 473fb442
+skins	a long session: then	61 4a75fc00: o5 1 slot 113 -0.2644956/0.17416954/0.07014191 297c8f89
 bones	a long session: then	-
 sewn	a long session: then	-
-vertices	a long session: then	99 380ed700: o3 1 24 -3.9556842/-0.7573942/1.4025849 .. -4.014942/-0.41014928/1.193618 9a2ed7a0
+vertices	a long session: then	99 daaa2676: o3 1 24 -3.9556842/-0.7573942/1.4025849 .. -4.014942/-0.41014928/1.193618 9a2ed7a0
 boxes	a long session: then	99 c108ac9f: o3 -4.0825896/-1.0726602/1.4665308..-3.5439413/-0.5294647/1.8642848 r0.4311066 r1.5909902
 marks	a long session: then	38 34ff4b20: o24=9; 109 fe6171cd: p432=8
-held	a long session: then	204 by 204 slots of 204, 342 meshes, 115 sewn; to sew nobody; to step 174 162 182 46 130 122 152 51 42 128 187 27 25 44 154 39 145 59 149 95 24 196; skins owed 0
+held	a long session: then	204 by 204 slots of 204, 344 meshes, 117 sewn; to sew nobody; to step 174 162 182 46 130 122 152 51 42 128 187 27 25 44 154 39 145 59 149 95 24 196; skins owed 0
 counts	a long session: then	palettes 61 by name 59
 answers	a long session: then	-
 said	a long session: then	-
@@ -8715,8 +8715,8 @@ counts	just so and just not: 1 one in the other, frame 2	-
 answers	just so and just not: 1 one in the other, frame 2	-
 said	just so and just not: 1 one in the other, frame 2	-
 skins	just so and just not: 2 one in the other, frame 1	o3 1 slot 2 0/0/0 6a6d1161
-bones	just so and just not: 2 one in the other, frame 1	o3 1 [neck_g=o1:3 head_g=o1:4 torso_g=o1:2 own=o3:2] bound f566c88b
-sewn	just so and just not: 2 one in the other, frame 1	o1 11 2 bones dc18c190 bound 0 be9388cc weights daccd641 slots 280387e3; 1 Lit, Skinned Skinned 24 x1 box -0.25/-0.25/-0.25..0.25/0.25/0.5 6321890d | o2 1 3 bones e72d7c16 bound 0 85d4805c weights daccd641 slots 5351bc39; 1 Lit, Skinned Skinned 24 x1 box -0.25/-0.25/0.5..0.25/0.25/0.75 b98775ce | o3 1 4 bones f68eaa97 bound 0 bff26c70 weights daccd641 slots 65f67a32; 1 Lit, Skinned, FacesUp Skinned 24 x1 box -0.25/-0.25/0.5..0.25/0.25/0.75 12c0a083
+bones	just so and just not: 2 one in the other, frame 1	o2 1 [own=o2:2 neck_g=o1:3 torso_g=o1:2 head_g=o1:4] bound cc9aaa8d | o3 1 [neck_g=o1:3 head_g=o1:4 torso_g=o1:2] bound e6eece93
+sewn	just so and just not: 2 one in the other, frame 1	o1 11 2 bones dc18c190 bound 0 be9388cc weights daccd641 slots 280387e3; 1 Lit, Skinned Skinned 24 x1 box -0.25/-0.25/-0.25..0.25/0.25/0.5 6321890d | o2 1 4 bones f190b882 bound 0 bff26c70 weights daccd641 slots 6154a869; 1 Lit, Skinned Skinned 24 x1 box -0.25/-0.25/0.5..0.25/0.25/0.75 bba4bd73 | o3 1 3 bones b945f334 bound 0 85d4805c weights daccd641 slots dc6512c3; 1 Lit, Skinned, FacesUp Skinned 24 x1 box -0.25/-0.25/0.5..0.25/0.25/0.75 57bf396b
 vertices	just so and just not: 2 one in the other, frame 1	o1 11 24 0.25/0/0.75 .. 0.17677669/-0.17677669/1.5 048ced2c | o2 1 24 0.25/0/1.5 .. 0.17677669/-0.17677669/1.75 71f0327f | o3 1 24 0.25/0/1.5 .. 0.17677669/-0.17677669/1.75 71f0327f
 boxes	just so and just not: 2 one in the other, frame 1	o3 -0.25/-0.25/1.5..0.25/0.25/1.75 r0.375 r2.1213202
 marks	just so and just not: 2 one in the other, frame 1	o3=147 o2=17; 5 9f7a9a8c: p21=128
@@ -8734,15 +8734,15 @@ counts	just so and just not: 2 one in the other, frame 2	-
 answers	just so and just not: 2 one in the other, frame 2	-
 said	just so and just not: 2 one in the other, frame 2	-
 skins	just so and just not: 3 one in the other, frame 1	o4 1 slot 3 0/0/0 6a6d1161
-bones	just so and just not: 3 one in the other, frame 1	o4 1 [neck_g=o1:3 head_g=o1:4 torso_g=o1:2 own=o4:2] bound f566c88b
-sewn	just so and just not: 3 one in the other, frame 1	o4 1 4 bones f68eaa97 bound 0 bff26c70 weights daccd641 slots 65f67a32; 1 Lit, Skinned Skinned 24 x1 box -0.25/-0.25/0.5..0.25/0.25/0.75 4eae6a7a
+bones	just so and just not: 3 one in the other, frame 1	o4 1 [neck_g=o1:3 head_g=o1:4 torso_g=o1:2] bound e6eece93
+sewn	just so and just not: 3 one in the other, frame 1	o4 1 3 bones b945f334 bound 0 85d4805c weights daccd641 slots dc6512c3; 1 Lit, Skinned Skinned 24 x1 box -0.25/-0.25/0.5..0.25/0.25/0.75 7aa55e3c
 vertices	just so and just not: 3 one in the other, frame 1	o4 1 24 0.25/0/1.5 .. 0.17677669/-0.17677669/1.75 4bae9a0b
 boxes	just so and just not: 3 one in the other, frame 1	o4 -0.25/-0.25/1.5..0.25/0.25/1.75 r0.375 r2.1213202
 marks	just so and just not: 3 one in the other, frame 1	o4=147 o3=17; 6 509f653e: p25=128
 held	just so and just not: 3 one in the other, frame 1	4 by 4 slots of 4, 10 meshes, 4 sewn; to sew nobody; to step 1; skins owed 0
-counts	just so and just not: 3 one in the other, frame 1	palettes 12 by name 12 skin only 1 sewn 1 vertices 80
+counts	just so and just not: 3 one in the other, frame 1	palettes 12 by name 12 skin only 1 sewn 1 vertices 72
 answers	just so and just not: 3 one in the other, frame 1	sfo_head_hard grown 1
-said	just so and just not: 3 one in the other, frame 1	SkinStitch: "sfo_man" (o=1): 80 boundary vertices healed across 6 part pair(s) -- 56 had DIFFERENT skin weights (a GAP when posed), 56 differed in normal by up to 24.5 deg (a SHADING LINE), 24 kept authored normal on a hard crease. Healed in the rest pose.
+said	just so and just not: 3 one in the other, frame 1	SkinStitch: "sfo_man" (o=1): 72 boundary vertices healed across 6 part pair(s) -- 48 had DIFFERENT skin weights (a GAP when posed), 56 differed in normal by up to 24.5 deg (a SHADING LINE), 24 kept authored normal on a hard crease. Healed in the rest pose.
 skins	just so and just not: 3 one in the other, frame 2	-
 bones	just so and just not: 3 one in the other, frame 2	-
 sewn	just so and just not: 3 one in the other, frame 2	-
@@ -8757,9 +8757,9 @@ bones	just so and just not: 4 one in the other, frame 1	o5 1 [torso_g=o1:2 head_
 boxes	just so and just not: 4 one in the other, frame 1	o5 -0.25/-0.25/1.5..0.25/0.25/1.75 r0.375 r2.1213202
 marks	just so and just not: 4 one in the other, frame 1	o5=147 o4=17; 7 1c605ad8: p29=128
 held	just so and just not: 4 one in the other, frame 1	5 by 5 slots of 5, 11 meshes, 4 sewn; to sew nobody; to step 1; skins owed 0
-counts	just so and just not: 4 one in the other, frame 1	palettes 14 by name 14 skin only 1 sewn 1 vertices 80
+counts	just so and just not: 4 one in the other, frame 1	palettes 14 by name 14 skin only 1 sewn 1 vertices 72
 answers	just so and just not: 4 one in the other, frame 1	sfo_head_even grown 1
-said	just so and just not: 4 one in the other, frame 1	SkinStitch: "sfo_man" (o=1): 80 boundary vertices healed across 6 part pair(s) -- 56 had DIFFERENT skin weights (a GAP when posed), 56 differed in normal by up to 24.5 deg (a SHADING LINE), 24 kept authored normal on a hard crease. Healed in the rest pose.
+said	just so and just not: 4 one in the other, frame 1	SkinStitch: "sfo_man" (o=1): 72 boundary vertices healed across 6 part pair(s) -- 48 had DIFFERENT skin weights (a GAP when posed), 56 differed in normal by up to 24.5 deg (a SHADING LINE), 24 kept authored normal on a hard crease. Healed in the rest pose.
 skins	just so and just not: 4 one in the other, frame 2	-
 bones	just so and just not: 4 one in the other, frame 2	-
 vertices	just so and just not: 4 one in the other, frame 2	o5 1 24 0.25/0/1.5 .. 0.17677669/-0.17677669/1.75 94d4127e
@@ -8769,8 +8769,8 @@ held	just so and just not: 4 one in the other, frame 2	5 by 5 slots of 5, 12 mes
 counts	just so and just not: 4 one in the other, frame 2	-
 answers	just so and just not: 4 one in the other, frame 2	-
 said	just so and just not: 4 one in the other, frame 2	-
-skins	just so and just not: one in the other, bent, frame 1	4 cb7a82ad: o2 1 slot 0 0/0.74999994/0.75 083278a2
-vertices	just so and just not: one in the other, bent, frame 1	4 e2a5283e: o2 1 24 0.25/0/1.5 .. 0.17677669/0/1.5732234 c0bd4fb8
+skins	just so and just not: one in the other, bent, frame 1	4 91995c82: o2 1 slot 0 0/0.74999994/0.75 60ff84b6
+vertices	just so and just not: one in the other, bent, frame 1	4 6c3ff396: o2 1 24 0.25/0/1.5 .. 0.17677669/0/1.5732234 e9dde524
 marks	just so and just not: one in the other, bent, frame 1	o1=1; 5 42d1f8f1: p12=512
 counts	just so and just not: one in the other, bent, frame 1	palettes 5 by name 5
 skins	just so and just not: one in the other, bent, frame 2	-

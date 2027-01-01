@@ -263,11 +263,10 @@ impl Session {
                 let (bones, shares) = now.map_or((&m.bones, &m.weights), |n| (&n.0, &n.1));
                 for v in 0..2 {
                     let who = &self.who[k];
-                    let meets = if v == 0 { self.meets(who, s) } else { vec![] };
+                    let mut meets = if v == 0 { self.meets(who, s) } else { vec![] };
+                    // (when there is none that all find, each stays as its file has it)
+                    meets.retain(|(w, k)| !self.own_alone(w, &w.m.skins[*k]));
                     // (all of those hang on the bone of the first who has one)
-                    if meets.iter().any(|(w, k)| self.own_alone(w, &w.m.skins[*k])) {
-                        continue;
-                    }
                     let should: Vec<V3> = if meets.is_empty() { self.should(who, s, v).into_iter().collect() } else { meets.iter().filter_map(|(w, k)| self.should(w, &w.m.skins[*k], 0)).collect() };
                     if should.is_empty() {
                         continue;

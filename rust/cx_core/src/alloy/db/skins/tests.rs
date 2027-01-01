@@ -547,6 +547,32 @@ fn a_frame_sews_no_longer_than_it_may() {
     assert_eq!(after, [(1, 2), (2, 3), (3, 3), (3, 3)], "one a frame, and each in its turn");
 }
 
+/// The top's ring hangs on a bone of its own, which the body does not have: it is the body's bone that both hang on, though the top's has more.
+#[test]
+fn nobody_hangs_on_a_bone_that_he_does_not_have() {
+    let body = Rc::new(Worn::chain(&[2, 3]).with(ring(0, &[3], 0, 1.0, [0.0, 0.0, 1.0])));
+    let mut own = ring(0, &[8, 3], 0, 0.0, [0.0, 0.0, 1.0]);
+    let m = own.mesh.as_mut().unwrap();
+    (m.weights, m.bones) = (vec![[0.5, 0.5, 0.0, 0.0]; 4], [0, 1, 0, 0].repeat(4));
+    let top = Rc::new(Worn::chain(&[5, 8]).with(own));
+    let mut t = Town::new(8, 32);
+    let [b, g] = dressed(&mut t, [&body, &top], 1);
+    let found = sewn(&mut t, b);
+    let [(part, _, _, weights, bones, _)] = &found[..] else { panic!("{found:?}") };
+    assert_eq!((*part, weights[0], bones[..4].to_vec()), (t.x.part(g, 0) as i32, [1.0, 0.0, 0.0, 0.0], vec![1, 0, 0, 0]));
+    // and when nobody has one that all know, each keeps its own
+    let bare = Rc::new(Worn::chain(&[2, 3]).with(ring(0, &[77], 0, 1.0, [0.0, 0.0, 1.0])));
+    let [b, _] = dressed(&mut t, [&bare, &top], 1);
+    assert_eq!((sewn(&mut t, b).len(), t.skins.view.refused), (0, 0));
+    let mut bent = ring(0, &[8], 0, 0.0, [0.6, 0.0, 0.8]);
+    bent.mesh.as_mut().unwrap().tangents.clear();
+    let bent = Rc::new(Worn::chain(&[5, 8]).with(bent));
+    let bare = Rc::new(Worn::chain(&[2, 3]).with(ring(0, &[77], 0, 1.0, [0.0, 0.0, 1.0])));
+    let [b, _] = dressed(&mut t, [&bare, &bent], 1);
+    let found = sewn(&mut t, b);
+    assert!(found.len() == 2 && found.iter().all(|f| f.1.len() == 4 && f.3.is_empty() && f.4.is_empty()), "but they shine alike: {found:?}");
+}
+
 /// A top that had its tree made before it was put on is due for sewing by itself, and has its turn after the body had it.
 #[test]
 fn what_is_put_on_does_not_take_its_seam_apart() {
