@@ -182,6 +182,8 @@ internal sealed unsafe partial class SkinScript : TransformScript
         Add(Head("sfo_head_bare", new Shape(Neck, 0.75f, Normals: false, Tangents: false))); Add(Head("sfo_head_flat", new Shape(Neck, 0.75f, Lean: 0.3f, Hand: 0f)));
         Add(Head("sfo_head_four", bones: ["neck_g", "head_g", "torso_g", "rbicep_g"], by: static (v, ring) => ring == 0 ? [(0, 0.4f), (1, 0.3f), (2, 0.2f), (3, 0.1f)] : [(1, 1f)]));
         Add(Head("sfo_head_own", bones: ["own", "neck_g"]));
+        Add(Head("sfo_head_near", new Shape(Neck + 0.00005f, 0.75f))); Add(Head("sfo_head_off", new Shape(Neck + 0.00015f, 0.75f)));
+        Add(Head("sfo_head_edge", new Shape(Neck, 0.75f, Lean: 2f))); Add(Head("sfo_head_bend", new Shape(Neck, 0.75f, Lean: 1.6f)));
         Add(Tree("sfo_glove", 4, Node("sfo_glove", -1), Worn("glove_s", 0, new Shape(0f, 0.25f, 0.125f), ["rhand_g", "rforearm_g"])));   // not-an-offset: a creature's class
         Add(Tree("sfo_ring", 4, Node("sfo_ring", -1), Worn("ring_s", 0, new Shape(0f, 0.0625f, 0.125f, 0.2f), ["rhand_g", "sfo_ring"])));   // not-an-offset: a creature's class
         Add(Tree("sfo_robe", 4, [.. Bones("sfo_robe"), Worn("robe_s", 1, new Shape(-0.75f, Neck, 0.3f, Rings: 5), ["pelvis_g", "torso_g", "lthigh_g"], static (v, ring) => ring == 0 ? [(2, 1f)] : [(0, 0.25f * ring), (1, 1f - 0.25f * ring)])]));   // not-an-offset: a creature's class

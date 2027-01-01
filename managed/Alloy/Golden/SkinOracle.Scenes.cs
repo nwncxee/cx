@@ -33,6 +33,7 @@ internal sealed unsafe partial class SkinScript
         Chapter("asked beside the step", Beside);
         Chapter("in panels", Panels);
         Chapter("a long session", LongSession);
+        Chapter("just so and just not", JustNot);
     }
 
     private static void Walks(DbId id) => Plays(id, "walk", 1f, RunFlags.Loop | RunFlags.NoFadeIn);
@@ -293,5 +294,20 @@ internal sealed unsafe partial class SkinScript
                 }
             });
         _was.Clear(); Frame("then");
+    }
+
+    /// <summary>What is sewn and what is not where a hair's breadth decides: how far apart, how sharp an edge, how deep down.</summary>
+    private void JustNot()
+    {
+        foreach (string head in (string[])["sfo_head_near", "sfo_head_off", "sfo_head_edge", "sfo_head_bend"])
+        {
+            DbId man = One("sfo_man"); Grows(man, head, "rootdummy"); Frames(head, 2); Bends(man, "neck_g", Turn(Vector3.UnitX, 1f)); Frames($"{head}, bent", 2); Ends(man); Frame($"{head}, gone");
+        }
+        DbId body = One("sfo_man"), on = body; string at = "rootdummy"; var all = new List<DbId>();
+        foreach (string head in (string[])["sfo_head_own", "sfo_head_soft", "sfo_head_hard", "sfo_head_even"]) { on = Grows(on, head, at); at = head; all.Add(on); Frames($"{all.Count} one in the other", 2); }
+        Bends(body, "neck_g", Turn(Vector3.UnitX, 1f)); Frames("one in the other, bent", 2); Ends(all[2]); Frames("without the third", 2); Ends(body); Frame("one in the other, gone");
+        DbId other = One("sfo_man"), worn = Grows(other, "sfo_head", "rootdummy");
+        foreach (string node in (string[])["torso_g", "rhand_g", "rootdummy"]) { Rides(worn, other, node); Frames($"moved to {node}", 2); Bends(other, "torso_g", Turn(Vector3.UnitZ, 1f)); Frames($"moved to {node}, bent", 2); }
+        Ends(other); Frame("moved, gone");
     }
 }
