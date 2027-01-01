@@ -194,6 +194,10 @@ impl Model {
                 runs[goes - 1].flags &= !QUEUED;
                 begins = Some(runs[goes - 1].a);
             }
+            if old.flags & QUEUED == 0 && goes == k && new.flags & QUEUED != 0 {
+                new.flags &= !QUEUED;
+                begins = Some(a);
+            }
             k -= usize::from(goes < k);
             self.full += 1;
         }

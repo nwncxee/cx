@@ -341,6 +341,31 @@ fn nobody_waits_for_one_that_is_gone() {
     }
 }
 
+/// The same of one that only comes: it would wait for the one that makes room for it, so it begins. Where that one waited itself, it waits for
+/// the one below.
+#[test]
+fn one_that_comes_does_not_wait_for_the_one_that_makes_room_for_it() {
+    for (n, waits) in [(BLOCK, 0), (MAX_RUNS, 0), (MAX_RUNS, QUEUED)] {
+        let (mut t, id, _) = one();
+        let all: Vec<usize> = (0..=n).map(|_| t.anim(1.0, 0.0, &[])).collect();
+        let (over, comes) = (all[n - 1], all[n]);
+        t.play(id, all[0], LOOP | NO_FADE_IN);
+        all[1..n - 1].iter().for_each(|&a| _ = t.play(id, a, QUEUED | LOOP));
+        t.play(id, over, ADD_IN | LOOP | waits);
+        t.frame(FRAME);
+        t.taken();
+        assert_eq!((t.runs(id).len(), t.play(id, comes, ADD_IN | QUEUED | LOOP)), (n, 1));
+        let begins = n == MAX_RUNS && waits == 0;
+        assert_eq!((t.runs(id)[0], t.runs(id).len(), t.run(id, 0).flags & QUEUED == 0), (comes, MAX_RUNS.min(n + 1), begins));
+        let ended = event(id, over, DONE);
+        assert_eq!(t.taken(), if begins { vec![event(id, comes, START), ended] } else if n == MAX_RUNS { vec![ended] } else { vec![] });
+        let was = t.time(id, 0);
+        t.frame(FRAME);
+        assert_eq!(t.time(id, 0) > was, begins);
+        t.check();
+    }
+}
+
 /// Where each stands for itself the oldest makes room, and the game hears of its end.
 #[test]
 fn the_one_that_plays_does_not_go_in_silence() {
