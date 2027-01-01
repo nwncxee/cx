@@ -120,6 +120,14 @@ pub fn sqrt_f64(x: f64) -> f64 {
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external_body)]
 pub fn sqrt_f32(x: f32) -> f32 {
+    // The processor's root has the bits of the one below for every number in this range (all of them were compared). What is smaller comes out a
+    // little greater there, and no number for infinity, as it always has.
+    #[cfg(target_arch = "x86_64")]
+    if (f32::MIN_POSITIVE..f32::INFINITY).contains(&x) {
+        use core::arch::x86_64::{_mm_cvtss_f32, _mm_set_ss, _mm_sqrt_ss};
+        // SAFETY: every x86-64 processor has SSE.
+        return unsafe { _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(x))) };
+    }
     if x <= 0.0 {
         0.0
     } else {
@@ -442,6 +450,16 @@ pub fn fmod_pos_f64(x: f64, y: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the processor says is what the general way comes to, at every size of number and at both ends of where it is asked.
+    #[test]
+    fn the_processors_root_has_the_same_bits() {
+        let ends = [1, 0x007f_ffff, 0x0080_0000, 0x7f7f_ffff, 0x7f80_0000, 0x7fc0_0000, 0x8000_0000, 0xbf80_0000];
+        for x in (0..0x7f80_0000).step_by(if cfg!(miri) { 9_999_991 } else { 9973 }).chain(ends).map(f32::from_bits) {
+            let general = if x <= 0.0 { 0.0 } else { sqrt_f64(f64::from(x)) as f32 };
+            assert_eq!(sqrt_f32(x).to_bits(), general.to_bits(), "{x:e}");
+        }
+    }
 
     #[test]
     fn scalar_identities_hold() {
