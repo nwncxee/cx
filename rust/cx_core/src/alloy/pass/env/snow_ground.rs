@@ -17,8 +17,9 @@ use crate::math::scalar::{clamp_f32, cos_f32, floor_f32, round_ties_even_f32, si
 /// Metres of a tile's side.
 const TILE_M: i32 = 10;
 /// Metres the map goes on past the area, where its roads run out and everything turns even.
-pub const MARGIN_M: i32 = 20;
-const TEXELS_PER_M: i32 = 3;
+pub const MARGIN_M: i32 = if cfg!(miri) { 2 } else { 20 };
+/// Fewer under Miri, and a narrower margin: it takes minutes over a map of full size and finds the same faults in a small one.
+const TEXELS_PER_M: i32 = if cfg!(miri) { 1 } else { 3 };
 pub const SIDE_MAX: i32 = 1024;
 /// Tiles along a side, twice what the game allows.
 pub const CELLS_MAX: i32 = 64;

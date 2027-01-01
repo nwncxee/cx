@@ -220,8 +220,11 @@ mod tests {
             assert!(cxrs_snow_ground_step(map, 1) == 0 && cxrs_snow_ground_pixels(map, &mut shown).is_null() && shown.side == 0);
             assert_eq!(cxrs_snow_ground_step(map, 100_000), 1);
             let bytes = cxrs_snow_ground_pixels(map, &mut shown);
-            assert_eq!((shown.side, shown.lies), (150, [-20.0, -20.0, 0.02, 1.0]));
-            let middle = core::slice::from_raw_parts(bytes.add(4 * (75 * 150 + 75)), 4);
+            let (margin, texels) = if cfg!(miri) { (2, 1) } else { (20, 3) };
+            let (metres, corner) = (10 + 2 * margin, -margin as f32);
+            let side = (metres * texels) as usize;
+            assert_eq!((shown.side as usize, shown.lies), (side, [corner, corner, 1.0 / metres as f32, 1.0]));
+            let middle = core::slice::from_raw_parts(bytes.add(4 * (side / 2 * side + side / 2)), 4);
             assert!(middle[0] < 160, "the crossing in the middle of its tile: {middle:?}");
             assert!(!cxrs_snow_ground_pixels(map, null_mut()).is_null());
             cxrs_snow_ground_free(map);
