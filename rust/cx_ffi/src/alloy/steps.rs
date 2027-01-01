@@ -574,7 +574,7 @@ mod tests {
             assert!((*x.part_rot.add(first))[2] != 0.0, "the head turned");
             let (mut called, mut len) = (null(), 0);
             cxrs_steps_audit(t);
-            assert_eq!((-1..=10).map(|k| cxrs_steps_audited(t, k, &mut called, &mut len)).collect::<Vec<_>>(), [-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1]);
+            assert_eq!((-1..=12).map(|k| cxrs_steps_audited(t, k, &mut called, &mut len)).collect::<Vec<_>>(), [-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1]);
             cxrs_steps_look_end(t, me);
             assert_eq!((*view.rows.add(m)).look, 3);
             cxrs_steps_look_clear(t, me);

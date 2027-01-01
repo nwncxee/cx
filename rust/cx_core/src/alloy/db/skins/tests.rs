@@ -660,9 +660,9 @@ fn the_audit_finds_what_is_anothers() {
     t.poses.give(slot);
     assert_eq!(found(&mut t), [(8, 1)]);
     t.air.cloths.cut(p, 2);
-    assert_eq!(found(&mut t), [], "cloth's are not looked at");
+    assert_eq!(found(&mut t), [(11, 1)], "as a skin's it is not looked at, but no cloth hangs there");
     t.drop(b);
-    assert_eq!(found(&mut t), [(7, 1)]);
+    assert_eq!(found(&mut t), [(7, 1), (11, 1)]);
 }
 
 /// C# may not know the models of several any more: each is asked for once, and they have no skin.

@@ -431,6 +431,16 @@ impl Cloths {
         self.part(p).map_or(0, |h| h.cell.n)
     }
 
+    /// What is wrong about part `p`: it is gone and has something here still; its matrices lie in a slot that was not cut for cloth, or are not those
+    /// it is drawn by, or its form stands elsewhere in the list than it says. For the audit.
+    pub fn amiss(&self, w: &World, p: usize) -> [bool; 2] {
+        let Some(h) = self.part(p) else { return [false; 2] };
+        let (at, cell) = (usize::try_from(h.cell.at).unwrap_or(0), h.cell);
+        let cut = cell.n == 0 || (w.poses().owner_of(at / crate::alloy::db::skins::BONES) == crate::alloy::db::skins::OWNER && w.bone_base(p) == cell.at);
+        let listed = h.form.as_ref().is_none_or(|f| f.is_listed(&self.work.forms, p));
+        [!w.p.part_lives(p), !cut || !listed]
+    }
+
     /// Part `p` has `n` matrices of a slot it shares.
     #[cfg(test)]
     pub(super) fn cut(&mut self, p: usize, n: i32) {

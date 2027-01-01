@@ -61,6 +61,12 @@ pub struct Form {
     at: u32,
 }
 
+impl Form {
+    pub(super) fn is_listed(&self, forms: &[u32], p: usize) -> bool {
+        forms.get(self.at as usize) == Some(&(p as u32))
+    }
+}
+
 /// `Dirty.Material`, `Dirty.Anim` and `Dirty.Deform`.
 const MATERIAL: u32 = 1 << 1;
 const ANIM: u32 = 1 << 3;
