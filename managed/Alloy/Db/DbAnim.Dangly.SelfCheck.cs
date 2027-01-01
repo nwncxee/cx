@@ -16,6 +16,7 @@ public static unsafe partial class DbAnim
         DanglySwitch(check);
         DanglyRestReseats(check);
         DanglyWallGather(check);
+        StatesItsOwn(check);
         DanglyPoseChecks(check);
     }
 
