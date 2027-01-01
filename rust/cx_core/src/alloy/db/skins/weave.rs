@@ -12,7 +12,7 @@ use super::facts::{By, Mesh, Name};
 use super::math::{inverse, led, least, most, placed, unit};
 use super::palette::Of;
 use super::{BONES, Many, Need, SAID, Said, Skins, said};
-use crate::alloy::db::anim::{stitch_cell_key_f32, weave_matrix_near, weave_normal_changed, weave_reortho_tangent};
+use crate::alloy::db::anim::{ANIM_MAX_STITCH_PARTS, stitch_cell_key_f32, stitch_pair_bit, weave_matrix_near, weave_normal_changed, weave_reortho_tangent};
 use crate::alloy::db::posing::dirty;
 use crate::alloy::db::steps::{World, index};
 use crate::alloy::db::transforms::{Mat, V3, abs, add, dot, sub, times};
@@ -574,7 +574,8 @@ impl Weave {
             for &u in group {
                 let other = self.of[u as usize].0 as usize;
                 if self.pieces[other].obj != mine {
-                    self.pairs[k.min(other)] |= 1 << k.max(other);
+                    let (row, bit) = stitch_pair_bit(k, other);
+                    self.pairs[row] |= bit;
                 }
             }
             self.healed += 1;
@@ -678,5 +679,5 @@ impl Cells {
     }
 }
 
-const _: () = assert!(PARTS <= u32::BITS as usize && VERTICES < NONE as usize);
+const _: () = assert!(PARTS <= ANIM_MAX_STITCH_PARTS && VERTICES < NONE as usize);
 

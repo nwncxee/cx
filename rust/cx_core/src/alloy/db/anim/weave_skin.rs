@@ -1,4 +1,4 @@
-//! Verus-verified skin palette slot/tail bounds, bone-map inversion, boundary-stitch cell keys and packing, and
+//! Verus-verified skin palette slot/tail bounds, bone-map inversion, boundary-stitch pair and cell keys and packing, and
 //! NaN/Inf-safe weave geometry math (`alloy::db::skins`, `DbAnim.Stitch.cs`).
 
 #[cfg(verus_keep_ghost)]
@@ -135,6 +135,8 @@ pub const fn skin_palette_tail_plan(
                     && (final(out)@[s] as int) < map@.len()
                     && map@[final(out)@[s] as int] == s)
         ),
+        forall|s: int, k: int| 0 <= s < final(out)@.len() && 0 <= k < map@.len() && #[trigger] map@[k] == s
+            ==> 0 <= #[trigger] final(out)@[s] <= k,
 ))]
 pub fn skin_build_slot_nodes(map: &[i32], out: &mut [i32]) {
     let slots = out.len();
@@ -168,6 +170,8 @@ pub fn skin_build_slot_nodes(map: &[i32], out: &mut [i32]) {
                             && (out@[k] as int) < n as int
                             && map@[out@[k] as int] == k)
                 ),
+                forall|s: int, k: int| 0 <= s < slots as int && 0 <= k < n as int && #[trigger] map@[k] == s
+                    ==> 0 <= #[trigger] out@[s] <= k,
             ]);
             verus_builtin::decreases(m_len - n);
         });
@@ -179,6 +183,49 @@ pub fn skin_build_slot_nodes(map: &[i32], out: &mut [i32]) {
             }
         }
         n += 1;
+    }
+}
+
+/// Where a pair of sewn pieces is noted, in whatever order the two are named: a row by the lower and a bit in it by the higher.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(at =>
+    requires
+        a < ANIM_MAX_STITCH_PARTS,
+        b < ANIM_MAX_STITCH_PARTS,
+    ensures
+        at.0 == (if a < b { a } else { b }),
+        at.1 == 1u32 << ((if a < b { b } else { a }) as u32),
+        at.1 != 0u32,
+))]
+pub const fn stitch_pair_bit(a: usize, b: usize) -> (usize, u32) {
+    let (lo, hi) = if a < b { (a, b as u32) } else { (b, a as u32) };
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert((1u32 << hi) != 0u32) by (bit_vector)
+            requires hi < 32u32;
+    }
+    (lo, 1 << hi)
+}
+
+#[cfg(verus_keep_ghost)]
+verus! {
+    /// A pair is noted in one place, and no other pair is noted there.
+    pub fn prove_stitch_pairs_are_told_apart(a: usize, b: usize, c: usize, d: usize)
+        requires
+            a < ANIM_MAX_STITCH_PARTS,
+            b < ANIM_MAX_STITCH_PARTS,
+            c < ANIM_MAX_STITCH_PARTS,
+            d < ANIM_MAX_STITCH_PARTS,
+    {
+        let ab = stitch_pair_bit(a, b);
+        let ba = stitch_pair_bit(b, a);
+        assert(ab == ba);
+        let cd = stitch_pair_bit(c, d);
+        let ghost x: u32 = (if a < b { b } else { a }) as u32;
+        let ghost y: u32 = (if c < d { d } else { c }) as u32;
+        assert((1u32 << x) == (1u32 << y) ==> x == y) by (bit_vector)
+            requires x < 32u32, y < 32u32;
+        assert(ab == cd ==> (a == c && b == d) || (a == d && b == c));
     }
 }
 
