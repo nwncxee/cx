@@ -1,5 +1,43 @@
 #include "cx_pass.glsl"
 uniform sampler2DArrayShadow uSunShadow;
+// The share of the sky's light the clouds let through to a world point: CX's sky works out a coarse grid of it on the
+// ground each frame (cx_se_ground, a stage's cx_shade), and a point above the ground reads the cell its light comes
+// down through. 1 with no such sky drawn. A cloud's edge is wider than a cell, so bilinear shows no grid.
+float CxShadeCell(ivec2 c)
+{
+    int i = c.y * 32 + c.x;
+    uint word = uCloudShade[i >> 3][(i >> 1) & 3];
+    return float((i & 1) == 0 ? word & 0xFFFFu : word >> 16u) * (1.0 / 65535.0);
+}
+float CxCloudShade(vec3 worldPos)
+{
+    if (!(uCloudMap.z > 0.0)) return 1.0;
+    vec2 g = clamp((worldPos.xy - uCloudSlope.xy * worldPos.z - uCloudMap.xy) * uCloudMap.z, vec2(0.0), vec2(31.0));
+    ivec2 i = min(ivec2(g), ivec2(30));
+    vec2 f = g - vec2(i);
+    return mix(mix(CxShadeCell(i), CxShadeCell(i + ivec2(1, 0)), f.x),
+               mix(CxShadeCell(i + ivec2(0, 1)), CxShadeCell(i + ivec2(1, 1)), f.x), f.y);
+}
+// light.bounce: how much of the sun reaches the ground that this surface looks down on, clouds and all. Four taps of the
+// still layer round a point a step out from it (the lamps' CxBounceSeen), the figure's own shadow being in the other one;
+// nothing but the clouds where no cascade holds the point.
+float CxSunGround(vec3 worldPos, vec3 N)
+{
+    vec3 p = worldPos + vec3(N.xy * 0.4, 0.0);
+    float shade = CxCloudShade(p);
+    for (int i = 0; i < uSunCascades; i++)
+    {
+        vec4 c = uSunVp[i] * vec4(p, 1.0);
+        if (any(greaterThan(abs(c.xy), vec2(0.95 * c.w))) || abs(c.z) > c.w) continue;
+        // the cascades are orthographic: a step on the ground is the same step on the map wherever it is taken
+        vec3 at = c.xyz / c.w * 0.5 + 0.5, dx = mat3(uSunVp[i]) * vec3(0.3, 0.1, 0.0) / c.w, dy = mat3(uSunVp[i]) * vec3(-0.1, 0.3, 0.0) / c.w;
+        at.z -= uSunBias[i];
+        vec3 a = at + dx, b = at + dy, d = at - dx, e = at - dy;
+        return shade * 0.25 * (texture(uSunShadow, vec4(a.xy, float(i), a.z)) + texture(uSunShadow, vec4(b.xy, float(i), b.z))
+                             + texture(uSunShadow, vec4(d.xy, float(i), d.z)) + texture(uSunShadow, vec4(e.xy, float(i), e.z)));
+    }
+    return shade;
+}
 #ifndef CX_DEFERRED_SUN
 
 // #306: the sun's DYNAMIC half -- movers only, re-baked every frame with the SAME per-cascade fit
@@ -271,25 +309,6 @@ float CxSunShadowGate(float sunNdl, float sunDot, vec2 sss, float snowWrap)
     if (sss.y > 0.0 && sunDot > -sss.x) g = max(g, sunDot + sss.x);
     if (snowWrap > 0.0 && sunDot > -snowWrap) g = max(g, sunDot + snowWrap);
     return g;
-}
-
-// The share of the sky's light the clouds let through to a world point: CX's sky works out a coarse grid of it on the
-// ground each frame (cx_se_ground, a stage's cx_shade), and a point above the ground reads the cell its light comes
-// down through. 1 with no such sky drawn. A cloud's edge is wider than a cell, so bilinear shows no grid.
-float CxShadeCell(ivec2 c)
-{
-    int i = c.y * 32 + c.x;
-    uint word = uCloudShade[i >> 3][(i >> 1) & 3];
-    return float((i & 1) == 0 ? word & 0xFFFFu : word >> 16u) * (1.0 / 65535.0);
-}
-float CxCloudShade(vec3 worldPos)
-{
-    if (!(uCloudMap.z > 0.0)) return 1.0;
-    vec2 g = clamp((worldPos.xy - uCloudSlope.xy * worldPos.z - uCloudMap.xy) * uCloudMap.z, vec2(0.0), vec2(31.0));
-    ivec2 i = min(ivec2(g), ivec2(30));
-    vec2 f = g - vec2(i);
-    return mix(mix(CxShadeCell(i), CxShadeCell(i + ivec2(1, 0)), f.x),
-               mix(CxShadeCell(i + ivec2(0, 1)), CxShadeCell(i + ivec2(1, 1)), f.x), f.y);
 }
 
 // What the scene's own casters let through at a world point, 0 (fully shadowed) .. 1 (lit). Four hardware-PCF fetches on a

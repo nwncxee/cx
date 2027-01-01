@@ -118,6 +118,7 @@ internal struct RustPassBlockFillIn
     public float FarDist;
     public float SrgbGamma;
     public float AmbientWrap;
+    public float Bounce;
     public int FrameSeq;
     public int CascadeCount;
     public int CubeCount;

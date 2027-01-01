@@ -188,6 +188,10 @@
     // AmbientLight does (inc_lighting.shd:402-405, :512, :600); the floor, the shape and the sky are the area's
     float skyView = CxSkyView(vWorld, Ng);
     vec3 ambient = (uAreaAmbient * ambShape * skyView + cxAmbWalk) * matAmbient * occl;
+    // light.bounce: what the sunlit ground sends back up (CxGroundShare; the lamps' share is the walk's)
+    float sunGround = uCapture == 0 ? CxGroundShare(N, !baked) * max(uAreaDir.z, 0.0) : 0.0;
+    if (sunGround > 0.0 && dot(uAreaDiffuse, uAreaDiffuse) > 0.0)
+        ambient += uAreaDiffuse * (sunGround * CxSunGround(vWorld, N)) * matDiffuse * occl;
     // 34 = the ambient term alone inside `total` (the (1-spec) share of the ambient): the one term a material's
     //      AO map and the height map can move.
     if (uViz == 34) { frag = vec4(ambient * (1.0 - spec), 1.0); return; }
