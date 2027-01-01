@@ -58,7 +58,7 @@ namespace CX.Alloy.Db
                 "strands", "capsules", "capsules left", "bodies kept", "morphs", "morphs of uv", "made", "no range", "too many", "rigid", "walls far",
             ];
 
-            private static long[] Counted()
+            internal static long[] Counted()
             {
                 DanglyState d = _dangly;
                 return
@@ -68,7 +68,7 @@ namespace CX.Alloy.Db
                 ];
             }
 
-            private static void Counts(long[] to)
+            internal static void Counts(long[] to)
             {
                 DanglyState d = _dangly;
                 int k = 0;
@@ -235,6 +235,9 @@ namespace CX.Alloy
             p.Hold(_frameSeq, static v => _frameSeq = v, 1000);
             p.Hold((_dpSeq, _dpUsed), static v => (_dpSeq, _dpUsed) = v, (-1, 0));
         }
+
+        /// <summary>No slot has anything left of cloth that moved in it, as when a session begins.</summary>
+        internal static void ClothBegins() { Array.Clear(_oDanglyAcc); Array.Clear(_oDanglyMovedAt); }
 
         internal static void ClothFrame() => _frameSeq++;
 

@@ -39,6 +39,9 @@ internal sealed unsafe partial class ClothScript
         Scene("panels", Panels);
         Scene("rows handed on", HandedOn);
         Scene("a long session", LongSession);
+        Scene("cloaks by their animations", () => Swinging(false, Mantled));
+        Scene("cloaks by their weight", () => { Swinging(true, Mantled); Counted(); });
+        Scene("a cloak alone", () => Swinging(true, Alone));
     }
 
     private void ABanner()

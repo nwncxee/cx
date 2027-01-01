@@ -18,7 +18,7 @@ internal sealed unsafe partial class ClothScript : TransformScript
 
     private ClothScript(Checker check, ExtenderLog log, StringBuilder? said) : base(check, log, said) { }
 
-    internal static List<string> Runs(Checker check, ExtenderLog log, StringBuilder? said) => Played(new ClothScript(check, log, said));
+    internal static List<string> Runs(Checker check, ExtenderLog log, StringBuilder? said) { AlloyRenderer.ClothBegins(); return Played(new ClothScript(check, log, said)); }
 
     private protected override bool Audited => false;   // (what is composed has a table of its own)
 
@@ -31,8 +31,9 @@ internal sealed unsafe partial class ClothScript : TransformScript
         void Hold<T>(Knob<T> k, T v) => _pins.Hold(k.V, k.SetTransient, v);
         _pins.Hold(LightmapBake.Hold, static v => LightmapBake.Hold = v, false);
         Hold(Dangly.Motion, Dangly.MotionAuto); Hold(Dangly.Sway, true); Hold(Dangly.Swing, true); Hold(Dangly.Jiggle, true); Hold(Dangly.Collide, true);
-        Hold(Dangly.WindGain, 1f); Hold(Dangly.Tilt, 1f); Hold(Dangly.Breeze, 0.5f); Hold(Dangly.Cage, 1.5f); Hold(Dangly.Strand, 1f); Hold(Dangly.Still, 0.01f);
+        Hold(Dangly.WindGain, 1f); Hold(Dangly.Tilt, 1f); Hold(Dangly.Breeze, 0.5f); Hold(Dangly.Cage, 1.5f); Hold(Dangly.Strand, 1f); Hold(Dangly.Still, 0.01f); Hold(Dangly.Cloak, false);
         AlloyRenderer.ClothPins(_pins);
+        DbAnim.CloaksSaid.Pins(_pins);
         AlloyWind.ClothPins(_pins, new Vector3(0.75f, 0.75f, 0f));
         WorldImpulses.PinsForCheck(_pins);
         Hold(WorldImpulses.Strength, 1f); Hold(WorldImpulses.Cloth, 1f);
@@ -55,6 +56,7 @@ internal sealed unsafe partial class ClothScript : TransformScript
         string key = $"{_chapter}: {name}";
         PoseTable.Pose(PoseTable.Turn.Over);   // (as the frame that is drawn of it does)
         foreach ((string kind, string what) in _cloth.Rows(_said, key)) Tell(kind, key, what);
+        if (_cloaks) Tell("cloaks", key, DbAnim.CloaksSaid.Row(_said, key));
         Tell("air", key, $"{AlloyWind.GustsForCheck()}; {WorldImpulses.WakesForCheck()}; {WorldImpulses.ActiveWaveCount} bursts");
         Tell("answers", key, _answers.Count == 0 ? "-" : string.Join(", ", _answers));
         Tell("said", key, _heard.Count == 0 ? "-" : string.Join(" | ", _heard.Select(static h => h.Replace('\n', ' ').Replace('\t', ' '))));
@@ -250,7 +252,7 @@ internal sealed unsafe partial class ClothScript : TransformScript
         Add(Built("cfo_lace", Thing, Node("cfo_lace", -1), Net("net", 0, 0f, 96)));
         NodeDef heavy = Node("bolt", 0, z: 3f, kind: NodeKind.Dangly); heavy.Mesh = Woven(32, 64, 2f, 2.5f); heavy.Dangly = new DanglyDef { Constraints = Enumerable.Range(0, heavy.Mesh.Positions.Length).Select(static v => 255f - v / 33 * 3f).ToArray(), Displacement = 0.25f, Tightness = 2f, Period = 0.25f };
         Add(Built("cfo_heavy", Thing, Node("cfo_heavy", -1), heavy));
-        Odd(Add); Forms(Add);
+        Odd(Add); Forms(Add); Mantles(Add);
     }
 
     private static ModelDef Banner(string name, MeshDef sheet, float[]? held = null, float give = 0.25f, float tight = 2f, float period = 0.25f, Quaternion? q = null)
