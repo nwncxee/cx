@@ -97,6 +97,7 @@ pub mod sims;
 pub mod spills;
 pub mod skins;
 pub mod sky_engine;
+pub mod snow_area;
 pub mod snow_ground;
 pub mod stage;
 pub mod stage_set;

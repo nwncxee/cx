@@ -27,7 +27,7 @@ pub(crate) unsafe fn write_out(src: &[u8], buf: *mut u8, cap: usize) -> usize {
 ///
 /// # Safety
 /// As [`cxrs_sky_apply`].
-unsafe fn line_in(
+pub(crate) unsafe fn line_in(
     key_ptr: *const u8,
     key_len: usize,
     val_ptr: *const u8,

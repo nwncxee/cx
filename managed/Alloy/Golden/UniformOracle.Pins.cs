@@ -249,6 +249,10 @@ internal static unsafe partial class Weather
         p.Hold((_off, CurrentKind, Density, TilesetSkipsSnow), v => (_off, CurrentKind, Density, TilesetSkipsSnow) = v, (false, wet ? Kind.Rain : Kind.None, wet ? 0.65f : 0f, wet));
         p.Hold(_arr, v => _arr = v, new ArrivalState());
         p.Hold(_surfTick, v => _surfTick = v, new SurfaceTickState { Frame = frame });
+        p.Hold(_snowArea, v => _snowArea = v, !wet ? new SnowAreaState() : new SnowAreaState
+        {
+            Now = new RustSnowAreaNow { Cover = 0.7f, SeedA = 12345, SeedB = 67891, Mix = 0.375f, Offset = new Vector2(61.5f, 133.25f), Crust = 0.3125f, WindA = 0.5f, WindB = 1.5f, Wind = 0.875f, Roads = 0.625f, Lies = 1 },
+        });
         p.Hold((_mapArea, _mapClear, _mapArrive, _mapTpm), v => (_mapArea, _mapClear, _mapArrive, _mapTpm) = v, (FrameInputs.AreaPtr, false, false, 2.75f));
         p.Hold(_vks, v => _vks = v, new WeatherVkState
         {

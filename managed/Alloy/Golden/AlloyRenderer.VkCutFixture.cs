@@ -121,6 +121,7 @@ internal static unsafe partial class Weather
         p.Hold((_wet, _snow, _puddle), v => (_wet, _snow, _puddle) = v, (lies.X, lies.Y, lies.Z));
         p.Hold((_off, CurrentKind, Density), v => (_off, CurrentKind, Density) = v, (false, kind, kind == Kind.None ? 0f : 0.65f));
         p.Hold(_surfTick, v => _surfTick = v, new SurfaceTickState());
+        p.Hold(_snowArea, v => _snowArea = v, new SnowAreaState());
         p.Hold(_vks.NoiseDone, v => _vks.NoiseDone = v, true);
     }
 

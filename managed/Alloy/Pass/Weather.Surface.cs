@@ -63,14 +63,14 @@ internal static unsafe partial class Weather
     {
         G.Section("Ground & puddles");
         AccumSec = G.Slider("accum", "Soak & snow buildup time", 5f, 600f, 5f, 60f, "s", Tier.Advanced,
-                            help: "Seconds of heavy rain or snow needed for surfaces to become fully soaked or snow-covered.").AllowServer();
+                            help: "Seconds of heavy rain or snow needed for surfaces to become fully soaked or snow-covered. How much snow an area settles at depends on the area and the module's date, and is the same for every player there.").AllowServer();
         DrySec = G.Slider("dry", "Ground dry-out time", 10f, 1800f, 10f, 180f, "s", Tier.Advanced,
                           help: "Seconds it takes for wet ground and puddles to dry after rain stops.").AllowServer();
-        MeltSec = G.Slider("melt", "Snow melt time", 30f, 7200f, 30f, 900f, "s", Tier.Advanced,
-                           help: "Seconds it takes for settled snow cover to melt away after snowfall ends.").AllowServer();
+        MeltSec = G.Slider("melt", "Snow melt time", 30f, 7200f, 30f, 150f, "s", Tier.Advanced,
+                           help: "Seconds a full cover of snow takes to melt away after the snow stops falling. Rain melts it three times as fast.").AllowServer();
         G.Section("");
         Arrive = G.Toggle("arrive", "Arrive into settled weather", true, Tier.ChatOnly,
-                          help: "Weather already running when you enter an area is fully soaked or snowed on arrival, instead of accumulating in front of you.").AllowServer();
+                          help: "Where rain or snow is already falling when you enter an area, the ground is already soaked or snow-covered, instead of becoming so in front of you.").AllowServer();
         Splash = G.Slider("splash", "Puddle ripples", 0f, 1f, 0.05f, 1f, tier: Tier.ChatOnly,
                           help: "Rings spread where drops hit standing water, at their own size in the world -- they shrink with distance like anything else. 0 = off.")
                   .Ladder(Quality.Weather, 0f, 1f, 1f, 1f).AllowServer();
@@ -145,18 +145,24 @@ internal static unsafe partial class Weather
         long now = Stopwatch.GetTimestamp();
         float dt = _surfTicks == 0 ? 0f : MathF.Min((float)(now - _surfTicks) / Stopwatch.Frequency, 0.25f);
         _surfTicks = now;
-        if (_off || !Enabled.V || _arr.AwaitingPlacement) { _wet = _snow = _puddle = 0f; return; }
+        if (_off || !Enabled.V) { _wet = _snow = _puddle = 0f; return; }
         bool rain = CurrentKind == Kind.Rain && Density > 0f, snow = CurrentKind == Kind.Snow && Density > 0f;
+        bool early = InEarlyStopWindow(now);
+        ref readonly RustSnowAreaNow area = ref TickSnowArea(dt, snow, early);
+        if (_arr.AwaitingPlacement) { _wet = _snow = _puddle = 0f; return; }
+        bool fresh = _arr.PendingArrive && _arr.PlacedTicks != 0 && (float)(now - _arr.PlacedTicks) / Stopwatch.Frequency < ArriveWindowSec;
+        // snow a server holds here needs no snowfall, and what it asks for as the player enters is not seen to build up
+        bool lying = fresh && area.Lies != 0 && _snow == 0f;
+        if (Arrive.V && (area.Changed != 0 ? early : lying)) _snow = area.Cover;
         if (_arr.PendingArrive && (rain || snow))
         {
-            bool fresh = _arr.PlacedTicks != 0 && (float)(now - _arr.PlacedTicks) / Stopwatch.Frequency < ArriveWindowSec;
             _arr.PendingArrive = false;
             _mapArrive = fresh && Arrive.V && rain;
-            if (fresh && Arrive.V) { _wet = rain ? 1f : 0f; _snow = snow ? 1f : 0f; _puddle = rain && PuddleThreshold.V < 1f ? 1f : 0f; }
+            if (fresh && Arrive.V) { _wet = rain ? 1f : 0f; _snow = area.Cover; _puddle = rain && PuddleThreshold.V < 1f ? 1f : 0f; }
         }
         RustP18SurfaceIntegrators next = RustHost.P18EnvSurfaceTickStep(
             new RustP18SurfaceIntegrators { Wet = _wet, Snow = _snow, Puddle = _puddle },
-            dt, rain, snow, Density, AccumSec.V, DrySec.V, MeltSec.V, PuddleThreshold.V);
+            dt, rain, Density, AccumSec.V, DrySec.V, PuddleThreshold.V, in area);
         _wet = next.Wet;
         _snow = next.Snow;
         _puddle = next.Puddle;
@@ -265,7 +271,7 @@ internal static unsafe partial class Weather
         _arr.PlacedTicks = Stopwatch.GetTimestamp();
     }
 
-    private static string SurfaceStats() => $" wet {_wet:F2} snow {_snow:F2} puddle {_puddle:F2}{TrackStats()}";
+    private static string SurfaceStats() => $" wet {_wet:F2} snow {_snow:F2}{SnowAreaStats()} puddle {_puddle:F2}{TrackStats()}";
 
     /// <summary>The ripple library is world-sized and the pixel footprint only fades it: a text check on the
     /// library plus a real arithmetic one on its constants -- the 2x2 cell neighbourhood <see cref="RippleLib"/>
@@ -353,6 +359,7 @@ internal static unsafe partial class Weather
         finally { _log = wasLog; }
         AreaEdgeSelfCheck(check);
         StepSelfCheck(check);
+        SnowAreaSelfCheck(check);
         check.Expect(RustHost.cxrs_alloy_weather_abi_size(0) == (nuint)System.Runtime.CompilerServices.Unsafe.SizeOf<RustAlloyWeatherBegin>()
                      && RustHost.cxrs_alloy_weather_abi_size(1) == (nuint)System.Runtime.CompilerServices.Unsafe.SizeOf<RustAlloyWeatherOut>(),
                      "the precipitation cull's begin and record answers are the size Rust writes");
@@ -369,7 +376,7 @@ internal static unsafe partial class Weather
         CurrentKind = Kind.None; Density = 0f; float w = _wet; _surfTicks = Stopwatch.GetTimestamp() - Stopwatch.Frequency / 10;
         TickSurface(2); check.Expect(_wet < w, "a dry tick decays");
         ResetSurface(); Density = 1f; CurrentKind = Kind.Snow; _surfTicks = Stopwatch.GetTimestamp() - Stopwatch.Frequency / 10;
-        TickSurface(3); check.Expect(_snow == 1f && _wet == 0f, "snow already running at the area edge arrives fully settled");
+        TickSurface(3); check.Expect(_snow == SnowTarget && _snow is >= 0.35f and <= 0.95f && _wet == 0f, $"snow already running at the area edge arrives as deep as the area has it (snow {_snow:F2} of {SnowTarget:F2})");
         _arr.PendingArrive = true; _arr.AwaitingPlacement = false; _arr.PlacedTicks = Stopwatch.GetTimestamp() - Stopwatch.Frequency * 60;
         _snow = 0f; _surfTicks = Stopwatch.GetTimestamp() - Stopwatch.Frequency / 10;
         TickSurface(4); check.Expect(_snow > 0f && _snow < 0.01f, $"snow starting a minute after the edge accumulates from nothing (snow {_snow:F4})");

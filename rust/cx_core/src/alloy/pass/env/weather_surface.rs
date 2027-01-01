@@ -620,18 +620,22 @@ verus! {
 // ===========================================================================
 
 /// Advance surface wetness, snow cover, and puddle fill (`Weather.TickSurface`).
+/// While something keeps snow on the ground (`snow_lies`) the cover eases to `snow_cover`, at the pace the snow falls or,
+/// where a server holds the amount (`snow_told`), at full pace; otherwise it melts, three times as fast in rain.
 /// Fixes NaN/negative `dt` and zero/negative `accum_sec`/`dry_sec`/`melt_sec` div-by-zero bugs.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn surface_tick_step(
     cur: SurfaceIntegrators,
     dt: f32,
     rain: bool,
-    snow: bool,
     density: f32,
     accum_sec: f32,
     dry_sec: f32,
     melt_sec: f32,
     puddle_thresh: f32,
+    snow_cover: f32,
+    snow_lies: bool,
+    snow_told: bool,
 ) -> SurfaceIntegrators {
     let mut wet = clamp01_finite(cur.wet);
     let mut sn = clamp01_finite(cur.snow);
@@ -647,8 +651,16 @@ pub fn surface_tick_step(
 
     let dw = if rain { d / accum } else { -1.0 / dry };
     wet = clamp01_finite(wet + dw * dt);
-    let ds = if snow { d / accum } else { -(if rain { 3.0 } else { 1.0 }) / melt };
-    sn = clamp01_finite(sn + ds * dt);
+    if snow_lies {
+        let goal = clamp01_finite(snow_cover);
+        sn = if sn < goal {
+            min_f32(sn + (if snow_told { 1.0 } else { d }) / accum * dt, goal)
+        } else {
+            max_f32(sn - dt / accum, goal)
+        };
+    } else {
+        sn = clamp01_finite(sn - (if rain { 3.0 } else { 1.0 }) / melt * dt);
+    }
     let fill = if th < 1.0 && wet > th {
         (wet - th) / (1.0 - th) / accum
     } else {

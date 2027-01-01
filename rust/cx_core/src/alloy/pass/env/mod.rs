@@ -6,6 +6,8 @@
 //!   `Weather.Tracks`, `Weather.Splash`, `Weather.Map`): Verus-verified exact-integer track tile
 //!   wrapping & tag bijections, dirty-row upload spans, foot splash ring wraparound, and NaN-safe
 //!   wetness/snow/puddle integrators, map fit, and biped foot contact geometry.
+//! - **Snow in an area** (`Weather.SnowArea`): how much lies, which drifts, what wind and how old, from the area and the
+//!   module date, and what a server asks for instead.
 //! - **Particles** (`Particles`, `Particles.Knobs`, `Particles.Motion`, `Particles.Tint`):
 //!   Verus-verified coalescing record-span allocator, class-major draw grouping, depth-sort gating,
 //!   tint grid indexing, `m_isTinted` lighting-mode routing, and NaN-safe billboard/UV-grid kernels.
@@ -23,6 +25,8 @@ pub mod grass_field;
 pub mod halos_beams;
 pub mod particles;
 pub mod snow_ground;
+#[cfg(not(verus_keep_ghost))]
+pub mod snow_area;
 pub mod types;
 pub mod weather_storm;
 pub mod weather_surface;

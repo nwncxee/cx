@@ -31,6 +31,7 @@ pub mod stage;
 pub mod sims;
 pub mod spills;
 pub mod sky_engine;
+pub mod snow_area;
 pub mod tex_workers;
 pub mod textures;
 pub mod posing;

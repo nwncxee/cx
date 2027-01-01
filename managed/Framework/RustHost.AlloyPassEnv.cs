@@ -491,8 +491,9 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
     private static extern byte cxrs_p18_pass_env_surface_tick_step(
-        RustP18SurfaceIntegrators* cur, float dt, byte rain, byte snow, float density,
-        float accumSec, float drySec, float meltSec, float puddleThresh, RustP18SurfaceIntegrators* outNext);
+        RustP18SurfaceIntegrators* cur, float dt, byte rain, float density,
+        float accumSec, float drySec, float meltSec, float puddleThresh,
+        float snowCover, byte snowLies, byte snowTold, RustP18SurfaceIntegrators* outNext);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -607,13 +608,13 @@ public static unsafe partial class RustHost
         float px, float py, Vector3* a, Vector3* b, Vector3* c, RustP18ClosestTriOut* outTri);
 
     internal static RustP18SurfaceIntegrators P18EnvSurfaceTickStep(
-        RustP18SurfaceIntegrators cur, float dt, bool rain, bool snow, float density,
-        float accumSec, float drySec, float meltSec, float puddleThresh)
+        RustP18SurfaceIntegrators cur, float dt, bool rain, float density,
+        float accumSec, float drySec, float puddleThresh, in RustSnowAreaNow snow)
     {
         RustP18SurfaceIntegrators next = default;
         cxrs_p18_pass_env_surface_tick_step(
-            &cur, dt, rain ? (byte)1 : (byte)0, snow ? (byte)1 : (byte)0,
-            density, accumSec, drySec, meltSec, puddleThresh, &next);
+            &cur, dt, rain ? (byte)1 : (byte)0, density, accumSec, drySec, snow.MeltSec, puddleThresh,
+            snow.Cover, snow.Lies, snow.Told, &next);
         return next;
     }
 

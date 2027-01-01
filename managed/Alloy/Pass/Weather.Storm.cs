@@ -334,7 +334,7 @@ internal static unsafe partial class Weather
         float safeDt = float.IsFinite(dt) && dt > 0f ? dt : 0f;
         s.Clock += safeDt;
         s.Strength = RustHost.P18EnvStormStepStrength(
-            s.Strength, active, Density, chance, safeDt, (_wet >= 0.95f || _snow >= 0.95f) && Arrive.V);
+            s.Strength, active, Density, chance, safeDt, (_wet >= 0.95f || (CurrentKind == Kind.Snow && _snow >= 0.95f * SnowTarget)) && Arrive.V);
 
         // A strike asked for (sky.flash, /sky flash, photo mode): now, whatever the chance
         if (s.Sky.Request != 0)

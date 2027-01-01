@@ -409,12 +409,14 @@ pub unsafe extern "C" fn cxrs_p18_pass_env_surface_tick_step(
     cur: *const SurfaceIntegrators,
     dt: f32,
     rain: u8,
-    snow: u8,
     density: f32,
     accum_sec: f32,
     dry_sec: f32,
     melt_sec: f32,
     puddle_thresh: f32,
+    snow_cover: f32,
+    snow_lies: u8,
+    snow_told: u8,
     out: *mut SurfaceIntegrators,
 ) -> u8 {
     if !ptr_ok(cur) || !mut_ptr_ok(out) || !ranges_disjoint(cur, 1, out, 1) {
@@ -426,12 +428,14 @@ pub unsafe extern "C" fn cxrs_p18_pass_env_surface_tick_step(
             c,
             dt,
             rain != 0,
-            snow != 0,
             density,
             accum_sec,
             dry_sec,
             melt_sec,
             puddle_thresh,
+            snow_cover,
+            snow_lies != 0,
+            snow_told != 0,
         );
     }
     1
@@ -1819,10 +1823,10 @@ mod tests {
         unsafe {
             let cur = SurfaceIntegrators { wet: 0.0, snow: 0.0, puddle: 0.0 };
             let mut next = SurfaceIntegrators::default();
-            assert_eq!(cxrs_p18_pass_env_surface_tick_step(&cur, 1.0, 1, 0, 1.0, 10.0, 20.0, 20.0, 0.5, &mut next), 1);
-            assert!(next.wet > 0.0);
+            assert_eq!(cxrs_p18_pass_env_surface_tick_step(&cur, 1.0, 1, 1.0, 10.0, 20.0, 20.0, 0.5, 0.6, 1, 0, &mut next), 1);
+            assert!(next.wet > 0.0 && next.snow > 0.0);
             let np = ptr::addr_of_mut!(next);
-            assert_eq!(cxrs_p18_pass_env_surface_tick_step(np.cast_const(), 1.0, 1, 0, 1.0, 10.0, 20.0, 20.0, 0.5, np), 0);
+            assert_eq!(cxrs_p18_pass_env_surface_tick_step(np.cast_const(), 1.0, 1, 1.0, 10.0, 20.0, 20.0, 0.5, 0.6, 1, 0, np), 0);
 
             let ext = EnvVec2 { x: 100.0, y: 80.0 };
             let mut fit = MapFitOut::default();
