@@ -1,4 +1,5 @@
 use super::*;
+use crate::alloy::renderer_batches::types::{NO_SNOW_BIT, SNOW_LESS_MAX, SNOW_LESS_SHIFT};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -123,6 +124,14 @@ fn the_last_line_of_a_word_is_what_a_draw_hears() {
     assert_eq!((row.roughness, row.metallicness, row.ext0[0], row.ext1), (0.75, 0.0, 1.0, [0.0; 4]));
     assert_eq!((row.custom_b, row.custom_declared, row.displacement_offset, row.ext2[1]), (0.5, 1.0, 9.0, 0.0));
     assert_eq!(row.slot_flags, NO_SNOW_BIT | NO_WET_BIT);
+    let held = |line: &str| fold(line).slot_flags;
+    assert_eq!(held("parameter float CxSnowCover 0.5\n"), 4 << SNOW_LESS_SHIFT, "half of what open ground holds");
+    assert_eq!(held("parameter float cxsnowcover 0.01\n"), SNOW_LESS_MAX << SNOW_LESS_SHIFT, "little is not none");
+    assert_eq!(held("parameter float CxSnowCover 0.5\nparameter int CxSnowCover 0\n"), NO_SNOW_BIT);
+    assert_eq!(held("parameter int CxSnowCover 0\nparameter float CxSnowCover 0.5\n"), 4 << SNOW_LESS_SHIFT);
+    for whole in ["int CxSnowCover 1", "int CxSnowCover 2", "float CxSnowCover 1", "float CxSnowCover 7"] {
+        assert_eq!(held(&format!("parameter float CxSnowCover 0.25\nparameter {whole}\n")), 0, "{whole}");
+    }
     assert_eq!(fold("customshadervs a\ncustomshaderfs b\nparameter float DisplacementOffset 1\n").displacement_offset, 1.0);
     let row = fold(
         "parameter float CxTransmission 4\nparameter float cxior 1.33\nparameter float CxThickness 0.2\n\

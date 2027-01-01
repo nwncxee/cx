@@ -676,6 +676,10 @@ internal static class MaterialParams
         p = new ParamRow { SlotFlags = AlloyRenderer.NoSnowBit };
         Apply(obj, ref p);
         Expect((p.SlotFlags & AlloyRenderer.NoSnowBit) == 0, "CxSnowCover 1 override did not clear NoSnowBit");
+        Set(obj, "CxSnowCover", "0.25", null, null);
+        p = new ParamRow { SlotFlags = AlloyRenderer.NoSnowBit };
+        Apply(obj, ref p);
+        Expect(p.SlotFlags == 6 << AlloyRenderer.SnowLessShift, "CxSnowCover 0.25 override is not a quarter of the snow");
         Set(obj, "CxSnowCover", "", null, null);
         p = default;
         Apply(obj, ref p);

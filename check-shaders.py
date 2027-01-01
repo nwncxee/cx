@@ -959,7 +959,7 @@ CUT_LIBS = ("cx_wx_lib.glsl", "cx_spill_relief.glsl", "cx_spill_sunk.glsl", "cx_
 CUT_READS = {"dry": "uFlCounts uFlFallCtrl uFlOrigin uTrackBounds uWxRun uWxTrack"}
 CUT_READS["rain"] = CUT_READS["dry"] + (" uCoverLayer uCoverVp uSnowLook uWeather uWeatherLook uWxCache uWxEdge uWxMap uWxMapP uWxMapXf"
                                         " uWxNoise uWxRipple uWxShelter")
-CUT_READS["snow"] = CUT_READS["rain"] + " uCoverEsm uCoverEsmP uSnowLight uSnowPom"
+CUT_READS["snow"] = CUT_READS["rain"] + " uCoverEsm uCoverEsmP uSnowForm uSnowLight uSnowMap uSnowMapXf uSnowPom"
 
 
 def optimised(src, tmp, name):

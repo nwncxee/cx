@@ -466,6 +466,13 @@ internal static partial class DbSelfCheck
                          && (AlloyRenderer.DbRecordSlotsForSelfCheck(slot) & AlloyRenderer.WeatherOptOutBits) == AlloyRenderer.NoSnowBit,
                          "overriding with parameter int CxSnowCover 0 sets NoSnowBit alone on both the recipe and seated record");
 
+            files.Put(RsFloor, StandInFiles.Mtr, GravelMtr + "parameter float CxSnowCover 0.5\n");
+            Override(RsFloor);
+            DbFeed.TakeFrame();
+            check.Expect(DrawRecipe.Params(r).SlotFlags == 4 << AlloyRenderer.SnowLessShift
+                         && (AlloyRenderer.DbRecordSlotsForSelfCheck(slot) & AlloyRenderer.WeatherOptOutBits) == 0,
+                         "overriding with parameter float CxSnowCover 0.5 leaves the material half its snow, and its record open to the weather");
+
             files.Put(RsFloor, StandInFiles.Mtr, GravelMtr + "parameter int CxRainWetness 0\n");
             Override(RsFloor);
             DbFeed.TakeFrame();

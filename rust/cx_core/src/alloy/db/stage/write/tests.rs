@@ -7,6 +7,7 @@ use super::super::tests::{EVERY, N, World, at};
 use super::*;
 use crate::alloy::db::arena::layout::Fmt;
 use crate::alloy::db::recipe_class::GLASS;
+use crate::alloy::renderer_batches::{FEAT_W_SHEET_BIT, FEAT_W_SNOW_STEP, SNOW_LESS_SHIFT};
 
 mod churn;
 mod fold;
@@ -448,6 +449,26 @@ fn who_receives_snow_and_shadows() {
     assert_eq!(of(|w| w.flags[3] = TILE, facts::EFFECT), (1.0, 1, 0, 0));
     assert_eq!(of(|_| (), facts::EFFECT), (-1.0, 0, 0, 1));
     assert_eq!(of(|w| (w.attach[3], w.flags[1]) = (w.root[1], FLAG_CREATURE), 0), (-1.0, 0, 0, 1));
+}
+
+#[test]
+fn a_record_says_how_much_snow_its_part_holds() {
+    let of = |tile: bool, flags: u16, slot_flags: i32| {
+        let mut w = world();
+        recipe(&w, flags, [0.0; 6], 5);
+        w.flags[3] = if tile { TILE } else { 0 };
+        w.params[2].slot_flags = slot_flags;
+        let mut stage = stage_of(&w);
+        go(&mut w, &mut stage, 1, |_| ());
+        w.record[2].feat[3] as i32
+    };
+    let bare = of(true, 0, 0);
+    assert_eq!(of(true, 0, 3 << SNOW_LESS_SHIFT), bare + 3 * FEAT_W_SNOW_STEP, "a material's own share");
+    assert_eq!(of(true, GROUND_SHEET, 0), bare + FEAT_W_SHEET_BIT, "a road over its tile's ground");
+    assert_eq!(of(true, GROUND_SHEET, 7 << SNOW_LESS_SHIFT), bare + FEAT_W_SHEET_BIT + 7 * FEAT_W_SNOW_STEP);
+    assert_eq!(of(false, GROUND_SHEET, 0), bare, "a rug is no road");
+    assert_eq!(of(true, GROUND_SHEET | FADES, 0), bare, "nor is a roof");
+    assert_eq!(of(true, GROUND_SHEET & !recipe_class::HINT_BLENDED, 0), bare);
 }
 
 #[test]

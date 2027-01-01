@@ -1390,7 +1390,8 @@ internal static unsafe class ModelCompile
         return false;
     }
 
-    private static Matrix4x4 RestWorldOfNode(ModelDef model, int node)
+    /// <summary>Where <paramref name="node"/> stands in <paramref name="model"/> at rest.</summary>
+    internal static Matrix4x4 RestWorldOfNode(ModelDef model, int node)
     {
         Matrix4x4 w = Matrix4x4.Identity;
         for (int at = node, hop = 0; at >= 0 && at < model.Nodes.Length && hop < MaxRestHops; at = model.Nodes[at].Parent, hop++)

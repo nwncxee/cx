@@ -567,6 +567,7 @@ void main()
 #endif
         return;
     }
+    const float cxDecalCover = 0.0;   // the lit code below is dead here, and still has to compile
 #elif defined(CX_CONTENT_PROGRAM)
     // a hosted surface folds the decals over what its body made: the ground's snow or moss is not the road's
     float cxDecalCover = CxDecalFold(albedo, d.emi.w);

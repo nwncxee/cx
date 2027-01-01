@@ -274,6 +274,12 @@ pub const REVEAL_FLOAT: usize = 71; // EXT_FLOAT + 11 (ext2.w)
 /// `DrawRecordBlock.FeatWUvsBit`.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const FEAT_W_UVS_BIT: i32 = 2;
+/// Where `FeatW` holds a material's [`SNOW_LESS_MAX`] steps, above its own two bits, and past them whether the part is a sheet
+/// a tileset lays over its ground, which holds as little snow as a road.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FEAT_W_SNOW_STEP: i32 = 4;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FEAT_W_SHEET_BIT: i32 = 32;
 
 /// `ParamRow` bit-packing constants (`Ext2.Y`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -308,6 +314,12 @@ pub const FOOTPRINT_MAX: u8 = 6;
 pub const NO_SNOW_BIT: i32 = 1 << 21;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const NO_WET_BIT: i32 = 1 << 22;
+/// How many eighths less snow than open ground a material holds (`CxSnowCover`), in `ParamRow.SlotFlags` above the 24 bits
+/// a record's slot mask has room for; a record carries them in `FeatW`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SNOW_LESS_SHIFT: i32 = 24;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SNOW_LESS_MAX: i32 = 7;
 
 /// `ParamName` discriminants (`0..=15`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]

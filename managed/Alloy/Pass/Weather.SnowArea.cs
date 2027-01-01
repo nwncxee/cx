@@ -18,5 +18,5 @@ internal static unsafe partial class Weather
     /// <summary>The heading of the wind that laid the drifts, in radians.</summary>
     internal static float SnowWindAngle => 0f;
     /// <summary>How clear roads are kept: 0 = buried like the field beside them, 1 = the road always shows.</summary>
-    internal static float SnowRoadClear => 1f;
+    internal static float SnowRoadClear => SnowRoads.V;
 }

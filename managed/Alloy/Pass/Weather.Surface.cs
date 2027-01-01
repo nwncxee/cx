@@ -110,6 +110,7 @@ internal static unsafe partial class Weather
                                    help: "Wetness at which puddles start to fill. 1 = never.").AllowServer();
         PuddleEdge = G.Slider("puddleedge", "Puddle edge", 0.02f, 0.5f, 0.01f, 0.2f, tier: Tier.ChatOnly,
                               help: "Softness of a puddle's shoreline, as a share of its depth.").AllowServer();
+        DeclareSnowGroundKnobs();
     }
 
     /// <summary>The surface integrator's own lifetime: the frame it last integrated. A frame makes as many lit

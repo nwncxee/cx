@@ -55,6 +55,13 @@ public static partial class TileBuild
 
     /// <summary>Tile placements the DB holds, and the models they came from.</summary>
     public static int Placements => _spawned - _deleted;
+    /// <summary>Moves whenever a tile, a still object or a tile's flame comes to an area or leaves it, its border aside: what
+    /// was read off them is of another area than this once it has. Never goes back.</summary>
+    internal static long Layout => _layout.Moves;
+
+    private sealed class TileLayoutState { public long Moves; }
+    private static readonly TileLayoutState _layout = new();
+
     /// <summary>True while at least one area border ring tile is live in <see cref="SceneDb.Tiles"/>
     /// (<c>false</c> in <c>SetAreaNoBorder</c> areas or when client border tiles are off). Scans from the top
     /// down because <c>CNWCArea::LoadBorder</c> spawns border tiles after playable ones, so a normal area hits
@@ -475,6 +482,7 @@ public static partial class TileBuild
         if (HasPlan(oldDef)) Forget(oldDef);
         if (swapped > 0)
         {
+            _layout.Moves++;
             CasterPass.ListChanged();
             CasterPass.ShadowInvalidate();
         }
@@ -532,6 +540,7 @@ public static partial class TileBuild
         if (!_statics.TryGetValue(key, out List<DbId>? list)) _statics[key] = list = new List<DbId>(2);
         list.Add(obj);
         _statics0++;
+        if (!border) _layout.Moves++;
         NoteSpanning(obj);
         RefreshSpanning();
         Spills.Minted(obj, def.Name);
@@ -716,7 +725,7 @@ public static partial class TileBuild
         // batch that built the area, and a static never moves again, so a box filed a frame late is a floor
         // that does not exist for the one cast that needed it.
         if (!obj.IsNull) HitBounds.Refresh(obj.Index);
-        if (border == 0) _realPlaced++;
+        if (border == 0) { _realPlaced++; _layout.Moves++; }
         _byCell[cellKey] = t;
         StitchMarkNeighborhood(scene, gx, gy);
         _published[t] = 1f;
@@ -804,7 +813,7 @@ public static partial class TileBuild
     private static void Drop(int t)
     {
         StitchDropTile(t);
-        if (!SceneDb.TileIsBorder[t]) _droppedReal++;
+        if (!SceneDb.TileIsBorder[t]) { _droppedReal++; _layout.Moves++; }
         DbId id = SceneDb.Tiles.IdAt(t);
         var cell = CellKey(SceneDb.TileScene[t], SceneDb.TileGridX[t], SceneDb.TileGridY[t]);
         if (_statics.Remove(cell, out List<DbId>? statics))

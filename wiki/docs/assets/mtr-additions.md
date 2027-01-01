@@ -20,26 +20,30 @@ You do not need to edit existing `.mtr` files for them to benefit from Alloy. St
 - **Parallax tuning:** `DisplacementOffset` and `DisplacementMultiplier` tune height-map relief (`texture4`) only when a `.mtr` names **both** `customShaderVS` and `customShaderFS`, matching vanilla. A multiplier of `0` counts as `1`.
 - **Untextured/default materials:** A model with no `.mtr`, no `Specularity`, and no spec or roughness map keeps vanilla's generated look head-on with no extra grazing sheen.
 
-## Weather opt-outs
+## Snow and rain on a material
 
-By default under Alloy, outdoor rain wets surfaces and forms puddles, and snow settles on exposed upward-facing geometry. Add either or both lines to opt a material out:
+By default under Alloy, outdoor rain wets surfaces and forms puddles, and snow settles on exposed upward-facing geometry. Add a line to change that for one material:
 
 ```text
-parameter int CxSnowCover 0
+parameter float CxSnowCover 0.4
 parameter int CxRainWetness 0
 ```
 
 | Line | Default | What it does |
 | --- | --- | --- |
-| `parameter int CxSnowCover 0` | `1` (allowed) | Prevents weather snow from accumulating on surfaces using this material. |
+| `parameter float CxSnowCover 0.4` | `1` (all of it) | How much of the snow this material holds, from `0` (none, ever) to `1` (as much as open ground). Steps of an eighth. |
 | `parameter int CxRainWetness 0` | `1` (allowed) | Prevents rain darkening, standing puddles, and puddle ripples on this material. |
+
+A value between `0` and `1` is for ground that people or warmth keep partly clear. About `0.4` looks like a trodden road: dark at first, then white once the snow is heavy. On a floor, Alloy takes such a material for a road and lays a low bank of snow along its edge.
+
+Without any line, Alloy finds roads by itself: tiles whose walkmesh has a strip of dirt or stone through softer ground, and tiles whose tileset gives a side the crosser *Road* or *Street*. See-through sheets laid on the ground, such as path and road decals, also hold as little snow as a road.
 
 Good to know:
 
-- `parameter float` (`0` / `1`) is also accepted. If a line appears more than once, the last one wins.
-- **Runtime NWScript toggle:** Override either flag per object at runtime with `SetMaterialShaderUniformInt(oObj, "<material>", "CxSnowCover", 0)` or `SetMaterialShaderUniformInt(oObj, "<material>", "CxRainWetness", 0)` (`1` re-enables; clearing/resetting restores the `.mtr` default). NWN:EE strips underscores and silently drops calls whose material string is empty — always pass a non-empty material string (e.g. `"cx"` or the material's resref).
+- `parameter int CxSnowCover` is a plain yes or no: `0` is none, anything else is all of it. Use `parameter float` for a share. `CxRainWetness` takes `0` or `1` either way. If a line appears more than once, the last one wins.
+- **Runtime NWScript override:** Change either one per object at runtime with `SetMaterialShaderUniformInt(oObj, "<material>", "CxSnowCover", 0)`, `SetMaterialShaderUniformVec4(oObj, "<material>", "CxSnowCover", 0.4)` or `SetMaterialShaderUniformInt(oObj, "<material>", "CxRainWetness", 0)` (`1` re-enables; clearing/resetting restores the `.mtr` default). NWN:EE strips underscores and silently drops calls whose material string is empty — always pass a non-empty material string (e.g. `"cx"` or the material's resref).
 - **Independent of PBR:** Opting out of weather does not convert a stock material into a physical (`Cx*`) PBR material.
-- **Surface-only:** Shadows and overhead shelter still work normally. Static ground decals with either opt-out stay above ground weather so rain or snow underneath won't bury them.
+- **Surface-only:** Shadows and overhead shelter still work normally. Static ground decals with `CxSnowCover 0` or `CxRainWetness 0` stay above ground weather so rain or snow underneath won't bury them.
 
 ## Surface footprints
 

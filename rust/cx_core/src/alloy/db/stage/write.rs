@@ -14,7 +14,7 @@ use crate::alloy::db::arena::shared::Seen;
 use crate::alloy::db::cut::word;
 use crate::alloy::db::db_table::INDEX_MASK;
 use crate::alloy::db::{glass, recipe_class};
-use crate::alloy::renderer_batches::encode_feat_w;
+use crate::alloy::renderer_batches::{encode_feat_w, feat_w_with_snow};
 use crate::alloy::renderer_scene::{SceneBox, move_levels, world_box_transform_and_diff};
 use crate::alloy::scene::unseen_slot_mask;
 
@@ -34,6 +34,10 @@ const HIGHLIGHT_ILLUM: u32 = 1 << 19;
 const DANGLY: u16 = 1 << 4;
 const SKINNED: u16 = 1 << 5;
 const MORPHS: u16 = 1 << 6;
+/// A see-through sheet facing up, which is how a tileset lays a road or a splotch over its ground; one that fades with its tile
+/// is a roof.
+const GROUND_SHEET: u16 = 1 << 3 | 1 << 13 | recipe_class::HINT_BLENDED;
+const FADES: u16 = 1 << 9;
 
 /// The bit of a slot mask that keeps shadows off a part.
 const NO_SHADOW_BIT: i32 = 1 << 8;
@@ -498,6 +502,8 @@ impl Stage {
             }
             // tileset, object or creature: who receives contact shadows and snow, and how. An effect is no surface for either
             let tile = self.scene.obj_flags.add(at.object).read() & TILE != 0;
+            let sheet = tile && self.flags(at.recipe) & (GROUND_SHEET | FADES) == GROUND_SHEET;
+            r.feat[3] = feat_w_with_snow(r.feat[3], (*p.params.add(i)).slot_flags, sheet);
             r.emissive[3] = if tile {
                 did.tiles += 1;
                 1.0

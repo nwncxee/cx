@@ -11,8 +11,10 @@ use crate::alloy::assets::tables::plt_mtr::{
     mtr_clamp_emissive, mtr_clamp_ext_unit, mtr_extract_render_hint, mtr_parse_flag, mtr_sanitize_int_param,
 };
 use crate::alloy::db::glass;
-use crate::alloy::renderer_batches::pack::{param_ext2_set_footprints, param_ext2_set_orm, param_parse_footprint_value};
-use crate::alloy::renderer_batches::types::{NO_SNOW_BIT, NO_WET_BIT, ParamRowPod};
+use crate::alloy::renderer_batches::pack::{
+    param_ext2_set_footprints, param_ext2_set_orm, param_parse_footprint_value, param_snow_cover_flags,
+};
+use crate::alloy::renderer_batches::types::{NO_WET_BIT, ParamRowPod};
 
 /// `texture0`..`texture15`: the engine's eleven, and CX's own past them.
 pub const TEXTURES: usize = 16;
@@ -179,10 +181,12 @@ impl Material {
                 row.ext2[1] = param_ext2_set_footprints(row.ext2[1], param_parse_footprint_value(x));
             } else if is(b"cxorm") {
                 row.ext2[1] = param_ext2_set_orm(row.ext2[1], if p.int != 0 { x != 0.0 } else { x > 0.5 });
-            } else if is(b"cxsnowcover") || is(b"cxrainwetness") {
-                let bit = if name.len() == b"cxsnowcover".len() { NO_SNOW_BIT } else { NO_WET_BIT };
+            } else if is(b"cxsnowcover") {
+                // a whole number is a yes or a no, and any but 0 is a yes
+                row.slot_flags = param_snow_cover_flags(row.slot_flags, if p.int != 0 && x != 0.0 { 1.0 } else { x });
+            } else if is(b"cxrainwetness") {
                 let on = if p.int != 0 { x != 0.0 } else { x >= 0.5 };
-                row.slot_flags = if on { row.slot_flags & !bit } else { row.slot_flags | bit };
+                row.slot_flags = if on { row.slot_flags & !NO_WET_BIT } else { row.slot_flags | NO_WET_BIT };
             } else if is(b"cxsolid") {
                 row.look[3][0] = glass::solid(x);
             } else if p.int != 0 {

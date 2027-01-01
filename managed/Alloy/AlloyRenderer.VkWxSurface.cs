@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using CX.Alloy.Db;
 using CX.Engine;
 using CX.Framework;
 using CX.Graphics;
@@ -28,15 +29,16 @@ public sealed unsafe partial class AlloyRenderer
         public bool Failed, Live;
         public VkDefStage? Scat, Int, Shel, Noise, Rip, SnowDn, SnowBlur;
         public ImageId CoverDepth, Esm0, Esm1, Map, ShelTex, NoiseTex, RipTex, Track, SnowMap, SnowClump;
-        public int CoverSize, EsmSize, MapSize, ShelSize;
+        public int CoverSize, EsmSize, MapSize, ShelSize, SnowMapSize;
         /// <summary>The noise tile was written last frame and owes its mips, which an upload runs ahead of the next submit.</summary>
         public bool NoiseMips;
         /// <summary>The snow field, the wetness map, the shelter cache and the ripple tile have been written since they were
         /// made or last moved back. One that has not is offered to no stage: it has no layout a render pass can sample, and
         /// the first bind of it inside a pass refuses the whole frame.</summary>
         public bool EsmHolds, MapHolds, ShelHolds, RipHolds;
-        /// <summary>The move-backs as last seen of the snow field pair, the wetness map, the shelter cache, the noise tile and the ripple tile.</summary>
-        public int EsmMoves, MapMoves, ShelMoves, NoiseMoves, RipMoves;
+        /// <summary>The move-backs as last seen of the snow field pair, the wetness map, the shelter cache, the noise tile, the ripple
+        /// tile and the map of the ground under the snow.</summary>
+        public int EsmMoves, MapMoves, ShelMoves, NoiseMoves, RipMoves, SnowMapMoves;
         public SamplerId Clamp, NearClamp, Tile, Print;
         /// <summary>This frame's dispatches for the one Rust record, each step's bindings in its own run of the binding
         /// arrays (<see cref="VkSetRoom"/>); the cover layer's copy ahead of them; whether the noise tile's top level is
@@ -81,6 +83,7 @@ public sealed unsafe partial class AlloyRenderer
         // ahead of the gates: the lit stages name the maps on frames that write none
         VkWxFollow(vk, s);
         if (Weather.TracksActiveVk) VkWxTrack(vk, s);
+        VkWxSnowGround(vk, s, DbPassScene);
         if (!Weather.SurfacesVk || !VkWxsEnsure(vk, s, log)) return;
         int bake = Weather.CoverToFilterVk(out int mapSize, out int layer);
         if (bake >= 0) VkWxFilter(vk, cl, s, bake, mapSize, layer, log);
@@ -114,6 +117,7 @@ public sealed unsafe partial class AlloyRenderer
         if (vk.MovedBack(ref s.ShelMoves, s.ShelTex)) { s.ShelHolds = false; Weather.ShelterLostVk(); }
         if (vk.MovedBack(ref s.RipMoves, s.RipTex)) { s.RipHolds = false; RustHost.cxrs_alloy_wx_surface_ripple_reset(); }
         if (vk.MovedBack(ref s.NoiseMoves, s.NoiseTex)) VkWxNoiseLost(vk, s);
+        if (vk.MovedBack(ref s.SnowMapMoves, s.SnowMap)) VkWxSnowGroundLost(vk, s);
     }
 
     /// <summary>The noise tile let go, to be made anew.</summary>
@@ -163,6 +167,41 @@ public sealed unsafe partial class AlloyRenderer
             foreach (string name in (ReadOnlySpan<string>)["uCoverEsm", "uWxMap", "uWxShelter", "uWxRipple"])
                 got += VkWxSampled(name, out _, out _) ? '1' : '0';
             return got;
+        }
+    }
+
+    /// <summary>What a stage has of the map of the ground under the snow, a digit each (0 no image, 1 one that is not the area's, 2
+    /// the map): before the first frame of <paramref name="scene"/>, once its map was sent, a frame on, after
+    /// <paramref name="moveBack"/>, a frame on, then in <paramref name="next"/> and once that one's map was sent.</summary>
+    internal static string VkWxSnowGroundForCheck(VkBackend vk, DbId scene, DbId next, Action<ImageId> moveBack)
+    {
+        var s = new VkWxSurfState { Dev = vk };
+        VkWxSurfState keep = _vkWxs;
+        try
+        {
+            _vkWxs = s;
+            string got = Has() + Until(scene) + Frame(scene);
+            moveBack(s.SnowMap);
+            VkWxFollow(vk, s);
+            got += Has() + Frame(scene);
+            DbPassScene = next;
+            return got + Has() + Until(next);
+        }
+        finally
+        {
+            vk.Destroy(s.SnowMap);
+            vk.Destroy(s.Clamp);
+            _vkWxs = keep;
+        }
+
+        static string Has() => !VkWxSampled("uSnowMap", out _, out _) ? "0" : Weather.SnowMapXf == default ? "1" : "2";
+
+        string Frame(DbId of) { VkWxSnowGround(vk, s, of); return Has(); }
+
+        string Until(DbId of)
+        {
+            for (int k = 0; k < 20000 && Frame(of) != "2"; k++) { }
+            return Has();
         }
     }
 
@@ -376,6 +415,34 @@ public sealed unsafe partial class AlloyRenderer
         if (field.IsEmpty) return;
         UploadTrackSpan(vk, s.Track, field, t, y0, h0);
         UploadTrackSpan(vk, s.Track, field, t, y1, h1);
+    }
+
+    /// <summary>The map of the ground under the snow in <paramref name="scene"/>, sent whole when <see cref="Weather"/> has a new
+    /// one or the image lost the last. An image that is there has been written, so a stage may be offered it.</summary>
+    private static void VkWxSnowGround(VkBackend vk, VkWxSurfState s, DbId scene)
+    {
+        ReadOnlySpan<byte> map = Weather.SnowGroundFrameVk(scene, !s.SnowMap.IsNull, out int side);
+        if (map.IsEmpty) return;
+        if (s.SnowMapSize != side) VkWxSnowGroundLost(vk, s);
+        if (s.Clamp.IsNull) s.Clamp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Nearest, Wrap.Clamp));
+        if (s.SnowMap.IsNull)
+            s.SnowMap = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba8, side, side, 1, 1, 1, 1, ImageUse.Sampled | ImageUse.CopyDst, "vk weather snow ground"));
+        s.SnowMapSize = side;
+        bool sent = !s.SnowMap.IsNull && !s.Clamp.IsNull;
+        for (int row = 0; sent && row < side; row += TrackUploadChunkRows)
+        {
+            int n = Math.Min(side - row, TrackUploadChunkRows);
+            sent = vk.UploadRegion(s.SnowMap, 0, 0, row, side, n, 0, map.Slice(row * side * 4, n * side * 4));
+        }
+        if (sent) { Weather.SnowGroundHeldVk(); return; }
+        VkWxSnowGroundLost(vk, s);
+        Weather.SnowGroundRefusedVk();
+    }
+
+    private static void VkWxSnowGroundLost(VkBackend vk, VkWxSurfState s)
+    {
+        vk.Destroy(s.SnowMap);
+        (s.SnowMap, s.SnowMapSize, s.SnowMapMoves) = (default, 0, 0);
     }
 
     private static void UploadTrackSpan(VkBackend vk, ImageId img, ReadOnlySpan<TrackTexel> field, int size, int y, int rows)

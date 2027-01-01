@@ -169,6 +169,8 @@
                             wxPile = wxSnowField.y * uSnowLook.z * smoothstep(0.72, 0.94, up);
                             wxDriftDir = wxSnowField.zw;
                             float wxBudget = CxSnowBudget(uWeather.y, wxSnowOpen, wxSlope, wxPile, uSnowLight.w, wxNz.z);
+                            // the material's share of the snow, past what the ground map takes at this place already
+                            wxBudget *= min(1.0, CxSnowOwnHold(d.feat.w, cxDecalCover) / max(CxSnowGroundAt(vWorld.xy).holds, 1e-3));
                             if (wxBudget > 0.005)
                             {
                                 // Use authored surface relief on feather edges; full snow skips height/AO relief reads.
