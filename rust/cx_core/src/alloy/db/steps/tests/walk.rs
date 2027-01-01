@@ -650,3 +650,25 @@ fn pieces_that_hang_on_each_other_stay_where_they_are() {
     t.frame(FRAME);
     assert_eq!([t.x.at(a), t.x.at(b)], at);
 }
+
+/// A piece that is put on what it wears itself is of another size, and elsewhere, whenever it was composed: it is left for the next frame at some time.
+#[test]
+fn a_ring_of_wearers_ends_the_frame() {
+    let mut t = Town::new(8, 32);
+    let of = [0.0, 1.0, 2.0].map(|x| t.make([x, 0.0, 0.0], 2));
+    for id in of {
+        t.skinned(id, true);
+        t.x.set(t.x.w.part_scale, t.x.part(id, 1), 1.1);
+    }
+    t.wear(of[1], of[0], 1);
+    t.wear(of[2], of[1], 1);
+    t.frame(FRAME);
+    t.x.rides(of[1], of[2], 1, 0);
+    t.x.moved(of[1], 1);
+    t.frame(FRAME);
+    assert!(t.x.x.head.rings > 0 && t.s.skins_owed() > 0);
+    // and out of it again
+    t.x.rides(of[1], of[0], 1, 0);
+    t.frame(FRAME);
+    assert_eq!(t.s.skins_owed(), 0);
+}

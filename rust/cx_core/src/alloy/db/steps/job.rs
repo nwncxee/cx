@@ -102,6 +102,9 @@ pub(super) struct Alone {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Skinning {
     k: usize,
+    /// Where the list ended when this turn began, and how many turns there were.
+    end: usize,
+    turns: u32,
     i: usize,
     at: SkinAt,
 }
@@ -114,7 +117,9 @@ enum SkinAt {
 }
 
 impl Skinning {
-    const NEW: Self = Self { k: 0, i: 0, at: SkinAt::Next };
+    const NEW: Self = Self { k: 0, end: 0, turns: 0, i: 0, at: SkinAt::Next };
+    /// What moves by its own skins being laid would come again and again: after so many turns the rest waits for the next frame.
+    const TURNS: u32 = 16;
 }
 
 impl Steps {
@@ -520,7 +525,14 @@ impl Steps {
         loop {
             match j.at {
                 SkinAt::Next => {
-                    // (what is composed meanwhile comes behind)
+                    // (what is composed meanwhile comes behind, in the next turn)
+                    if j.k >= j.end {
+                        if j.turns == Skinning::TURNS || j.k >= self.skins.len() {
+                            self.skins.drain(..j.k.min(self.skins.len()));
+                            return Ok(());
+                        }
+                        (j.end, j.turns) = (self.skins.len(), j.turns + 1);
+                    }
                     let Some(&i) = self.skins.get(j.k) else {
                         self.skins.clear();
                         return Ok(());
