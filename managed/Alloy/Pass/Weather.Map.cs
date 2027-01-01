@@ -133,7 +133,7 @@ internal static unsafe partial class Weather
           && lit.Contains("rough * mix(0.6, CX_WX_PORO_ROUGH, wxPoro)")
           && !lit.Contains("0.25 * wxWet") && !lit.Contains("spec = max(spec,"),
           "damp ground keeps a dielectric F0 and porous ground keeps its roughness");
-        check.Expect(lit.Contains("const float CX_WX_MICRO_AMP = 2.0;") && lit.Contains("float wxMicro = CxWxMicro(uWxMapP.x, uWxMapP.w, n1, wxFine, wxPoro);")
+        check.Expect(lit.Contains("const float CX_WX_MICRO_AMP = 2.0;") && lit.Contains("float wxMicro = CxWxMicro(uWxMapP.x, uWxMapP.w, wxNz.x, wxFine, wxPoro);")
           && lit.Contains("smoothstep(CX_WX_FILM_FAR_M.x, CX_WX_FILM_FAR_M.y, vDepth)")
           && lit.IndexOf("wxPoro = CxWxPoroOf(", StringComparison.Ordinal) < lit.IndexOf("float wxMicro", StringComparison.Ordinal),
           "the micro-relief outruns a full basin, and porosity is known before the film forms");

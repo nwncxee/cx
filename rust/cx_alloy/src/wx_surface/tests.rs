@@ -46,7 +46,7 @@ fn seen(bytes: i32) -> Vec<Seen> {
 fn ready(s: &mut SurfaceState, dev: &FakeDevice) {
     let mut b = SurfaceBegin::default();
     s.begin(dev, &mut b);
-    assert_eq!((b.status, b.need), (status::NEED_PROGRAMS, 0x7F));
+    assert_eq!((b.status, b.need), (status::NEED_PROGRAMS, 0xFF));
     for slot in 0..SLOTS {
         assert_eq!(s.load_program(dev, slot, &[1; 8], &[], true), 0);
     }
@@ -71,7 +71,7 @@ fn the_snow_field_copies_its_layer_then_runs_three_dispatches_on_two_stages() {
     let dev = FakeDevice::new(1);
     let mut s = SurfaceState::fresh(0);
     ready(&mut s, &dev);
-    assert_eq!(dev.live("pipeline"), 7);
+    assert_eq!(dev.live("pipeline"), 8);
     let (dn, bl) = (s.pipe(SLOT_SNOW_DOWN).unwrap().0, s.pipe(SLOT_SNOW_BLUR).unwrap().0);
     let copy = CopyImageCmd {
         src: ImageId(9),
@@ -125,9 +125,9 @@ fn a_bad_slot_too_many_steps_or_a_missing_stage_records_nothing() {
     assert_eq!(record(&mut s, None, &[step(SLOT_NOISE, 1024, 3)]).0.status, status::FAILED, "not loaded");
     ready(&mut s, &dev);
     assert_eq!(record(&mut s, None, &[step(SLOTS, 8, 3)]).0.status, status::FAILED);
-    let nine = [step(SLOT_NOISE, 8, 3); 9];
-    assert_eq!(record(&mut s, None, &nine).0.status, status::FAILED);
-    assert_eq!(record(&mut s, None, &nine[..8]).0.status, status::RECORDED);
+    let many = [step(SLOT_NOISE, 8, 3); MAX_STEPS as usize + 1];
+    assert_eq!(record(&mut s, None, &many).0.status, status::FAILED);
+    assert_eq!(record(&mut s, None, &many[1..]).0.status, status::RECORDED);
 }
 
 #[test]
@@ -156,7 +156,7 @@ fn a_refused_last_text_stands_every_stage_down_until_a_reload() {
     assert_ne!(s.load_program(&dev, SLOT_NOISE, &[], &[], false), 0);
     let mut b = SurfaceBegin::default();
     s.begin(&dev, &mut b);
-    assert_eq!((b.status, b.need), (status::NEED_PROGRAMS, 0x7E), "the embedded stage is still to try");
+    assert_eq!((b.status, b.need), (status::NEED_PROGRAMS, 0xFE), "the embedded stage is still to try");
     dev.refuse("vk weather ripple tile", Refusal::BadArg);
     assert_ne!(s.load_program(&dev, SLOT_RIPPLE, &[1; 8], &[], true), 0);
     s.begin(&dev, &mut b);
@@ -165,8 +165,8 @@ fn a_refused_last_text_stands_every_stage_down_until_a_reload() {
     assert_eq!(record(&mut s, None, &[step(SLOT_SCATTER, 8, 1)]).0.status, status::FAILED);
     s.drop_programs(&dev);
     s.begin(&dev, &mut b);
-    assert_eq!((b.status, b.need), (status::NEED_PROGRAMS, 0x7F), "a reload lifts the stand-down");
-    assert_eq!(s.load_program(&dev, 7, &[1; 8], &[], true), status::BAD_SLOT);
+    assert_eq!((b.status, b.need), (status::NEED_PROGRAMS, 0xFF), "a reload lifts the stand-down");
+    assert_eq!(s.load_program(&dev, SLOTS, &[1; 8], &[], true), status::BAD_SLOT);
 }
 
 #[test]
@@ -177,10 +177,10 @@ fn a_new_device_starts_over_and_a_forgotten_one_is_let_go() {
     ready(&mut s, &a);
     let mut o = SurfaceBegin::default();
     s.begin(&b, &mut o);
-    assert_eq!((o.status, o.need), (status::NEED_PROGRAMS, 0x7F), "the stages are the old device's");
-    assert_eq!(a.live("pipeline"), 7, "nothing of the old device is destroyed through the new one");
+    assert_eq!((o.status, o.need), (status::NEED_PROGRAMS, 0xFF), "the stages are the old device's");
+    assert_eq!(a.live("pipeline"), 8, "nothing of the old device is destroyed through the new one");
     s.drop_programs(&a);
-    assert_eq!(a.live("pipeline"), 7, "another device's reload leaves this one");
+    assert_eq!(a.live("pipeline"), 8, "another device's reload leaves this one");
     s.forget(1);
     assert_eq!(s.key, 2);
     s.forget(2);

@@ -256,7 +256,7 @@ internal static unsafe partial class Weather
         p.Hold((_mapArea, _mapClear, _mapArrive, _mapTpm), v => (_mapArea, _mapClear, _mapArrive, _mapTpm) = v, (FrameInputs.AreaPtr, false, false, 2.75f));
         p.Hold(_vks, v => _vks = v, new WeatherVkState
         {
-            EsmValid = wet, ShelValid = wet, NoiseDone = wet, MapWetted = wet, MapSize = 512, MapPad = 30f, SnowSoftZ = 0.003f, SnowBaseLift = 0.004f, SnowSlopeLift = 0.005f,
+            EsmValid = wet, ShelValid = wet, NoiseDone = wet, ClumpDone = wet, MapWetted = wet, MapSize = 512, MapPad = 30f, SnowSoftZ = 0.003f, SnowBaseLift = 0.004f, SnowSlopeLift = 0.005f,
         });
         // the cover's window clear of the map's corner, so the scatter's rectangle starts inside it
         CoverRange.SetTransient(wet ? 20f : 24f);

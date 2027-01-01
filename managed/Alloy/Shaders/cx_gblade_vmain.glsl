@@ -119,11 +119,13 @@ void main()
     // the art's own blade length, not the card's: a card's tallest blade reaches its top, the tuft's mean does not
     float len = iParam.x * max(rootRamp.w, 0.2);
     float widen = pow(kv, -uLod.z) * stands * (broad ? CX_TUFT_BROAD : 1.15);
-    float h = len * pow(kv, -uLod.w) * (1.0 - 0.4 * uSnow.y) * (1.15 - 0.35 * reach) * (broad ? 0.72 : 0.95 + 0.3 * r1);
+    // snow: what stands in it is hidden by the ground it lies on, and the rest is beaten down a little under the weight
+    float buried = iParam.y - floor(iParam.y + 0.5);
+    float h = len * pow(kv, -uLod.w) * (1.0 - min(buried * 2.5, 0.25)) * (1.15 - 0.35 * reach) * (broad ? 0.72 : 0.95 + 0.3 * r1);
     if (uGroundOn == 0) h *= iNrm.w;
     if (uCast != 0) widen *= uCastWidth;
     vec2 out2 = away * reach * iParam.x * CX_TUFT_REACH * pow(kt, -uLod.z);
-    root += vec3(out2, -dot(iNrm.xy, out2) / max(iNrm.z, 0.3));
+    root += vec3(out2, -dot(iNrm.xy, out2) / max(iNrm.z, 0.3) - buried);
     vec3 across = vec3(-away.y, away.x, 0.0);
     // the facing turned toward the eye, so the lit side of a two-sided strip is the side you see
     vec2 face = dot(away, uEyePos.xy - root.xy) < 0.0 ? -away : away;

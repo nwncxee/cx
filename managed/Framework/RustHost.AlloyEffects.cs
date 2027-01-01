@@ -327,10 +327,11 @@ internal struct RustAlloyGrassTerms : IRustEffect
 internal struct RustAlloyGrassScatterTerms : IRustEffect
 {
     public static uint Kind => 23;
+    public Matrix4x4 CoverVp;
     public FrustumPlanes Planes;
-    public Vector4 Lod;
+    public Vector4 Lod, CoverEsm, SnowArea, SnowMapXf, SnowForm;
     public Vector3 Eye, PushWindow;
-    public Vector2 Fade, Clump;
+    public Vector2 Fade, Clump, SnowLies;
     public Int2 BladeCap;
     public float SnowThin, Near, TuftKeep;
     /// <summary><c>uClamp</c>: 0 scatters, past it clamps the counts of that many materials.</summary>

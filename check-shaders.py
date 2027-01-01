@@ -904,6 +904,7 @@ def programs(g):
         "sky (stub)": (g["cx_own_vs"], g["cx_sky_fs"]),
         "pass wrapper (stub)": (g["cx_pass_cs"],),
         "weather noise tile": (g["cx_wx_noise_c"],),
+        "weather lump tile": (g["cx_wx_clump_c"],),
         "weather ripple tile": (g["cx_wx_ripl_c"],),
         "air dust": (g["cx_airdust_cs"],),
         "air dust up": (g["cx_fullscreen_v"], g["cx_airdustup"]),
@@ -959,7 +960,8 @@ CUT_LIBS = ("cx_wx_lib.glsl", "cx_spill_relief.glsl", "cx_spill_sunk.glsl", "cx_
 CUT_READS = {"dry": "uFlCounts uFlFallCtrl uFlOrigin uTrackBounds uWxRun uWxTrack"}
 CUT_READS["rain"] = CUT_READS["dry"] + (" uCoverLayer uCoverVp uSnowLook uWeather uWeatherLook uWxCache uWxEdge uWxMap uWxMapP uWxMapXf"
                                         " uWxNoise uWxRipple uWxShelter")
-CUT_READS["snow"] = CUT_READS["rain"] + " uCoverEsm uCoverEsmP uSnowForm uSnowLight uSnowMap uSnowMapXf uSnowPom"
+CUT_READS["snow"] = CUT_READS["rain"] + (" uCoverEsm uCoverEsmP uSnowArea uSnowClump uSnowForm uSnowLight uSnowMap uSnowMapXf"
+                                        " uSnowPom")
 
 
 def optimised(src, tmp, name):

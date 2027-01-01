@@ -38,7 +38,7 @@ public sealed unsafe partial class AlloyRenderer
     private const int WorldFixtureTries = 6000;
 
     /// <summary>The fixture's scene as <paramref name="shot"/> has it until <paramref name="p"/> goes, <paramref name="checker"/> standing
-    /// in for the noise that water and snow gather by; what was refused, or "".</summary>
+    /// in for the noise that water and snow gather by and for the snow's lumps; what was refused, or "".</summary>
     private static string WorldFixtureDress(VkBackend vk, VkColourState s, WorldFixtureShot shot, ImageId checker, UniformPins p, ExtenderLog log)
     {
         p.Hold(_log, v => _log = v, log);   // a pair's program is asked for by a renderer that is up
@@ -48,7 +48,7 @@ public sealed unsafe partial class AlloyRenderer
         d.NoSoftGbufActive = shot.Prog == ProgId.LitDeferredNoSoft;
         p.Hold(s.FrameNow, v => s.FrameNow = v, 40f);
         p.Hold(_vkSpill.LiveAt, v => _vkSpill.LiveAt = v, -1);
-        p.Hold(_vkWxs, v => _vkWxs = v, new VkWxSurfState { Dev = vk, NoiseTex = checker, Tile = s.Raw });
+        p.Hold(_vkWxs, v => _vkWxs = v, new VkWxSurfState { Dev = vk, NoiseTex = checker, SnowClump = checker, Tile = s.Raw });
         Weather.WorldFixturePins(p, shot.Weather);
         for (int g = 0; g < WorldFixtureGroups; g++) (_batch[g].Feat, _batch[g].Stained) = (shot.Feat, shot.Stained);
         for (int i = WorldFixtureSlot; i < WorldFixtureSlot + WorldFixtureDrawN; i++) (_dData[i].FeatX, _dData[i].Ext.Ext2.Y) = (shot.Feat, shot.Word);
@@ -122,7 +122,7 @@ internal static unsafe partial class Weather
         p.Hold((_off, CurrentKind, Density), v => (_off, CurrentKind, Density) = v, (false, kind, kind == Kind.None ? 0f : 0.65f));
         p.Hold(_surfTick, v => _surfTick = v, new SurfaceTickState());
         p.Hold(_snowArea, v => _snowArea = v, new SnowAreaState());
-        p.Hold(_vks.NoiseDone, v => _vks.NoiseDone = v, true);
+        p.Hold((_vks.NoiseDone, _vks.ClumpDone), v => (_vks.NoiseDone, _vks.ClumpDone) = v, (true, true));
     }
 
     /// <summary>Takes this frame's step of the amounts as made: a check's frames all have the same.</summary>

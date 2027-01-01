@@ -98,6 +98,7 @@ public sealed unsafe partial class AlloyRenderer
         VkDefStageFree(vk, ref s.Rip);
         VkDefStageFree(vk, ref s.SnowDn);
         VkDefStageFree(vk, ref s.SnowBlur);
+        VkDefStageFree(vk, ref s.Clump);
         vk.Destroy(s.CoverDepth); vk.Destroy(s.Esm0); vk.Destroy(s.Esm1); vk.Destroy(s.NoiseTex); vk.Destroy(s.RipTex);
         vk.Destroy(s.Clamp); vk.Destroy(s.NearClamp); vk.Destroy(s.Tile); vk.Destroy(s.Print);
     }

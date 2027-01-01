@@ -452,12 +452,18 @@ effects! {
 
     /// The grass's scatter: every patch in view, then the clamp of what it counted (`uClamp` the materials it walks).
     GrassScatterTerms = GRASS_SCATTER 23, None {
+        cover_vp: mat4 = "uCoverVp",
         planes: each_vec4 [6] = "uPlanes",
         lod: vec4 = "uLod",
+        cover_esm: vec4 = "uCoverEsmP",
+        snow_area: vec4 = "uSnowArea",
+        snow_map_xf: vec4 = "uSnowMapXf",
+        snow_form: vec4 = "uSnowForm",
         eye: vec3 = "uEyePos",
         push_window: vec3 = "uPushWindow",
         fade: vec2 = "uFade",
         clump: vec2 = "uClump",
+        snow_lies: vec2 = "uSnowLies",
         blade_cap: ivec2 = "uBladeCap",
         snow_thin: f32 = "uSnowThin",
         near: f32 = "uNear",

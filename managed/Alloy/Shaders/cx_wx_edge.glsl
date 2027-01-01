@@ -137,14 +137,6 @@ vec3 CxWxDriftAt(vec3 worldPos)
     return textureLod(uWxShelter, ndc.xy * 0.5 + 0.5, 0.0).yzw;
 }
 
-/// Evaluates one bimodal texel <c>(d_top, d_bot, f_open)</c> at compare depth <c>ref</c>.
-float CxSnowFieldEval(vec4 q, float ref, float softZ)
-{
-    float belowTop = smoothstep(q.x - softZ, q.x + softZ, ref);
-    float belowBot = smoothstep(q.y - softZ, q.y + softZ, ref);
-    return mix(mix(1.0, q.z, belowTop), 0.0, belowBot);
-}
-
 /// Smoothly filtered snow shelter (x) plus C1-continuous drift mound bank (y) and outward cover-uv
 /// drift direction (zw) evaluated solely from the separable bimodal snow field. Eliminates raw cover-texel
 /// cliffs under overhangs, walls, and canopies.

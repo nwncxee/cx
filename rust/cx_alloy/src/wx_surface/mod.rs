@@ -1,8 +1,8 @@
 //! The weather's surface maps on Vulkan (`cx_wx_*_c`): the cover layer copied out of the sun array, the snow
-//! field's downsample and two blurs, the wetness map's integrate and scatter, the shelter cache, and the noise and
-//! ripple tiles -- each one compute dispatch writing one map that every later pass samples.
+//! field's downsample and two blurs, the wetness map's integrate and scatter, the shelter cache, and the noise,
+//! ripple and lump tiles -- each one compute dispatch writing one map that every later pass samples.
 //!
-//! The C# side (`managed/Alloy/AlloyRenderer.VkWxSurface.cs`) compiles the seven stages and hands their SPIR-V to
+//! The C# side (`managed/Alloy/AlloyRenderer.VkWxSurface.cs`) compiles the eight stages and hands their SPIR-V to
 //! [`SurfaceState::load_program`], keeps their reflection, makes the maps and samplers, decides with `Weather` which
 //! maps this frame writes, writes each dispatch's loose block and fills its bindings, then hands the frame's copy and
 //! dispatches to [`SurfaceState::record`] in one call. This file owns the pipelines, the recording, the ripple tile's
@@ -28,6 +28,7 @@ pub const SLOT_NOISE: u8 = 3;
 pub const SLOT_RIPPLE: u8 = 4;
 pub const SLOT_SNOW_DOWN: u8 = 5;
 pub const SLOT_SNOW_BLUR: u8 = 6;
+pub const SLOT_CLUMP: u8 = 7;
 
 const LABELS: [&str; SLOTS as usize] = [
     "vk weather map scatter",
@@ -37,6 +38,7 @@ const LABELS: [&str; SLOTS as usize] = [
     "vk weather ripple tile",
     "vk weather snow downsample",
     "vk weather snow blur",
+    "vk weather lump tile",
 ];
 
 /// What [`SurfaceState::begin`] answers (C# mirror `RustAlloyWxSurfaceBegin`).

@@ -38,7 +38,7 @@ internal static unsafe partial class Weather
     internal static Knob<int> EdgeTaps = null!;
     internal static Knob<float> WetStrength = null!, SnowStrength = null!, AccumSec = null!, DrySec = null!, MeltSec = null!,
                                 PuddleThreshold = null!, PuddleEdge = null!, Splash = null!,
-                                SnowAlbedo = null!, SnowSlope = null!, SnowPile = null!, SnowBump = null!, SnowSparkle = null!, SnowWrap = null!, SnowSky = null!, SnowPileWidth = null!, SnowVary = null!, SnowDepth = null!, SnowSteps = null!;
+                                SnowAlbedo = null!, SnowSlope = null!, SnowPile = null!, SnowBump = null!, SnowSparkle = null!, SnowClump = null!, SnowWrap = null!, SnowSky = null!, SnowPileWidth = null!, SnowVary = null!, SnowDepth = null!, SnowSteps = null!;
     private static float _wet, _snow, _puddle;
     private static long _surfTicks;
 
@@ -102,6 +102,8 @@ internal static unsafe partial class Weather
                             help: "Soft mounds in the cover, so it lights like drifted snow rather than paint. 0 = flat.").AllowServer();
         SnowSparkle = G.Slider("snowsparkle", "Sparkle", 0f, 1f, 0.05f, 0.5f, tier: Tier.ChatOnly,
                                help: "Glints on lit snow that shift as the view moves. 0 = off.").AllowServer();
+        SnowClump = G.Slider("snowclump", "Crunchy snow", 0f, 1f, 0.05f, 0.7f, tier: Tier.ChatOnly,
+                             help: "Trodden snow breaks into lumps: round footprints, on paths, and along the edge where the cover runs out. 0 = smooth.").AllowServer();
         SnowWrap = G.Slider("snowwrap", "Soft lighting", 0f, 1f, 0.05f, 0.4f, tier: Tier.ChatOnly,
                             help: "Light scatters inside snow, so the terminator wraps past the sun-facing edge. 0 = hard.").AllowServer();
         SnowSky = G.Slider("snowsky", "Sky in the shade", 0f, 2f, 0.1f, 0.6f, tier: Tier.ChatOnly,

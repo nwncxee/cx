@@ -213,6 +213,7 @@ public sealed unsafe partial class AlloyRenderer
         Weather.MapLostVk();
         Weather.ShelterLostVk();
         Weather.NoiseLostVk();
+        Weather.ClumpLostVk();
         SsaoPassVk.DropPrograms(vk);
         SmaaStage.VkDropPrograms(vk);
         PostChainVk.DropPrograms(vk);

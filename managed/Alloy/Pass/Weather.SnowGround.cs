@@ -69,8 +69,8 @@ internal static unsafe partial class Weather
         t.SnowForm = new Vector4(SnowClumps, SnowRoadClear, SnowCoverM, SnowSheetLive ? 1f : 0f);
     }
 
-    /// <summary>How strongly disturbed snow breaks into lumps, 0..1.</summary>
-    private static float SnowClumps => 1f;
+    /// <summary>How strongly disturbed snow breaks into lumps, 0..1; 0 until the lump tile is held.</summary>
+    private static float SnowClumps => ClumpHeldVk ? SnowClump.V : 0f;
     /// <summary>Metres of snow at full cover.</summary>
     internal static float SnowCoverM => SnowThick.V;
 

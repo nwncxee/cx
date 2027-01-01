@@ -27,29 +27,30 @@ public sealed unsafe partial class AlloyRenderer
         public VkBackend? Dev;
         /// <summary>A sampler was refused (said once); the surfaces' LIVE line was said.</summary>
         public bool Failed, Live;
-        public VkDefStage? Scat, Int, Shel, Noise, Rip, SnowDn, SnowBlur;
+        public VkDefStage? Scat, Int, Shel, Noise, Rip, SnowDn, SnowBlur, Clump;
         public ImageId CoverDepth, Esm0, Esm1, Map, ShelTex, NoiseTex, RipTex, Track, SnowMap, SnowClump;
         public int CoverSize, EsmSize, MapSize, ShelSize, SnowMapSize;
-        /// <summary>The noise tile was written last frame and owes its mips, which an upload runs ahead of the next submit.</summary>
-        public bool NoiseMips;
+        /// <summary>The noise tile, and the snow's lump tile, were written last frame and owe their mips, which an upload runs
+        /// ahead of the next submit.</summary>
+        public bool NoiseMips, ClumpMips;
         /// <summary>The snow field, the wetness map, the shelter cache and the ripple tile have been written since they were
         /// made or last moved back. One that has not is offered to no stage: it has no layout a render pass can sample, and
         /// the first bind of it inside a pass refuses the whole frame.</summary>
         public bool EsmHolds, MapHolds, ShelHolds, RipHolds;
         /// <summary>The move-backs as last seen of the snow field pair, the wetness map, the shelter cache, the noise tile, the ripple
-        /// tile and the map of the ground under the snow.</summary>
-        public int EsmMoves, MapMoves, ShelMoves, NoiseMoves, RipMoves, SnowMapMoves;
+        /// tile, the lump tile and the map of the ground under the snow.</summary>
+        public int EsmMoves, MapMoves, ShelMoves, NoiseMoves, RipMoves, ClumpMoves, SnowMapMoves;
         public SamplerId Clamp, NearClamp, Tile, Print;
         /// <summary>This frame's dispatches for the one Rust record, each step's bindings in its own run of the binding
-        /// arrays (<see cref="VkSetRoom"/>); the cover layer's copy ahead of them; whether the noise tile's top level is
-        /// among them.</summary>
+        /// arrays (<see cref="VkSetRoom"/>); the cover layer's copy ahead of them; whether the noise and lump tiles'
+        /// top levels are among them.</summary>
         public readonly RustAlloyWxStep[] Steps = new RustAlloyWxStep[RustHost.WxMaxSteps];
         public readonly BufferBinding[] Ubo = new BufferBinding[RustHost.WxMaxSteps * (int)UboSlots.Budget];
         public readonly BufferBinding[] Ssbo = new BufferBinding[RustHost.WxMaxSteps * (int)SsboSlots.Budget];
         public readonly ImageBinding[] Sampled = new ImageBinding[RustHost.WxMaxSteps * (int)VkBackend.SampledSlots];
         public readonly ImageBinding[] Images = new ImageBinding[RustHost.WxMaxSteps * (int)VkBackend.ImageSlots];
         public int NSteps;
-        public bool HasCopy, NoiseQueued;
+        public bool HasCopy, NoiseQueued, ClumpQueued;
         public CopyImageCmd Copy;
     }
 
@@ -68,10 +69,12 @@ public sealed unsafe partial class AlloyRenderer
         VkDefStageFree(vk, ref s.Rip);
         VkDefStageFree(vk, ref s.SnowDn);
         VkDefStageFree(vk, ref s.SnowBlur);
+        VkDefStageFree(vk, ref s.Clump);
         RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassWxSurface);
         if (!s.NoiseTex.IsNull) { vk.Destroy(s.NoiseTex); s.NoiseTex = default; }
-        s.NoiseMips = false;
-        s.NoiseMoves = 0;
+        if (!s.SnowClump.IsNull) { vk.Destroy(s.SnowClump); s.SnowClump = default; }
+        s.NoiseMips = s.ClumpMips = false;
+        s.NoiseMoves = s.ClumpMoves = 0;
         s.Failed = false;
     }
 
@@ -90,7 +93,7 @@ public sealed unsafe partial class AlloyRenderer
         VkWxMap(vk, cl, s, bake >= 0, log);
         if (Weather.ShelterStaleVk) VkWxShelter(vk, cl, s, Weather.ShelterSizeVk(s.CoverSize));
         VkWxTiles(vk, cl, s);
-        bool noise = s.NoiseQueued;
+        bool noise = s.NoiseQueued, clump = s.ClumpQueued;
         if (!VkWxFlush(cl, s))
         {
             // nothing of the frame's maps was written: each is owed again, as after a move-back
@@ -98,6 +101,7 @@ public sealed unsafe partial class AlloyRenderer
             Weather.MapLostVk();
             Weather.ShelterLostVk();
             if (noise) VkWxNoiseLost(vk, s);
+            if (clump) VkWxClumpLost(vk, s);
             return;
         }
         if (!s.Live && bake >= 0)
@@ -109,7 +113,7 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>A map that moved back to device memory holds nothing: the moments filter again, the wetness map clears,
-    /// the shelter cache bakes again and the noise tile is made anew.</summary>
+    /// the shelter cache bakes again and the noise and lump tiles are made anew.</summary>
     private static void VkWxFollow(VkBackend vk, VkWxSurfState s)
     {
         if (vk.MovedBack(ref s.EsmMoves, s.Esm0, s.Esm1)) { s.EsmHolds = false; Weather.CoverLostVk(); }
@@ -117,6 +121,7 @@ public sealed unsafe partial class AlloyRenderer
         if (vk.MovedBack(ref s.ShelMoves, s.ShelTex)) { s.ShelHolds = false; Weather.ShelterLostVk(); }
         if (vk.MovedBack(ref s.RipMoves, s.RipTex)) { s.RipHolds = false; RustHost.cxrs_alloy_wx_surface_ripple_reset(); }
         if (vk.MovedBack(ref s.NoiseMoves, s.NoiseTex)) VkWxNoiseLost(vk, s);
+        if (vk.MovedBack(ref s.ClumpMoves, s.SnowClump)) VkWxClumpLost(vk, s);
         if (vk.MovedBack(ref s.SnowMapMoves, s.SnowMap)) VkWxSnowGroundLost(vk, s);
     }
 
@@ -128,14 +133,22 @@ public sealed unsafe partial class AlloyRenderer
         Weather.NoiseLostVk();
     }
 
-    /// <summary>What the weather owes once <paramref name="moved"/> has run between two frames' follows over these
-    /// maps, as <see cref="Weather.LostForCheck"/> reads it; true in Noise also means the tile was let go.</summary>
-    internal static (bool Cover, bool Map, bool Shelter, bool Noise) VkWxLosesForCheck(VkBackend vk, ImageId esm0, ImageId esm1,
-                                                                                        ImageId map, ImageId shel, ImageId noise, Action moved)
+    /// <summary>The snow's lump tile let go, to be made anew.</summary>
+    private static void VkWxClumpLost(VkBackend vk, VkWxSurfState s)
     {
-        var s = new VkWxSurfState { Dev = vk, Esm0 = esm0, Esm1 = esm1, Map = map, ShelTex = shel, NoiseTex = noise };
-        (bool cover, bool map2, bool shelter, bool noise2) = Weather.LostForCheck(() => VkWxFollow(vk, s), () => { moved(); VkWxFollow(vk, s); });
-        return (cover, map2, shelter, noise2 && s.NoiseTex.IsNull);
+        vk.Destroy(s.SnowClump);
+        s.SnowClump = default; s.ClumpMips = false; s.ClumpMoves = 0;
+        Weather.ClumpLostVk();
+    }
+
+    /// <summary>What the weather owes once <paramref name="moved"/> has run between two frames' follows over these
+    /// maps, as <see cref="Weather.LostForCheck"/> reads it; true in Noise or Clump also means the tile was let go.</summary>
+    internal static (bool Cover, bool Map, bool Shelter, bool Noise, bool Clump) VkWxLosesForCheck(VkBackend vk, ImageId esm0, ImageId esm1,
+                                                                                                    ImageId map, ImageId shel, ImageId noise, ImageId clump, Action moved)
+    {
+        var s = new VkWxSurfState { Dev = vk, Esm0 = esm0, Esm1 = esm1, Map = map, ShelTex = shel, NoiseTex = noise, SnowClump = clump };
+        (bool cover, bool map2, bool shelter, bool noise2, bool clump2) = Weather.LostForCheck(() => VkWxFollow(vk, s), () => { moved(); VkWxFollow(vk, s); });
+        return (cover, map2, shelter, noise2 && s.NoiseTex.IsNull, clump2 && s.SnowClump.IsNull);
     }
 
     /// <summary>Whether a stage that names the snow field, the wetness map, the shelter cache or the ripple tile is offered each
@@ -256,9 +269,10 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     private static bool VkWxsHasStages(VkWxSurfState s)
-        => s.Scat != null && s.Int != null && s.Shel != null && s.Noise != null && s.Rip != null && s.SnowDn != null && s.SnowBlur != null;
+        => s.Scat != null && s.Int != null && s.Shel != null && s.Noise != null && s.Rip != null && s.SnowDn != null && s.SnowBlur != null
+           && s.Clump != null;
 
-    /// <summary>The seven stages loaded, their reflection kept here; the first refused stands every
+    /// <summary>The eight stages loaded, their reflection kept here; the first refused stands every
     /// stage down. Cold: once per device and shader reload.</summary>
     private static void VkWxsLoad(VkBackend vk, VkWxSurfState s)
     {
@@ -267,8 +281,9 @@ public sealed unsafe partial class AlloyRenderer
             && (s.Shel = VkWxsBuild(vk, s.Shel, RustHost.WxSlotShelter)) != null
             && (s.Noise = VkWxsBuild(vk, s.Noise, RustHost.WxSlotNoise)) != null
             && (s.Rip = VkWxsBuild(vk, s.Rip, RustHost.WxSlotRipple)) != null
-            && (s.SnowDn = VkWxsBuild(vk, s.SnowDn, RustHost.WxSlotSnowDown)) != null)
-            s.SnowBlur = VkWxsBuild(vk, s.SnowBlur, RustHost.WxSlotSnowBlur);
+            && (s.SnowDn = VkWxsBuild(vk, s.SnowDn, RustHost.WxSlotSnowDown)) != null
+            && (s.SnowBlur = VkWxsBuild(vk, s.SnowBlur, RustHost.WxSlotSnowBlur)) != null)
+            s.Clump = VkWxsBuild(vk, s.Clump, RustHost.WxSlotClump);
         vk.WakeLinkerIfQueued();
     }
 
@@ -359,7 +374,8 @@ public sealed unsafe partial class AlloyRenderer
         if (VkWxStep(cl, s, RustHost.WxSlotShelter, s.Shel!, in t, s.ShelTex, s.CoverDepth, size, size)) Weather.ShelteredVk();
     }
 
-    /// <summary>The noise tile once per device (its mips the frame after), and this frame's ripple tile while it rains.</summary>
+    /// <summary>The noise tile once per device and the lump tile once snow lies (their mips the frame after), and this frame's
+    /// ripple tile while it rains.</summary>
     private static void VkWxTiles(VkBackend vk, CommandList cl, VkWxSurfState s)
     {
         if (s.NoiseMips) { vk.GenerateMips(s.NoiseTex); s.NoiseMips = false; Weather.NoiseDoneVk(); }
@@ -369,6 +385,14 @@ public sealed unsafe partial class AlloyRenderer
             s.NoiseTex = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, n, n, 1, BitOperations.Log2((uint)n) + 1, 1, 1,
                                                       ImageUse.Sampled | ImageUse.Storage | ImageUse.CopySrc | ImageUse.CopyDst, "vk weather noise tile"));
             if (VkWxNoiseRecord(cl, s, n)) s.NoiseMips = true;
+        }
+        if (s.ClumpMips) { vk.GenerateMips(s.SnowClump); s.ClumpMips = false; Weather.ClumpDoneVk(); }
+        else if (Weather.ClumpOwedVk && s.SnowClump.IsNull)
+        {
+            int n = Weather.ClumpSizeVk;
+            s.SnowClump = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba8, n, n, 1, BitOperations.Log2((uint)n) + 1, 1, 1,
+                                                       ImageUse.Sampled | ImageUse.Storage | ImageUse.CopySrc | ImageUse.CopyDst, "vk snow lump tile"));
+            if (VkWxClumpRecord(cl, s, n)) s.ClumpMips = true;
         }
         float rate = Weather.RippleRateVk;
         if (rate <= 0f) { RustHost.cxrs_alloy_wx_surface_ripple_reset(); return; }
@@ -390,6 +414,15 @@ public sealed unsafe partial class AlloyRenderer
         if (s.NoiseTex.IsNull || !VkWxStep(cl, s, RustHost.WxSlotNoise, s.Noise!, new RustAlloyWeatherNoiseTerms { Size = n }, s.NoiseTex, default, n, n))
             return false;
         s.NoiseQueued = true;
+        return true;
+    }
+
+    /// <summary>The lump tile's <paramref name="n"/>-texel top level; false without the tile or with the arena full.</summary>
+    private static bool VkWxClumpRecord(CommandList cl, VkWxSurfState s, int n)
+    {
+        if (s.SnowClump.IsNull || !VkWxStep(cl, s, RustHost.WxSlotClump, s.Clump!, new RustAlloyWeatherNoiseTerms { Size = n }, s.SnowClump, default, n, n))
+            return false;
+        s.ClumpQueued = true;
         return true;
     }
 
@@ -500,7 +533,7 @@ public sealed unsafe partial class AlloyRenderer
         bool copy = s.HasCopy;
         s.NSteps = 0;
         s.HasCopy = false;
-        s.NoiseQueued = false;
+        s.NoiseQueued = s.ClumpQueued = false;
         if (n == 0 && !copy) return true;
         RustAlloyWxSurfaceOut o;
         byte st;
@@ -556,7 +589,7 @@ public sealed unsafe partial class AlloyRenderer
             "uWxTrack" => (s.Track, s.Print),
             "uCoverDepth" => (s.CoverDepth, s.Clamp),
             "uSnowMap" => (s.SnowMap, s.Clamp),
-            "uSnowClump" => (s.SnowClump, s.Tile),
+            "uSnowClump" => (Weather.ClumpHeldVk ? s.SnowClump : default, s.Tile),
             _ => (default, default),
         };
         return !img.IsNull;

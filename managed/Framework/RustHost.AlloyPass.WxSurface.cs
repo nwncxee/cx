@@ -40,9 +40,9 @@ public static unsafe partial class RustHost
     /// <summary><c>cx_alloy::PASS_WX_SURFACE</c>, and its program slots for <c>cxrs_prog_load</c>.</summary>
     internal const byte PassWxSurface = 55;
     internal const byte WxSlotScatter = 0, WxSlotIntegrate = 1, WxSlotShelter = 2, WxSlotNoise = 3, WxSlotRipple = 4,
-                        WxSlotSnowDown = 5, WxSlotSnowBlur = 6;
+                        WxSlotSnowDown = 5, WxSlotSnowBlur = 6, WxSlotClump = 7;
     /// <summary><c>cx_core::alloy::pass::wx_surface::MAX_STEPS</c>: the most dispatches one record takes.</summary>
-    internal const int WxMaxSteps = 8;
+    internal const int WxMaxSteps = 9;
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_wx_surface_begin(nint dev, RustAlloyWxSurfaceBegin* output);

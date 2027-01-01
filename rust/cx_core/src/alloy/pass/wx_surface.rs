@@ -9,15 +9,15 @@ use vstd::prelude::*;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const GROUP: i32 = 8;
 
-/// The program slots: the wetness map's scatter and integrate, the shelter cache, the noise and ripple tiles, and the
-/// snow field's downsample and blur.
+/// The program slots: the wetness map's scatter and integrate, the shelter cache, the noise and ripple tiles, the
+/// snow field's downsample and blur, and the snow's lump tile.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const SLOTS: u8 = 7;
+pub const SLOTS: u8 = 8;
 
 /// The most dispatches one frame records: the snow field's three, the wetness map's two, the shelter's, the noise
-/// tile's and the ripple tile's.
+/// tile's, the ripple tile's and the lump tile's.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const MAX_STEPS: u32 = 8;
+pub const MAX_STEPS: u32 = 9;
 
 /// Seconds between two ripple tiles (about 40 Hz): a faster frame skips the tile until this much has gathered.
 pub const RIPPLE_PERIOD: f32 = 0.025;
@@ -25,10 +25,9 @@ pub const RIPPLE_PERIOD: f32 = 0.025;
 /// The slots still to load, one bit each, from which of the [`SLOTS`] are ready.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
-        r < 128,
-        (r == 0) == (ready[0] && ready[1] && ready[2] && ready[3] && ready[4] && ready[5] && ready[6]),
+        (r == 0) == (ready[0] && ready[1] && ready[2] && ready[3] && ready[4] && ready[5] && ready[6] && ready[7]),
 ))]
-pub fn need_mask(ready: [bool; 7]) -> u8 {
+pub fn need_mask(ready: [bool; 8]) -> u8 {
     let b0: u8 = if ready[0] { 0 } else { 1 };
     let b1: u8 = if ready[1] { 0 } else { 2 };
     let b2: u8 = if ready[2] { 0 } else { 4 };
@@ -36,7 +35,8 @@ pub fn need_mask(ready: [bool; 7]) -> u8 {
     let b4: u8 = if ready[4] { 0 } else { 16 };
     let b5: u8 = if ready[5] { 0 } else { 32 };
     let b6: u8 = if ready[6] { 0 } else { 64 };
-    b0 + b1 + b2 + b3 + b4 + b5 + b6
+    let b7: u8 = if ready[7] { 0 } else { 128 };
+    b0 + b1 + b2 + b3 + b4 + b5 + b6 + b7
 }
 
 /// What [`ripple_pace`] decides: whether this frame writes the tile, and the clock it leaves.
@@ -73,9 +73,10 @@ mod tests {
 
     #[test]
     fn the_mask_names_every_slot_not_ready() {
-        assert_eq!(need_mask([false; 7]), 0x7F);
-        assert_eq!(need_mask([true; 7]), 0);
-        assert_eq!(need_mask([true, false, true, true, true, true, false]), 2 | 64);
+        assert_eq!(need_mask([false; 8]), 0xFF);
+        assert_eq!(need_mask([true; 8]), 0);
+        assert_eq!(need_mask([true, false, true, true, true, true, false, true]), 2 | 64);
+        assert_eq!(need_mask([true, true, true, true, true, true, true, false]), 128);
     }
 
     #[test]

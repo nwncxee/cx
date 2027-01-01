@@ -138,7 +138,7 @@ const SPD: &str = "cx_spd_c";
 const WALK: &str = "cx_deferred_cs";
 
 /// The weather surface's stages, by slot.
-const SURFACE: [(&str, &str); 7] = [
+const SURFACE: [(&str, &str); 8] = [
     ("vk weather map scatter", "cx_wx_scat_c"),
     ("vk weather map integrate", "cx_wx_int_c"),
     ("vk weather shelter cache", "cx_wx_shel_c"),
@@ -146,6 +146,7 @@ const SURFACE: [(&str, &str); 7] = [
     ("vk weather ripple tile", "cx_wx_ripl_c"),
     ("vk weather snow downsample", "cx_wx_snowdn_c"),
     ("vk weather snow blur", "cx_wx_snowblur_c"),
+    ("vk weather lump tile", "cx_wx_clump_c"),
 ];
 
 /// The grass's scatter, in [`PASS_OWNED`] past the stages of [`OWNED`].
