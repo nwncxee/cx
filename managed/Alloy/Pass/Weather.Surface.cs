@@ -192,6 +192,7 @@ internal static unsafe partial class Weather
         // z = the drift width in cover-view uv (the fit is 2 x radius across), w = ground variation
         t.SnowLight = new Vector4(SnowWrap.V, SnowSky.V, SnowPileWidth.V * 0.5f / radius, SnowVary.V);
         t.SnowPom = new Vector4(SnowDepth.V, SnowSteps.V, TilesetSkipsSnow ? 1f : 0f, 0f);
+        SnowTerms(ref t, on);
         bool cover = on && Cover.V && CasterPass.CoverFresh;
         t.CoverVp = cover ? CasterPass.CoverVp : default;
         // z = uv per metre in the cover view (the fit is 2 x radius across), for the soft-edge taps

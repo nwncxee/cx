@@ -27,7 +27,7 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>A sampler was refused (said once); the surfaces' LIVE line was said.</summary>
         public bool Failed, Live;
         public VkDefStage? Scat, Int, Shel, Noise, Rip, SnowDn, SnowBlur;
-        public ImageId CoverDepth, Esm0, Esm1, Map, ShelTex, NoiseTex, RipTex, Track;
+        public ImageId CoverDepth, Esm0, Esm1, Map, ShelTex, NoiseTex, RipTex, Track, SnowMap, SnowClump;
         public int CoverSize, EsmSize, MapSize, ShelSize;
         /// <summary>The noise tile was written last frame and owes its mips, which an upload runs ahead of the next submit.</summary>
         public bool NoiseMips;
@@ -488,6 +488,8 @@ public sealed unsafe partial class AlloyRenderer
             "uWxRipple" => (s.RipHolds ? s.RipTex : default, s.Tile),
             "uWxTrack" => (s.Track, s.Print),
             "uCoverDepth" => (s.CoverDepth, s.Clamp),
+            "uSnowMap" => (s.SnowMap, s.Clamp),
+            "uSnowClump" => (s.SnowClump, s.Tile),
             _ => (default, default),
         };
         return !img.IsNull;

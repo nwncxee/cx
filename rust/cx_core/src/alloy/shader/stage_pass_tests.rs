@@ -59,7 +59,7 @@ fn the_stages_images_get_units_or_say_why_not() {
     let image = |history| [StageImage { name: "cxHist", history, volume: false }];
     let t = translate(&src, &image(true), DeviceOpts::default()).unwrap();
     let at = |name: &str| t.opaques.iter().find(|o| o.name == name).map(|o| o.binding);
-    assert_eq!((t.error.clone(), at("cxHist"), at("cxHist_prev")), (None, Some(0), Some(36)));
+    assert_eq!((t.error.clone(), at("cxHist"), at("cxHist_prev")), (None, Some(0), Some(38)));
     assert_eq!(local_size(&t.cs), [4, 2, 1]);
     let why = translate(&src, &image(false), DeviceOpts::default()).unwrap_err();
     assert!(why.contains("cxHist_prev"), "{why}");

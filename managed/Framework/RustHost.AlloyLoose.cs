@@ -26,7 +26,7 @@ internal struct RustAlloyBindTerms
 }
 
 /// <summary>What a pass's lit binds share past <see cref="RustAlloyFeatTerms"/>, matching
-/// <c>cx_alloy::frame::fill::LitTerms</c> (400 bytes): each the uniform of its name.</summary>
+/// <c>cx_alloy::frame::fill::LitTerms</c> (448 bytes): each the uniform of its name.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustAlloyLitTerms
 {
@@ -34,6 +34,7 @@ internal struct RustAlloyLitTerms
     public Vector4 Material, Weather, WeatherLook, SnowLook, SnowLight, SnowPom;
     public Vector4 CoverLayer, WxEdge, WxRun, TrackBounds, CoverEsm;
     public Vector4 WxMapXf, WxMapP, SkyTerm;
+    public Vector4 SnowArea, SnowMapXf, SnowForm;
     public Vector2 DecalZ, LightOcc;
     public float AoCutout, AoMapOff, WxCache;
     public int SsaoHalf, Cubes, LmPages, LmMovers;

@@ -168,7 +168,7 @@ fn a_native_stages_images_take_units_past_the_worlds() {
     let vs = "#version 460 core\nvoid main() { gl_Position = vec4(0.0); }\n";
     let fs = "#version 460 core\nuniform sampler2D cxA;\nout vec4 o;\nvoid main() { o = texture(cxA, vec2(0.0)); }\n";
     let t = translate(vs, fs, Variant::Forward, Surfaces::Any, "0cxA\n", DeviceOpts::default()).unwrap();
-    assert!(t.opaques.iter().any(|o| o.name == "cxA" && o.binding == 36));
+    assert!(t.opaques.iter().any(|o| o.name == "cxA" && o.binding == 38));
     let wrong = translate(vs, fs, Variant::Forward, Surfaces::Any, "2cxA\n", DeviceOpts::default());
     assert_eq!(wrong.err(), Some(NoProgram("`cxA` is declared 2D but its cx_image is 3d".into())));
 }

@@ -27,6 +27,7 @@ uniform vec4 uSnowPom;         // x relief height in metres (0 = off), y march s
 // y = the puddle shoreline's rim; zw = the footprint clock and refill rate (cx_wx_track).
 uniform vec4 uWxRun;
 #include "cx_wx_track.glsl"
+#include "cx_wx_snowmap.glsl"
 
 /// Up-facing enough to be ground rather than a wall: past this a face takes the even wetting, under it
 /// the run-off streaks.

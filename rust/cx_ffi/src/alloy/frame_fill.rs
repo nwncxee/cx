@@ -289,6 +289,6 @@ mod tests {
 
     #[test]
     fn the_mirrors_have_their_sizes() {
-        assert_eq!([0, 1, 2, 3, 4].map(|k| cxrs_alloy_loose_abi_size(k)), [144, 400, 164, 24, 0]);
+        assert_eq!([0, 1, 2, 3, 4].map(|k| cxrs_alloy_loose_abi_size(k)), [144, 448, 164, 24, 0]);
     }
 }

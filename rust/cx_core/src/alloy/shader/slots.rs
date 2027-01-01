@@ -342,7 +342,7 @@ pub struct StageImage<'a> {
 }
 
 /// The first sampled unit of the stage images (the shim's `TextureSlots.ResourceBase`), and the end of the sampled range.
-pub const STAGE_UNIT_BASE: u32 = 36;
+pub const STAGE_UNIT_BASE: u32 = 38;
 const STAGE_UNIT_END: u32 = 48;
 
 /// `units` with a binding of its own for every one of `images` that `text` declares: a sampler from [`STAGE_UNIT_BASE`], an

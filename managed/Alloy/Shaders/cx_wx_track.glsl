@@ -36,6 +36,9 @@ const float CX_WX_TRACK_DENT = 0.075;
 /// Share of its brightness a full-depth print's floor loses: packed snow is cooler and deeper than loose powder.
 const float CX_WX_TRACK_DARK = 0.26;
 
+/// The loose snow thrown up round the print CxTrack last read, 0..1: its rim stands this share above the cover.
+float cxTrackRim = 0.0;
+
 float CxTrackEval(vec4 t, ivec2 tile, float worldZ, inout float bestDepth, inout int bestKind)
 {
     if (t.x <= 0.0) return 0.0;
