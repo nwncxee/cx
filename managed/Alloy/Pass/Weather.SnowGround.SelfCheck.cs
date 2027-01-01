@@ -38,6 +38,10 @@ internal static unsafe partial class Weather
             check.Expect(SnowGroundWaits(a, true, 50).Length == 0, "the image is sent again what it has");
             check.Expect(SnowGroundWaits(a, false, 1).AsSpan().SequenceEqual(map), "an image that lost the map is not sent the same one at once");
             SnowGroundHeldVk();
+            SnowGroundRefusedVk();
+            check.Expect(SnowMapXf == default && SnowGroundWaits(a, false, 1).Length == 0 && SnowGroundWaits(a, false, SnowGroundWaitFrames).AsSpan().SequenceEqual(map),
+                         "a map the device refused once is asked for at once, or never again");
+            SnowGroundHeldVk();
 
             _ground.Layout--;
             SnowGroundTexel[] again = SnowGroundWaits(a, true);

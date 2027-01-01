@@ -147,7 +147,12 @@ internal static unsafe partial class Weather
         long now = Stopwatch.GetTimestamp();
         float dt = _surfTicks == 0 ? 0f : MathF.Min((float)(now - _surfTicks) / Stopwatch.Frequency, 0.25f);
         _surfTicks = now;
-        if (_off || !Enabled.V) { _wet = _snow = _puddle = 0f; return; }
+        if (_off || !Enabled.V)
+        {
+            _wet = _snow = _puddle = 0f;
+            TickSnowFill(dt);   // the prints go with the snow they were pressed in
+            return;
+        }
         bool rain = CurrentKind == Kind.Rain && Density > 0f, snow = CurrentKind == Kind.Snow && Density > 0f;
         bool early = InEarlyStopWindow(now);
         ref readonly RustSnowAreaNow area = ref TickSnowArea(dt, snow, early);

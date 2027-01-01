@@ -44,6 +44,8 @@ internal static unsafe partial class Weather
         /// <summary>The image holds a map of this scene, lying there; a whole one that it has not is owed to it.</summary>
         public bool Held, Owed;
         public Vector4 Lies;
+        /// <summary>Counts the maps the image was given, in whatever area: what went by the last one is done again.</summary>
+        public int Sent;
         /// <summary>Faces on their way to Rust, and how many.</summary>
         public readonly CxSnowFace[] Faces = new CxSnowFace[256];
         public int Taken;
@@ -58,8 +60,8 @@ internal static unsafe partial class Weather
     /// <summary>The snow map's origin, its uv per metre and whether it is held.</summary>
     internal static Vector4 SnowMapXf => _ground.Held && _ground.Scene == AlloyRenderer.DbPassScene.Value ? _ground.Lies : default;
 
-    /// <summary>Whether the near snow surface draws this frame, in which case the ground below it keeps no prints.</summary>
-    internal static bool SnowSheetLive => AlloyRenderer.SnowSheetDraws;
+    /// <summary>Whether the near snow surface covers the deep snow all round the eye, and the grass standing in it there.</summary>
+    internal static bool SnowSheetLive => AlloyRenderer.SnowSheetRoundEye;
 
     private static void SnowTerms(ref RustAlloyLitTerms t, bool on)
     {
@@ -98,7 +100,7 @@ internal static unsafe partial class Weather
     }
 
     /// <summary>The image has the map it was owed.</summary>
-    internal static void SnowGroundHeldVk() => (_ground.Held, _ground.Owed) = (true, false);
+    internal static void SnowGroundHeldVk() => (_ground.Held, _ground.Owed, _ground.Sent) = (true, false, _ground.Sent + 1);
 
     /// <summary>The device refused the map's image: the area's snow lies evenly.</summary>
     internal static void SnowGroundRefusedVk()
@@ -113,11 +115,11 @@ internal static unsafe partial class Weather
     private static void SnowGroundDrop()
     {
         RustHost.SnowGroundFree(_ground.Map);
-        _ground = new SnowGroundState();
+        _ground = new SnowGroundState { Sent = _ground.Sent };
     }
 
     private static bool SnowGroundLook(SnowGroundState g)
-        => RustHost.SnowGroundLook(g.Map, SnowSeedA, SnowSeedB, SnowSeedMix, SnowOffset, SnowWindAngle);
+        => RustHost.SnowGroundLook(g.Map, (SnowSeedA, SnowWindA), (SnowSeedB, SnowWindB), SnowSeedMix, SnowOffset);
 
     /// <summary>A new map of <paramref name="scene"/> from the first tile on. The image keeps what it holds until it is whole.</summary>
     private static void SnowGroundBegin(SnowGroundState g, DbId scene)

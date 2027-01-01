@@ -21,7 +21,7 @@ internal static unsafe partial class Weather
         (float, float, float) wasGround = (_wet, _snow, _puddle);
         (Kind, float, bool, bool) wasWeather = (CurrentKind, Density, _off, _mapArrive);
         bool wasOn = Enabled.V, wasArrive = Arrive.V, wasIn = FrameInputs.Interior;
-        float wasAccum = AccumSec.V, wasMelt = MeltSec.V;
+        float wasAccum = AccumSec.V, wasMelt = MeltSec.V, wasRoads = SnowRoads.V;
         long wasTicks = _surfTicks;
         int frame = 0;
         void Frames(float sec)
@@ -50,7 +50,7 @@ internal static unsafe partial class Weather
             _snowArea = new SnowAreaState();
             RustHost.SnowAreaRelease("");
             (_off, Enabled.V, Arrive.V, FrameInputs.Interior) = (false, true, true, false);
-            AccumSec.V = AccumSec.Default; MeltSec.V = MeltSec.Default;
+            AccumSec.V = AccumSec.Default; MeltSec.V = MeltSec.Default; SnowRoads.V = SnowRoads.Default;
 
             Enter("cx_pass", At(5, 20), Kind.Snow); Stayed();
             float most = 0f, turned = 0f;
@@ -103,7 +103,7 @@ internal static unsafe partial class Weather
             (_wet, _snow, _puddle) = wasGround;
             (CurrentKind, Density, _off, _mapArrive) = wasWeather;
             (Enabled.V, Arrive.V, FrameInputs.Interior) = (wasOn, wasArrive, wasIn);
-            AccumSec.V = wasAccum; MeltSec.V = wasMelt;
+            AccumSec.V = wasAccum; MeltSec.V = wasMelt; SnowRoads.V = wasRoads;
             (_snowArea, _arr, _surfTick, _surfTicks) = (was, wasArr, wasTick, wasTicks);
         }
     }

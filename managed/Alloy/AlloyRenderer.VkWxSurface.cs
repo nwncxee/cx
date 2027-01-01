@@ -384,7 +384,9 @@ public sealed unsafe partial class AlloyRenderer
             int n = Weather.NoiseSizeVk;
             s.NoiseTex = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, n, n, 1, BitOperations.Log2((uint)n) + 1, 1, 1,
                                                       ImageUse.Sampled | ImageUse.Storage | ImageUse.CopySrc | ImageUse.CopyDst, "vk weather noise tile"));
+            // one that was not written is let go, or nothing would ask for it again
             if (VkWxNoiseRecord(cl, s, n)) s.NoiseMips = true;
+            else { vk.Destroy(s.NoiseTex); s.NoiseTex = default; }
         }
         if (s.ClumpMips) { vk.GenerateMips(s.SnowClump); s.ClumpMips = false; Weather.ClumpDoneVk(); }
         else if (Weather.ClumpOwedVk && s.SnowClump.IsNull)
@@ -393,6 +395,7 @@ public sealed unsafe partial class AlloyRenderer
             s.SnowClump = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba8, n, n, 1, BitOperations.Log2((uint)n) + 1, 1, 1,
                                                        ImageUse.Sampled | ImageUse.Storage | ImageUse.CopySrc | ImageUse.CopyDst, "vk snow lump tile"));
             if (VkWxClumpRecord(cl, s, n)) s.ClumpMips = true;
+            else { vk.Destroy(s.SnowClump); s.SnowClump = default; }
         }
         float rate = Weather.RippleRateVk;
         if (rate <= 0f) { RustHost.cxrs_alloy_wx_surface_ripple_reset(); return; }

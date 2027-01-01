@@ -192,6 +192,8 @@
                                 wxBare = 1.0 - wxCov;
                             }
                             else wxBare = smoothstep(-0.06, 0.0, wxMargin);
+                            // a deep hollow needs next to nothing to keep snow: it is no darker until some has fallen
+                            wxBare *= smoothstep(0.0, 0.1, wxFell);
                         }
                     }
                     // ground at the foot of the snow lies in its shade, and damp from it
