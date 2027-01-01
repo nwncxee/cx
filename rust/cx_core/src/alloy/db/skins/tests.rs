@@ -647,6 +647,35 @@ fn the_audit_finds_what_is_anothers() {
     assert_eq!(found(&mut t), [(7, 1)]);
 }
 
+/// C# may not know the models of several any more: each is asked for once, and they have no skin.
+#[test]
+fn models_nobody_states_are_not_asked_for_in_turn() {
+    let m = [&[2, 3][..], &[5], &[6]].map(|names| Rc::new(Worn::chain(names).with(ring(0, &[3], 0, 0.0, [0.0, 0.0, 1.0]))));
+    let mut t = Town::new(8, 32);
+    let [b, g] = dressed(&mut t, [&m[0], &m[1]], 1);
+    let hat = make(&mut t, &m[2]);
+    wear(&mut t, hat, b, 1);
+    let of = [b, g, hat].map(|id| t.p.w.obj_model(index(id)));
+    let w = t.w();
+    let none = |t: &mut Town, call: &mut dyn FnMut(&mut Skins) -> Result<bool, Need>| {
+        let mut asked = vec![];
+        while let Err(n) = call(&mut t.skins) {
+            t.skins.wants(n);
+            asked.push(n.model);
+            assert!(asked.len() < 8, "it asks without end: {asked:?}");
+        }
+        asked.sort_unstable();
+        asked
+    };
+    assert_eq!(none(&mut t, &mut |s| s.sew(&w, b)), of);
+    assert_eq!(none(&mut t, &mut |s| s.sew(&w, b)), of, "and the next time again");
+    // one who is known himself, and nobody around him
+    m[2].state(&mut t.skins, of[2]);
+    t.x.settle();
+    let (part, mut to) = (t.x.part(hat, 0), Palette([0; BONES * 16]));
+    assert_eq!(none(&mut t, &mut |s| s.ask(&w, part, &mut to)), of[..1]);
+}
+
 /// C# is asked once for what a model says, and one that it does not state has no skin.
 #[test]
 fn a_model_is_stated_once() {

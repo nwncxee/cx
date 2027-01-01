@@ -265,6 +265,7 @@ impl Steps {
     /// A call of C# is given up, which something threw out of: whatever began since there were `depth` jobs.
     pub fn drop_to(&mut self, w: &World, depth: i32) {
         self.laying = None;
+        w.skin().asks_anew();
         while self.jobs.len() > usize::try_from(depth).unwrap_or(0) {
             match self.jobs.pop() {
                 Some(Job::Call(wait)) => self.wait = wait,

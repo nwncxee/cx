@@ -210,7 +210,7 @@ public static unsafe partial class DbAnim
     private static void Unskin(int p) => cxrs_skins_bare(_stepper, p);
 
     /// <summary>The API's body: one part's palette into a caller's buffer (<c>64 * 16</c> floats). Used by the
-    /// self-checks and by any consumer that wants the matrices without the stage.</summary>
+    /// self-checks and by any consumer that wants the matrices without the stage. A model is asked for once a call, whether it is stated or not.</summary>
     private static bool SkinSolve(int part, BonePalette* dst)
     {
         SkinNeed need;

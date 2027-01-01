@@ -119,8 +119,8 @@ pub struct Skins {
     cells: Rows<i32>,
     /// By the row of its id, what a model says of its bones.
     models: Vec<Option<Box<facts::Model>>>,
-    /// The model that was asked for last and was not stated.
-    asked: u32,
+    /// The models C# was asked for in the call that is under way: none is asked for twice.
+    asked: Vec<u32>,
     /// By part: where its bones are, and what it is sewn into.
     tables: Box<[Option<Box<Table>>]>,
     sewn: Box<[Option<Box<Cloth>>]>,
@@ -155,7 +155,7 @@ impl Skins {
             trees,
             cells,
             models: Vec::new(),
-            asked: 0,
+            asked: Vec::new(),
             tables: rows(parts),
             sewn: rows(parts),
             spare: Vec::new(),
@@ -187,7 +187,6 @@ impl Skins {
         }
         // SAFETY: the caller's.
         self.models[at] = Some(Box::new(unsafe { facts::Model::new(id, nodes, found, skins) }));
-        self.asked = 0;
     }
 
     /// Model `id` is another than what was stated.
@@ -210,9 +209,14 @@ impl Skins {
         self.view.deferred += 1;
     }
 
-    /// C# is asked for a model. When it does not state that one either, whoever is of it has no skin.
+    /// C# is asked for a model. When it does not state that one, whoever is of it has no skin.
     pub fn wants(&mut self, n: Need) {
-        self.asked = n.model;
+        self.asked.push(n.model);
+    }
+
+    /// A call is done or given up: what was not stated in it is asked for in the next.
+    pub fn asks_anew(&mut self) {
+        self.asked.clear();
     }
 
     fn say(&mut self, s: Said) {
@@ -246,6 +250,7 @@ impl Skins {
             }
             *k += 1;
         }
+        self.asks_anew();
         #[cfg(test)]
         self.done.push((i, false));
         Ok(())
@@ -322,10 +327,8 @@ impl Skins {
 
     /// The palette of part `p` as its bones are now, into `to`. Whether it has one.
     pub fn ask(&mut self, w: &World, p: usize, to: &mut Palette) -> Result<bool, Need> {
-        if p >= w.p.part_count || !w.p.part_lives(p) || !self.has_skin(w, p)? {
-            return Ok(false);
-        }
-        let under = self.seek(w, p)?;
+        let under = if p < w.p.part_count && w.p.part_lives(p) && self.has_skin(w, p)? { self.seek(w, p)? } else { None };
+        self.asks_anew();
         if let Some(under) = &under {
             self.fill(w, p, to.as_matrices(), under, None);
         }

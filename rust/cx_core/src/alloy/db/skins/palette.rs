@@ -80,7 +80,7 @@ impl Skins {
         match self.models.get(index(id)) {
             Some(Some(m)) if m.id == id => Ok(Some(m)),
             // (what C# was asked for and did not state is none)
-            _ if id == 0 || id == self.asked => Ok(None),
+            _ if id == 0 || self.asked.contains(&id) => Ok(None),
             _ => Err(Need { model: id, part, obj }),
         }
     }

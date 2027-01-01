@@ -146,6 +146,12 @@ impl Skins {
     /// Sews the pieces of the tree of object `root` together. Whether anything came of it: then C# is to have a look at [`super::View::sewn`]
     /// before [`Self::sewn`]. What they were sewn into before is given back.
     pub fn sew(&mut self, w: &World, root: u32) -> Result<bool, Need> {
+        let done = self.sews(w, root)?;
+        self.asks_anew();
+        Ok(done)
+    }
+
+    fn sews(&mut self, w: &World, root: u32) -> Result<bool, Need> {
         self.out.clear();
         self.show();
         let mut parts = Vec::new();
