@@ -254,7 +254,7 @@ namespace CX.Alloy
         internal static void ClothPins(UniformPins p, Vector3 wind)
         {
             PinsForCheck(p);
-            p.Hold((_fieldA, _fieldB, _rng), static v => (_fieldA, _fieldB, _rng) = v, (new float[Cells], new float[Cells], 20260101ul));
+            p.Hold((Air->Field0, Air->Field1, Air->First, _rng), static v => (Air->Field0, Air->Field1, Air->First, _rng) = v, (default, default, 0, 20260101ul));
             p.Hold((_accum, _t, _period), static v => (_accum, _t, _period) = v, (0f, 0f, DefaultPeriod));
             p.Hold((_base, _maxYaw, _maxPitch), static v => (_base, _maxYaw, _maxPitch) = v, (wind, DefaultMaxYaw, 20f));
             p.Hold((_tickedSeq, _dropped), static v => (_tickedSeq, _dropped) = v, (_tickedSeq, _dropped));

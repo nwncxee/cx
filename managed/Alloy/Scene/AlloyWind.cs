@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Engine;
 using CX.Framework;
@@ -34,15 +35,48 @@ internal static unsafe partial class AlloyWind
     /// "did a world frame tick me this frame".</summary>
     private static int _frameSeq, _tickedSeq = -1;
     private static long _lateTicks;
-    private static readonly RustP18WindSourceRec[] _src = new RustP18WindSourceRec[MaxSources];
-    private static float[] _fieldA = new float[Cells];
-    private static float[] _fieldB = new float[Cells];
-    private static int _count;
-    private static float _accum, _t, _period = DefaultPeriod;
-    private static float _maxYaw = DefaultMaxYaw, _maxPitch = DefaultMaxPitch;
-    private static Vector3 _base;
+    private static float _accum, _period = DefaultPeriod;
     private static ulong _rng = 0x9e3779b97f4a7c15ul;
-    private static long _added, _dropped, _expired, _swaps, _ticks;
+    private static long _expired, _swaps, _ticks;
+
+    [InlineArray(Cells)] internal struct Field { private float _first; }
+    [InlineArray(MaxSources)] internal struct Gusts { private RustP18WindSourceRec _first; }
+
+    /// <summary>The wind as it blows now, which the cloth reads in Rust (<c>cx_core::alloy::db::cloths::Wind</c>) and adds the gusts of whoever
+    /// moves to.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Blows
+    {
+        public Field Field0, Field1;
+        public Gusts Gusts;
+        /// <summary>Which of the two fields is A.</summary>
+        public int First;
+        public int Count;
+        public float T, MaxYaw, MaxPitch;
+        public Vector3 Base;
+        public long Added, Dropped;
+    }
+
+    /// <summary>Where that lies for as long as the process.</summary>
+    internal static readonly Blows* Air = Still();
+
+    private static Blows* Still()
+    {
+        var air = (Blows*)NativeMemory.AllocZeroed((nuint)sizeof(Blows));
+        (air->MaxYaw, air->MaxPitch) = (DefaultMaxYaw, DefaultMaxPitch);
+        return air;
+    }
+
+    private static Span<RustP18WindSourceRec> _src => Air->Gusts;
+    private static Span<float> _fieldA => *(Air->First == 0 ? &Air->Field0 : &Air->Field1);
+    private static Span<float> _fieldB => *(Air->First == 0 ? &Air->Field1 : &Air->Field0);
+    private static ref int _count => ref Air->Count;
+    private static ref float _t => ref Air->T;
+    private static ref float _maxYaw => ref Air->MaxYaw;
+    private static ref float _maxPitch => ref Air->MaxPitch;
+    private static ref Vector3 _base => ref Air->Base;
+    private static ref long _added => ref Air->Added;
+    private static ref long _dropped => ref Air->Dropped;
     private static bool _armed, _said;
 
     /// <summary>Alloy's wind is driving. Off (or unarmed) sends every reader back to
@@ -126,7 +160,6 @@ internal static unsafe partial class AlloyWind
         if (_count >= MaxSources)
         {
             _dropped++;
-            if (!_said) { _said = true; _log?.Always($"AlloyWind: more than {MaxSources} live wind sources -- the newest are NOT FELT (totals on /view)"); }
             return;
         }
         ref RustP18WindSourceRec s = ref _src[_count++];
@@ -181,6 +214,11 @@ internal static unsafe partial class AlloyWind
         if (!_armed) return;
         _tickedSeq = _frameSeq;
         _ticks++;
+        if (_dropped != 0 && !_said)
+        {
+            _said = true;
+            _log?.Always($"AlloyWind: more than {MaxSources} live wind sources -- the newest are NOT FELT (totals on /view)");
+        }
         ReadTuning(windManager);
         if (!float.IsFinite(dt) || dt < 0f) dt = 0f;
         RustP18WindClockOut clk = RustHost.P18SceneWindClockTick(_accum, _period, dt);
@@ -188,7 +226,7 @@ internal static unsafe partial class AlloyWind
         {
             // The engine swaps the pair and refills the one that just became B, so A is the field the last
             // period converged ON and the blend runs 0 -> 1 into fresh noise with no discontinuity.
-            (_fieldA, _fieldB) = (_fieldB, _fieldA);
+            Air->First ^= 1;
             Fill(_fieldB);
             _swaps++;
         }
@@ -232,7 +270,7 @@ internal static unsafe partial class AlloyWind
     /// draw per block added to every cell of it, amplitude <c>rand() % (500 / (16 / step)) / 1000</c>; sums to
     /// roughly [0, 0.97], mean near 0.48. DIFFERENCE from vanilla: the draws are Alloy's own splitmix64, so the
     /// field is a different field of the same shape and the engine's global PRNG sequence is left alone.</summary>
-    private static void Fill(float[] f) => RustHost.P18SceneWindFillField(ref _rng, f);
+    private static void Fill(Span<float> f) => RustHost.P18SceneWindFillField(ref _rng, f);
 
     /// <summary>The blended field at a cell, the one expression <c>GetGlobalWind</c> repeats three times.</summary>
     private static float N(int ix, int iy)
@@ -260,13 +298,13 @@ internal static unsafe partial class AlloyWind
     /// per particle, per dangly vertex -- and allocation-free. The engine's asymmetry is kept: the BASE term is
     /// a displacement over <paramref name="dt"/>, the point-source term is not.</summary>
     internal static Vector3 Wind(Vector3 at, float dt)
-        => RustHost.P18SceneWindEval(at, dt, _fieldA, _fieldB, _t, _base, _maxYaw, _maxPitch, _src.AsSpan(0, _count));
+        => RustHost.P18SceneWindEval(at, dt, _fieldA, _fieldB, _t, _base, _maxYaw, _maxPitch, _src[.._count]);
 
     /// <summary>What <see cref="Wind"/> takes the wind from, for whoever asks at many places at once.</summary>
     internal readonly ref struct Blowing
     {
         internal readonly ReadOnlySpan<float> A = _fieldA, B = _fieldB;
-        internal readonly ReadOnlySpan<RustP18WindSourceRec> Sources = _src.AsSpan(0, _count);
+        internal readonly ReadOnlySpan<RustP18WindSourceRec> Sources = _src[.._count];
         internal readonly float T = _t, MaxYaw = _maxYaw, MaxPitch = _maxPitch;
         internal readonly Vector3 Base = _base;
         public Blowing() { }
@@ -274,7 +312,7 @@ internal static unsafe partial class AlloyWind
 
     /// <summary><c>WindManager::pointSourceWindVector</c> @0x4907d0: every source whose sphere contains
     /// <paramref name="at"/> pushes away from itself, linearly to nothing at its own radius.</summary>
-    private static Vector3 PointWind(Vector3 at) => RustHost.P18SceneWindPoint(at, _src.AsSpan(0, _count));
+    private static Vector3 PointWind(Vector3 at) => RustHost.P18SceneWindPoint(at, _src[.._count]);
 
     /// <summary>Drop every source and restart the clock: a module or area edge, where the gobs that
     /// registered them are gone.</summary>
@@ -368,15 +406,15 @@ internal static unsafe partial class AlloyWind
         _maxYaw = MathF.PI / 4f;   // a quarter turn, because the engine's quaternion doubles the angle
         _base = new Vector3(1f, 0f, 0f);
         // Force the yaw sample to a known value by flattening both fields: 2*0.5 - 1 == 0 kills the term.
-        Array.Fill(_fieldA, 0.5f); Array.Fill(_fieldB, 0.5f);
+        _fieldA.Fill(0.5f); _fieldB.Fill(0.5f);
         Vector3 flat = Wind(Vector3.Zero, 1f);
         check.Expect(MathF.Abs(flat.X - 0.5f) < 1e-5f && MathF.Abs(flat.Y) < 1e-5f,
                      "a mid-field noise value means no deviation at all (2n-1 == 0)");
-        Array.Fill(_fieldA, 1f); Array.Fill(_fieldB, 1f);
+        _fieldA.Fill(1f); _fieldB.Fill(1f);
         // n == 1 zeroes the (1-n) factor as well, so the yaw term vanishes and the base term is base*dt.
         check.Expect(MathF.Abs(Wind(Vector3.Zero, 1f).X - 1f) < 1e-5f,
                      "a saturated field has no yaw deviation either -- the (1-n) factor");
-        Array.Fill(_fieldA, 0f); Array.Fill(_fieldB, 0f);
+        _fieldA.Fill(0f); _fieldB.Fill(0f);
         // n == 0: (2*0-1) * (1-0) * (pi/4) = -pi/4, and the quaternion turns by twice that = -pi/2 about +Z.
         _count = 0; _maxPitch = 0f;
         Add(new Vector3(-1f, 0f, 0f), 10f, 1f, 1f);   // a source due -X pushes +X before rotation

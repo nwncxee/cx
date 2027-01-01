@@ -158,8 +158,10 @@ internal static unsafe partial class AlloyWind
     {
         p.Hold(_count, v => _count = v, on ? 3 : 0);
         p.Hold(_base, v => _base = v, new Vector3(0.6f, 0.8f, 0f));
-        p.Fill(_src, i => new RustP18WindSourceRec { Pos = new Vector3(i, 2f * i, 1f), Radius = 4f + i, Life = 0.5f * (i + 1), Strength = 0.3f * (i + 1), Duration = 2f + i });
+        p.Fill(Sources, i => new RustP18WindSourceRec { Pos = new Vector3(i, 2f * i, 1f), Radius = 4f + i, Life = 0.5f * (i + 1), Strength = 0.3f * (i + 1), Duration = 2f + i });
     }
+
+    private static Col<RustP18WindSourceRec> Sources => new(&Air->Gusts, MaxSources);
 
     /// <summary>No gust yet, and those that come are taken.</summary>
     internal static void PinsForCheck(UniformPins p)
@@ -168,7 +170,7 @@ internal static unsafe partial class AlloyWind
         p.Hold(_armed, static v => _armed = v, true);
         p.Hold(_said, static v => _said = v, true);
         p.Hold(ViewKnobs.Wind.V, ViewKnobs.Wind.SetTransient, true);
-        p.Fill(_src, static _ => default);
+        p.Fill(Sources, static _ => default);
     }
 
     internal static string GustsForCheck()
@@ -180,7 +182,7 @@ internal static partial class WorldImpulses
     /// <summary>Nothing that moved, struck or burst is felt yet.</summary>
     internal static void PinsForCheck(UniformPins p)
     {
-        p.Hold(_s, static v => _s = v, new WorldImpulsesState());
+        p.Hold(_s.Core, static v => _s.Core = v, WorldImpulsesState.Fresh());
         p.Hold(Enabled.V, Enabled.SetTransient, true);
         p.Hold(Combat.V, Combat.SetTransient, true);
     }
