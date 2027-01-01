@@ -13,7 +13,12 @@
                 float spRim = 0.0, spOn = 0.0;
                 ivec2 spAt = CxSpillPixel(sunk, du1, du2);
                 vec4 spN = imageLoad(uDecalNrm, spAt);
-                if (spN.a >= CX_SPILL_MARK)
+#ifdef CX_SNOW_SHEET
+                // the film was measured to the ground, and lies on the snow that stands vChart.x over it
+                spN.z += vChart.x * 1000.0;
+                if (spN.a >= CX_SPILL_MARK + CX_SPILL_RAISED) spN.a -= CX_SPILL_RAISED;
+#endif
+                if (spN.a >= CX_SPILL_MARK && spN.a < CX_SPILL_MARK + CX_SPILL_RAISED)
                 {
                     vec4 spC = imageLoad(uDecalPbr, spAt);
                     float spCode = floor((spN.a - CX_SPILL_MARK) * 128.0 + 0.5);

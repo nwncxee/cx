@@ -205,7 +205,7 @@ fn town(backwards: bool, rows: usize) -> Vec<u8> {
     faces.chunks(7).for_each(|f| g.faces(f));
     marks.iter().for_each(|(f, holds)| g.marks(&[*f], *holds));
     g.close();
-    g.look([7, 8], 0.4, [120.0, -35.0], 0.8);
+    g.look([7, 8], [0.8, 2.1], 0.4, [120.0, -35.0]);
     while !g.step(rows) {
         assert!(g.pixels().is_none(), "half a map is none");
     }
@@ -223,11 +223,11 @@ fn whatever_comes_first_and_however_long_it_takes_the_bytes_are_the_same() {
 #[test]
 fn drifts_keep_their_contrast_while_one_pattern_turns_into_the_next() {
     let mut g = SnowGround::new(32, 32).unwrap();
-    g.look([1, 2], 0.0, [0.0; 2], 0.3);
+    g.look([1, 2], [0.3, 1.4], 0.0, [0.0; 2]);
     g.close();
     let mut maps = vec![];
     for k in 0..=4 {
-        g.look([1, 2], k as f32 / 4.0, [0.0; 2], 0.3);
+        g.look([1, 2], [0.3, 1.4], k as f32 / 4.0, [0.0; 2]);
         while !g.step(usize::MAX) {}
         let (mean, spread) = spread_of(&g, 1, [0.0; 2], [320.0; 2]);
         assert!((0.42..0.58).contains(&mean) && (0.2..0.36).contains(&spread), "{k}: {mean} {spread}");
@@ -235,15 +235,15 @@ fn drifts_keep_their_contrast_while_one_pattern_turns_into_the_next() {
     }
     let apart = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b) as f32).sum::<f32>() / a.len() as f32 * 4.0;
     assert!(apart(&maps[0], &maps[1]) < apart(&maps[0], &maps[4]), "it goes there by and by");
-    // the next day starts where the last one ended, and a step too small to be one changes nothing
-    assert!(g.look([2, 3], 0.0, [0.0; 2], 0.3));
+    // the next day starts where the last one ended, however its own wind blows, and a step too small to be one changes nothing
+    assert!(g.look([2, 3], [1.4, 4.0], 0.0, [0.0; 2]));
     while !g.step(usize::MAX) {}
     assert!(g.pixels().unwrap() == maps[4]);
-    assert!(!g.look([2, 3], 0.01, [0.0; 2], 0.301));
+    assert!(!g.look([2, 3], [1.401, 4.0], 0.01, [0.0; 2]));
     assert!(g.pixels().is_some());
     let mut late = SnowGround::new(32, 32).unwrap();
     late.close();
-    late.look([2, 3], 0.0, [0.0; 2], 0.3);
+    late.look([2, 3], [1.4, 4.0], 0.0, [0.0; 2]);
     while !late.step(5000) {}
     assert!(late.pixels() == g.pixels(), "who comes later has the same");
 }
@@ -252,7 +252,7 @@ fn drifts_keep_their_contrast_while_one_pattern_turns_into_the_next() {
 fn drifts_lie_along_the_wind() {
     let change = |wind: f32| {
         let mut g = SnowGround::new(16, 16).unwrap();
-        g.look([5, 6], 0.0, [0.0; 2], wind);
+        g.look([5, 6], [wind, wind + 1.0], 0.0, [0.0; 2]);
         let g = done(g);
         let step = |dx: f32, dy: f32| {
             (0..1600).map(|k| ((k % 40) as f32 * 3.7 + 3.0, (k / 40) as f32 * 3.7 + 3.0)).map(|(x, y)| (at(&g, x + dx, y + dy)[1] - at(&g, x, y)[1]).abs()).sum::<f32>()
@@ -299,7 +299,7 @@ fn nothing_it_is_fed_breaks_it() {
         g.faces(&[Face { p: [[bad, 0.0, 0.0], [1.0, bad, 0.0], [5.0, 5.0, bad]], surface: GRASS }]);
         g.marks(&[Face { p: [[bad; 3]; 3], surface: 0 }], bad);
         g.fire([bad, 0.0, bad]);
-        g.look([u32::MAX, 0], bad, [bad, -bad], bad);
+        g.look([u32::MAX, 0], [bad, -bad], bad, [bad, -bad]);
     }
     g.faces(&[Face { p: [[3.0; 3]; 3], surface: u32::MAX }, Face { p: [[3.0; 3]; 3], surface: GRASS }]);
     g.fire([-500.0, 900.0, 0.0]);

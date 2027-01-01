@@ -160,11 +160,13 @@ pub extern "C" fn cxrs_spill_again() {
     spills::again();
 }
 
-/// The dispatches of the pages on the screen into `out`: how many. `depth` is the projection's M33 and M43.
+/// The dispatches of the pages on the screen into `out`: how many. `depth` is the projection's M33 and M43, `snow` how high snow
+/// stands over the ground at most (m), with what was spilled on top of it.
 ///
 /// # Safety
 /// `vp`, `eye`, `depth` and `size` are null or readable, `heads` holds `n` and `out` has room for as many.
 #[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn cxrs_spill_view(
     vp: *const [f32; 16],
     eye: *const [f32; 3],
@@ -173,12 +175,13 @@ pub unsafe extern "C" fn cxrs_spill_view(
     heads: *const PageHead,
     out: *mut PagePush,
     n: u32,
+    snow: f32,
 ) -> u32 {
     // SAFETY: the caller's contract.
     let (Some(vp), Some(&eye), Some(&depth), Some(&size)) = (unsafe { (vp.as_ref(), eye.as_ref(), depth.as_ref(), size.as_ref()) }) else { return 0 };
     // SAFETY: the caller's contract.
     let (Some(heads), Some(out)) = (unsafe { (slice_from_raw(heads, n as usize), slice_from_raw_mut(out, n as usize)) }) else { return 0 };
-    let Some(view) = View::new(vp, eye, depth, size) else { return 0 };
+    let Some(view) = View::new(vp, eye, depth, size).map(|v| v.snowed(snow)) else { return 0 };
     let pushes = heads.iter().filter(|h| h.lies != 0).filter_map(|h| view.page(h.slot, [h.x, h.y], [h.low, h.high], &h.frame));
     out.iter_mut().zip(pushes).map(|(o, p)| *o = p).count() as u32
 }
@@ -321,7 +324,7 @@ mod tests {
             cxrs_spill_step(null());
             cxrs_spill_staunch(0);
             assert_eq!(row.liters, 0.75);
-            assert_eq!(cxrs_spill_view(null(), null(), null(), null(), null(), null_mut(), 1), 0);
+            assert_eq!(cxrs_spill_view(null(), null(), null(), null(), null(), null_mut(), 1, 0.0), 0);
             cxrs_spill_died(9);
             assert_eq!(cxrs_spill_source(0), 0);
             assert_eq!((cxrs_spill_ask(null_mut()), cxrs_spill_page(null_mut(), null_mut(), 0), cxrs_spill_drops(null_mut(), 4)), (0, 0, 0));

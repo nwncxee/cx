@@ -17,3 +17,6 @@ vec3 CxSpillUnfold(vec2 p)
 }
 /// A spill's normal image alpha starts here: a decal's never passes 1.
 const float CX_SPILL_MARK = 2.0;
+/// So much is added to it where the pixel stands over the film, as high as the near snow may: that snow alone takes the film
+/// then (cx_spill_lit), not a boot or a barrel in it.
+const float CX_SPILL_RAISED = 2.0;

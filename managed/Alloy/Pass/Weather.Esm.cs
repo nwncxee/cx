@@ -41,13 +41,13 @@ internal static unsafe partial class Weather
     }
 
     /// <summary>What the grass's scatter goes by to stand a tuft in the snow: the cover and how uneven it lies, the area's terms
-    /// (<c>cx_wx_snowmap.glsl</c>), and the shelter field it is open to the sky by. Two equal ones bury a tuft as deep; all
-    /// nothing while no snow lies.</summary>
-    internal readonly record struct GrassSnow(Vector2 Lies, Vector4 Area, Vector4 MapXf, Vector4 Form, Vector4 CoverEsm, int Bake, bool Noise);
+    /// (<c>cx_wx_snowmap.glsl</c>) with the count of the maps its ground has had, and the shelter field it is open to the sky by. Two equal ones bury a tuft as deep, so the crust
+    /// and the wind, which bury nothing and change all the time, are left out; all nothing while no snow lies.</summary>
+    internal readonly record struct GrassSnow(Vector2 Lies, Vector4 Area, Vector4 MapXf, int Map, Vector4 Form, Vector4 CoverEsm, int Bake, bool Noise);
 
     internal static GrassSnow GrassSnowNow()
         => SnowShown <= 0f ? default
-         : new(new Vector2(SnowShown, SnowVary.V), new Vector4(SnowOffset, SnowCrust, SnowWindAngle), SnowMapXf,
+         : new(new Vector2(SnowShown, SnowVary.V), new Vector4(SnowOffset, 0f, 0f), SnowMapXf, _ground.Sent,
                new Vector4(0f, SnowRoadClear, SnowCoverM, SnowSheetLive ? 1f : 0f), EsmTerms(false), _vks.FilteredBake, _vks.NoiseDone);
 
     /// <summary>The cover map is gone with its bake (area edge, flush failure): so is the snow field.</summary>

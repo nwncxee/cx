@@ -4,7 +4,7 @@
 //! **Thread:** every export is the game thread's. Three calls a frame while the surface draws, none while it is off.
 
 use cx_alloy::snow_sheet::{SNOW_SHEET, SheetOut};
-use cx_core::alloy::pass::snow_sheet::{IMAGE_H, IMAGE_W, SheetAsk, SheetBox, SheetPlan, VERTICES, draws, plan};
+use cx_core::alloy::pass::snow_sheet::{IMAGE_H, IMAGE_W, SheetAsk, SheetBox, SheetPlan, VERTICES, draws, plan, round_eye};
 use cx_vk::Device;
 use cx_vk::types::ImageId;
 
@@ -24,16 +24,21 @@ unsafe fn boxes<'a>(p: *const SheetBox, n: u32) -> Option<&'a [SheetBox]> {
     (!p.is_null() && p.is_aligned()).then(|| unsafe { core::slice::from_raw_parts(p, n as usize) })
 }
 
-/// Would a frame asked for as `*ask` draw the surface? Asked before anything is gathered for it. 0 for a bad argument.
+/// Would a frame asked for as `*ask` draw the surface? Asked before anything is gathered for it. 2 when it would also cover
+/// all that is near the eye, 1 when not all of it; 0 for none, or a bad argument.
 ///
 /// # Safety
 /// `ask` readable and aligned.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_alloy_snow_sheet_draws(ask: *const SheetAsk) -> u8 {
-    u8::from(!ask.is_null() && ask.is_aligned() && draws(&unsafe { ask.read() }))
+    if ask.is_null() || !ask.is_aligned() {
+        return 0;
+    }
+    let a = unsafe { ask.read() };
+    u8::from(draws(&a)) * (1 + u8::from(round_eye(&a)))
 }
 
-/// Where the surface of that frame lies, into `*out`: clear of what it would bury of the `n_things` things that can move, and of
+/// Where the surface of that frame lies, into `*out`: clear of what it would bury of the `n_things` things near it, and of
 /// the `n_waters` parts of water. 0 when the frame draws none, or for a bad argument.
 ///
 /// # Safety
@@ -126,22 +131,24 @@ mod tests {
         view: 1,
         maps: 1,
         _pad: 0,
-        _pad2: [0; 2],
+        eye: [10.0, 6.0],
     };
 
     #[test]
     fn a_plan_is_made_of_the_lists_and_none_while_off() {
-        let bag = SheetBox { min: [10.5, 9.5, 0.0], max: [11.5, 10.5, 0.25], door: 0 };
-        let water = SheetBox { min: [0.0, 0.0, -1.0], max: [10.0, 10.0, -1.0], door: 0 };
+        let bag = SheetBox { min: [10.5, 9.5, 0.0], max: [11.5, 10.5, 0.25], kind: 0 };
+        let water = SheetBox { min: [0.0, 0.0, -1.0], max: [10.0, 10.0, -1.0], kind: 0 };
         let ask = |a: &SheetAsk, n_things, n_waters| {
             let mut p = SheetPlan::default();
             let got = unsafe { cxrs_alloy_snow_sheet_plan(a, &bag, n_things, &water, n_waters, &mut p) };
             (got, p)
         };
         let (got, p) = ask(&ASK, 1, 1);
-        assert_eq!((got, p.count, p.items[0], p.water_z[0]), (1, [1, 1], [11.0, 10.0, 0.0, 0.5], -1.0));
+        assert_eq!((got, p.count, p.items[0], p.item_z[0], p.water_z[0]), (1, [1, 1], [11.0, 10.0, 0.5, 0.5], 0.0, -1.0));
         assert_eq!(ask(&ASK, 0, 0).1.count, [0, 0]);
         assert_eq!(ask(&SheetAsk { on: 0, ..ASK }, 1, 1), (0, SheetPlan::default()));
+        let says = |a: &SheetAsk| unsafe { cxrs_alloy_snow_sheet_draws(a) };
+        assert_eq!([ASK, SheetAsk { eye: [10.0, -10.0], ..ASK }, SheetAsk { on: 0, ..ASK }].map(|a| says(&a)), [2, 1, 0]);
     }
 
     #[test]
@@ -154,6 +161,6 @@ mod tests {
         unsafe { cxrs_alloy_snow_sheet_stand_down(core::ptr::null()) };
         assert_eq!(unsafe { cxrs_alloy_snow_sheet_record(core::ptr::null(), 1, &mut o) }, FAILED);
         let of = |which| cxrs_alloy_snow_sheet_abi_size(which);
-        assert_eq!([0, 1, 2, 3, 4, 5, 6, 7].map(of), [40, 536, 28, 8, 254, 128, 265_776, 0]);
+        assert_eq!([0, 1, 2, 3, 4, 5, 6, 7].map(of), [40, 1432, 28, 8, 254, 128, 265_776, 0]);
     }
 }

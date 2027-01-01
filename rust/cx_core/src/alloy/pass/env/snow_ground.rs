@@ -226,17 +226,18 @@ const FAR: u8 = REACH as u8 + 1;
 /// The pattern of the drifts, rounded: nobody is a step ahead for having come earlier.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Look {
-    seeds: [u32; 2],
+    lays: [Lay; 2],
     /// Of [`MIX_STEPS`].
     mix: i32,
-    lie: Lie,
 }
 
-/// Where the pattern lies: the area's own offset in centimetres, and the wind's heading of [`WIND_STEPS`] to the turn.
+/// One pattern and how it lies: the heading of the wind that laid it, of [`WIND_STEPS`] to the turn, and the area's own offset
+/// in centimetres. A wind that turned would sweep what lies already over the ground, so each keeps its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Lie {
-    offset: [i32; 2],
+struct Lay {
+    seed: u32,
     wind: i32,
+    offset: [i32; 2],
 }
 
 pub const MIX_STEPS: i32 = 24;
@@ -245,7 +246,7 @@ const WIND_STEPS: f32 = 64.0;
 /// The drifts of one seed at every fourth texel.
 #[derive(Default)]
 struct Field {
-    of: Option<(u32, Lie)>,
+    of: Option<Lay>,
     v: Vec<i16>,
 }
 
@@ -450,24 +451,25 @@ impl SnowGround {
         }
     }
 
-    /// The pattern of the drifts: two seeds and how far it has gone from the first to the second, the area's own offset in metres, and the
-    /// way the wind blows in radians. True when it is another than the map has, whose drifts are then worked out again.
-    pub fn look(&mut self, seeds: [u32; 2], mix: f32, offset: [f32; 2], wind: f32) -> bool {
+    /// The pattern of the drifts: two seeds, each with the way its wind blew in radians, how far it has gone from the first to the second,
+    /// and the area's own offset in metres. True when it is another than the map has, whose drifts are then worked out again.
+    pub fn look(&mut self, seeds: [u32; 2], winds: [f32; 2], mix: f32, offset: [f32; 2]) -> bool {
         let sane = |v: f32, most: f32| if v.is_finite() { clamp_f32(v, -most, most) } else { 0.0 };
+        let offset = offset.map(|v| round_ties_even_f32(sane(v, 20_000.0) * 100.0) as i32);
+        let lay = |k: usize| Lay {
+            seed: seeds[k],
+            wind: (round_ties_even_f32(sane(winds[k], 1000.0) / core::f32::consts::TAU * WIND_STEPS) as i32).rem_euclid(WIND_STEPS as i32),
+            offset,
+        };
         let want = Look {
-            seeds,
+            lays: [lay(0), lay(1)],
             mix: round_ties_even_f32(clamp_f32(sane(mix, 1.0), 0.0, 1.0) * MIX_STEPS as f32) as i32,
-            lie: Lie {
-                offset: offset.map(|v| round_ties_even_f32(sane(v, 20_000.0) * 100.0) as i32),
-                wind: (round_ties_even_f32(sane(wind, 1000.0) / core::f32::consts::TAU * WIND_STEPS) as i32).rem_euclid(WIND_STEPS as i32),
-            },
         };
         if want == self.look {
             return false;
         }
         // a day on, the second seed is the first
-        let has = |f: &Field, seed: u32| f.of == Some((seed, want.lie));
-        if has(&self.fields[1], seeds[0]) || has(&self.fields[0], seeds[1]) {
+        if self.fields[1].of == Some(want.lays[0]) || self.fields[0].of == Some(want.lays[1]) {
             self.fields.swap(0, 1);
         }
         self.look = want;
@@ -512,14 +514,14 @@ impl SnowGround {
     }
 
     fn field_rows(&self, k: usize) -> usize {
-        if self.fields[k].of == Some((self.look.seeds[k], self.look.lie)) { 0 } else { self.nodes() }
+        if self.fields[k].of == Some(self.look.lays[k]) { 0 } else { self.nodes() }
     }
 
     fn next(&mut self) {
         let now = self.stage;
         for (k, stage) in [Stage::FieldA, Stage::FieldB].into_iter().enumerate() {
             if now == stage {
-                self.fields[k].of = Some((self.look.seeds[k], self.look.lie));
+                self.fields[k].of = Some(self.look.lays[k]);
             }
         }
         self.row = 0;
@@ -774,7 +776,7 @@ impl SnowGround {
     fn field(&mut self, k: usize, row: usize) {
         let nodes = self.nodes();
         let m = self.texel_m();
-        let (lie, seed) = (self.look.lie, self.look.seeds[k]);
+        let lay = self.look.lays[k];
         let field = &mut self.fields[k];
         if row == 0 {
             field.of = None;
@@ -785,14 +787,14 @@ impl SnowGround {
             field.v.resize(nodes * nodes, 0);
         }
         let Some(out) = field.v.get_mut(row * nodes..(row + 1) * nodes) else { return };
-        let turn = lie.wind as f32 / WIND_STEPS * core::f32::consts::TAU;
+        let turn = lay.wind as f32 / WIND_STEPS * core::f32::consts::TAU;
         let (cos, sin) = (cos_f32(turn), sin_f32(turn));
         let metre = |node: usize, offset: i32| ((node * FIELD_STEP) as f32 + 0.5) * m - MARGIN_M as f32 + offset as f32 / 100.0;
-        let y = metre(row, lie.offset[1]);
+        let y = metre(row, lay.offset[1]);
         for (i, v) in out.iter_mut().enumerate() {
-            let x = metre(i, lie.offset[0]);
+            let x = metre(i, lay.offset[0]);
             let p = [(x * cos + y * sin) / STRETCH, y * cos - x * sin];
-            let sum: f32 = DRIFTS.iter().zip(1u32..).map(|(&(size, share), k)| share * noise(p, size, seed ^ k.wrapping_mul(0x9E37_79B9))).sum();
+            let sum: f32 = DRIFTS.iter().zip(1u32..).map(|(&(size, share), k)| share * noise(p, size, lay.seed ^ k.wrapping_mul(0x9E37_79B9))).sum();
             *v = clamp_f32(sum * DRIFT_GAIN * FIELD_ONE, -32_000.0, 32_000.0) as i16;
         }
     }

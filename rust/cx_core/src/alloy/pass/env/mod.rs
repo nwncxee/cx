@@ -24,9 +24,10 @@
 pub mod grass_field;
 pub mod halos_beams;
 pub mod particles;
-pub mod snow_ground;
 #[cfg(not(verus_keep_ghost))]
 pub mod snow_area;
+#[cfg(not(verus_keep_ghost))]
+pub mod snow_ground;
 pub mod snow_tread;
 pub mod types;
 pub mod weather_storm;

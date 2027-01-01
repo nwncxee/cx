@@ -35,6 +35,10 @@ public sealed unsafe partial class AlloyRenderer
         public bool Holds;
         /// <summary>This frame draws the surface.</summary>
         public bool Live;
+        /// <summary>How high it may stand over the ground, with a lump on top (m).</summary>
+        public float TopM;
+        /// <summary>The player's last view had it all round the eye. Kept from view to view: the grass is placed anew when it changes.</summary>
+        public bool RoundEye;
         public Weather.TrackLatch Tracks = new() { Frame = -1 };
         /// <summary>What the grid of objects finds near the focus, and the boxes of those to ask about and of the water.</summary>
         public int[] Near = new int[256];
@@ -43,8 +47,14 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkSheetState _vkSheet = new();
 
-    /// <summary>Does the view being drawn draw the surface? The ground under it then leaves its prints to it.</summary>
-    internal static bool SnowSheetDraws => _vkSheet.Live && !_capturing;
+    /// <summary>Does the view being drawn draw the surface?</summary>
+    private static bool SnowSheetDraws => _vkSheet.Live && !_capturing;
+
+    /// <summary>How high over the ground the view being drawn may have the surface (m), 0 without one.</summary>
+    private static float SnowSheetTopM => SnowSheetDraws ? _vkSheet.TopM : 0f;
+
+    /// <summary>Does the surface cover the deep snow all round the eye, and the grass that stands in it?</summary>
+    internal static bool SnowSheetRoundEye => _vkSheet.RoundEye;
 
     /// <summary>Shader reload, or the resource chain's lit stage changed: the programs go and a refusal is lifted.</summary>
     private static void VkSheetDropPrograms(VkBackend vk)
@@ -54,7 +64,7 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Dev != vk) return;
         VkDefStageFree(vk, ref s.Stage);
         VkSheetFreePrograms(vk, s);
-        s.Live = false;
+        s.Live = s.RoundEye = false;
     }
 
     private static void VkSheetFreePrograms(VkBackend vk, VkSheetState s)
@@ -72,9 +82,12 @@ public sealed unsafe partial class AlloyRenderer
     {
         VkSheetState s = _vkSheet;
         s.Live = false;
+        if (_capturing || _planar) return;
+        s.RoundEye = false;
         if (!Weather.SnowSheet.V) return;
-        RustAlloySheetAsk ask = Weather.SheetAsk(view && !_capturing && !_planar && _depthPrepass);
-        if (RustHost.cxrs_alloy_snow_sheet_draws(&ask) == 0) return;
+        RustAlloySheetAsk ask = Weather.SheetAsk(view && _depthPrepass);
+        byte draws = RustHost.cxrs_alloy_snow_sheet_draws(&ask);
+        if (draws == 0) return;
         if (s.Dev != vk) _vkSheet = s = new VkSheetState { Dev = vk };
         s.Colour = colour;
         if (!VkSheetEnsure(vk, s)) return;
@@ -85,6 +98,8 @@ public sealed unsafe partial class AlloyRenderer
         if (!Weather.SheetTerms(ref s.Tracks, ref t)) return;
         cl.BeginLabel("near snow"u8);
         s.Live = VkSheetDispatch(cl, s, in t);
+        s.TopM = t.Plan.Focus.W + SheetLumpM;
+        s.RoundEye = s.Live && draws == RustHost.SheetRoundEye;
         if (s.Live) VkSheetRecord(cl, _vkc);
         cl.EndLabel();
         if (!s.Live || s.Said) return;
@@ -134,11 +149,12 @@ public sealed unsafe partial class AlloyRenderer
         return VkWorldPipeline(_vkSheet.Dev!, p, false, targets, 0, default, wait: false);
     }
 
-    /// <summary>Metres from the focus the surface reaches, out to its corners.</summary>
-    private const float SheetReachM = 21f;
+    /// <summary>Metres from the focus the surface reaches, out to its corners; the furthest an effect's sprites lie from its middle;
+    /// and how high a lump stands on the snow (<c>CxSheetLump</c>).</summary>
+    private const float SheetReachM = 21f, SheetSpritesM = 12f, SheetLumpM = 0.03f;
 
-    /// <summary>The boxes of what can move near <paramref name="focus"/>, creatures and effects aside, into
-    /// <see cref="VkSheetState.Things"/>. How many.</summary>
+    /// <summary>The boxes of what lies near <paramref name="focus"/>, creatures and what they carry aside, into
+    /// <see cref="VkSheetState.Things"/>: of every thing, whatever it is, and of what an effect's emitters cover. How many.</summary>
     private static int VkSheetThings(VkSheetState s, Vector3 focus)
     {
         DbId scene = _dbPassScene;
@@ -159,15 +175,46 @@ public sealed unsafe partial class AlloyRenderer
         for (int k = 0; k < n; k++)
         {
             int o = s.Near[k];
-            const ObjFlag Not = ObjFlag.Tile | ObjFlag.Sky | ObjFlag.Gui | ObjFlag.Static | ObjFlag.Creature;
+            const ObjFlag Not = ObjFlag.Tile | ObjFlag.Sky | ObjFlag.Gui | ObjFlag.Creature;
             if (!SceneDb.Objects.LiveAt(o) || SceneDb.ObjScene[o].Value != scene.Value || SceneDb.ObjKindOf[o] != ObjKind.Model
-                || !SceneDb.ObjVisible[o] || (SceneDb.ObjFlags[o] & Not) != 0 || (SceneDb.HitObjClass[o] & HitTest.ClassEffect) != 0
-                || SceneDb.Objects.Valid(SceneDb.ObjAttachTo[o]))
+                || !SceneDb.ObjVisible[o] || (SceneDb.ObjFlags[o] & Not) != 0)
                 continue;
+            byte cls = SceneDb.HitObjClass[o];
+            bool effect = (cls & HitTest.ClassEffect) != 0;
+            DbId on = SceneDb.ObjAttachTo[o];
+            bool rides = SceneDb.Objects.Valid(on);
+            if (rides && (!effect || (SceneDb.ObjFlags[on.Index] & ObjFlag.Creature) != 0)) continue;
+            Vector3 min = SceneDb.HitObjBMin[o], max = SceneDb.HitObjBMax[o];
+            bool mesh = min.X <= max.X;
+            if (mesh)
+            {
+                VkRustRoom(ref s.Things, found + 1);
+                s.Things[found++] = new RustAlloySheetBox
+                {
+                    Min = min, Max = max,
+                    Kind = effect ? RustAlloySheetKind.Effect : (cls & HitTest.ClassDoor) != 0 ? RustAlloySheetKind.Door
+                         : (SceneDb.ObjFlags[o] & ObjFlag.Static) != 0 ? RustAlloySheetKind.Fixed : RustAlloySheetKind.Thing,
+                };
+            }
+            if (effect || !mesh) found = VkSheetSprites(s, found, o, SceneDb.ObjWorld[rides ? on.Index : o].M43, focus);
+        }
+        return found;
+    }
+
+    /// <summary>What each emitter of object <paramref name="o"/>, which stands at height <paramref name="foot"/>, covers of the ground joins
+    /// the <paramref name="found"/> boxes: a spell's mark is often sprites alone, which no box of a mesh has.</summary>
+    private static int VkSheetSprites(VkSheetState s, int found, int o, float foot, Vector3 focus)
+    {
+        ref readonly Matrix4x4 at = ref SceneDb.ObjWorld[o];
+        if (MathF.Abs(at.M41 - focus.X) > SheetReachM + SheetSpritesM || MathF.Abs(at.M42 - focus.Y) > SheetReachM + SheetSpritesM) return found;
+        for (int p = SceneDb.ObjPartFirst[o], end = p + SceneDb.ObjPartCount[o]; p < end; p++)
+        {
+            if (!SceneDb.PartEnabled[p] || !EmitterSim.Covers(p, out Vector3 c, out float half)) continue;
             VkRustRoom(ref s.Things, found + 1);
             s.Things[found++] = new RustAlloySheetBox
             {
-                Min = SceneDb.HitObjBMin[o], Max = SceneDb.HitObjBMax[o], Door = (SceneDb.HitObjClass[o] & HitTest.ClassDoor) != 0 ? 1u : 0u,
+                Min = new Vector3(c.X - half, c.Y - half, MathF.Min(foot, c.Z)), Max = new Vector3(c.X + half, c.Y + half, MathF.Max(foot, c.Z)),
+                Kind = RustAlloySheetKind.Sprites,
             };
         }
         return found;
@@ -246,7 +293,8 @@ public sealed unsafe partial class AlloyRenderer
     {
         VkSheetState s = _vkSheet;
         if (!s.Live) return true;
-        s.Live = false;
+        bool round = s.RoundEye;
+        s.Live = s.RoundEye = false;
         int arena0 = c.ArenaUsed;
         VkWorldBegin(WorldKindSnowSheet);
         if (!VkSheetBatch(s.Depth!, c, in vp, viewport, near, far, new DepthState(true, true, WorldDepth.Nearer), VkTargets.Prepass))
@@ -260,6 +308,7 @@ public sealed unsafe partial class AlloyRenderer
         if (!VkWorldFlush(cl, c, arena0, VkIdAttachments(ids, false), in depth, viewport[2], viewport[3], indirect: false, phase: 0)) return false;
         cl.EndLabel();
         s.Live = _vkWorld.AnyDrawn;
+        s.RoundEye = round && s.Live;
         return true;
     }
 
@@ -272,6 +321,7 @@ public sealed unsafe partial class AlloyRenderer
         ref RustAlloyWorldPush push = ref _vkWorld.Batches[_vkWorld.NBatches - 1].Push;
         push.SsaoOn = SsaoPassVk.Live ? 1 : 0;
         push.AoDirect = SsaoPassVk.Live ? SsaoPass.Direct : 0f;
+        push.Decal = _vkSpill.Live ? DecalLayer.ModeSpill : DecalLayer.ModeNone;   // painted decals stay under the snow
     }
 
     /// <summary>The one draw of program <paramref name="p"/>, both faces, joins the pass being gathered. False when its bind was

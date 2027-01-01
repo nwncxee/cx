@@ -398,7 +398,7 @@ internal struct RustAlloySnowSheetTerms : IRustEffect
     public static uint Kind => 29;
     public RustAlloySheetPlan Plan;
     public Matrix4x4 CoverVp, CoverInv;
-    public Vector4 Weather, SnowLook, SnowPom, CoverLayer, WxEdge, WxRun, TrackBounds, CoverEsm;
+    public Vector4 Weather, SnowLook, SnowLight, SnowPom, CoverLayer, WxEdge, WxRun, TrackBounds, CoverEsm;
     public Vector4 SnowArea, SnowMapXf, SnowForm;
     public Vector3 Eye;
     public float WxCache;

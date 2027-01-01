@@ -264,7 +264,7 @@ public sealed unsafe partial class AlloyRenderer
 
     private static void VkSpillDraw(VkBackend vk, CommandList cl, VkSpillState s, VkColourState c, in Matrix4x4 vp, int w, int h, ExtenderLog log)
     {
-        int n = RustHost.SpillView(in vp, _eyePos, new Vector2(DecalLayer.Z0, DecalLayer.Z1), new Vector2(w, h), s.Heads, s.Push);
+        int n = RustHost.SpillView(in vp, _eyePos, new Vector2(DecalLayer.Z0, DecalLayer.Z1), new Vector2(w, h), s.Heads, s.Push, SnowSheetTopM);
         if (n == 0) return;
         VkDecalState d = VkDecalOwner(vk);
         if (!VkDecalEnsure(vk, d, c, w, h, log)) return;

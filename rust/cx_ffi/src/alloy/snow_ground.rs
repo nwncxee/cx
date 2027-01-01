@@ -143,13 +143,14 @@ pub unsafe extern "C" fn cxrs_snow_ground_look(
     map: *mut SnowGround,
     seed_a: u32,
     seed_b: u32,
+    wind_a: f32,
+    wind_b: f32,
     mix: f32,
     x: f32,
     y: f32,
-    wind: f32,
 ) -> u8 {
     // SAFETY: the caller's contract.
-    unsafe { of(map) }.is_some_and(|map| map.look([seed_a, seed_b], mix, [x, y], wind)).into()
+    unsafe { of(map) }.is_some_and(|map| map.look([seed_a, seed_b], [wind_a, wind_b], mix, [x, y])).into()
 }
 
 /// `rows` rows of work. 1 once the map is whole.
@@ -213,8 +214,8 @@ mod tests {
             cxrs_snow_ground_fire(map, 2.0, 2.0, 0.2);
             assert_eq!(cxrs_snow_ground_step(map, 100_000), 0, "it is still fed");
             cxrs_snow_ground_close(map);
-            assert_eq!(cxrs_snow_ground_look(map, 1, 2, 0.5, 3.0, 4.0, 1.0), 1);
-            assert_eq!(cxrs_snow_ground_look(map, 1, 2, 0.5, 3.0, 4.0, 1.0), 0);
+            assert_eq!(cxrs_snow_ground_look(map, 1, 2, 1.0, 2.0, 0.5, 3.0, 4.0), 1);
+            assert_eq!(cxrs_snow_ground_look(map, 1, 2, 1.0, 2.0, 0.5, 3.0, 4.0), 0);
             let mut shown = Shown { side: 7, ..Shown::default() };
             assert!(cxrs_snow_ground_step(map, 1) == 0 && cxrs_snow_ground_pixels(map, &mut shown).is_null() && shown.side == 0);
             assert_eq!(cxrs_snow_ground_step(map, 100_000), 1);
@@ -241,7 +242,7 @@ mod tests {
                 cxrs_snow_ground_fire(map, 0.0, 0.0, 0.0);
                 cxrs_snow_ground_close(map);
                 assert_eq!(cxrs_snow_ground_tileset(map, null(), 9), 0);
-                assert_eq!(cxrs_snow_ground_look(map, 0, 0, 0.0, 0.0, 0.0, 0.0), 0);
+                assert_eq!(cxrs_snow_ground_look(map, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0), 0);
                 assert_eq!(cxrs_snow_ground_step(map, 9), 0);
                 assert!(cxrs_snow_ground_pixels(map, null_mut()).is_null());
                 cxrs_snow_ground_free(map);

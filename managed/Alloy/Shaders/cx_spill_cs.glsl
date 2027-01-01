@@ -15,7 +15,8 @@ layout(std430, binding = 9) readonly buffer CxSpillRows { vec4 uSpillRow[]; };  
 // right and one down add; w = its M43, and the eye's height. uPage: the page's least corner from the eye, m, and its slot.
 // uRect: the pixels, from and past.
 // uOver: the way out of the wall the page lies on, and 1. There x runs to the right along it, y up, and a height is how far
-// something stands out; the corner and the eye are told in those. All 0 for the ground.
+// something stands out; the corner and the eye are told in those. 0 for the ground, where w = how high the near snow's surface
+// may stand over it, m.
 layout(push_constant) uniform CxSpillPush { vec4 uRay; vec4 uRayX; vec4 uRayY; vec4 uPage; ivec4 uRect; vec4 uOver; };
 const int PAGE = 128, ROW = PAGE + 2, CELLS = ROW * ROW;
 const float CELL = 0.01;
@@ -58,7 +59,8 @@ void main()
     high /= sum; film /= sum; stain /= sum;
     float over = high - at.z;
     // another storey, or something that stands in the film or hangs over it
-    if (over < -(CX_SPILL_RELIEF + 0.004) || over > film + CX_SPILL_RELIEF + 0.006) return;
+    bool raised = over < -(CX_SPILL_RELIEF + 0.004);
+    if (over < -(CX_SPILL_RELIEF + 0.004 + uOver.w) || over > film + CX_SPILL_RELIEF + 0.006) return;
     vec2 slope = vec2(0.0);
     for (int j = 0; j < 3; j++)
         for (int i = 0; i < 3; i++) slope += vec2(dx[i] * wy[j], wx[i] * dy[j]) * held[j * 3 + i];
@@ -68,6 +70,6 @@ void main()
     // what dried on is matt
     float gloss = uSpillRow[row * 2u + 1u].x * clamp(film * 20000.0, 0.0, 1.0);
     float code = floor(clamp(stain, 0.0, 1.0) * 15.0 + 0.5) * 16.0 + floor(clamp(gloss, 0.0, 1.0) * 15.0 + 0.5);
-    imageStore(uSpillNrm, p, vec4(CxSpillFold(n), over * 1000.0, CX_SPILL_MARK + code / 128.0));
+    imageStore(uSpillNrm, p, vec4(CxSpillFold(n), over * 1000.0, CX_SPILL_MARK + code / 128.0 + (raised ? CX_SPILL_RAISED : 0.0)));
     imageStore(uSpillPbr, p, look);
 }

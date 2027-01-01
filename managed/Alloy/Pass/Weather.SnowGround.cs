@@ -49,6 +49,8 @@ internal static unsafe partial class Weather
         /// <summary>Faces on their way to Rust, and how many.</summary>
         public readonly CxSnowFace[] Faces = new CxSnowFace[256];
         public int Taken;
+        /// <summary>How often the device has refused this map, and the frames until it is asked again.</summary>
+        public int Refusals, Wait;
     }
 
     private static SnowGroundState _ground = new();
@@ -56,6 +58,8 @@ internal static unsafe partial class Weather
     /// <summary>Milliseconds of a frame the map may take: for the first of an area, and for another one behind it.</summary>
     private const double SnowGroundFirstMs = 2.0, SnowGroundLaterMs = 0.5;
     private const int SnowGroundRows = 4;
+    /// <summary>How often the device is asked for one map, and the frames between the first refusal and the next ask.</summary>
+    private const int SnowGroundAsks = 4, SnowGroundWaitFrames = 30;
 
     /// <summary>The snow map's origin, its uv per metre and whether it is held.</summary>
     internal static Vector4 SnowMapXf => _ground.Held && _ground.Scene == AlloyRenderer.DbPassScene.Value ? _ground.Lies : default;
@@ -76,7 +80,10 @@ internal static unsafe partial class Weather
     /// <summary>Metres of snow at full cover.</summary>
     internal static float SnowCoverM => SnowThick.V;
 
-    /// <summary>A frame of the map of <paramref name="scene"/>: some of its work while there is snow, and the whole map,
+    /// <summary>Whether snow lies, or will once the player is placed: the map is under way before they see the ground.</summary>
+    private static bool SnowGroundDue => SnowShown > 0f || (SnowTarget > 0f && !_off && Enabled.V && SnowStrength.V > 0f);
+
+    /// <summary>A frame of the map of <paramref name="scene"/>: some of its work while snow is due, and the whole map,
     /// <paramref name="side"/> texels either way, on each frame that the image owes it. <paramref name="holds"/> is false once
     /// the image has lost what it was given.</summary>
     internal static ReadOnlySpan<byte> SnowGroundFrameVk(DbId scene, bool holds, out int side)
@@ -85,9 +92,10 @@ internal static unsafe partial class Weather
         SnowGroundState g = _ground;
         if (g.Held && !holds) (g.Held, g.Owed) = (false, true);
         if (g.Scene != 0 && g.Scene != scene.Value) { SnowGroundDrop(); g = _ground; }
-        if (SnowShown <= 0f || !SurfacesVk || scene.IsNull || FrameInputs.AreaExtent.X <= 0f) return default;
+        if (!SnowGroundDue || !SurfacesVk || scene.IsNull || FrameInputs.AreaExtent.X <= 0f) return default;
         if (g.Scene == 0 || g.Layout != TileBuild.Layout) SnowGroundBegin(g, scene);
         if (g.Step == SnowGroundStep.Refused) return default;
+        if (g.Wait > 0) { g.Wait--; return default; }
         // the day turns, or the wind: the same ground under other drifts
         if (g.Step >= SnowGroundStep.Work && SnowGroundLook(g)) (g.Step, g.Owed) = (SnowGroundStep.Work, true);
         long until = Stopwatch.GetTimestamp() + (long)((g.Held ? SnowGroundLaterMs : SnowGroundFirstMs) * 1e-3 * Stopwatch.Frequency);
@@ -100,12 +108,19 @@ internal static unsafe partial class Weather
     }
 
     /// <summary>The image has the map it was owed.</summary>
-    internal static void SnowGroundHeldVk() => (_ground.Held, _ground.Owed, _ground.Sent) = (true, false, _ground.Sent + 1);
+    internal static void SnowGroundHeldVk()
+        => (_ground.Held, _ground.Owed, _ground.Sent, _ground.Refusals) = (true, false, _ground.Sent + 1, 0);
 
-    /// <summary>The device refused the map's image: the area's snow lies evenly.</summary>
+    /// <summary>The device refused the map's image: it is asked again a little later, and after the last ask the area's snow
+    /// lies evenly.</summary>
     internal static void SnowGroundRefusedVk()
     {
         SnowGroundState g = _ground;
+        if (++g.Refusals < SnowGroundAsks)
+        {
+            (g.Held, g.Owed, g.Wait) = (false, true, SnowGroundWaitFrames * g.Refusals);
+            return;
+        }
         RustHost.SnowGroundFree(g.Map);
         (g.Map, g.Step, g.Held) = (0, SnowGroundStep.Refused, false);
         _log?.Always("Weather: the map of the ground under the snow was REFUSED -- no roads, drifts or melted rings in this area's snow");

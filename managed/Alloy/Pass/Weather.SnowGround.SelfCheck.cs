@@ -44,10 +44,13 @@ internal static unsafe partial class Weather
             SnowGroundHeldVk();
 
             _ground.Layout--;
+            GrassSnow stood = GrassSnowNow();
             SnowGroundTexel[] again = SnowGroundWaits(a, true);
             check.Expect(SnowMapXf != default, "a tile that came or went takes the map away before the image has another");
             check.Expect(again.AsSpan().SequenceEqual(map), "the same ground worked out again is another map, or none");
+            check.Expect(GrassSnowNow() == stood, "the grass is placed again before the image has the map");
             SnowGroundHeldVk();
+            check.Expect(GrassSnowNow() != stood, "the grass stands in the snow of the map before");
 
             float snow = _snow;
             _snow = 0f;
@@ -78,7 +81,7 @@ internal static unsafe partial class Weather
             RustHost.SnowGroundFaces(map, new ReadOnlySpan<CxSnowFace>(in ground));
             check.Expect(RustHost.SnowGroundPixels(map, out CxSnowShown shown).IsEmpty && shown.Side == 0, "a map that is still fed is shown");
             RustHost.SnowGroundClose(map);
-            check.Expect(RustHost.SnowGroundLook(map, 1, 2, 0.5f, new Vector2(3f, 4f), 1f) && !RustHost.SnowGroundLook(map, 1, 2, 0.5f, new Vector2(3f, 4f), 1f),
+            check.Expect(RustHost.SnowGroundLook(map, (1, 1f), (2, 2f), 0.5f, new Vector2(3f, 4f)) && !RustHost.SnowGroundLook(map, (1, 1f), (2, 2f), 0.5f, new Vector2(3f, 4f)),
                          "another pattern is none, or the same one is another");
             check.Expect(!RustHost.SnowGroundStep(map, 1) && RustHost.SnowGroundStep(map, 1 << 20), "the map is whole too soon, or never");
             ReadOnlySpan<SnowGroundTexel> px = MemoryMarshal.Cast<byte, SnowGroundTexel>(RustHost.SnowGroundPixels(map, out shown));
@@ -115,7 +118,7 @@ internal static unsafe partial class Weather
     /// the weather, the frame and the scene tables come back as they were.</summary>
     internal static void WithSnowGround(Action<DbId, DbId> run)
     {
-        SnowGroundState ground = _ground;
+        (SnowGroundState ground, SnowAreaState drifts) = (_ground, _snowArea);
         (bool off, bool on, float snow, float strength) = (_off, Enabled.V, _snow, SnowStrength.V);
         (IntPtr area, Vector2 extent, DbId pass) = (FrameInputs.AreaPtr, FrameInputs.AreaExtent, AlloyRenderer.DbPassScene);
         TexRegistry.StandInRead? files = TexRegistry.ResourceStandIn;
@@ -123,7 +126,7 @@ internal static unsafe partial class Weather
         try
         {
             TexRegistry.ResourceStandIn = (string _, ushort _, out string? why) => { why = null; return null; };
-            _ground = new SnowGroundState();
+            (_ground, _snowArea) = (new SnowGroundState(), new SnowAreaState());
             (_off, Enabled.V, _snow, SnowStrength.V) = (false, true, 1f, 1f);
             (FrameInputs.AreaPtr, FrameInputs.AreaExtent) = (IntPtr.Zero, new Vector2(20f, 20f));
             DbId a = HitTestCheck.Fixture.NewScene(), b = HitTestCheck.Fixture.NewScene();
@@ -142,7 +145,7 @@ internal static unsafe partial class Weather
         finally
         {
             SnowGroundDrop();
-            _ground = ground;
+            (_ground, _snowArea) = (ground, drifts);
             // rows given back last first and as the run they came in: the next suite gets the ones it would have without this
             while (made.TryPop(out DbId o)) SnowGroundGone(o);
             HitTestCheck.Fixture.Tear();

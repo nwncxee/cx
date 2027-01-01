@@ -10,7 +10,7 @@ layout(binding = 36) uniform sampler2D uSnowMap;
 layout(binding = 37) uniform sampler2D uSnowClump;
 uniform vec4 uSnowArea;    // xy = the area's own offset into the patterns (m), z = 0 powder .. 1 crust, w = the wind's heading (radians)
 uniform vec4 uSnowMapXf;   // xy = the map's origin (m), z = uv per metre, w = 1 while the map is held
-uniform vec4 uSnowForm;    // x = how strongly snow breaks into lumps, y = how clear roads are kept, z = metres of snow at full cover, w = 1 while the near surface draws it
+uniform vec4 uSnowForm;    // x = how strongly snow breaks into lumps, y = how clear roads are kept, z = metres of snow at full cover, w = 1 while the near surface covers the deep snow round the eye, for the grass
 
 /// Metres the clump tile spans before it repeats, and a texel of its base level.
 const float CX_SNOW_CLUMP_TILE_M = 4.0;

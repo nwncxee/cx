@@ -128,6 +128,7 @@ fn the_last_line_of_a_word_is_what_a_draw_hears() {
     assert_eq!(held("parameter float CxSnowCover 0.5\n"), 4 << SNOW_LESS_SHIFT, "half of what open ground holds");
     assert_eq!(held("parameter float cxsnowcover 0.01\n"), SNOW_LESS_MAX << SNOW_LESS_SHIFT, "little is not none");
     assert_eq!(held("parameter float CxSnowCover 0.5\nparameter int CxSnowCover 0\n"), NO_SNOW_BIT);
+    assert_eq!(held("parameter float CxSnowCover nan\n"), NO_SNOW_BIT, "no number is no snow");
     assert_eq!(held("parameter int CxSnowCover 0\nparameter float CxSnowCover 0.5\n"), 4 << SNOW_LESS_SHIFT);
     for whole in ["int CxSnowCover 1", "int CxSnowCover 2", "float CxSnowCover 1", "float CxSnowCover 7"] {
         assert_eq!(held(&format!("parameter float CxSnowCover 0.25\nparameter {whole}\n")), 0, "{whole}");

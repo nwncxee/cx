@@ -27,9 +27,10 @@ const float CX_LUMP_FAR_M = 11.0;
 vec4 CxSheetTexel(int grid, ivec2 v) { return texelFetch(uSnowSheet, ivec2(grid * CX_SHEET_VERTS + v.x, v.y), 0); }
 vec4 CxSheetHead(int i) { return texelFetch(uSnowSheet, ivec2(i, CX_SHEET_VERTS), 0); }
 
-bool CxSheetCorner(int n, out vec3 p, out vec3 nrm)
+/// `up`, here and for a lump: how far over the ground.
+bool CxSheetCorner(int n, out vec3 p, out vec3 nrm, out float up)
 {
-    p = vec3(0.0); nrm = vec3(0.0, 0.0, 1.0);
+    p = vec3(0.0); nrm = vec3(0.0, 0.0, 1.0); up = 0.0;
     int grid = n / CX_SHEET_GRID_VERTS, cell = (n % CX_SHEET_GRID_VERTS) / 6, k = n % 6;
     ivec2 c = ivec2(cell % CX_SHEET_CELLS, cell / CX_SHEET_CELLS);
     vec4 at = CxSheetHead(grid);
@@ -48,12 +49,13 @@ bool CxSheetCorner(int n, out vec3 p, out vec3 nrm)
     const int one[6] = int[6](0, 1, 3, 0, 3, 2), two[6] = int[6](0, 1, 2, 1, 3, 2);
     int first = k < 3 ? 0 : 3;
     ivec3 tri = other ? ivec3(two[first], two[first + 1], two[first + 2]) : ivec3(one[first], one[first + 1], one[first + 2]);
-    vec3 ground = vec3(s[tri.x].x, s[tri.y].x, s[tri.z].x), up = vec3(s[tri.x].y, s[tri.y].y, s[tri.z].y);
-    float low = min(min(up.x, up.y), up.z), high = max(max(up.x, up.y), up.z);
+    vec3 ground = vec3(s[tri.x].x, s[tri.y].x, s[tri.z].x), snow = vec3(s[tri.x].y, s[tri.y].y, s[tri.z].y);
+    float low = min(min(snow.x, snow.y), snow.z), high = max(max(snow.x, snow.y), snow.z);
     if (low <= CX_SHEET_NONE || high <= 0.01 - CX_SHEET_DIVE_M) return false;
     if (max(max(ground.x, ground.y), ground.z) - min(min(ground.x, ground.y), ground.z) > CxSheetLedge(at.z)) return false;
     int mine = tri[k - first];
-    p = vec3(at.xy + vec2(c + ivec2(mine & 1, mine >> 1)) * at.z, s[mine].x + s[mine].y);
+    up = s[mine].y;
+    p = vec3(at.xy + vec2(c + ivec2(mine & 1, mine >> 1)) * at.z, s[mine].x + up);
     nrm = CxSheetUnpackN(s[mine].w);
     return true;
 }
@@ -75,9 +77,9 @@ vec3 CxSheetAt(vec2 xy)
 }
 
 /// A lump's vertex: an uneven octahedron, half sunk. Where it lies, its size and its turn go by its place in the world alone.
-bool CxSheetLump(int n, out vec3 p, out vec3 nrm)
+bool CxSheetLump(int n, out vec3 p, out vec3 nrm, out float up)
 {
-    p = vec3(0.0); nrm = vec3(0.0, 0.0, 1.0);
+    p = vec3(0.0); nrm = vec3(0.0, 0.0, 1.0); up = 0.0;
     int lump = n / (3 * CX_LUMP_TRIS), tri = (n / 3) % CX_LUMP_TRIS, corner = n % 3;
     vec4 focus = CxSheetHead(2);
     if (focus.w <= 0.0) return false;
@@ -98,6 +100,7 @@ bool CxSheetLump(int n, out vec3 p, out vec3 nrm)
     bool flip = side.x * side.y * side.z < 0.0;
     vec3 face = normalize(cross(v[1] - v[0], v[2] - v[0])) * (flip ? -1.0 : 1.0);
     p = vec3(xy, s.x + s.y + size * 0.2) + v[flip && corner > 0 ? 3 - corner : corner];
+    up = p.z - s.x;
     // a lump this small scatters the light it takes: half its faces' own slope is all that shows
     nrm = normalize(face + vec3(0.0, 0.0, 1.0));
     return true;
@@ -106,7 +109,8 @@ bool CxSheetLump(int n, out vec3 p, out vec3 nrm)
 void main()
 {
     vec3 p, n;
-    bool drawn = gl_VertexID < 2 * CX_SHEET_GRID_VERTS ? CxSheetCorner(gl_VertexID, p, n) : CxSheetLump(gl_VertexID - 2 * CX_SHEET_GRID_VERTS, p, n);
+    float up;
+    bool drawn = gl_VertexID < 2 * CX_SHEET_GRID_VERTS ? CxSheetCorner(gl_VertexID, p, n, up) : CxSheetLump(gl_VertexID - 2 * CX_SHEET_GRID_VERTS, p, n, up);
     // what is not drawn has all its corners in one place
     if (drawn) gl_Position = uVP * vec4(p, 1.0);
     else gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
@@ -115,7 +119,7 @@ void main()
     vDepth = gl_Position.w;
     vUV = vec2(0.0);
     vTan = vec4(0.0);
-    vChart = vec2(0.0);
+    vChart = vec2(up, 0.0);   // it has no chart: what was spilled on it is measured from the ground (cx_spill_lit)
     vDraw = uDrawBase;
     vLodGain = 0.0;
 }

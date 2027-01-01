@@ -23,6 +23,11 @@ public sealed unsafe partial class AlloyRenderer
     internal const float SheetFixtureBlockX = 19f, SheetFixtureRoofY = 27f, SheetFixtureBlockZ = 1f, SheetFixtureRoofZ = 4f;
     /// <summary>A bag on the ground, and a square of water level with it.</summary>
     internal static readonly Vector4 SheetFixtureBag = new(14f, 14f, 0f, 0.3f), SheetFixturePond = new(10f, 10f, 12f, 12f);
+    /// <summary>A rune painted on the ground that never moves, and a spell's sprites four centimetres over it: two corners each.</summary>
+    internal static readonly Vector4 SheetFixtureRune = new(12f, 18f, 15f, 21f), SheetFixtureSpell = new(16f, 22f, 17f, 23f);
+    /// <summary>How deep the snow lies on open ground, as a share of what lies at full cover: with no noise tile the noise is 0
+    /// everywhere, and CxSnowLie makes even drifts of it a quarter deep.</summary>
+    internal const float SheetFixtureLies = 0.675f;
     /// <summary>How high the camera stands over the focus, looking down; its frame is <see cref="WorldFixtureSide"/> pixels a
     /// side.</summary>
     internal const float SheetFixtureEyeZ = 10f;
@@ -72,9 +77,10 @@ public sealed unsafe partial class AlloyRenderer
         }
     }
 
-    /// <summary>The surface over the fixture's ground with snow <paramref name="fullM"/> deep. Null (with <paramref name="why"/>)
-    /// when a step was refused.</summary>
-    internal static SheetFixtureFrame? VkSnowSheetFixture(VkBackend vk, ExtenderLog log, float fullM, out string why)
+    /// <summary>The surface over the fixture's ground with snow <paramref name="fullM"/> deep; with
+    /// <paramref name="spiltM"/>, under blood that lies on ground so far below its top. Null (with <paramref name="why"/>) when a step was
+    /// refused.</summary>
+    internal static SheetFixtureFrame? VkSnowSheetFixture(VkBackend vk, ExtenderLog log, float fullM, out string why, float? spiltM = null)
     {
         why = "";
         const int n = SheetFixtureSide, side = WorldFixtureSide;
@@ -105,7 +111,7 @@ public sealed unsafe partial class AlloyRenderer
             }
             if (!SheetFixtureTerms(fullM, out RustAlloySnowSheetTerms terms)) { why = "the plan was refused"; return null; }
             var f = new SheetFixtureFrame();
-            why = SheetFixtureRecord(vk, f, s, wx, io, in terms, log);
+            why = SheetFixtureRecord(vk, f, s, wx, io, in terms, log, spiltM);
             if (why.Length == 0) return f;
             why += $" ({vk.LastFault})";
             return null;
@@ -127,7 +133,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The fixture's one frame, submitted and read back into <paramref name="f"/>; what was refused, or "".</summary>
     private static string SheetFixtureRecord(VkBackend vk, SheetFixtureFrame f, VkSheetState s, VkWxSurfState wx, SheetFixtureIo io,
-                                             in RustAlloySnowSheetTerms terms, ExtenderLog log)
+                                             in RustAlloySnowSheetTerms terms, ExtenderLog log, float? spiltM)
     {
         const int n = SheetFixtureSide, side = WorldFixtureSide;
         const float Near = 0.5f, Far = 100f;
@@ -139,8 +145,8 @@ public sealed unsafe partial class AlloyRenderer
         cl.ClearDepthLayers(new ClearDepthCmd(io.Heights, 0, 1, SheetFixtureDepth(SheetFixtureBlockZ)));
         cl.ClearDepthLayers(new ClearDepthCmd(io.Heights, 1, 1, SheetFixtureDepth(SheetFixtureRoofZ)));
         int bx = (int)(SheetFixtureBlockX / SheetFixtureM * n), ry = (int)(SheetFixtureRoofY / SheetFixtureM * n);
-        cl.CopyImage(new CopyImageCmd(io.Heights, new ImageRegion(0, 0, 0, 0), io.Cover, new ImageRegion(bx, 0, 0, 0), n - bx, n, 1));
-        cl.CopyImage(new CopyImageCmd(io.Heights, new ImageRegion(0, 0, 0, 1), io.Cover, new ImageRegion(0, ry, 0, 0), n, n - ry, 1));
+        cl.CopyImage(new CopyImageCmd(io.Heights, new ImageRegion(0, 0, 0, 0), io.Cover, new ImageRegion(0, bx, 0, 0), n - bx, n, 1));
+        cl.CopyImage(new CopyImageCmd(io.Heights, new ImageRegion(0, 0, 0, 1), io.Cover, new ImageRegion(0, 0, ry, 0), n, n - ry, 1));
         if (!VkWxFilterRecord(cl, wx, io.Cover, 0, n, wx.EsmSize) || !VkWxFlush(cl, wx)) return "the snow field was refused";
         wx.EsmHolds = true;
         if (!VkSheetDispatch(cl, s, in terms)) return "the surface's dispatch was refused";
@@ -161,6 +167,7 @@ public sealed unsafe partial class AlloyRenderer
         if (!VkSheetDepth(cl, c, f.Vp, viewport, Near, Far)) return "the surface's depth was refused";
         if (!s.Live) return "the surface's depth was not drawn";
         VkCopyDepth(cl, c);
+        if (spiltM is { } under && !WorldFixturePool(vk, cl, c, log, under, raised: true)) return "the blood was refused";
         c.G3Written = false;
         if (!VkGbufPass(vk, cl, c, f.Vp, viewport, Near, Far, false, s.Colour, gbuf: true, wantG3: false, refl: false, keep: true, out _))
             return "the G-buffer pass was refused";
@@ -189,10 +196,16 @@ public sealed unsafe partial class AlloyRenderer
         var ask = new RustAlloySheetAsk { Focus = new Vector3(Half, Half, 0f), Cover = 1f, FullM = fullM, Extent = new Vector2(64f, 64f), On = 1, View = 1, Maps = 1 };
         var r = new Vector3(SheetFixtureBag.W);
         var foot = new Vector3(SheetFixtureBag.X, SheetFixtureBag.Y, SheetFixtureBag.Z + SheetFixtureBag.W);
-        var bag = new RustAlloySheetBox { Min = foot - r, Max = foot + r };
+        ReadOnlySpan<RustAlloySheetBox> things =
+        [
+            new() { Min = foot - r, Max = foot + r },
+            new() { Min = new(SheetFixtureRune.X, SheetFixtureRune.Y, 0f), Max = new(SheetFixtureRune.Z, SheetFixtureRune.W, 0.01f), Kind = RustAlloySheetKind.Fixed },
+            new() { Min = new(SheetFixtureSpell.X, SheetFixtureSpell.Y, 0f), Max = new(SheetFixtureSpell.Z, SheetFixtureSpell.W, 0.04f), Kind = RustAlloySheetKind.Sprites },
+        ];
         var pond = new RustAlloySheetBox { Min = new(SheetFixturePond.X, SheetFixturePond.Y, 0f), Max = new(SheetFixturePond.Z, SheetFixturePond.W, 0f) };
         RustAlloySheetPlan plan;
-        if (RustHost.cxrs_alloy_snow_sheet_plan(&ask, &bag, 1, &pond, 1, &plan) == 0) return false;
+        fixed (RustAlloySheetBox* at = things)
+            if (RustHost.cxrs_alloy_snow_sheet_plan(&ask, at, (uint)things.Length, &pond, 1, &plan) == 0) return false;
         t.Plan = plan;
         t.CoverVp = new Matrix4x4(1f / Half, 0f, 0f, 0f, 0f, 1f / Half, 0f, 0f, SheetFixtureLean / Half, 0f, -2f / SheetFixtureTallM, 0f, -1f, -1f, 0f, 1f);
         t.Weather = new Vector4(0f, 1f, 0f, 0f);

@@ -83,14 +83,15 @@ public sealed unsafe partial class AlloyRenderer
         Weather.WorldFixtureStill();
     }
 
-    /// <summary>Four millimetres of blood over the whole frame, level and shiny, as <c>cx_spill_cs</c> leaves it.</summary>
-    private static bool WorldFixturePool(VkBackend vk, CommandList cl, VkColourState s, ExtenderLog log)
+    /// <summary>Four millimetres of blood over the whole frame, level and shiny, as <c>cx_spill_cs</c> leaves it: on the ground, which
+    /// lies <paramref name="under"/> metres below what the frame shows, <paramref name="raised"/> when that is further than the ground's relief.</summary>
+    private static bool WorldFixturePool(VkBackend vk, CommandList cl, VkColourState s, ExtenderLog log, float under = 0f, bool raised = false)
     {
         VkDecalState d = VkDecalOwner(vk);
         if (!VkDecalEnsure(vk, d, s, WorldFixtureSide, WorldFixtureSide, log)) return false;
         ReadOnlySpan<ColorAttachment> pool =
         [
-            new(d.Nrm, 0, 0, LoadOp.Clear, StoreOp.Store, new Vector4(0f, 0f, 4f, 2f + 255f / 128f)),
+            new(d.Nrm, 0, 0, LoadOp.Clear, StoreOp.Store, new Vector4(0f, 0f, 4f - 1000f * under, (raised ? 4f : 2f) + 255f / 128f)),
             new(d.Pbr, 0, 0, LoadOp.Clear, StoreOp.Store, new Vector4(0.5f, 0.05f, 0.05f, 0.9f)),
         ];
         cl.BeginRenderPass(new RenderPassDesc(pool));

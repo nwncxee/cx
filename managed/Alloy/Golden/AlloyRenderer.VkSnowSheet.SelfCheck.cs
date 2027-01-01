@@ -37,7 +37,7 @@ public sealed unsafe partial class AlloyRenderer
         try
         {
             Weather.SnowSheet.V = false;
-            _vkSheet = new VkSheetState { Live = true };
+            _vkSheet = new VkSheetState { Live = true, RoundEye = true };
             VkSheetArm(null!, null!, default, true);
             check.Expect(!_vkSheet.Live && !SnowSheetDraws && !Weather.SnowSheetLive && _vkSheet.Dev == null,
                          "with the setting off nothing is asked, made or drawn");
@@ -67,7 +67,36 @@ public sealed unsafe partial class AlloyRenderer
         check.Expect(asked && at.Focus.W == 0.15f, $"snow three metres deep stands 15 cm at most (got {at.Focus.W})");
         check.Expect(near.Grid[0] == at.Grid[0] && near.Grid[1] == at.Grid[1], "a step within a cell moves no vertex");
         check.Expect(cells > 3f && MathF.Abs(cells - MathF.Round(cells)) < 1e-3f, $"a metre's step moves the grids by whole cells (got {cells})");
+        ask.Eye = new Vector2(ask.Focus.X, ask.Focus.Y - 5f);
+        byte close = RustHost.cxrs_alloy_snow_sheet_draws(&ask);
+        ask.Eye.Y -= 10f;
+        check.Expect(close == RustHost.SheetRoundEye && RustHost.cxrs_alloy_snow_sheet_draws(&ask) is not 0 and not RustHost.SheetRoundEye,
+                     "the grass round the eye is left to the surface only from where the surface reaches all of it");
+        SheetClearSelfCheck(check, ask);
         ask.View = 0;
         check.Expect(RustHost.cxrs_alloy_snow_sheet_draws(&ask) == 0, "a reflection, a probe or another secondary view draws no surface");
+    }
+
+    private static void SheetClearSelfCheck(Checker check, RustAlloySheetAsk ask)
+    {
+        // Given grease on the ground, a wide rune that never moves, a boulder that never moves and a barrel near the focus
+        // When Alloy asks where the surface lies
+        // Then it keeps the snow off the grease first, then off the rune, and lets it lie round the other two
+        Vector3 at = ask.Focus;
+        RustAlloySheetBox Box(float x, float half, float tall, RustAlloySheetKind kind) => new()
+        {
+            Min = at + new Vector3(x - half, -half, 0f), Max = at + new Vector3(x + half, half, tall), Kind = kind,
+        };
+        ReadOnlySpan<RustAlloySheetBox> things =
+        [
+            Box(-4f, 4f, 0.01f, RustAlloySheetKind.Fixed), Box(1f, 0.5f, 0.9f, RustAlloySheetKind.Fixed), Box(2f, 0.4f, 1.1f, RustAlloySheetKind.Thing),
+            Box(9f, 3f, 0.04f, RustAlloySheetKind.Sprites),
+        ];
+        RustAlloySheetPlan p = default;
+        bool asked;
+        fixed (RustAlloySheetBox* b = things) asked = RustHost.cxrs_alloy_snow_sheet_plan(&ask, b, (uint)things.Length, null, 0, &p) != 0;
+        check.Expect(asked && p.NItems == 2 && Vector4.Distance(p.Item[0], new Vector4(at.X + 9f, at.Y, 3f, 3f)) < 1e-3f
+                     && Vector4.Distance(p.Item[1], new Vector4(at.X - 4f, at.Y, 4f, 4f)) < 1e-3f && MathF.Abs(p.ItemZ[0].X - at.Z) < 1e-3f,
+                     $"a spell's mark and a wide flat thing stay clear of snow, the mark first, and what stands up does not ({p.NItems} places)");
     }
 }

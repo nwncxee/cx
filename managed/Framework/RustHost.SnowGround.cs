@@ -67,7 +67,7 @@ public static unsafe partial class RustHost
     private static extern void cxrs_snow_ground_close(nint map);
 
     [DllImport("cxrs"), SuppressGCTransition]
-    private static extern byte cxrs_snow_ground_look(nint map, uint seedA, uint seedB, float mix, float x, float y, float wind);
+    private static extern byte cxrs_snow_ground_look(nint map, uint seedA, uint seedB, float windA, float windB, float mix, float x, float y);
 
     [DllImport("cxrs")]
     private static extern byte cxrs_snow_ground_step(nint map, uint rows);
@@ -124,9 +124,10 @@ public static unsafe partial class RustHost
     /// <summary>The map has all it needs.</summary>
     internal static void SnowGroundClose(nint map) => cxrs_snow_ground_close(map);
 
-    /// <summary>The pattern of the drifts; true when it is another one, and there is work again.</summary>
-    internal static bool SnowGroundLook(nint map, uint seedA, uint seedB, float mix, Vector2 offset, float wind)
-        => cxrs_snow_ground_look(map, seedA, seedB, mix, offset.X, offset.Y, wind) != 0;
+    /// <summary>The pattern of the drifts: two seeds, each with the heading of its own wind, and how far the first has become the second.
+    /// True when it is another one, and there is work again.</summary>
+    internal static bool SnowGroundLook(nint map, (uint Seed, float Wind) a, (uint Seed, float Wind) b, float mix, Vector2 offset)
+        => cxrs_snow_ground_look(map, a.Seed, b.Seed, a.Wind, b.Wind, mix, offset.X, offset.Y) != 0;
 
     /// <summary><paramref name="rows"/> rows of work; true once the map is whole.</summary>
     internal static bool SnowGroundStep(nint map, int rows) => cxrs_snow_ground_step(map, (uint)rows) != 0;

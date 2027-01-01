@@ -1,8 +1,3 @@
-#ifdef CX_SNOW_SHEET
-// the ground leaves its prints to the near surface where that stands; the near surface shows its own
-#define uSnowForm vec4(uSnowForm.xyz, 0.0)
-#endif
-
 /// Is this fragment outside a split part's solid interior? Coverage times the part's own opacity, so a ghost has none.
 bool CxSolidCut(float coverage, float alpha)
 {

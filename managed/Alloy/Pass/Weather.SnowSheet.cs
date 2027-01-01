@@ -23,6 +23,7 @@ internal static unsafe partial class Weather
     {
         Focus = FrameInputs.HasFocus ? FrameInputs.Focus : FrameInputs.CameraPos,
         Cover = SnowShown, FullM = SnowCoverM, Extent = FrameInputs.AreaExtent,
+        Eye = new Vector2(AlloyRenderer.EyePos.X, AlloyRenderer.EyePos.Y),
         On = SnowSheet.V && !TilesetSkipsSnow ? (byte)1 : (byte)0, View = view ? (byte)1 : (byte)0,
         Maps = EsmOk && Cover.V && CasterPass.CoverFresh ? (byte)1 : (byte)0,
     };
@@ -36,6 +37,7 @@ internal static unsafe partial class Weather
         t.CoverVp = l.CoverVp;
         t.Weather = l.Weather;
         t.SnowLook = l.SnowLook;
+        t.SnowLight = l.SnowLight;
         t.SnowPom = l.SnowPom;
         t.CoverLayer = l.CoverLayer;
         t.WxEdge = l.WxEdge;

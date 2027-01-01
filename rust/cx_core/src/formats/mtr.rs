@@ -182,8 +182,9 @@ impl Material {
             } else if is(b"cxorm") {
                 row.ext2[1] = param_ext2_set_orm(row.ext2[1], if p.int != 0 { x != 0.0 } else { x > 0.5 });
             } else if is(b"cxsnowcover") {
-                // a whole number is a yes or a no, and any but 0 is a yes
-                row.slot_flags = param_snow_cover_flags(row.slot_flags, if p.int != 0 && x != 0.0 { 1.0 } else { x });
+                // a whole number is a yes or a no, and any but 0 is a yes; what is no number at all is a no
+                let cover = if p.int != 0 && x != 0.0 { 1.0 } else if x.is_nan() { 0.0 } else { x };
+                row.slot_flags = param_snow_cover_flags(row.slot_flags, cover);
             } else if is(b"cxrainwetness") {
                 let on = if p.int != 0 { x != 0.0 } else { x >= 0.5 };
                 row.slot_flags = if on { row.slot_flags & !NO_WET_BIT } else { row.slot_flags | NO_WET_BIT };

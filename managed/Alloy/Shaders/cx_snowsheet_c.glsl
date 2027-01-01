@@ -10,6 +10,7 @@ uniform vec3 uEyePos;
 uniform mat4 uCoverVpInv;
 uniform vec4 uWeather;         // y = the snow cover
 uniform vec4 uSnowLook;        // w = the slope snow stops at
+uniform vec4 uSnowLight;       // w = how unevenly it lies
 uniform vec4 uSnowPom;         // w = the clock prints in lying snow fill by
 uniform vec4 uWxRun;           // the other prints' clock (cx_wx_track)
 uniform vec4 uSheetGrid[2];    // xy = a grid's corner, z = its spacing
@@ -18,7 +19,9 @@ uniform vec4 uSheetArea;       // the area's corners
 uniform ivec2 uSheetCount;     // how many of each below
 uniform vec4 uSheetWaterBox[4];
 uniform vec4 uSheetWaterZ;     // the height of the water lying in each box
-uniform vec4 uSheetItem[24];   // xyz = the foot of something that is to stay clear of snow, w = its radius
+uniform vec4 uSheetItem[64];   // what is to stay clear of snow, seen from above: its middle and half its sides
+uniform vec4 uSheetItemZ[16];  // the heights of their feet
+layout(binding = 24) uniform sampler2D uWxNoise;   // the weather noise tile, 32 m (cx_wx_lib)
 float CxClock() { return 0.0; }   // cx_wx_ring's rings, of which only the hash cx_wx_snow takes is read here
 #include "cx_wx_ring.glsl"
 #include "cx_wx_edge.glsl"
@@ -32,8 +35,9 @@ const float CX_SHEET_VOID = -1e6;
 const float CX_SHEET_SLOPE_M = 0.225;
 /// Metres over which the surface runs out at the area's edge, and before the outer grid's.
 const float CX_SHEET_FADE_M = 1.2;
-/// Snow stands above the ground only where the ground is already white all over: between these covers it rises.
-const vec2 CX_SHEET_RISE = vec2(0.35, 0.65);
+/// Snow stands above the ground only where the ground is already white all over: it rises between these shares of the
+/// supply that closes its cover.
+const vec2 CX_SHEET_RISE = vec2(0.8, 1.3);
 /// What a full-depth print leaves under the foot: this share of the snow, and no more than so many metres.
 const vec2 CX_SHEET_PACKED = vec2(0.35, 0.025);
 
@@ -134,33 +138,31 @@ vec4 CxSheetVertex(vec2 xy, float cell, bool outer)
         vec4 b = uSheetWaterBox[i];
         if (xy.x > b.x && xy.y > b.y && xy.x < b.z && xy.y < b.w) keep *= smoothstep(0.02, 0.08, z - uSheetWaterZ[i]);
     }
-    for (int i = 0; i < uSheetCount.x; i++)
+    for (int i = 0; i < uSheetCount.x && keep > 0.0; i++)
     {
         vec4 o = uSheetItem[i];
-        if (abs(z - o.z) < 1.0 + o.w) keep *= smoothstep(o.w, o.w + 0.35, distance(xy, o.xy));
+        if (abs(z - uSheetItemZ[i >> 2][i & 3]) < 1.0 + min(max(o.z, o.w), 1.0))
+            keep *= smoothstep(0.0, 0.35, length(max(abs(xy - o.xy) - o.zw, 0.0)));
     }
 
     vec2 sx = perM * vec2(CX_SHEET_SLOPE_M, 0.0), sy = perM * vec2(0.0, CX_SHEET_SLOPE_M);
     vec2 rise = vec2(CxSheetRise(CxSheetTop(uv - sx), z, CxSheetTop(uv + sx)), CxSheetRise(CxSheetTop(uv - sy), z, CxSheetTop(uv + sy)));
     vec3 N = normalize(vec3(-rise, 1.0));
     vec3 p = vec3(xy, z);
-    float open = CxSnowFieldSample(p, N, 0.0, true, false).x;
-    float slope = CxSnowSlope(N.z, N.z, uSnowLook.w, 0.5);
-    float cover = clamp(CxSnowBudget(uWeather.y, open, slope, 0.0, 0.0, 0.5) / 0.86, 0.0, 1.0);
-    float stands = cover * smoothstep(CX_SHEET_RISE.x, CX_SHEET_RISE.y, cover);
-
-    CxSnowGround g = CxSnowGroundAt(xy);
-    float depth = min(CxSnowDepthM(stands, g), uSheetFocus.w) * keep;
-    vec2 ex = vec2(CX_SHEET_SLOPE_M, 0.0), ey = ex.yx;
-    vec2 bank = vec2(CxSnowDepthM(stands, CxSnowGroundAt(xy + ex)) - CxSnowDepthM(stands, CxSnowGroundAt(xy - ex)),
-                     CxSnowDepthM(stands, CxSnowGroundAt(xy + ey)) - CxSnowDepthM(stands, CxSnowGroundAt(xy - ey)));
-    N = normalize(vec3(-rise - bank * (keep / (2.0 * CX_SHEET_SLOPE_M)), 1.0));
+    // the lit stage's own snow (cx_wx_litsplice), so that both have it in the same places; the slope of its depth is that
+    // stage's to shade, and the vertex brings the ground's alone
+    vec4 noise = textureLod(uWxNoise, (xy + uSnowArea.xy) / 32.0, 0.0);
+    CxSnowGround g = CxSnowUneven(CxSnowGroundAt(xy), noise, uSnowLight.w);
+    float fell = uWeather.y * CxSnowFieldSample(p, N, 0.0, true, false).x * CxSnowSlope(N.z, N.z, uSnowLook.w, noise.x);
+    float margin = CxSnowMargin(CxSnowSupply(fell, g.holds, g.heat), g.drift, 0.0);
+    float depth = min(CxSnowDepthM(fell, g) * smoothstep(CX_SHEET_RISE.x, CX_SHEET_RISE.y, margin / CX_SNOW_EDGE), uSheetFocus.w) * keep;
 
     float rim, trodden = CxSheetTrodden(p, cell, rim);
     float packed = min(depth * CX_SHEET_PACKED.x, CX_SHEET_PACKED.y);
     float h = min(depth - trodden * (depth - packed) + rim * depth * 0.4, uSheetFocus.w);
     h -= CX_SHEET_DIVE_M * (1.0 - smoothstep(0.0, 0.03, depth));
-    float broken = max(g.broken, max(smoothstep(0.62, 0.95, g.drift) * 0.6, rim));
+    // clods lie round prints, where the snow thins out, and on the bank swept up beside a road
+    float broken = max(CxSnowBroken(margin, max(g.broken, rim)), 0.4 * smoothstep(0.5, 1.0, 4.0 * g.holds * (1.0 - g.holds)));
     return vec4(z, h, broken * smoothstep(0.015, 0.04, depth), CxSheetPackN(N));
 }
 
