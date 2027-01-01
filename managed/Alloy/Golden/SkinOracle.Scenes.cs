@@ -34,6 +34,7 @@ internal sealed unsafe partial class SkinScript
         Chapter("in panels", Panels);
         Chapter("a long session", LongSession);
         Chapter("just so and just not", JustNot);
+        Chapter("light that turns, and two skins", TwoSkins);
     }
 
     private static void Walks(DbId id) => Plays(id, "walk", 1f, RunFlags.Loop | RunFlags.NoFadeIn);
@@ -309,5 +310,14 @@ internal sealed unsafe partial class SkinScript
         DbId other = One("sfo_man"), worn = Grows(other, "sfo_head", "rootdummy");
         foreach (string node in (string[])["torso_g", "rhand_g", "rootdummy"]) { Rides(worn, other, node); Frames($"moved to {node}", 2); Bends(other, "torso_g", Turn(Vector3.UnitZ, 1f)); Frames($"moved to {node}, bent", 2); }
         Ends(other); Frame("moved, gone");
+    }
+
+    private void TwoSkins()
+    {
+        foreach (string worn in (string[])["sfo_head_twist", "sfo_pair"])
+        {
+            DbId man = One("sfo_man"); Grows(man, worn, "rootdummy"); Frames(worn, 2); Bends(man, "neck_g", Turn(Vector3.UnitX, 1f)); Frames($"{worn}, bent", 2); Walks(man); Frames($"{worn}, walks", 3);
+            Grows(man, worn == "sfo_pair" ? "sfo_head_twist" : "sfo_pair", "rootdummy"); Frames($"{worn} and the other", 3); Ends(man); Frame($"{worn}, gone");
+        }
     }
 }

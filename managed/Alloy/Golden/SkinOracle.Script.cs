@@ -78,8 +78,8 @@ internal sealed unsafe partial class SkinScript : TransformScript
     /// <summary>Eight directions round an axis, by numbers no sine makes.</summary>
     private static readonly Vector2[] Round = [new(1f, 0f), new(S, S), new(0f, 1f), new(-S, S), new(-1f, 0f), new(-S, -S), new(0f, -1f), new(S, -S)];
 
-    /// <summary>How a tube is made: where its rings are, how its normals lean, which way its tangents wind.</summary>
-    private readonly record struct Shape(float From, float To, float Wide = 0.25f, float Lean = 0f, float Hand = 1f, int Rings = 3, bool Normals = true, bool Tangents = true);
+    /// <summary>How a tube is made: where its rings are, how its normals lean and turn about it, which way its tangents wind.</summary>
+    private readonly record struct Shape(float From, float To, float Wide = 0.25f, float Lean = 0f, float Hand = 1f, int Rings = 3, bool Normals = true, bool Tangents = true, float Twist = 0f);
 
     private static MeshDef Tube(Shape s)
     {
@@ -91,7 +91,7 @@ internal sealed unsafe partial class SkinScript : TransformScript
             Vector2 d = Round[k % 8];
             float up = s.From + (s.To - s.From) * (k / 8) / (s.Rings - 1);
             at[k] = new Vector3(d * s.Wide, up);
-            normal[k] = Vector3.Normalize(new Vector3(d, s.Lean));
+            normal[k] = Vector3.Normalize(new Vector3(d.X - s.Twist * d.Y, d.Y + s.Twist * d.X, s.Lean));
             along[k] = new Vector4(-d.Y, d.X, 0f, s.Hand);
             uv[k] = new Vector2(k % 8 / 8f, up);
         }
@@ -188,7 +188,17 @@ internal sealed unsafe partial class SkinScript : TransformScript
         Add(Tree("sfo_glove", 4, Node("sfo_glove", -1), Worn("glove_s", 0, new Shape(0f, 0.25f, 0.125f), ["rhand_g", "rforearm_g"])));   // not-an-offset: a creature's class
         Add(Tree("sfo_ring", 4, Node("sfo_ring", -1), Worn("ring_s", 0, new Shape(0f, 0.0625f, 0.125f, 0.2f), ["rhand_g", "sfo_ring"])));   // not-an-offset: a creature's class
         Add(Tree("sfo_robe", 4, [.. Bones("sfo_robe"), Worn("robe_s", 1, new Shape(-0.75f, Neck, 0.3f, Rings: 5), ["pelvis_g", "torso_g", "lthigh_g"], static (v, ring) => ring == 0 ? [(2, 1f)] : [(0, 0.25f * ring), (1, 1f - 0.25f * ring)])]));   // not-an-offset: a creature's class
-        Named(Add); Forms(Add); Shares(Add); Odd(Add);
+        Named(Add); Forms(Add); Shares(Add); Odd(Add); Turned(Add);
+    }
+
+    /// <summary>A head whose light runs round it, so that its tangents turn with the seam, and a piece of two skins that share no list of bones.</summary>
+    private static void Turned(Action<ModelDef> add)
+    {
+        add(Head("sfo_head_twist", new Shape(Neck, 0.75f, Lean: 0.3f, Hand: -1f, Twist: 0.5f)));
+        NodeDef low = Worn("low_s", 0, new Shape(0f, 0.25f), ["pelvis_g", "torso_g"]), high = Worn("high_s", 0, new Shape(0.25f, Neck, 0.3f), ["rhand_g", "neck_g", "lthigh_g"], Each(3));
+        low.Skin!.SlotBind = [Matrix4x4.CreateTranslation(0f, 0f, -0.5f), null];
+        high.Skin!.SlotBind = [null, Matrix4x4.CreateTranslation(0.25f, 0f, 0f), Matrix4x4.CreateTranslation(0f, -0.75f, 0f)];
+        add(Tree("sfo_pair", 4, Node("sfo_pair", -1), low, high));   // not-an-offset: a creature's class
     }
 
     private static Hangs Each(int bones) => (v, _) => [(v % bones, 1f)];

@@ -8850,3 +8850,138 @@ counts	just so and just not: moved to rootdummy, bent, frame 2	-
 marks	just so and just not: moved, gone	o2=273 o1=273; 15 e7f9b11e: p17=256
 held	just so and just not: moved, gone	0 by 0 slots of 0, 4 meshes, 0 sewn; to sew nobody; to step ; skins owed 0
 marks	just so and just not: everybody leaves, frame 1	-; -
+skins	light that turns, and two skins: sfo_head_twist, frame 1	o1 11 slot 1 0/0/0 6a6d1161 | o2 1 slot 0 0/0/0 6a6d1161
+bones	light that turns, and two skins: sfo_head_twist, frame 1	o1 11 [pelvis_g=o1:9 torso_g=o1:2] bound b27ccac5 | o2 1 [neck_g=o1:3 head_g=o1:4 torso_g=o1:2] bound e6eece93
+sewn	light that turns, and two skins: sfo_head_twist, frame 1	o1 11 2 bones dc18c190 bound 0 be9388cc weights daccd641 slots 280387e3; 1 Lit, Skinned Skinned 24 x1 box -0.25/-0.25/-0.25..0.25/0.25/0.5 a4d32a46 | o2 1 3 bones b945f334 bound 0 85d4805c weights daccd641 slots 5351bc39; 1 Lit, Skinned Skinned 24 x1 box -0.25/-0.25/0.5..0.25/0.25/0.75 dbe751e3
+vertices	light that turns, and two skins: sfo_head_twist, frame 1	o1 11 24 0.25/0/0.75 .. 0.17677669/-0.17677669/1.5 c78c7758 | o2 1 24 0.25/0/1.5 .. 0.17677669/-0.17677669/1.75 1ab17232
+boxes	light that turns, and two skins: sfo_head_twist, frame 1	o1 -0.25/-0.25/0.75..0.25/0.25/1.5 r0.5153882 r2.1213202 | o2 -0.25/-0.25/1.5..0.25/0.25/1.75 r0.375 r2.1213202
+marks	light that turns, and two skins: sfo_head_twist, frame 1	o1=151 o2=147; 15 018d8d40: p1=128
+held	light that turns, and two skins: sfo_head_twist, frame 1	2 by 2 slots of 2, 4 meshes, 2 sewn; to sew nobody; to step 1; skins owed 0
+counts	light that turns, and two skins: sfo_head_twist, frame 1	palettes 5 by name 5 skin only 1 sewn 1 vertices 16
+answers	light that turns, and two skins: sfo_head_twist, frame 1	sfo_head_twist grown 1
+said	light that turns, and two skins: sfo_head_twist, frame 1	SkinStitch: "sfo_man" (o=1): 16 boundary vertices healed across 1 part pair(s) -- 8 had DIFFERENT skin weights (a GAP when posed), 16 differed in normal by up to 15.1 deg (a SHADING LINE). Healed in the rest pose.
+skins	light that turns, and two skins: sfo_head_twist, frame 2	-
+bones	light that turns, and two skins: sfo_head_twist, frame 2	-
+sewn	light that turns, and two skins: sfo_head_twist, frame 2	-
+vertices	light that turns, and two skins: sfo_head_twist, frame 2	-
+boxes	light that turns, and two skins: sfo_head_twist, frame 2	-
+marks	light that turns, and two skins: sfo_head_twist, frame 2	-; -
+counts	light that turns, and two skins: sfo_head_twist, frame 2	-
+answers	light that turns, and two skins: sfo_head_twist, frame 2	-
+said	light that turns, and two skins: sfo_head_twist, frame 2	-
+skins	light that turns, and two skins: sfo_head_twist, bent, frame 1	o2 1 slot 0 0/0.74999994/0.75 c4ebee13
+vertices	light that turns, and two skins: sfo_head_twist, bent, frame 1	o2 1 24 0.25/0/1.5 .. 0.17677669/0/1.5732234 c9fffe14
+marks	light that turns, and two skins: sfo_head_twist, bent, frame 1	o1=1; p12=512 p18=512
+counts	light that turns, and two skins: sfo_head_twist, bent, frame 1	palettes 2 by name 2
+skins	light that turns, and two skins: sfo_head_twist, bent, frame 2	-
+vertices	light that turns, and two skins: sfo_head_twist, bent, frame 2	-
+marks	light that turns, and two skins: sfo_head_twist, bent, frame 2	-; -
+counts	light that turns, and two skins: sfo_head_twist, bent, frame 2	-
+skins	light that turns, and two skins: sfo_head_twist, walks, frame 1	o1 11 slot 1 0/0/0 cf14b118 | o2 1 slot 0 -6.900935E-05/0.0047771903/1.5258789E-05 3e34577a
+vertices	light that turns, and two skins: sfo_head_twist, walks, frame 1	o1 11 24 0.25/0.0007014649/0.751403 .. 0.17931163/-0.17350341/1.501403 a4fe07f3 | o2 1 24 0.24997392/0.0043124864/1.501403 .. 0.17931159/-0.17349982/1.7502769 862c1a37
+boxes	light that turns, and two skins: sfo_head_twist, walks, frame 1	o1 -0.25/-0.24929853/0.751403..0.25/0.25070146/1.501403 r0.5153882 r2.1213202 | o2 -0.25/-0.24929853/1.501403..0.25/0.25070146/1.751403 r0.375 r2.1213202
+marks	light that turns, and two skins: sfo_head_twist, walks, frame 1	o1=9; 6 62ef8052: p2=8
+counts	light that turns, and two skins: sfo_head_twist, walks, frame 1	palettes 2 by name 2
+skins	light that turns, and two skins: sfo_head_twist, walks, frame 2	o1 11 slot 1 0/0/0 37b564aa | o2 1 slot 0 -0.0010102988/0.01825609/0.00022292137 970842f9
+vertices	light that turns, and two skins: sfo_head_twist, walks, frame 2	o1 11 24 0.25/0.0026847266/0.7553694 .. 0.18627454/-0.16405395/1.5053694 d8d9fb71 | o2 1 24 0.24961805/0.016498681/1.5053694 .. 0.18627165/-0.16400151/1.7510598 859fa3aa
+boxes	light that turns, and two skins: sfo_head_twist, walks, frame 2	o1 -0.25/-0.24731527/0.7553694..0.25/0.2526847/1.5053694 r0.5153882 r2.1213202 | o2 -0.25/-0.24731527/1.5053694..0.25/0.2526847/1.7553694 r0.375 r2.1213202
+skins	light that turns, and two skins: sfo_head_twist, walks, frame 3	o1 11 slot 1 0/0/0 fd18ac54 | o2 1 slot 0 -0.0046509937/0.038982768/0.0010281801 d40d6ea4
+vertices	light that turns, and two skins: sfo_head_twist, walks, frame 3	o1 11 24 0.25/0.0057666795/0.7615334 .. 0.19647431/-0.14882259/1.5115334 6d12bacd | o2 1 24 0.24823944/0.035383876/1.5115334 .. 0.1964456/-0.14858194/1.7522798 12273a79
+boxes	light that turns, and two skins: sfo_head_twist, walks, frame 3	o1 -0.25/-0.24423333/0.7615334..0.25/0.2557667/1.5115334 r0.5153882 r2.1213202 | o2 -0.25/-0.24423333/1.5115334..0.25/0.2557667/1.7615334 r0.375 r2.1213202
+skins	light that turns, and two skins: sfo_head_twist and the other, frame 1	o1 11 slot 3 0/0/0 d42ba00b | o2 1 slot 0 -0.013264455/0.06507953/0.0029466152 95937169 | o3 1 slot 1 0/0/0 fbc637e8, 2 slot 2 0.2449636/0.049928278/0.75 4de0eecf
+bones	light that turns, and two skins: sfo_head_twist and the other, frame 1	o3 1 [pelvis_g=o1:9 torso_g=o1:2 pelvis_g=o1:9] bound 04c46f54, 2 [rhand_g=o1:7 neck_g=o1:3 lthigh_g=o1:10] bound 4eaaaf95
+sewn	light that turns, and two skins: sfo_head_twist and the other, frame 1	o3 1 3 bones 09bfc2c7 bound 1 c79b6188 weights daccd641 slots 0642c238; 1 Lit, Skinned Skinned 24 x1 box -0.25/-0.25/0..0.25/0.25/0.25 cb884a1b
+vertices	light that turns, and two skins: sfo_head_twist and the other, frame 1	o1 11 24 0.25/0.009764219/0.7695285 .. 0.20852004/-0.12814657/1.5195285 634d3f8a | o2 1 24 0.2449636/0.059692495/1.5195285 .. 0.20838135/-0.12746602/1.7538738 ce9670e4 | o3 1 24 0.25/0.009764219/0.3945285 .. 0.20852004/-0.12814657/1.2695285 8d51f98b
+boxes	light that turns, and two skins: sfo_head_twist and the other, frame 1	o1 -0.25/-0.24023578/0.7695285..0.25/0.25976422/1.5195285 r0.5153882 r2.1213202 | o2 -0.25/-0.24023578/1.5195285..0.25/0.25976422/1.7695285 r0.375 r2.1213202 | o3 -0.3/-0.2902358/1.0195285..0.3/0.30976424/1.5195285 r0.4924429 r2.1213202
+marks	light that turns, and two skins: sfo_head_twist and the other, frame 1	o3=147 o1=25; 9 10a4b615: p21=128
+held	light that turns, and two skins: sfo_head_twist and the other, frame 1	4 by 4 slots of 4, 7 meshes, 3 sewn; to sew nobody; to step 1; skins owed 0
+counts	light that turns, and two skins: sfo_head_twist and the other, frame 1	palettes 10 by name 10 sewn 1 vertices 24
+answers	light that turns, and two skins: sfo_head_twist and the other, frame 1	sfo_pair grown 1
+said	light that turns, and two skins: sfo_head_twist and the other, frame 1	SkinStitch: "sfo_man" (o=1): 24 boundary vertices healed across 2 part pair(s) -- 16 had DIFFERENT skin weights (a GAP when posed), 16 differed in normal by up to 15.1 deg (a SHADING LINE). Healed in the rest pose.
+skins	light that turns, and two skins: sfo_head_twist and the other, frame 2	o1 11 slot 3 0/0/0 774de381 | o2 1 slot 0 -0.028945617/0.09408431/0.0064878464 927056d8 | o3 1 slot 1 0/0/0 aebb198e, 2 slot 2 0.23894718/0.073513575/0.75 2c243399
+bones	light that turns, and two skins: sfo_head_twist and the other, frame 2	-
+sewn	light that turns, and two skins: sfo_head_twist and the other, frame 2	-
+vertices	light that turns, and two skins: sfo_head_twist and the other, frame 2	o1 11 24 0.25/0.014494238/0.7789885 .. 0.22094311/-0.102484986/1.5289885 de2f2624 | o2 1 24 0.23894718/0.088007815/1.5289885 .. 0.22049344/-0.10102339/1.7557869 355e194c | o3 1 24 0.25/0.014494238/0.40398848 .. 0.22094311/-0.102484986/1.2789885 f14c0121, 2 24 0.44622505/0.25821894/1.3871758 .. 0.08713204/-0.9476378/1.1539885 9cf29b10
+boxes	light that turns, and two skins: sfo_head_twist and the other, frame 2	o1 -0.25/-0.23550576/0.7789885..0.25/0.26449424/1.5289885 r0.5153882 r2.1213202 | o2 -0.25/-0.23550576/1.5289885..0.25/0.26449424/1.7789885 r0.375 r2.1213202 | o3 -0.3/-0.28550577/1.0289885..0.3/0.31449425/1.5289885 r0.4924429 r2.1213202
+marks	light that turns, and two skins: sfo_head_twist and the other, frame 2	o1=9; 8 a59e1eb4: p2=8
+held	light that turns, and two skins: sfo_head_twist and the other, frame 2	4 by 4 slots of 4, 8 meshes, 3 sewn; to sew nobody; to step 1; skins owed 0
+counts	light that turns, and two skins: sfo_head_twist and the other, frame 2	palettes 4 by name 4
+answers	light that turns, and two skins: sfo_head_twist and the other, frame 2	-
+said	light that turns, and two skins: sfo_head_twist and the other, frame 2	-
+skins	light that turns, and two skins: sfo_head_twist and the other, frame 3	o1 11 slot 3 0/0/0 67fe4e5a | o2 1 slot 0 -0.053049654/0.12300463/0.012059808 b0e51230 | o3 1 slot 1 0/0/0 ce0e6bbc, 2 slot 2 0.22956038/0.09900522/0.75 c2a4fc1d
+vertices	light that turns, and two skins: sfo_head_twist and the other, frame 3	o1 11 24 0.25/0.019773634/0.7895473 .. 0.23233096/-0.0725428/1.5395473 a3a8a1a2 | o2 1 24 0.22956038/0.118778855/1.5395473 .. 0.23120525/-0.06993264/1.7579734 1e04931c | o3 1 24 0.25/0.019773634/0.41454732 .. 0.23233096/-0.0725428/1.2895473 8907f4a6, 2 24 0.40352196/0.34206602/1.4135389 .. 0.08713204/-0.9423584/1.1645473 5d43d7df
+boxes	light that turns, and two skins: sfo_head_twist and the other, frame 3	o1 -0.25/-0.23022637/0.7895473..0.25/0.26977363/1.5395473 r0.5153882 r2.1213202 | o2 -0.25/-0.23022637/1.5395473..0.25/0.26977363/1.7895473 r0.375 r2.1213202 | o3 -0.3/-0.28022638/1.0395473..0.3/0.31977364/1.5395473 r0.4924429 r2.1213202
+skins	light that turns, and two skins: sfo_head_twist, gone	-
+vertices	light that turns, and two skins: sfo_head_twist, gone	-
+boxes	light that turns, and two skins: sfo_head_twist, gone	-
+marks	light that turns, and two skins: sfo_head_twist, gone	o2=273 o3=273 o1=273; 18 de092f8e: p21=256
+held	light that turns, and two skins: sfo_head_twist, gone	0 by 0 slots of 0, 1 meshes, 0 sewn; to sew nobody; to step ; skins owed 0
+counts	light that turns, and two skins: sfo_head_twist, gone	-
+skins	light that turns, and two skins: sfo_pair, frame 1	o1 11 slot 2 0/0/0 6a6d1161 | o2 1 slot 0 0/0/0 d0ffb89e, 2 slot 1 0.25/0/0.75 8ddfdd03
+bones	light that turns, and two skins: sfo_pair, frame 1	o1 11 [pelvis_g=o1:9 torso_g=o1:2] bound b27ccac5 | o2 1 [pelvis_g=o1:9 torso_g=o1:2 pelvis_g=o1:9] bound 04c46f54, 2 [rhand_g=o1:7 neck_g=o1:3 lthigh_g=o1:10] bound 4eaaaf95
+sewn	light that turns, and two skins: sfo_pair, frame 1	o2 1 3 bones 09bfc2c7 bound 1 c79b6188 weights daccd641 slots 0642c238; 1 Lit, Skinned Skinned 24 x1 box -0.25/-0.25/0..0.25/0.25/0.25 cb884a1b
+vertices	light that turns, and two skins: sfo_pair, frame 1	o2 1 24 0.25/0/0.375 .. 0.17677669/-0.17677669/1.25 cfa903ac
+boxes	light that turns, and two skins: sfo_pair, frame 1	o1 -0.25/-0.25/0.75..0.25/0.25/1.5 r0.5153882 r2.1213202 | o2 -0.3/-0.3/1..0.3/0.3/1.5 r0.4924429 r2.1213202
+marks	light that turns, and two skins: sfo_pair, frame 1	o1=151 o2=147; 15 b27f5468: p1=128
+held	light that turns, and two skins: sfo_pair, frame 1	3 by 3 slots of 3, 5 meshes, 1 sewn; to sew nobody; to step 1; skins owed 0
+counts	light that turns, and two skins: sfo_pair, frame 1	palettes 8 by name 8 skin only 1 sewn 1 vertices 8
+answers	light that turns, and two skins: sfo_pair, frame 1	sfo_pair grown 1
+said	light that turns, and two skins: sfo_pair, frame 1	SkinStitch: "sfo_man" (o=1): 8 boundary vertices healed across 1 part pair(s) -- 8 had DIFFERENT skin weights (a GAP when posed), 0 differed in normal by up to 0.0 deg (a SHADING LINE). Healed in the rest pose.
+skins	light that turns, and two skins: sfo_pair, frame 2	-
+bones	light that turns, and two skins: sfo_pair, frame 2	-
+sewn	light that turns, and two skins: sfo_pair, frame 2	-
+vertices	light that turns, and two skins: sfo_pair, frame 2	o1 11 24 0.25/0/0.75 .. 0.17677669/-0.17677669/1.5 97060a04 | o2 1 24 0.25/0/0.375 .. 0.17677669/-0.17677669/1.25 cfa903ac, 2 24 0.3/0/1.2500001 .. 0.08713204/-0.96213204/1.125 4c48d9d9
+boxes	light that turns, and two skins: sfo_pair, frame 2	-
+marks	light that turns, and two skins: sfo_pair, frame 2	-; -
+held	light that turns, and two skins: sfo_pair, frame 2	3 by 3 slots of 3, 6 meshes, 1 sewn; to sew nobody; to step 1; skins owed 0
+counts	light that turns, and two skins: sfo_pair, frame 2	-
+answers	light that turns, and two skins: sfo_pair, frame 2	-
+said	light that turns, and two skins: sfo_pair, frame 2	-
+skins	light that turns, and two skins: sfo_pair, bent, frame 1	o2 1 slot 0 0/0/0 d0ffb89e, 2 slot 1 0.25/0/0.75 6677ccc9
+vertices	light that turns, and two skins: sfo_pair, bent, frame 1	o2 1 24 0.25/0/0.375 .. 0.17677669/-0.17677669/1.25 cfa903ac, 2 24 0.3/0/1.2500001 .. 0.08713204/-0.96213204/1.125 5884efc2
+marks	light that turns, and two skins: sfo_pair, bent, frame 1	o1=1; p12=512 p18=512 p19=512
+counts	light that turns, and two skins: sfo_pair, bent, frame 1	palettes 3 by name 3
+skins	light that turns, and two skins: sfo_pair, bent, frame 2	-
+vertices	light that turns, and two skins: sfo_pair, bent, frame 2	-
+marks	light that turns, and two skins: sfo_pair, bent, frame 2	-; -
+counts	light that turns, and two skins: sfo_pair, bent, frame 2	-
+skins	light that turns, and two skins: sfo_pair, walks, frame 1	o1 11 slot 2 0/0/0 cf14b118 | o2 1 slot 0 0/0/0 2222d016, 2 slot 1 0.24997392/0.0036110214/0.75 ef30dd97
+vertices	light that turns, and two skins: sfo_pair, walks, frame 1	o1 11 24 0.25/0.0007014649/0.751403 .. 0.17931163/-0.17350341/1.501403 17bcf0be | o2 1 24 0.25/0.0007014649/0.37640297 .. 0.17931163/-0.17350341/1.251403 ee81f976, 2 24 0.4980405/0.0129304025/1.340897 .. 0.08713204/-0.96143055/1.126403 970dddf1
+boxes	light that turns, and two skins: sfo_pair, walks, frame 1	o1 -0.25/-0.24929853/0.751403..0.25/0.25070146/1.501403 r0.5153882 r2.1213202 | o2 -0.3/-0.29929855/1.001403..0.3/0.30070147/1.501403 r0.4924429 r2.1213202
+marks	light that turns, and two skins: sfo_pair, walks, frame 1	o1=9; 7 f6602d73: p2=8
+counts	light that turns, and two skins: sfo_pair, walks, frame 1	palettes 3 by name 3
+skins	light that turns, and two skins: sfo_pair, walks, frame 2	o1 11 slot 2 0/0/0 37b564aa | o2 1 slot 0 0/0/0 99aaf97c, 2 slot 1 0.24961805/0.013813955/0.75 c5970212
+vertices	light that turns, and two skins: sfo_pair, walks, frame 2	o1 11 24 0.25/0.0026847266/0.7553694 .. 0.18627454/-0.16405395/1.5053694 32edb290 | o2 1 24 0.25/0.0026847266/0.38036942 .. 0.18627454/-0.16405395/1.2553694 f5a9f0d8, 2 24 0.49634022/0.049434602/1.3454688 .. 0.08713204/-0.9594473/1.1303694 79c61090
+boxes	light that turns, and two skins: sfo_pair, walks, frame 2	o1 -0.25/-0.24731527/0.7553694..0.25/0.2526847/1.5053694 r0.5153882 r2.1213202 | o2 -0.3/-0.2973153/1.0053694..0.3/0.30268472/1.5053694 r0.4924429 r2.1213202
+skins	light that turns, and two skins: sfo_pair, walks, frame 3	o1 11 slot 2 0/0/0 fd18ac54 | o2 1 slot 0 0/0/0 5706d0b7, 2 slot 1 0.24823944/0.029617198/0.75 5e1f43a6
+vertices	light that turns, and two skins: sfo_pair, walks, frame 3	o1 11 24 0.25/0.0057666795/0.7615334 .. 0.19647431/-0.14882259/1.5115334 dc362ca0 | o2 1 24 0.25/0.0057666795/0.38653338 .. 0.19647431/-0.14882259/1.2615334 17a7885f, 2 24 0.4897712/0.10573407/1.3539767 .. 0.08713204/-0.95636535/1.1365334 51b363d4
+boxes	light that turns, and two skins: sfo_pair, walks, frame 3	o1 -0.25/-0.24423333/0.7615334..0.25/0.2557667/1.5115334 r0.5153882 r2.1213202 | o2 -0.3/-0.29423332/1.0115334..0.3/0.3057667/1.5115334 r0.4924429 r2.1213202
+skins	light that turns, and two skins: sfo_pair and the other, frame 1	o1 11 slot 3 0/0/0 d42ba00b | o2 1 slot 0 0/0/0 fbc637e8, 2 slot 1 0.2449636/0.049928278/0.75 4de0eecf | o3 1 slot 2 -0.013264455/0.06507953/0.0029466152 95937169
+bones	light that turns, and two skins: sfo_pair and the other, frame 1	o3 1 [neck_g=o1:3 head_g=o1:4 torso_g=o1:2] bound e6eece93
+sewn	light that turns, and two skins: sfo_pair and the other, frame 1	o1 11 2 bones dc18c190 bound 0 be9388cc weights daccd641 slots 280387e3; 1 Lit, Skinned Skinned 24 x1 box -0.25/-0.25/-0.25..0.25/0.25/0.5 a4d32a46 | o3 1 3 bones b945f334 bound 0 85d4805c weights daccd641 slots 5351bc39; 1 Lit, Skinned Skinned 24 x1 box -0.25/-0.25/0.5..0.25/0.25/0.75 dbe751e3
+vertices	light that turns, and two skins: sfo_pair and the other, frame 1	o1 11 24 0.25/0.009764219/0.7695285 .. 0.20852004/-0.12814657/1.5195285 634d3f8a | o2 1 24 0.25/0.009764219/0.3945285 .. 0.20852004/-0.12814657/1.2695285 8d51f98b, 2 24 0.47427455/0.17723009/1.3675332 .. 0.08713204/-0.95236784/1.1445285 952178f5 | o3 1 24 0.2449636/0.059692495/1.5195285 .. 0.20838135/-0.12746602/1.7538738 ce9670e4
+boxes	light that turns, and two skins: sfo_pair and the other, frame 1	o1 -0.25/-0.24023578/0.7695285..0.25/0.25976422/1.5195285 r0.5153882 r2.1213202 | o2 -0.3/-0.2902358/1.0195285..0.3/0.30976424/1.5195285 r0.4924429 r2.1213202 | o3 -0.25/-0.24023578/1.5195285..0.25/0.25976422/1.7695285 r0.375 r2.1213202
+marks	light that turns, and two skins: sfo_pair and the other, frame 1	o3=147 o1=25; 10 22be6d5e: p21=128
+held	light that turns, and two skins: sfo_pair and the other, frame 1	4 by 4 slots of 4, 9 meshes, 3 sewn; to sew nobody; to step 1; skins owed 0
+counts	light that turns, and two skins: sfo_pair and the other, frame 1	palettes 9 by name 9 sewn 1 vertices 24
+answers	light that turns, and two skins: sfo_pair and the other, frame 1	sfo_head_twist grown 1
+said	light that turns, and two skins: sfo_pair and the other, frame 1	SkinStitch: "sfo_man" (o=1): 24 boundary vertices healed across 2 part pair(s) -- 16 had DIFFERENT skin weights (a GAP when posed), 16 differed in normal by up to 15.1 deg (a SHADING LINE). Healed in the rest pose.
+skins	light that turns, and two skins: sfo_pair and the other, frame 2	o1 11 slot 3 0/0/0 774de381 | o2 1 slot 0 0/0/0 aebb198e, 2 slot 1 0.23894718/0.073513575/0.75 2c243399 | o3 1 slot 2 -0.028945617/0.09408431/0.0064878464 927056d8
+bones	light that turns, and two skins: sfo_pair and the other, frame 2	-
+sewn	light that turns, and two skins: sfo_pair and the other, frame 2	-
+vertices	light that turns, and two skins: sfo_pair and the other, frame 2	o1 11 24 0.25/0.014494238/0.7789885 .. 0.22094311/-0.102484986/1.5289885 de2f2624 | o2 1 24 0.25/0.014494238/0.40398848 .. 0.22094311/-0.102484986/1.2789885 f14c0121, 2 24 0.44622505/0.25821894/1.3871758 .. 0.08713204/-0.9476378/1.1539885 9cf29b10 | o3 1 24 0.23894718/0.088007815/1.5289885 .. 0.22049344/-0.10102339/1.7557869 355e194c
+boxes	light that turns, and two skins: sfo_pair and the other, frame 2	o1 -0.25/-0.23550576/0.7789885..0.25/0.26449424/1.5289885 r0.5153882 r2.1213202 | o2 -0.3/-0.28550577/1.0289885..0.3/0.31449425/1.5289885 r0.4924429 r2.1213202 | o3 -0.25/-0.23550576/1.5289885..0.25/0.26449424/1.7789885 r0.375 r2.1213202
+marks	light that turns, and two skins: sfo_pair and the other, frame 2	o1=9; 8 92ae7034: p2=8
+counts	light that turns, and two skins: sfo_pair and the other, frame 2	palettes 4 by name 4
+answers	light that turns, and two skins: sfo_pair and the other, frame 2	-
+said	light that turns, and two skins: sfo_pair and the other, frame 2	-
+skins	light that turns, and two skins: sfo_pair and the other, frame 3	o1 11 slot 3 0/0/0 67fe4e5a | o2 1 slot 0 0/0/0 ce0e6bbc, 2 slot 1 0.22956038/0.09900522/0.75 c2a4fc1d | o3 1 slot 2 -0.053049654/0.12300463/0.012059808 b0e51230
+vertices	light that turns, and two skins: sfo_pair and the other, frame 3	o1 11 24 0.25/0.019773634/0.7895473 .. 0.23233096/-0.0725428/1.5395473 a3a8a1a2 | o2 1 24 0.25/0.019773634/0.41454732 .. 0.23233096/-0.0725428/1.2895473 8907f4a6, 2 24 0.40352196/0.34206602/1.4135389 .. 0.08713204/-0.9423584/1.1645473 5d43d7df | o3 1 24 0.22956038/0.118778855/1.5395473 .. 0.23120525/-0.06993264/1.7579734 1e04931c
+boxes	light that turns, and two skins: sfo_pair and the other, frame 3	o1 -0.25/-0.23022637/0.7895473..0.25/0.26977363/1.5395473 r0.5153882 r2.1213202 | o2 -0.3/-0.28022638/1.0395473..0.3/0.31977364/1.5395473 r0.4924429 r2.1213202 | o3 -0.25/-0.23022637/1.5395473..0.25/0.26977363/1.7895473 r0.375 r2.1213202
+skins	light that turns, and two skins: sfo_pair, gone	-
+vertices	light that turns, and two skins: sfo_pair, gone	-
+boxes	light that turns, and two skins: sfo_pair, gone	-
+marks	light that turns, and two skins: sfo_pair, gone	o2=273 o3=273 o1=273; 18 de092f8e: p21=256
+held	light that turns, and two skins: sfo_pair, gone	0 by 0 slots of 0, 2 meshes, 0 sewn; to sew nobody; to step ; skins owed 0
+counts	light that turns, and two skins: sfo_pair, gone	-
+marks	light that turns, and two skins: everybody leaves, frame 1	-; -
