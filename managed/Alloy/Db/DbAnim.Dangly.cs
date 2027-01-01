@@ -410,6 +410,8 @@ public static unsafe partial class DbAnim
         if (d.NoSkinRange != 0) s += $", {d.NoSkinRange} dangly-noskinrange (moving the STOCK way)";
         if (d.NoBoneRange != 0) s += $", {d.NoBoneRange} dangly-nobonerange (moving the STOCK way)";
         s += DanglyWallPeriod(frames) + DanglyBodyPeriod(frames);
+        if (_steps.Head->CloaksSwung != 0) s += $" | {(frames > 0 ? (float)_steps.Head->CloaksSwung / frames : 0f):F1} cloak(s)/frame swing";
+        _steps.Head->CloaksSwung = 0;
         d.Parts = d.Verts = d.Sway = d.Jiggle = d.Swing = 0;
         d.Stocked = d.Resting = d.Settled = d.Posed = 0;
         d.NoSkinRange = d.NoBoneRange = 0;

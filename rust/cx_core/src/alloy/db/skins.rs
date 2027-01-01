@@ -31,6 +31,25 @@ use weave::{Cloth, Weave};
 pub const BONES: usize = super::poses::BONES;
 /// The number C# has for the name "root", which it says before any other.
 pub const ROOT: u32 = 1;
+/// The numbers of the bones that somebody here looks for, in the order in which C# says their names, right after that one (`DbAnim.SkinNames.cs`).
+pub mod bone {
+    /// `cloak_g`, then `cl1_g` to `cl4_g`, `cm1_g` to `cm4_g` and `cr1_g` to `cr4_g`.
+    pub const CLOAK: u32 = 2;
+    pub const PELVIS: u32 = 15;
+    pub const NECK: u32 = 16;
+    pub const LBICEP: u32 = 17;
+    pub const LFOREARM: u32 = 18;
+    pub const RBICEP: u32 = 19;
+    pub const RFOREARM: u32 = 20;
+    pub const LTHIGH: u32 = 21;
+    pub const LSHIN: u32 = 22;
+    pub const LFOOT: u32 = 23;
+    pub const RTHIGH: u32 = 24;
+    pub const RSHIN: u32 = 25;
+    pub const RFOOT: u32 = 26;
+    pub const LHAND: u32 = 27;
+    pub const RHAND: u32 = 28;
+}
 /// Whose a slot is that a part of the scene has.
 pub const OWNER: i32 = -2;
 /// Tables kept for whoever is dressed next.

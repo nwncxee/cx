@@ -204,6 +204,43 @@ like clothing.
   ponytail: segment-capsule tests if hair is seen slicing through a shoulder.
 - **Period line.** `| strands: N part(s)/frame, C body capsule(s) each`, and any parts past the cap.
 
+## 5d. Cloaks that swing (`cx_core::alloy::sims::cloak`, `db::steps::cloaks`)
+
+A stock cloak is no dangly part. It is a skinned object of its own on its wearer's root, which plays his animations, and it hangs by three chains
+of four bones (`cl1_g`..`cl4_g`, `cm`, `cr`) under `cloak_g`. With `dangly.cloak` on, those twelve bones swing instead. Off, nothing of this runs.
+
+- **Which.** A skinned object that hangs on another, whose model has all twelve bones and `cloak_g`, on a wearer whose model has thighs, shins, feet,
+  pelvis, neck and both arms. Any other cloak (fewer chains, a danglymesh, a stub) keeps what it has.
+- **Order.** After the animations and the pose layer, the cloak is composed as the animation has it; the solve starts from there and writes each
+  bone's turn under its parent. Before the next animation runs, the animation's own turns are put back, for a fade begins from what the parts have.
+- **Joints.** Fifteen: each chain's first is pinned to `cloak_g`, the last is the hem, 0.92 of the last bone's length below it. Bones keep the
+  animation's lengths, so nothing depends on the size of the body.
+- **Forces.** Gravity; air drag of 0.32·v² across the cloth and 0.35·v along it, with the area's wind at 0.5 (the body shelters it) and its gusts at
+  0.7; a spring to the animated place that weakens from the shoulder (24/s²) to the hem (4/s²), and one of 90/s² that holds back a hem more than
+  0.08 m to the front of it: wind from behind lays a cloak against the legs and does not wrap it around them. Where the animation hangs within 25
+  degrees of straight down, gravity's share across the bone is taken as what holds that pose, so whoever stands has the stock drape exactly; from 45
+  degrees on all of it counts.
+- **Carrying.** The cloth goes along with 0.65 of its wearer's way and 0.5 of his turn without being pulled, for the reason in section 1: a free
+  pendulum on a walking body throws its hem half a metre. The air still meets the cloth at his full speed.
+- **The animation, calmed.** What the springs and the limits go by is the animation low-passed over 0.18 s: a blow's own keys whip the hem about at
+  25 m/s, and heavy cloth does not follow that.
+- **Limits.** Cones of 30, 45, 55 and 60 degrees about the animated bones; neighbouring chains stay between 0.55 and 1.12 of their animated
+  distance; the hem stays over the plane of the wearer's feet; substeps of 1/90 s.
+- **Body.** Capsules from bone to bone of the wearer's **skeleton**, as a robe hides the meshes: thighs and shins, torso, upper arms, each as thick
+  as its length says, and the forearms with the hands on whoever has hands. The tests are segment against capsule, for the three chains, for the lines
+  midway between them and for the cloth's two edges, which go on past the outer chains. Legs always win, and push to the back; torso and arms give way
+  to where the animation itself puts the cloth.
+- **No leaps.** What came into a limb in this step is taken out at once. What was in it before comes out at 0.6 m/s, and a limb hands on no more than
+  its own speed. Without these two, cloth that slid around the front of a leg was thrown behind it at over 10 m/s, in a steady wind of 4 m/s.
+- **Bones.** Each turns by the way the cloth goes and by what lies across it, from the chain on its left to that on its right.
+- **Back to the animation.** By how high `cloak_g` is over the feet, as a share of the cloak's length: all swing from 0.82 up, none at 0.72 and under.
+  In the stock animations whoever stands, walks or fights is at 0.76 and over but for the lowest point of a lunge, and whoever sits, kneels or lies
+  is at 0.71 and under, so no list of names is needed and a module's own animations count too. Over 1.15 to 1.35 (riding, flying) it fades out as well. A change takes 0.3 s. A wearer
+  stepped every fourth walk or less (section 4's far bands) has the animation, and one who moved over a metre in a step begins anew.
+- **Period line.** `| N cloak(s)/frame swing`.
+
+Not in it: walls, the push of others who walk by, and spell impulses.
+
 ## 6. Sway
 
 A one-joint rig with the tip at the moving set's mobility-weighted centroid. A card tall enough to bend
@@ -224,6 +261,7 @@ joint a frame.
 | `dangly.breeze` | 0–2 · 0.5 | the least wind an outdoor area blows, in area units (automatic motion only) |
 | `dangly.cage` | 0.5–4 · 1.5 | ×the authored excursion limit of a translating rig, or of any rig a creature wears that is no strand (automatic motion only) |
 | `dangly.strand` | 0–2 · 1 | how freely a worn strand swings: its shape spring is 3 rad/s ÷ this; 0 holds it like clothing |
+| `dangly.cloak` | toggle | off | on: cloaks swing (section 5d) instead of playing the animations made for them |
 | `dangly.still` | as before | |
 
 Every force knob of the per-vertex integrator this replaces is retired -- the gravity, wind, turbulence,

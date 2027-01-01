@@ -26,12 +26,12 @@ pub struct Stepper {
 }
 
 /// Every struct of this ABI, as `DbAnim.OpenSteps` measures it.
-const LAYOUT: [usize; 149] = layout! {
-    Row { run_n dangly skin light band stitch look behaves active_at block_at anim_at speed speed_to speed_rate vis_to vis_rate due overdue held far queued pad }
+const LAYOUT: [usize; 154] = layout! {
+    Row { run_n dangly skin light band stitch look behaves active_at block_at anim_at speed speed_to speed_rate vis_to vis_rate due overdue held far queued pad cloak }
     Ask { id clip which dt yes yaw pitch }
     Told { what obj on value was now }
-    Head { told runs told_n runs_n out depth frame settling layer curved eased driven pad ask objects skipped idle runs_done crossfades dropped look_ats queue_full no_block traced
-        skin_only world_walks panel_walks world_steps world_held clips_n }
+    Head { told runs told_n runs_n out depth frame settling layer curved eased driven cloaks pad ask objects skipped idle runs_done crossfades dropped look_ats queue_full no_block traced
+        skin_only world_walks panel_walks world_steps world_held clips_n cloaks_swung air air_clock }
     Run { clip flags rate prev time blend fade pos_scale done pad }
     Look { target at head yaw_limit pitch_limit max_dist rot weight aimed aim_yaw aim_pitch }
     Rate { eye origin on world_active pad pass world_pass overdue_flushes player last_scene seen last_seen ranked crowd_scale rank dist mid far very_far deferred rigid walls no_camera

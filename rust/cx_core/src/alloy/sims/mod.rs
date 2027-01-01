@@ -15,6 +15,8 @@
 #![allow(clippy::manual_range_contains, clippy::too_many_arguments)]
 
 pub mod body_drips;
+#[cfg(not(verus_keep_ghost))]
+pub mod cloak;
 pub mod emitter_pool;
 #[cfg(not(verus_keep_ghost))]
 pub mod emitters;

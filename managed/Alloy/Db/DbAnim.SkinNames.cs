@@ -14,8 +14,16 @@ public static unsafe partial class DbAnim
     private sealed class BoneNameState
     {
         public readonly Dictionary<string, uint> Spelt = new(StringComparer.Ordinal);
-        /// <summary>"root" is 1, which Rust knows it by: <c>FindPartIndexDFS</c> answers the topmost part for it whatever the tree holds.</summary>
-        public readonly Dictionary<string, uint> Same = new(StringComparer.OrdinalIgnoreCase) { ["root"] = 1 };
+        /// <summary>The names that Rust knows by their numbers, from 1 on. "root": <c>FindPartIndexDFS</c> answers the topmost part for it whatever the
+        /// tree holds. The others are those of <c>skins::bone</c>, in its order: what a cloak swings by, and the limbs it keeps out of.</summary>
+        private static readonly string[] Known =
+        [
+            "root", "cloak_g", "cl1_g", "cl2_g", "cl3_g", "cl4_g", "cm1_g", "cm2_g", "cm3_g", "cm4_g", "cr1_g", "cr2_g", "cr3_g", "cr4_g",
+            "pelvis_g", "neck_g", "lbicep_g", "lforearm_g", "rbicep_g", "rforearm_g", "lthigh_g", "lshin_g", "lfoot_g", "rthigh_g", "rshin_g", "rfoot_g",
+            "lhand_g", "rhand_g",
+        ];
+        public readonly Dictionary<string, uint> Same = new(StringComparer.OrdinalIgnoreCase);
+        public BoneNameState() { foreach (string name in Known) Same[name] = (uint)Same.Count + 1; }
         public readonly List<string> Text = [""];
     }
 

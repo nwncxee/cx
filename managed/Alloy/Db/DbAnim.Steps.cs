@@ -38,7 +38,9 @@ public static unsafe partial class DbAnim
         /// <summary>The rows of the models it shows from afar.</summary>
         public uint Far1, Far2;
         public bool Queued;
-        public byte Pad0, Pad1, Pad2;
+        public byte Pad0;
+        /// <summary>Which of the cloaks that swing by themselves it is; Rust's own.</summary>
+        public ushort Cloak;
     }
 
     [Flags]
@@ -81,10 +83,13 @@ public static unsafe partial class DbAnim
         /// <summary>The moment, which is said before each call and each answer.</summary>
         public bool Settling;
         public StepLayer Layer;
-        public bool Curved, Eased, Driven;
-        public byte Pad0, Pad1, Pad2;
+        public bool Curved, Eased, Driven, Cloaks;
+        public byte Pad0, Pad1;
         public StepAsk Ask;
-        public int Objects, Skipped, Idle, RunsDone, Crossfades, Dropped, LookAts, QueueFull, NoBlock, Traced, SkinOnly, WorldWalks, PanelWalks, WorldSteps, WorldHeld, ClipsN;
+        public int Objects, Skipped, Idle, RunsDone, Crossfades, Dropped, LookAts, QueueFull, NoBlock, Traced, SkinOnly, WorldWalks, PanelWalks, WorldSteps, WorldHeld, ClipsN, CloaksSwung;
+        /// <summary>The area's wind in metres a second and the time its gusts go by, for the cloaks of the world.</summary>
+        public Vector3 Air;
+        public float AirClock;
     }
 
     /// <summary>Whether somebody corrects poses: nobody, somebody who has nothing to correct, somebody who is asked.</summary>
@@ -208,13 +213,14 @@ public static unsafe partial class DbAnim
         [
             sizeof(StepRow), Lies(&r, &r.RunN), Lies(&r, &r.Dangly), Lies(&r, &r.Skin), Lies(&r, &r.Light), Lies(&r, &r.Band), Lies(&r, &r.Stitch), Lies(&r, &r.Look), Lies(&r, &r.Behaves),
             Lies(&r, &r.ActiveAt), Lies(&r, &r.BlockAt), Lies(&r, &r.AnimAt), Lies(&r, &r.Speed), Lies(&r, &r.SpeedTo), Lies(&r, &r.SpeedRate), Lies(&r, &r.VisTo), Lies(&r, &r.VisRate),
-            Lies(&r, &r.Due), Lies(&r, &r.Overdue), Lies(&r, &r.Held), Lies(&r, &r.Far1), Lies(&r, &r.Queued), Lies(&r, &r.Pad0),
+            Lies(&r, &r.Due), Lies(&r, &r.Overdue), Lies(&r, &r.Held), Lies(&r, &r.Far1), Lies(&r, &r.Queued), Lies(&r, &r.Pad0), Lies(&r, &r.Cloak),
             sizeof(StepAsk), Lies(&a, &a.Id), Lies(&a, &a.Clip), Lies(&a, &a.Which), Lies(&a, &a.Dt), Lies(&a, &a.Yes), Lies(&a, &a.Yaw), Lies(&a, &a.Pitch),
             sizeof(StepTold), Lies(&t, &t.What), Lies(&t, &t.Obj), Lies(&t, &t.On), Lies(&t, &t.Value), Lies(&t, &t.Was), Lies(&t, &t.Now),
             sizeof(StepHead), Lies(&h, &h.Told), Lies(&h, &h.Runs), Lies(&h, &h.ToldN), Lies(&h, &h.RunsN), Lies(&h, &h.Out), Lies(&h, &h.Depth), Lies(&h, &h.Frame), Lies(&h, &h.Settling),
-            Lies(&h, &h.Layer), Lies(&h, &h.Curved), Lies(&h, &h.Eased), Lies(&h, &h.Driven), Lies(&h, &h.Pad0), Lies(&h, &h.Ask), Lies(&h, &h.Objects), Lies(&h, &h.Skipped), Lies(&h,
+            Lies(&h, &h.Layer), Lies(&h, &h.Curved), Lies(&h, &h.Eased), Lies(&h, &h.Driven), Lies(&h, &h.Cloaks), Lies(&h, &h.Pad0), Lies(&h, &h.Ask), Lies(&h, &h.Objects), Lies(&h, &h.Skipped), Lies(&h,
             &h.Idle), Lies(&h, &h.RunsDone), Lies(&h, &h.Crossfades), Lies(&h, &h.Dropped), Lies(&h, &h.LookAts), Lies(&h, &h.QueueFull), Lies(&h, &h.NoBlock), Lies(&h, &h.Traced), Lies(&h,
-            &h.SkinOnly), Lies(&h, &h.WorldWalks), Lies(&h, &h.PanelWalks), Lies(&h, &h.WorldSteps), Lies(&h, &h.WorldHeld), Lies(&h, &h.ClipsN),
+            &h.SkinOnly), Lies(&h, &h.WorldWalks), Lies(&h, &h.PanelWalks), Lies(&h, &h.WorldSteps), Lies(&h, &h.WorldHeld), Lies(&h, &h.ClipsN), Lies(&h,
+            &h.CloaksSwung), Lies(&h, &h.Air), Lies(&h, &h.AirClock),
             sizeof(StepRun), Lies(&n, &n.Clip), Lies(&n, &n.Flags), Lies(&n, &n.Rate), Lies(&n, &n.Prev), Lies(&n, &n.Time), Lies(&n, &n.Blend), Lies(&n, &n.Fade), Lies(&n, &n.PosScale),
             Lies(&n, &n.Done), Lies(&n, &n.Pad0),
             sizeof(StepLook), Lies(&l, &l.Target), Lies(&l, &l.At), Lies(&l, &l.Head), Lies(&l, &l.YawLimit), Lies(&l, &l.PitchLimit), Lies(&l, &l.MaxDist), Lies(&l, &l.Rot), Lies(&l,
@@ -248,6 +254,12 @@ public static unsafe partial class DbAnim
         h->Curved = AnimKnobs.Curves.V;
         h->Eased = AnimKnobs.Crossfade.V;
         h->Driven = ChannelSink != null;
+        h->Cloaks = Dangly.Cloak.V && Dangly.Enabled.V;
+        if (h->Cloaks)
+        {
+            (h->AirClock, Vector3 mean) = DanglyHoistedWind(windy: true);
+            h->Air = mean * Dangly.WindGain.V;
+        }
         _skinView->Quiet = StagePool.Quiet;
     }
 

@@ -47,6 +47,8 @@ enum At {
     Looked,
     Layered,
     After,
+    Cloaked,
+    Draped,
     Cloth,
     Tail,
     Composed,
@@ -192,6 +194,7 @@ impl Steps {
                         // it does not swing out of view either
                         self.head.world_held += 1;
                         self.rate_forget(i);
+                        self.cloak_rests(w, i);
                         j.at = At::Tail;
                         continue;
                     }
@@ -205,7 +208,8 @@ impl Steps {
                 }
                 At::Before => {
                     // a fade begins from what the parts have, so the corrections went before it
-                    if self.head.ask.yes != 0 {
+                    let bared = self.cloak_bare(w, i);
+                    if bared || self.head.ask.yes != 0 {
                         self.moved(w, i);
                     }
                     j.at = At::Runs;
@@ -253,7 +257,7 @@ impl Steps {
                     if j.depth < 0 {
                         return Flow::Done(1);
                     }
-                    j.at = At::Cloth;
+                    j.at = At::Cloaked;
                     // who corrects nothing reads no matrices either, and then only the cloth wants them before the end
                     let wants = self.head.layer == layer::ASKS || self.rows[i].dangly != 0;
                     if j.layered && wants && w.x.lives(j.id) {
@@ -276,6 +280,26 @@ impl Steps {
                     if self.head.ask.yes != 0 {
                         self.moved(w, i);
                     }
+                    j.at = At::Cloaked;
+                }
+                At::Cloaked => {
+                    if self.head.cloaks == 0 {
+                        self.cloak_rests(w, i);
+                        j.at = At::Cloth;
+                        continue;
+                    }
+                    match self.cloak_known(w, i) {
+                        Err(need) => return Flow::Asks(self.wants(w, need)),
+                        Ok(false) => j.at = At::Cloth,
+                        Ok(true) => {
+                            // as the animation has it, where its wearer is now
+                            j.at = At::Draped;
+                            on!(self.one(w, i, cause::STEPPED, how::ALONE));
+                        }
+                    }
+                }
+                At::Draped => {
+                    self.cloak_swings(w, i, j.dt);
                     j.at = At::Cloth;
                 }
                 At::Cloth => {

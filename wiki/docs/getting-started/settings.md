@@ -54,6 +54,14 @@ The game's fonts include the classic bitmap ones: **Classic Dialog**, **Classic 
 
 The FPS overlay shows both numbers, as in `72 FPS (FG: 144 FPS)`: first the frames the game draws, then what reaches your screen. Frame generation pauses by itself in menus, on loading screens and during movies.
 
+## Cloak physics
+
+**Cloak physics** (`dangly.cloak`, off by default, under **Cloth & hair physics**) lets cloaks hang and swing by their own weight. They trail behind a runner, swing in when you stop, follow a turn a moment late, and blow in the wind of the area. Without it, a cloak plays the fixed movements made for each animation.
+
+- **Sitting, kneeling, lying and riding characters keep the game's movements**, and so do characters far from the camera.
+- **Only cloaks with the full set of bones swing**, which is all of the game's own. Some community cloaks have fewer and stay as they are.
+- **A cloak doesn't react to walls or to other characters.** In fast weapon swings an arm, a leg or a long weapon can still touch it.
+
 ## Area change effect
 
 **Area change effect** (`ui.areaswap`, off by default) replaces the loading screen between two areas. The area you leave comes apart, and the one you enter builds up in its place once what is around you is there ([While an area loads](#while-an-area-loads)). The picture keeps moving while the game is busy loading.

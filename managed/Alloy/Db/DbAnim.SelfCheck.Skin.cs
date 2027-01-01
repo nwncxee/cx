@@ -19,6 +19,13 @@ public static unsafe partial class DbAnim
     /// be "root expressed in the mesh's space", which for this chain is a translation of -2 along Z.</summary>
     private static void Skin(Checker check)
     {
+        check.Expect(BoneNameOf("root").Same == 1 && BoneNameOf("Cloak_g").Same == 2 && BoneNameOf("CL1_g").Same == 3 && BoneNameOf("cm1_g").Same == 7
+                     && BoneNameOf("cr4_g").Same == 14 && BoneNameOf("pelvis_g").Same == 15 && BoneNameOf("neck_g").Same == 16 && BoneNameOf("lbicep_g").Same == 17
+                     && BoneNameOf("lforearm_g").Same == 18 && BoneNameOf("rbicep_g").Same == 19 && BoneNameOf("rforearm_g").Same == 20
+                     && BoneNameOf("lthigh_g").Same == 21 && BoneNameOf("lshin_g").Same == 22 && BoneNameOf("lfoot_g").Same == 23
+                     && BoneNameOf("rthigh_g").Same == 24 && BoneNameOf("rshin_g").Same == 25 && BoneNameOf("rfoot_g").Same == 26
+                     && BoneNameOf("lhand_g").Same == 27 && BoneNameOf("rhand_g").Same == 28,
+                     "the bones that Rust knows by number (skins::bone) have those numbers");
         ModelDef m = Chain();
         m.Nodes[2].Kind = NodeKind.Skin;
         m.Nodes[2].Mesh = new MeshDef { Positions = new[] { Vector3.Zero } };

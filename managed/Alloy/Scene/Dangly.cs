@@ -12,7 +12,7 @@ internal static class Dangly
     internal const string MotionAuto = "auto", MotionVanilla = "vanilla";
 
     internal static readonly KnobGroup G;
-    internal static readonly Knob<bool> Enabled, Sway, Swing, Jiggle, Collide;
+    internal static readonly Knob<bool> Enabled, Sway, Swing, Jiggle, Collide, Cloak;
     internal static readonly Knob<string> Motion;
     internal static readonly Knob<float> WindGain, Tilt, Breeze, Cage, Strand, Still;
 
@@ -38,6 +38,9 @@ internal static class Dangly
                           help: "Adds a gentle baseline breeze outdoors so calm areas still show subtle motion. 0 uses only the area's wind. Automatic physics only.").AllowServer();
 
         G.Section("Movement");
+        Cloak = G.Toggle("cloak", "Cloak physics", false,
+                         help: "Cloaks hang, swing and blow by their own weight instead of following the game's fixed animations. "
+                             + "Sitting, kneeling, lying and distant characters keep the animations. Off by default.").AllowServer();
         Strand = G.Slider("strand", "Long hair & tail swing", 0f, 2f, 0.05f, 1f,
                           help: "How freely long hair, braids, and tails swing while moving without clipping through the body. 0 keeps them stiff. Automatic physics only.").AllowServer();
         Cage = G.Slider("cage", "Short cloth & hair range", 0.5f, 4f, 0.1f, 1.5f, tier: Tier.Advanced,
