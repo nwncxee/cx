@@ -188,6 +188,37 @@ fn an_animation_takes_it_over_and_gives_it_back() {
     assert!(t.cell(p).n == 4 && t.air.cloths.part(p).unwrap().form.is_none());
 }
 
+/// Who is made where somebody was whom an animation held hangs by joints from the first frame, and begins in its own shape where it goes the engine's way.
+#[test]
+fn nobody_hangs_on_as_another_did() {
+    let mut t = Town::new(4, 16);
+    let id = t.hang([0.0; 3], vec![strip(3)]);
+    let (p, root) = (t.x.part(id, 1), t.x.part(id, 0));
+    let was = t.x.w.part_pos(p);
+    t.x.set(t.x.w.part_parent, p, root as i32);
+    for auto in [1, 0] {
+        t.view().auto = 1;
+        for _ in 0..4 {
+            t.sways_on(id, FRAME);
+        }
+        t.x.set(t.x.w.part_pos, p, [0.0, 0.0, was[2] + 0.5]);
+        t.sways_on(id, FRAME);
+        let h = t.air.cloths.part(p).unwrap();
+        assert!(h.held && h.fade.as_ref().is_some_and(|f| f.left > 0.0));
+        let w = t.w();
+        t.air.cloths.gone(&w, root, 2);
+        t.air.hears();
+        assert!(t.air.cloths.part(p).is_none());
+
+        t.x.set(t.x.w.part_pos, p, was);
+        t.view().auto = auto;
+        t.sways_on(id, FRAME);
+        let h = t.air.cloths.part(p).unwrap();
+        assert!(!h.held && h.fade.is_none() && (h.cell.n != 0) == (auto != 0));
+        t.air.hears();
+    }
+}
+
 /// Whatever is no number, or too long, or too far: it is a number again as soon as what it was given is.
 #[test]
 fn nothing_of_it_stays_no_number() {

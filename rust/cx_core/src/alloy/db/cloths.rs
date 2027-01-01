@@ -236,7 +236,7 @@ pub struct Hung {
 impl Hung {
     /// Nothing is known of it that would not be the same of any other.
     fn is_bare(&self) -> bool {
-        !self.held && self.cell.n == 0 && self.joints.is_none() && self.stock.is_none() && self.walls.is_none() && self.body.is_none() && self.form.is_none() && self.fade.as_ref().is_none_or(|f| f.left <= 0.0)
+        !self.held && self.cell.n == 0 && self.joints.is_none() && self.stock.is_none() && self.walls.is_none() && self.body.is_none() && self.form.is_none()
     }
 }
 
@@ -473,7 +473,7 @@ impl Cloths {
             if work.rows.get(p).is_some_and(|&at| at != 0) {
                 work.with(p, |work, h| {
                     work.drop_rig(w, p, h);
-                    *h = Hung { held: h.held, rest_for: h.rest_for, fade: h.fade.take(), ..Hung::default() };
+                    *h = Hung::default();
                 });
             }
         }
