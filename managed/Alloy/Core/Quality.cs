@@ -83,6 +83,7 @@ internal static class Quality
         check.Expect(!Post.Tonemap.OnLadder && Post.Tonemap.Default == PostChain.TonemapAces, "post.tonemap: ACES by default");
         check.Expect(!Post.TmKnee.OnLadder && Post.TmKnee.Default == 0.8f, "post.tmknee: 0.8 by default");
         check.Expect(!CX.Alloy.Lighting.Brdf.OnLadder && CX.Alloy.Lighting.Brdf.Default, "light.brdf: on by default");
+        check.Expect(!CX.Alloy.Lighting.Bounce.OnLadder && CX.Alloy.Lighting.Bounce.Default == 0.15f, "light.bounce: 0.15 by default");
         check.Expect(!CX.Alloy.Lighting.Probe.RungValue(0) && !CX.Alloy.Lighting.Ssr.RungValue(0) && !CX.Alloy.Lighting.SsrPlanar.RungValue(0)
           && CX.Alloy.Effects.Halos.RungValue(0) == 0f, "light.probe/ssr/ssrplanar and effects.halos: off at the Low area rung");
         log.Info(check.Ok ? "Quality.SelfCheck: passed" : "Quality.SelfCheck: FAILED");

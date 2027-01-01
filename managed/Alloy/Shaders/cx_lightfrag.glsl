@@ -405,6 +405,10 @@ bool CxPointLight(vec4 pr, vec3 c0, vec3 worldPos, vec3 N,
     ndl = CxWrap(ndlRaw, max(s, uWrapN)) * CxSurfFade(L);
     return true;
 }
+// light.bounce: the ground under a surface the lightmap does not hold sends back a share of the light that reaches it.
+// The ground is taken as a level plane as brightly lit as the surface itself, so a face turned down sees all of it, an
+// upright one half and one turned up none. 0 where it is off, and on a floor, whose walk then pays nothing for it.
+float CxGroundShare(vec3 N, bool on) { float g = on ? uBounce * (0.5 - 0.5 * N.z) : 0.0; return g > 0.01 ? g : 0.0; }
 // The unshadowed diffuse of one light: the wrapped Lambert term plus the stock subsurface leak.
 vec3 CxPointDiffuse(vec3 c, float att, float ndlRaw, float ndl)
 {
@@ -425,6 +429,68 @@ bool CxLightIsStatic(int w)
 }
 int CxLightSet(int w) { return CxLightIsStatic(w) ? (w - 128) / CX_LIGHT_SET - 1 : -1; }
 int CxLightSlot(int w) { return CxLightIsStatic(w) ? w - 256 - CX_LIGHT_SET * (CxLightSet(w) + 1) : w; }
+#if !defined(CX_LIGHT_LITE) && !defined(CX_GLOW_WRITE)
+// How much of the ground a surface looks down on does the lamp reach? Four points round one a step out from it, against
+// the still cube alone: the figure's own shadow is not what keeps a room dark, and one point's answer would draw the
+// edge of a pillar's shadow across a back that faces away from it.
+float CxBounceSeen(int slot, vec3 worldPos, vec3 N)
+{
+    if (slot < 0) return 1.0;
+    vec3 p = worldPos + vec3(N.xy * 0.4, 0.0);
+    return 0.25 * (CxLocalShadowHardStatic(slot, p + vec3(0.6, 0.2, 0.0), N, 0.0, 1.0)
+                 + CxLocalShadowHardStatic(slot, p + vec3(-0.2, 0.6, 0.0), N, 0.0, 1.0)
+                 + CxLocalShadowHardStatic(slot, p + vec3(-0.6, -0.2, 0.0), N, 0.0, 1.0)
+                 + CxLocalShadowHardStatic(slot, p + vec3(0.2, -0.6, 0.0), N, 0.0, 1.0));
+}
+#endif
+/// light.bounce: what the lamps' light on the ground sends back up, `share` of it (CxGroundShare). A walk of its own over
+/// the surface's list, so that the walks that light it carry nothing for it and a frame without it pays one branch. The
+/// two brightest lamps that own a shadow cube get the taps their walls take; the others with one count as behind a wall,
+/// or a corridor's torches would light a back through it.
+vec3 CxLampBounce(float share, vec3 worldPos, vec3 N, float viewDepth, float dfade)
+{
+    uint cl = CxCluster(viewDepth), n = CxListWalk(cl);
+    vec2 at = uAtten.x > 0.0 ? uAtten : vec2(1.0, 1.0);
+    vec3 open = vec3(0.0), rest = vec3(0.0), a = vec3(0.0), b = vec3(0.0);
+    float la = 0.0, lb = 0.0, lc = 0.0;
+    int sa = -1, sb = -1;
+    for (uint k = 0u; k < n; k++)
+    {
+        uint li = CxListIdx(cl, k);
+        vec4 pr = uLights[li * 2u], cs = uLights[li * 2u + 1u];
+        int slot = CxLightSlot(int(cs.w));
+        vec3 d = pr.xyz - worldPos;
+        float dd = dot(d, d), f2 = dd / max(pr.w * pr.w, 1e-8);
+        if (slot == -2 || f2 >= 1.0) continue;   // an ambient-class light is on every side as it is
+        vec3 e = CxLightLinear(cs.rgb);
+        float rw = min(uReach > 0.0 ? uReach * uReach : 1e30, CxReachCut(abs(e)));
+        if (rw <= 0.0 || f2 > rw) continue;
+        float fade = (1.0 - f2) * (rw < 1e29 ? min((rw - f2) / (rw * 0.3), 1.0) : 1.0);
+        if (uFalloff.z != 1.0) fade = pow(max(fade, 0.0), uFalloff.z);
+        if (uBorderColor.w > 0.0) fade *= CxLightFarFade(viewDepth, pr.w, min(rw, 1.0));
+        // How squarely it lights the ground, which a figure's surfaces stand about a metre over: a lamp post almost fully,
+        // a fire on the floor a few steps away hardly at all (and not nothing: the ground next to it is lit well)
+        float ground = clamp((d.z + 0.9) * inversesqrt(max(dd, 1e-4)), 0.2, 1.0);
+        e *= uFalloff.x * fade * ground / (at.x + at.y * f2);
+        if (slot < 0) { open += e; continue; }
+        float l = dot(e, vec3(0.2126, 0.7152, 0.0722));
+        if (l > la) { rest += b; lc = lb; b = a; lb = la; sb = sa; a = e; la = l; sa = slot; }
+        else if (l > lb) { rest += b; lc = lb; b = e; lb = l; sb = slot; }
+        else { rest += e; lc = max(lc, l); }
+    }
+#if !defined(CX_LIGHT_LITE) && !defined(CX_GLOW_WRITE)
+    // Behind a wall a lamp still counts at shadow.floor, the share of it that the walk and the bake let arrive there. The
+    // second lamp's own answer fades in over the third's strength, so that no edge shows where the two change places.
+    if (dfade > 0.0)
+    {
+        float own = clamp((lb - lc) * 4.0 / max(lb, 1e-8), 0.0, 1.0);
+        a *= mix(1.0, mix(uLocalFloor, 1.0, CxBounceSeen(sa, worldPos, N)), dfade);
+        b *= mix(1.0, mix(uLocalFloor, 1.0, own > 0.0 ? own * CxBounceSeen(sb, worldPos, N) : 0.0), dfade);
+        rest *= mix(1.0, uLocalFloor, dfade);
+    }
+#endif
+    return (open + a + b + rest) * share;
+}
 // CX-56: which of the surface's four mover shares is this light's -- its place in the record's pick, 4 = none.
 int CxPickChan(int set, vec4 pick)
 {
@@ -817,6 +883,9 @@ vec3 CxClusteredLightLm(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float on
         float sh = mix(1.0, CxLocalShadowQ(aSlot, worldPos, N, aNdl, onMover, viewDepth, false), dfade);
         acc += aLit * mix(uLocalFloor, 1.0, sh); spec += aSpc * sh;
     }
+    // a creature that fades is rigid parts as well as skin, so onMover would light its head and not its back
+    float gnd = CxGroundShare(N, baked < 0.5);
+    if (gnd > 0.0) acc += CxLampBounce(gnd, worldPos, N, viewDepth, dfade);
     spec *= uDayDim;
     cxAmbWalk = cxAmbWalk * uDayDim + vol;
     return acc * uDayDim + vol;
@@ -1116,6 +1185,8 @@ vec3 CxClusteredLightLm(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float on
     // (the channel shares in y were baked without the floor already)
     lmSub.x *= 1.0 - uLocalFloor;
     // the daylight ratio; lmSub stays in the undimmed units the caller's baked term is compared in
+    float gnd = CxGroundShare(N, baked < 0.5);
+    if (gnd > 0.0) acc += CxLampBounce(gnd, worldPos, N, viewDepth, dfade);
     cxLod = 1.0;   // the walk's last light must not shade a later caller of the shared body (cx_material's film)
     spec *= uDayDim;
     cxAmbWalk *= uDayDim;

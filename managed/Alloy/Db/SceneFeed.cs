@@ -48,8 +48,8 @@ public static class SceneFeed
     /// <summary>The light reaching <paramref name="scene"/>'s focus (<see cref="SceneDb.SceneFocus"/>) --
     /// <c>Scene::GetLightingValueAtFocus</c>'s answer, ported from <c>LightManager::GetEmitterLighting</c>
     /// @0x5c1970: every live local light except those belonging to <paramref name="exclude"/> attenuated
-    /// linearly over its reach, plus the area directional ambient and diffuse back in display space, clamped to
-    /// 1 per channel. <paramref name="exclude"/> may be null (e.g. when the player has no active creature
+    /// linearly over its own radius in its own colour (<see cref="DbInputs.StoredLight"/>), plus the area
+    /// directional ambient and diffuse back in display space, clamped to 1 per channel. <paramref name="exclude"/> may be null (e.g. when the player has no active creature
     /// light); a non-world scene returns its <see cref="SceneDb.SceneAmbient"/> without sampling the world rig.</summary>
     public static Vector3 LightingAt(DbId scene, DbId exclude)
     {
@@ -62,7 +62,6 @@ public static class SceneFeed
         bool hasExclude = SceneDb.Objects.Valid(exclude);
         int n = Math.Min(FrameInputs.LiveLightCount, FrameInputs.LightCount);
         Col<Vector4> posRange = FrameInputs.AreaLightPosRange;
-        Col<Vector3> colour = FrameInputs.AreaLightColor;
         Col<IntPtr> ids = FrameInputs.AreaLightId;
 
         Vector3 c = Vector3.Zero;
@@ -70,9 +69,10 @@ public static class SceneFeed
         {
             if (hasExclude && OwnedBy(LightOwner(ids[k]), exclude)) continue;
             Vector4 pr = posRange[k];
-            if (!RustHost.P18DbSceneLightAtten(pr.X - focus.X, pr.Y - focus.Y, pr.Z - focus.Z, pr.W, out float a))
+            if (!DbInputs.StoredLight(ids[k], out Vector3 colour, out float radius)
+                || !RustHost.P18DbSceneLightAtten(pr.X - focus.X, pr.Y - focus.Y, pr.Z - focus.Z, radius, out float a))
                 continue;
-            c += a * colour[k];
+            c += a * colour;
         }
         if (FrameInputs.HasAreaDiffuse) c += AsStored(FrameInputs.AreaDiffuse);
         if (FrameInputs.HasAreaAmbient) c += AsStored(FrameInputs.AreaAmbient);

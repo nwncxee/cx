@@ -107,13 +107,12 @@ lights	lights of each kind: half as strong, gone, frame 2	4+1: p2 11/5/3 r8 1/0.
 set	lights of each kind: half as strong, gone, frame 2	static 0 dynamic 4 unsettled 0, open 10, set 0 0, re-closed 0+0
 lights	lights of each kind: too bright, frame 1	5: p2 11/5/3 r8 1/0.75/0.5, p4 12/5/3 r8 1/0.75/0.5, p6 14/5/3 r8 1/0.75/0.5, p8 15/5/3 r8 1/0.75/0.5, p10 17/5/3 r24 1/0.5/0.25
 casters	lights of each kind: too bright, frame 1	4: p2 11/5/3 r8 1/0.75/0.5, p6 14/5/3 r8 1/0.75/0.5, p8 15/5/3 r8 1/0.75/0.5, p10 17/5/3 r24 1/0.5/0.25
-terms	lights of each kind: too bright, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 0.25116/0.12558/0.06279
+terms	lights of each kind: too bright, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 0/0/0
 counts	lights of each kind: too bright, frame 1	walked 5 (0 0), in 5 (0), out 0 (0 0 0 0 0), area 0 0
 set	lights of each kind: too bright, frame 1	static 0 dynamic 5 unsettled 0, open 11, set 0 0, re-closed 0+0
 filed	lights of each kind: too bright, frame 1	lights 2 4 6 8 10, emitters , rows 0, spilled 0
 counts	lights of each kind: too bright, frame 2	kept 5 (0 0), in 5 (0), out 0 (0 0 0 0 0), area 0 0
 lights	lights of each kind: darkness, frame 1	6: p2 11/5/3 r8 1/0.75/0.5, p4 12/5/3 r8 1/0.75/0.5, p6 14/5/3 r8 1/0.75/0.5, p8 15/5/3 r8 1/0.75/0.5, p10 17/5/3 r24 1/0.5/0.25, p12 18/5/3 r24 -1/-1/-1
-terms	lights of each kind: darkness, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 0.039529/-0.086051/-0.14884
 counts	lights of each kind: darkness, frame 1	walked 6 (0 0), in 6 (0), out 0 (0 0 0 0 0), area 0 0
 set	lights of each kind: darkness, frame 1	static 0 dynamic 5 unsettled 0, open 12, set 0 0, re-closed 0+0
 filed	lights of each kind: darkness, frame 1	lights 2 4 6 8 10 12, emitters , rows 0, spilled 0
@@ -124,7 +123,7 @@ set	lights of each kind: darkness in one colour, frame 1	static 0 dynamic 5 unse
 filed	lights of each kind: darkness in one colour, frame 1	lights 2 4 6 8 10 12 14, emitters , rows 0, spilled 0
 counts	lights of each kind: darkness in one colour, frame 2	kept 7 (0 0), in 7 (0), out 0 (0 0 0 0 0), area 0 0
 lights	lights of each kind: darkness in one colour, gone, frame 1	6+1: p2 11/5/3 r8 1/0.75/0.5, p4 12/5/3 r8 1/0.75/0.5, p6 14/5/3 r8 1/0.75/0.5, p8 15/5/3 r8 1/0.75/0.5, p10 17/5/3 r24 1/0.5/0.25, p12 18/5/3 r24 -1/-1/-1, p14 19/5/3 r5.714286 0.47619048/-0.23809524/0.47619048
-terms	lights of each kind: darkness in one colour, gone, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading True, at the focus 0.039529/-0.086051/-0.14884
+terms	lights of each kind: darkness in one colour, gone, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading True, at the focus 0/0/0
 counts	lights of each kind: darkness in one colour, gone, frame 1	walked 6 (0 0), in 6 (0), out 0 (0 0 0 0 0), area 0 0
 set	lights of each kind: darkness in one colour, gone, frame 1	static 0 dynamic 5 unsettled 0, open 14, set 0 0, re-closed 0+0
 filed	lights of each kind: darkness in one colour, gone, frame 1	lights 2 4 6 8 10 12, emitters , rows 0, spilled 0
@@ -168,7 +167,7 @@ lights	lights of each kind: of a strength below nothing, frame 2	6+1: p2 11/5/3 
 set	lights of each kind: of a strength below nothing, frame 2	static 0 dynamic 5 unsettled 0, open 27, set 0 0, re-closed 0+0
 lights	lights of each kind: just short of the sun, frame 1	7+1: p2 11/5/3 r8 1/0.75/0.5, p4 12/5/3 r8 1/0.75/0.5, p6 14/5/3 r8 1/0.75/0.5, p8 15/5/3 r8 1/0.75/0.5, p10 17/5/3 r24 1/0.5/0.25, p12 18/5/3 r24 -1/-1/-1, p22 25/5/3 r999.99994 1/0.75/0.5, p14 19/5/3 r1.7142859 0.14285715/-0.071428575/0.14285715
 casters	lights of each kind: just short of the sun, frame 1	5: p2 11/5/3 r8 1/0.75/0.5, p6 14/5/3 r8 1/0.75/0.5, p8 15/5/3 r8 1/0.75/0.5, p10 17/5/3 r24 1/0.5/0.25, p22 25/5/3 r999.99994 1/0.75/0.5
-terms	lights of each kind: just short of the sun, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading True, at the focus 1/0.6447/0.33832
+terms	lights of each kind: just short of the sun, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading True, at the focus 0.97433/0.73075/0.48716
 counts	lights of each kind: just short of the sun, frame 1	walked 11 (0 0), in 7 (0), out 4 (0 1 2 1 0), area 0 0
 set	lights of each kind: just short of the sun, frame 1	static 0 dynamic 6 unsettled 0, open 28, set 0 0, re-closed 0+0
 filed	lights of each kind: just short of the sun, frame 1	lights 2 4 6 8 10 12 14 16 18 20 22, emitters , rows 0, spilled 0
@@ -176,21 +175,21 @@ lights	lights of each kind: just short of the sun, frame 2	7+1: p2 11/5/3 r8 1/0
 set	lights of each kind: just short of the sun, frame 2	static 0 dynamic 6 unsettled 0, open 29, set 0 0, re-closed 0+0
 lights	lights of each kind: just short of the sun, gone, frame 1	6+2: p2 11/5/3 r8 1/0.75/0.5, p4 12/5/3 r8 1/0.75/0.5, p6 14/5/3 r8 1/0.75/0.5, p8 15/5/3 r8 1/0.75/0.5, p10 17/5/3 r24 1/0.5/0.25, p12 18/5/3 r24 -1/-1/-1, p14 19/5/3 r1.1428572 0.0952381/-0.04761905/0.0952381, p22 25/5/3 r952.3809 0.95238096/0.71428573/0.47619048
 casters	lights of each kind: just short of the sun, gone, frame 1	4: p2 11/5/3 r8 1/0.75/0.5, p6 14/5/3 r8 1/0.75/0.5, p8 15/5/3 r8 1/0.75/0.5, p10 17/5/3 r24 1/0.5/0.25
-terms	lights of each kind: just short of the sun, gone, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading True, at the focus 0.039529/-0.086051/-0.14884
+terms	lights of each kind: just short of the sun, gone, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading True, at the focus 0/0/0
 counts	lights of each kind: just short of the sun, gone, frame 1	walked 10 (0 0), in 6 (0), out 4 (0 1 2 1 0), area 0 0
 set	lights of each kind: just short of the sun, gone, frame 1	static 0 dynamic 5 unsettled 0, open 30, set 0 0, re-closed 0+0
 filed	lights of each kind: just short of the sun, gone, frame 1	lights 2 4 6 8 10 12 14 16 18 20, emitters , rows 0, spilled 0
 lights	lights of each kind: just short of the sun, gone, frame 2	6+2: p2 11/5/3 r8 1/0.75/0.5, p4 12/5/3 r8 1/0.75/0.5, p6 14/5/3 r8 1/0.75/0.5, p8 15/5/3 r8 1/0.75/0.5, p10 17/5/3 r24 1/0.5/0.25, p12 18/5/3 r24 -1/-1/-1, p14 19/5/3 r0.8571429 0.071428575/-0.035714287/0.071428575, p22 25/5/3 r904.76184 0.9047619/0.67857146/0.45238096
 set	lights of each kind: just short of the sun, gone, frame 2	static 0 dynamic 5 unsettled 0, open 31, set 0 0, re-closed 0+0
 lights	lights of each kind: as far as the area's, frame 1	6+2: p2 11/5/3 r8 1/0.75/0.5, p4 12/5/3 r8 1/0.75/0.5, p6 14/5/3 r8 1/0.75/0.5, p8 15/5/3 r8 1/0.75/0.5, p10 17/5/3 r24 1/0.5/0.25, p12 18/5/3 r24 -1/-1/-1, p14 19/5/3 r0.5714286 0.04761905/-0.023809524/0.04761905, p22 25/5/3 r857.1428 0.85714287/0.64285713/0.42857143
-terms	lights of each kind: as far as the area's, frame 1	scene this, ambient none (0/0/0), diffuse 0.047366/0.21764/1 from 0.97576267/0.18764666/0.112587996, sun none (0/0/0), fading True, at the focus 0.28953/0.41395/0.85116
+terms	lights of each kind: as far as the area's, frame 1	scene this, ambient none (0/0/0), diffuse 0.047366/0.21764/1 from 0.97576267/0.18764666/0.112587996, sun none (0/0/0), fading True, at the focus 0.25/0.5/1
 counts	lights of each kind: as far as the area's, frame 1	walked 11 (0 0), in 6 (0), out 4 (0 1 2 1 0), area 0 1
 set	lights of each kind: as far as the area's, frame 1	static 0 dynamic 5 unsettled 0, open 32, set 0 0, re-closed 0+0
 filed	lights of each kind: as far as the area's, frame 1	lights 2 4 6 8 10 12 14 16 18 20 22, emitters , rows 0, spilled 0
 lights	lights of each kind: as far as the area's, frame 2	6+2: p2 11/5/3 r8 1/0.75/0.5, p4 12/5/3 r8 1/0.75/0.5, p6 14/5/3 r8 1/0.75/0.5, p8 15/5/3 r8 1/0.75/0.5, p10 17/5/3 r24 1/0.5/0.25, p12 18/5/3 r24 -1/-1/-1, p14 19/5/3 r0.2857143 0.023809524/-0.011904762/0.023809524, p22 25/5/3 r809.52374 0.8095238/0.60714287/0.4047619
 set	lights of each kind: as far as the area's, frame 2	static 0 dynamic 5 unsettled 0, open 33, set 0 0, re-closed 0+0
 lights	lights of each kind: the sun, frame 1	6+1: p2 11/5/3 r8 1/0.75/0.5, p4 12/5/3 r8 1/0.75/0.5, p6 14/5/3 r8 1/0.75/0.5, p8 15/5/3 r8 1/0.75/0.5, p10 17/5/3 r24 1/0.5/0.25, p12 18/5/3 r24 -1/-1/-1, p22 25/5/3 r761.9047 0.7619048/0.5714286/0.3809524
-terms	lights of each kind: the sun, frame 1	scene this, ambient none (0/0/0), diffuse 1/0.53105/0.21764 from 0.9774657/0.18101215/0.10860729, sun -0.9774657/-0.18101215/-0.10860729, fading True, at the focus 1/0.66395/0.35116
+terms	lights of each kind: the sun, frame 1	scene this, ambient none (0/0/0), diffuse 1/0.53105/0.21764 from 0.9774657/0.18101215/0.10860729, sun -0.9774657/-0.18101215/-0.10860729, fading True, at the focus 1/0.75/0.5
 counts	lights of each kind: the sun, frame 1	walked 12 (0 0), in 6 (0), out 4 (0 1 2 1 0), area 0 2
 set	lights of each kind: the sun, frame 1	static 0 dynamic 5 unsettled 0, open 34, set 0 0, re-closed 0+0
 filed	lights of each kind: the sun, frame 1	lights 2 4 6 8 10 12 14 16 18 20 22 24, emitters , rows 0, spilled 0
@@ -204,7 +203,7 @@ filed	lights of each kind: the area's ambient, frame 1	lights 2 4 6 8 10 12 14 1
 lights	lights of each kind: the area's ambient, frame 2	6+1: p2 11/5/3 r8 1/0.75/0.5, p4 12/5/3 r8 1/0.75/0.5, p6 14/5/3 r8 1/0.75/0.5, p8 15/5/3 r8 1/0.75/0.5, p10 17/5/3 r24 1/0.5/0.25, p12 18/5/3 r24 -1/-1/-1, p22 25/5/3 r619.0476 0.61904764/0.46428573/0.30952382
 set	lights of each kind: the area's ambient, frame 2	static 0 dynamic 5 unsettled 0, open 37, set 0 0, re-closed 0+0
 lights	lights of each kind: the area's ambient, gone, frame 1	6+1: p2 11/5/3 r8 1/0.75/0.5, p4 12/5/3 r8 1/0.75/0.5, p6 14/5/3 r8 1/0.75/0.5, p8 15/5/3 r8 1/0.75/0.5, p10 17/5/3 r24 1/0.5/0.25, p12 18/5/3 r24 -1/-1/-1, p22 25/5/3 r571.4286 0.5714286/0.42857146/0.2857143
-terms	lights of each kind: the area's ambient, gone, frame 1	scene this, ambient none (0.047366/0.21764/1), diffuse 1/0.53105/0.21764 from 0.9774657/0.18101215/0.10860729, sun -0.9774657/-0.18101215/-0.10860729, fading True, at the focus 1/0.66395/0.35116
+terms	lights of each kind: the area's ambient, gone, frame 1	scene this, ambient none (0.047366/0.21764/1), diffuse 1/0.53105/0.21764 from 0.9774657/0.18101215/0.10860729, sun -0.9774657/-0.18101215/-0.10860729, fading True, at the focus 1/0.75/0.5
 counts	lights of each kind: the area's ambient, gone, frame 1	walked 12 (0 0), in 6 (0), out 4 (0 1 2 1 0), area 0 2
 set	lights of each kind: the area's ambient, gone, frame 1	static 0 dynamic 5 unsettled 0, open 38, set 0 0, re-closed 0+0
 filed	lights of each kind: the area's ambient, gone, frame 1	lights 2 4 6 8 10 12 14 16 18 20 22 24, emitters , rows 0, spilled 0
@@ -230,7 +229,7 @@ lights	lights of each kind: all of them on one that stands, frame 3	18+1: p28 3/
 set	lights of each kind: all of them on one that stands, frame 3	static 0 dynamic 21 unsettled 0, open 43, set 0 0, re-closed 0+0
 lights	lights of each kind: it goes, frame 1	7+12: p2 11/5/3 r8 1/0.75/0.5, p4 12/5/3 r8 1/0.75/0.5, p6 14/5/3 r8 1/0.75/0.5, p8 15/5/3 r8 1/0.75/0.5, p10 17/5/3 r24 1/0.5/0.25, p12 18/5/3 r24 -1/-1/-1, p26 29/5/3 r1 1/1/1, p22 25/5/3 r238.09523 0.23809524/0.17857143/0.11904762, p28 3/4/5 r7.6190476 0.95238096/0.71428573/0.47619048, p29 3/4/5 r7.6190476 0.95238096/0.71428573/0.47619048, p30 3/4/5 r5.714286 0.23809524/0.47619048/0.95238096 a, p31 3/4/5 r7.6190476 0.95238096/0.71428573/0.47619048, p32 3/4/5 r7.6190476 0.95238096/0.71428573/0.47619048, p33 3/4/5 r3.8095238 0.95238096/0.71428573/0.47619048, p34 3/4/5 r22.857143 0.95238096/0.47619048/0.23809524, p35 3/4/5 r22.857143 -0.95238096/-0.95238096/-0.95238096, p36 3/4/5 r5.714286 0.47619048/-0.23809524/0.47619048, p42 3/4/5 r952.3809 0.95238096/0.71428573/0.47619048, p46 3/4/5 r0.95238096 0.95238096/0.95238096/0.95238096
 casters	lights of each kind: it goes, frame 1	5: p2 11/5/3 r8 1/0.75/0.5, p6 14/5/3 r8 1/0.75/0.5, p8 15/5/3 r8 1/0.75/0.5, p10 17/5/3 r24 1/0.5/0.25, p26 29/5/3 r1 1/1/1
-terms	lights of each kind: it goes, frame 1	scene this, ambient none (0.047366/0.21764/1), diffuse 1/0.53105/0.21764 from 0.9774657/0.18101215/0.10860729, sun -0.9774657/-0.18101215/-0.10860729, fading True, at the focus 1/0.66395/0.35116
+terms	lights of each kind: it goes, frame 1	scene this, ambient none (0.047366/0.21764/1), diffuse 1/0.53105/0.21764 from 0.9774657/0.18101215/0.10860729, sun -0.9774657/-0.18101215/-0.10860729, fading True, at the focus 1/0.75/0.5
 counts	lights of each kind: it goes, frame 1	walked 13 (0 0), in 7 (0), out 4 (0 1 2 1 0), area 0 2
 set	lights of each kind: it goes, frame 1	static 0 dynamic 6 unsettled 0, open 44, set 0 0, re-closed 0+0
 filed	lights of each kind: it goes, frame 1	lights 2 4 6 8 10 12 14 16 18 20 22 24 26, emitters , rows 0, spilled 0
@@ -678,12 +677,11 @@ lights	a flame: carried about: again, frame 3	3: p2 10/10/2 r8 0.6790104/0.50925
 casters	a flame: carried about: again, frame 3	3: p2 10/10/2 r8 0.6790104/0.5092578/0.3395052, p4 15/10/2 r8 0.7490981/0.5618236/0.37454906, p6 20/10/2 r8 1/0.75/0.5
 lights	a flame: carried about: past its pulse, frame 1	3: p2 10/10/2 r20 0.85885423/0.64414066/0.42942712, p4 15/10/2 r8 0.767815/0.5758612/0.3839075, p6 20/10/2 r8 1/0.75/0.5
 casters	a flame: carried about: past its pulse, frame 1	3: p2 10/10/2 r20 0.85885423/0.64414066/0.42942712, p4 15/10/2 r8 0.767815/0.5758612/0.3839075, p6 20/10/2 r8 1/0.75/0.5
-terms	a flame: carried about: past its pulse, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 0.24551/0.18413/0.12275
+terms	a flame: carried about: past its pulse, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 0.28586/0.21439/0.14293
 counts	a flame: carried about: past its pulse, frame 1	walked 3 (0 0), in 3 (0), out 0 (0 0 0 0 0), area 0 0
 set	a flame: carried about: past its pulse, frame 1	static 0 dynamic 3 unsettled 0, open 7, set 0 0, re-closed 0+0
 lights	a flame: carried about: past its pulse, frame 2	3: p2 10/10/2 r20 0.87692195/0.6576915/0.43846098, p4 15/10/2 r8 0.7891139/0.5918354/0.39455694, p6 20/10/2 r8 1/0.75/0.5
 casters	a flame: carried about: past its pulse, frame 2	3: p2 10/10/2 r20 0.87692195/0.6576915/0.43846098, p4 15/10/2 r8 0.7891139/0.5918354/0.39455694, p6 20/10/2 r8 1/0.75/0.5
-terms	a flame: carried about: past its pulse, frame 2	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 0.25067/0.18801/0.12534
 counts	a flame: carried about: past its pulse, frame 2	kept 3 (0 0), in 3 (0), out 0 (0 0 0 0 0), area 0 0
 lights	a flame: carried about: too bright, frame 1	3: p2 10/10/2 r9.373777 1/0.3333333/0.16666666, p4 15/10/2 r8 0.8209346/0.61570096/0.4104673, p6 20/10/2 r8 1/0.75/0.5
 casters	a flame: carried about: too bright, frame 1	3: p2 10/10/2 r9.373777 1/0.3333333/0.16666666, p4 15/10/2 r8 0.8209346/0.61570096/0.4104673, p6 20/10/2 r8 1/0.75/0.5
@@ -806,12 +804,11 @@ lights	a flame: standing: again, frame 3	3: p2 10/10/2 r8 0.7631168/0.57233757/0
 casters	a flame: standing: again, frame 3	3: p2 10/10/2 r8 0.7631168/0.57233757/0.3815584, p4 15/10/2 r8 0.580543/0.43540722/0.2902715, p6 20/10/2 r8 1/0.75/0.5
 lights	a flame: standing: past its pulse, frame 1	3: p6 20/10/2 r8 1/0.75/0.5, p2 10/10/2 r20 0.87124187/0.6534314/0.43562093, p4 15/10/2 r8 0.6802354/0.51017654/0.3401177
 casters	a flame: standing: past its pulse, frame 1	3: p6 20/10/2 r8 1/0.75/0.5, p2 10/10/2 r20 0.87124187/0.6534314/0.43562093, p4 15/10/2 r8 0.6802354/0.51017654/0.3401177
-terms	a flame: standing: past its pulse, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 0.24905/0.18679/0.12453
+terms	a flame: standing: past its pulse, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 0.28586/0.21439/0.14293
 counts	a flame: standing: past its pulse, frame 1	walked 3 (0 0), in 3 (0), out 0 (0 0 0 0 0), area 0 0
 set	a flame: standing: past its pulse, frame 1	static 0 dynamic 3 unsettled 0, open 18, set 0 0, re-closed 0+0
 lights	a flame: standing: past its pulse, frame 2	3: p6 20/10/2 r8 1/0.75/0.5, p2 10/10/2 r20 0.86889744/0.6516731/0.43444872, p4 15/10/2 r8 0.75243646/0.56432736/0.37621823
 casters	a flame: standing: past its pulse, frame 2	3: p6 20/10/2 r8 1/0.75/0.5, p2 10/10/2 r20 0.86889744/0.6516731/0.43444872, p4 15/10/2 r8 0.75243646/0.56432736/0.37621823
-terms	a flame: standing: past its pulse, frame 2	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 0.24838/0.18629/0.12419
 counts	a flame: standing: past its pulse, frame 2	kept 3 (0 0), in 3 (0), out 0 (0 0 0 0 0), area 0 0
 lights	a flame: standing: too bright, frame 1	3: p6 20/10/2 r8 1/0.75/0.5, p2 10/10/2 r9.035625 1/0.33333334/0.16666667, p4 15/10/2 r8 0.7836393/0.58772945/0.39181966
 casters	a flame: standing: too bright, frame 1	3: p6 20/10/2 r8 1/0.75/0.5, p2 10/10/2 r9.035625 1/0.33333334/0.16666667, p4 15/10/2 r8 0.7836393/0.58772945/0.39181966
@@ -1526,118 +1523,96 @@ set	tiles: light 1 is posed, frame 1	static 0 dynamic 8 unsettled 0, open 7, set
 counts	tiles: light 1 is posed, frame 2	kept 4 (4 4), in 4 (0), out 0 (0 0 0 0 0), area 0 0
 lights	tiles: two flames, frame 1	6: t1 17/15/3 r3 1/0.9/0.8 a, t2 13/15/3 r3 1/1/1 a, t3 25/17/3 r9 1/0.9/0.8 a, t4 25/13/3 r9 1/0.9/0.8 a, p34 0/0/0 r8 0.84376955/0.63282716/0.42188478, p36 0/0/0 r8 1/0.75/0.5
 casters	tiles: two flames, frame 1	2: p34 0/0/0 r8 0.84376955/0.63282716/0.42188478, p36 0/0/0 r8 1/0.75/0.5
-terms	tiles: two flames, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 1/1/0.92188
+terms	tiles: two flames, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 1/1/1
 counts	tiles: two flames, frame 1	walked 6 (4 4), in 6 (0), out 0 (0 0 0 0 0), area 0 0
 set	tiles: two flames, frame 1	static 0 dynamic 6 unsettled 0, open 8, set 0 0, re-closed 0+0
 filed	tiles: two flames, frame 1	lights 6 7 22 23 34 36, emitters , rows 4, spilled 0
 lights	tiles: two flames, frame 2	6: t1 17/15/3 r3 1/0.9/0.8 a, t2 13/15/3 r3 1/1/1 a, t3 25/17/3 r9 1/0.9/0.8 a, t4 25/13/3 r9 1/0.9/0.8 a, p34 0/0/0 r8 0.859723/0.6447922/0.4298615, p36 0/0/0 r8 1/0.75/0.5
 casters	tiles: two flames, frame 2	2: p34 0/0/0 r8 0.859723/0.6447922/0.4298615, p36 0/0/0 r8 1/0.75/0.5
-terms	tiles: two flames, frame 2	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 1/1/0.92986
 counts	tiles: two flames, frame 2	kept 6 (4 4), in 6 (0), out 0 (0 0 0 0 0), area 0 0
 lights	tiles: two flames, frame 3	6: t1 17/15/3 r3 1/0.9/0.8 a, t2 13/15/3 r3 1/1/1 a, t3 25/17/3 r9 1/0.9/0.8 a, t4 25/13/3 r9 1/0.9/0.8 a, p34 0/0/0 r8 0.87870115/0.65902585/0.43935058, p36 0/0/0 r8 1/0.75/0.5
 casters	tiles: two flames, frame 3	2: p34 0/0/0 r8 0.87870115/0.65902585/0.43935058, p36 0/0/0 r8 1/0.75/0.5
-terms	tiles: two flames, frame 3	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 1/1/0.93935
 lights	tiles: taken away, frame 1	6: t1 17/15/3 r3 1/0.9/0.8 a, t2 13/15/3 r3 1/1/1 a, t3 25/17/3 r9 1/0.9/0.8 a, t4 25/13/3 r9 1/0.9/0.8 a, p34 0/0/0 r8 0.88995993/0.66747/0.44497997, p36 0/0/0 r8 1/0.75/0.5
 casters	tiles: taken away, frame 1	2: p34 0/0/0 r8 0.88995993/0.66747/0.44497997, p36 0/0/0 r8 1/0.75/0.5
-terms	tiles: taken away, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 1/1/0.94498
 lights	tiles: taken away, frame 2	6: t1 17/15/3 r3 1/0.9/0.8 a, t2 13/15/3 r3 1/1/1 a, t3 25/17/3 r9 1/0.9/0.8 a, t4 25/13/3 r9 1/0.9/0.8 a, p34 0/0/0 r8 0.8860303/0.66452277/0.44301516, p36 0/0/0 r8 1/0.75/0.5
 casters	tiles: taken away, frame 2	2: p34 0/0/0 r8 0.8860303/0.66452277/0.44301516, p36 0/0/0 r8 1/0.75/0.5
-terms	tiles: taken away, frame 2	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 1/1/0.94302
 lights	tiles: taken away, frame 3	6: t1 17/15/3 r3 1/0.9/0.8 a, t2 13/15/3 r3 1/1/1 a, t3 25/17/3 r9 1/0.9/0.8 a, t4 25/13/3 r9 1/0.9/0.8 a, p34 0/0/0 r8 0.86609703/0.6495728/0.43304852, p36 0/0/0 r8 1/0.75/0.5
 casters	tiles: taken away, frame 3	2: p34 0/0/0 r8 0.86609703/0.6495728/0.43304852, p36 0/0/0 r8 1/0.75/0.5
-terms	tiles: taken away, frame 3	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 1/1/0.93305
 lights	tiles: another tile in its place, frame 1	6: t1 13/13/2 r9 1/0.9/0.8 a, t2 14/14/3 r9 1/0.9/0.8 a, t3 25/17/3 r9 1/0.9/0.8 a, t4 25/13/3 r9 1/0.9/0.8 a, p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.83634436/0.6272583/0.41817218
 casters	tiles: another tile in its place, frame 1	2: p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.83634436/0.6272583/0.41817218
-terms	tiles: another tile in its place, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 1/1/0.91817
 counts	tiles: another tile in its place, frame 1	walked 6 (4 4), in 6 (0), out 0 (0 0 0 0 0), area 0 0
 set	tiles: another tile in its place, frame 1	static 0 dynamic 6 unsettled 0, open 1, set 0 0, re-closed 0+0
 filed	tiles: another tile in its place, frame 1	lights 36 34 22 23 38 39, emitters , rows 4, spilled 0
 lights	tiles: another tile in its place, frame 2	6: t1 13/13/2 r9 1/0.9/0.8 a, t2 14/14/3 r9 1/0.9/0.8 a, t3 25/17/3 r9 1/0.9/0.8 a, t4 25/13/3 r9 1/0.9/0.8 a, p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.8071376/0.60535324/0.4035688
 casters	tiles: another tile in its place, frame 2	2: p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.8071376/0.60535324/0.4035688
-terms	tiles: another tile in its place, frame 2	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 1/1/0.90357
 counts	tiles: another tile in its place, frame 2	kept 6 (4 4), in 6 (0), out 0 (0 0 0 0 0), area 0 0
 lights	tiles: another tile in its place, frame 3	6: t1 13/13/2 r9 1/0.9/0.8 a, t2 14/14/3 r9 1/0.9/0.8 a, t3 25/17/3 r9 1/0.9/0.8 a, t4 25/13/3 r9 1/0.9/0.8 a, p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.78841835/0.5913138/0.39420918
 casters	tiles: another tile in its place, frame 3	2: p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.78841835/0.5913138/0.39420918
-terms	tiles: another tile in its place, frame 3	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 1/1/0.89421
 lights	tiles: another tile in its place, frame 4	6: t1 13/13/2 r9 1/0.9/0.8 a, t2 14/14/3 r9 1/0.9/0.8 a, t3 25/17/3 r9 1/0.9/0.8 a, t4 25/13/3 r9 1/0.9/0.8 a, p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.78552157/0.5891412/0.39276078
 casters	tiles: another tile in its place, frame 4	2: p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.78552157/0.5891412/0.39276078
-terms	tiles: another tile in its place, frame 4	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 1/1/0.89276
 lights	tiles: another tile in its place, frame 5	6: t1 13/13/2 r9 1/0.9/0.8 a, t2 14/14/3 r9 1/0.9/0.8 a, t3 25/17/3 r9 1/0.9/0.8 a, t4 25/13/3 r9 1/0.9/0.8 a, p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.7973644/0.5980233/0.3986822
 casters	tiles: another tile in its place, frame 5	2: p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.7973644/0.5980233/0.3986822
-terms	tiles: another tile in its place, frame 5	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 1/1/0.89868
 lights	tiles: one is deleted, frame 1	4+2: t1 13/13/2 r9 1/0.9/0.8 a, t2 14/14/3 r9 1/0.9/0.8 a, p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.8177493/0.613312/0.40887466, t3 25/17/3 r6.75 0.75/0.67499995/0.6 a, t4 25/13/3 r6.75 0.75/0.67499995/0.6 a
 casters	tiles: one is deleted, frame 1	2: p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.8177493/0.613312/0.40887466
-terms	tiles: one is deleted, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading True, at the focus 1/1/0.90887
+terms	tiles: one is deleted, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading True, at the focus 1/1/1
 counts	tiles: one is deleted, frame 1	walked 4 (2 2), in 4 (0), out 0 (0 0 0 0 0), area 0 0
 set	tiles: one is deleted, frame 1	static 0 dynamic 4 unsettled 0, open 2, set 0 0, re-closed 0+0
 filed	tiles: one is deleted, frame 1	lights 36 34 39 38, emitters , rows 2, spilled 0
 lights	tiles: one is deleted, frame 2	4+2: t1 13/13/2 r9 1/0.9/0.8 a, t2 14/14/3 r9 1/0.9/0.8 a, p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.8389792/0.6292344/0.4194896, t3 25/17/3 r4.5 0.5/0.45/0.4 a, t4 25/13/3 r4.5 0.5/0.45/0.4 a
 casters	tiles: one is deleted, frame 2	2: p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.8389792/0.6292344/0.4194896
-terms	tiles: one is deleted, frame 2	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading True, at the focus 1/1/0.91949
 set	tiles: one is deleted, frame 2	static 0 dynamic 4 unsettled 0, open 3, set 0 0, re-closed 0+0
 lights	tiles: one is deleted, frame 3	4+2: t1 13/13/2 r9 1/0.9/0.8 a, t2 14/14/3 r9 1/0.9/0.8 a, p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.85586/0.641895/0.42793, t3 25/17/3 r2.25 0.25/0.225/0.2 a, t4 25/13/3 r2.25 0.25/0.225/0.2 a
 casters	tiles: one is deleted, frame 3	2: p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.85586/0.641895/0.42793
-terms	tiles: one is deleted, frame 3	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading True, at the focus 1/1/0.92793
 set	tiles: one is deleted, frame 3	static 0 dynamic 8 unsettled 0, open 3, set 0 0, re-closed 0+0
 lights	tiles: one is deleted, frame 4	4: t1 13/13/2 r9 1/0.9/0.8 a, t2 14/14/3 r9 1/0.9/0.8 a, p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.8680359/0.65102696/0.43401796
 casters	tiles: one is deleted, frame 4	2: p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.8680359/0.65102696/0.43401796
-terms	tiles: one is deleted, frame 4	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 1/1/0.93402
+terms	tiles: one is deleted, frame 4	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 1/1/1
 set	tiles: one is deleted, frame 4	static 0 dynamic 12 unsettled 0, open 3, set 0 0, re-closed 0+0
 lights	tiles: one is deleted, frame 5	4: t1 13/13/2 r9 1/0.9/0.8 a, t2 14/14/3 r9 1/0.9/0.8 a, p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.8794985/0.65962386/0.43974924
 casters	tiles: one is deleted, frame 5	2: p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.8794985/0.65962386/0.43974924
-terms	tiles: one is deleted, frame 5	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 1/1/0.93975
 counts	tiles: one is deleted, frame 5	kept 4 (2 2), in 4 (0), out 0 (0 0 0 0 0), area 0 0
 lights	tiles: one of the border, frame 1	6: t1 13/13/2 r9 1/0.9/0.8 a, t2 14/14/3 r9 1/0.9/0.8 a, p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.89559627/0.6716972/0.44779813, p22 27/15/3 r9 1/0.9/0.8, p23 23/15/3 r9 1/0.9/0.8
 casters	tiles: one of the border, frame 1	4: p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.89559627/0.6716972/0.44779813, p22 27/15/3 r9 1/0.9/0.8, p23 23/15/3 r9 1/0.9/0.8
-terms	tiles: one of the border, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 1/1/0.9478
 counts	tiles: one of the border, frame 1	walked 6 (2 2), in 6 (0), out 0 (0 0 0 0 0), area 0 0
 set	tiles: one of the border, frame 1	static 0 dynamic 6 unsettled 0, open 4, set 0 0, re-closed 0+0
 filed	tiles: one of the border, frame 1	lights 36 34 39 38 22 23, emitters , rows 2, spilled 0
 lights	tiles: one of the border, frame 2	6: t1 13/13/2 r9 1/0.9/0.8 a, t2 14/14/3 r9 1/0.9/0.8 a, p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.91917384/0.6893804/0.45958692, p22 27/15/3 r9 1/0.9/0.8, p23 23/15/3 r9 1/0.9/0.8
 casters	tiles: one of the border, frame 2	4: p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.91917384/0.6893804/0.45958692, p22 27/15/3 r9 1/0.9/0.8, p23 23/15/3 r9 1/0.9/0.8
-terms	tiles: one of the border, frame 2	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 1/1/0.95959
 counts	tiles: one of the border, frame 2	kept 6 (2 2), in 6 (0), out 0 (0 0 0 0 0), area 0 0
 lights	tiles: one in a panel, frame 1	6: t1 13/13/2 r9 1/0.9/0.8 a, t2 14/14/3 r9 1/0.9/0.8 a, p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.9479404/0.7109553/0.4739702, p22 27/15/3 r9 1/0.9/0.8, p23 23/15/3 r9 1/0.9/0.8
 casters	tiles: one in a panel, frame 1	4: p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.9479404/0.7109553/0.4739702, p22 27/15/3 r9 1/0.9/0.8, p23 23/15/3 r9 1/0.9/0.8
-terms	tiles: one in a panel, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 1/1/0.97397
 counts	tiles: one in a panel, frame 1	walked 6 (2 4), in 6 (0), out 0 (0 0 0 0 0), area 0 0
 set	tiles: one in a panel, frame 1	static 0 dynamic 6 unsettled 0, open 5, set 0 0, re-closed 0+0
 filed	tiles: one in a panel, frame 1	lights 36 34 39 38 22 23 6 7, emitters , rows 4, spilled 0
 lights	tiles: one in a panel, frame 2	6: t1 13/13/2 r9 1/0.9/0.8 a, t2 14/14/3 r9 1/0.9/0.8 a, p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.97455996/0.73091996/0.48727998, p22 27/15/3 r9 1/0.9/0.8, p23 23/15/3 r9 1/0.9/0.8
 casters	tiles: one in a panel, frame 2	4: p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.97455996/0.73091996/0.48727998, p22 27/15/3 r9 1/0.9/0.8, p23 23/15/3 r9 1/0.9/0.8
-terms	tiles: one in a panel, frame 2	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 1/1/0.98728
 counts	tiles: one in a panel, frame 2	kept 6 (2 4), in 6 (0), out 0 (0 0 0 0 0), area 0 0
 lights	tiles: the world's go, frame 1	2+4: p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.98957455/0.74218094/0.49478728, t1 13/13/2 r6.75 0.75/0.67499995/0.6 a, t2 14/14/3 r6.75 0.75/0.67499995/0.6 a, p22 27/15/3 r6.75 0.75/0.67499995/0.6, p23 23/15/3 r6.75 0.75/0.67499995/0.6
 casters	tiles: the world's go, frame 1	2: p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.98957455/0.74218094/0.49478728
-terms	tiles: the world's go, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading True, at the focus 1/1/0.99479
+terms	tiles: the world's go, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading True, at the focus 1/1/1
 counts	tiles: the world's go, frame 1	walked 2 (0 2), in 2 (0), out 0 (0 0 0 0 0), area 0 0
 set	tiles: the world's go, frame 1	static 0 dynamic 2 unsettled 0, open 6, set 0 0, re-closed 0+0
 filed	tiles: the world's go, frame 1	lights 36 34 6 7, emitters , rows 2, spilled 0
 lights	tiles: the world's go, frame 2	2+4: p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.9858079/0.7393559/0.49290395, t1 13/13/2 r4.5 0.5/0.45/0.4 a, t2 14/14/3 r4.5 0.5/0.45/0.4 a, p22 27/15/3 r4.5 0.5/0.45/0.4, p23 23/15/3 r4.5 0.5/0.45/0.4
 casters	tiles: the world's go, frame 2	2: p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.9858079/0.7393559/0.49290395
-terms	tiles: the world's go, frame 2	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading True, at the focus 1/1/0.9929
 set	tiles: the world's go, frame 2	static 0 dynamic 2 unsettled 0, open 7, set 0 0, re-closed 0+0
 lights	tiles: the world's go, frame 3	2+4: p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.96208966/0.7215673/0.48104483, t1 13/13/2 r2.25 0.25/0.225/0.2 a, t2 14/14/3 r2.25 0.25/0.225/0.2 a, p22 27/15/3 r2.25 0.25/0.225/0.2, p23 23/15/3 r2.25 0.25/0.225/0.2
 casters	tiles: the world's go, frame 3	2: p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.96208966/0.7215673/0.48104483
-terms	tiles: the world's go, frame 3	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading True, at the focus 1/1/0.98104
 set	tiles: the world's go, frame 3	static 0 dynamic 4 unsettled 0, open 7, set 0 0, re-closed 0+0
 lights	tiles: the world's go, frame 4	2: p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.92440534/0.693304/0.46220267
 casters	tiles: the world's go, frame 4	2: p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.92440534/0.693304/0.46220267
-terms	tiles: the world's go, frame 4	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 1/1/0.9622
+terms	tiles: the world's go, frame 4	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 1/1/1
 set	tiles: the world's go, frame 4	static 0 dynamic 6 unsettled 0, open 7, set 0 0, re-closed 0+0
 lights	tiles: the world's go, frame 5	2: p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.88379663/0.66284746/0.44189832
 casters	tiles: the world's go, frame 5	2: p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.88379663/0.66284746/0.44189832
-terms	tiles: the world's go, frame 5	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 1/1/0.9419
 counts	tiles: the world's go, frame 5	kept 2 (0 2), in 2 (0), out 0 (0 0 0 0 0), area 0 0
 lights	tiles: all go, frame 1	2: p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.85190797/0.638931/0.42595398
 casters	tiles: all go, frame 1	2: p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.85190797/0.638931/0.42595398
-terms	tiles: all go, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 1/1/0.92595
 counts	tiles: all go, frame 1	walked 2 (0 0), in 2 (0), out 0 (0 0 0 0 0), area 0 0
 set	tiles: all go, frame 1	static 0 dynamic 2 unsettled 0, open 8, set 0 0, re-closed 0+0
 filed	tiles: all go, frame 1	lights 36 34, emitters , rows 0, spilled 0
 lights	tiles: all go, frame 2	2: p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.8362263/0.6271697/0.41811314
 casters	tiles: all go, frame 2	2: p36 0/0/0 r8 1/0.75/0.5, p34 0/0/0 r8 0.8362263/0.6271697/0.41811314
-terms	tiles: all go, frame 2	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 1/1/0.91811
 counts	tiles: all go, frame 2	kept 2 (0 0), in 2 (0), out 0 (0 0 0 0 0), area 0 0
 lights	tiles: everybody leaves, frame 1	0+2: p36 0/0/0 r6 0.75/0.5625/0.375, p34 0/0/0 r6 0.6271697/0.4703773/0.31358486
 casters	tiles: everybody leaves, frame 1	0: 
@@ -3011,7 +2986,6 @@ lights	switches: none, frame 4	5: p2 10/10/2 r8 1/0.75/0.5 s, p4 20/10/2 r16 1/0
 casters	switches: none, frame 4	5: p2 10/10/2 r8 1/0.75/0.5, p4 20/10/2 r16 1/0.5/0.25, p6 30/10/2 r8 1/0.75/0.5, p8 40/10/2 r8 0.84061444/0.63046086/0.42030722, p10 13/14/2 r8 1/0.75/0.5 c
 lights	switches: the game's own reach, frame 1	5: p2 10/10/2 r12 1/0.75/0.5, p4 20/10/2 r24 1/0.5/0.25, p6 30/10/2 r12 1/0.75/0.5, p8 40/10/2 r12 0.85672796/0.64254594/0.42836398, p10 13/14/2 r12 1/0.75/0.5
 casters	switches: the game's own reach, frame 1	5: p2 10/10/2 r12 1/0.75/0.5, p4 20/10/2 r24 1/0.5/0.25, p6 30/10/2 r12 1/0.75/0.5, p8 40/10/2 r12 0.85672796/0.64254594/0.42836398, p10 13/14/2 r12 1/0.75/0.5 c
-terms	switches: the game's own reach, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 0.064586/0.032293/0.016146
 counts	switches: the game's own reach, frame 1	walked 5 (0 0), in 5 (0), out 0 (0 0 0 0 0), area 0 0
 set	switches: the game's own reach, frame 1	static 0 dynamic 5 unsettled 0, closed, set 4 6b2b178281efbc83: 10 10 2 r8 1 0.75 0.5, 20 10 2 r16 1 0.5 0.25, 30 10 2 r8 1 0.75 0.5, 40 10 2 r8 0.84969836 0.6372738 0.42484918, re-closed 5+1, all keyed again, asks for a walk
 said	switches: the game's own reach, frame 1	LightmapBake: static light db light 3 left the set after the close (moved, animated, off, hidden or black) -- (10.00,10.00,2.00) r 8.00 col (1.00,0.75,0.50); the set re-closes without it | LightmapBake: static light db light 5 left the set after the close (moved, animated, off, hidden or black) -- (20.00,10.00,2.00) r 16.00 col (1.00,0.50,0.25); the set re-closes without it | LightmapBake: static light db light 7 left the set after the close (moved, animated, off, hidden or black) -- (30.00,10.00,2.00) r 8.00 col (1.00,0.75,0.50); the set re-closes without it | LightmapBake: static light db light 9 left the set after the close (moved, animated, off, hidden or black) -- (40.00,10.00,2.00) r 8.00 col (0.85,0.64,0.42); the set re-closes without it
@@ -3028,7 +3002,6 @@ lights	switches: the game's own reach, frame 4	5: p2 10/10/2 r12 1/0.75/0.5 s, p
 casters	switches: the game's own reach, frame 4	5: p2 10/10/2 r12 1/0.75/0.5, p4 20/10/2 r24 1/0.5/0.25, p6 30/10/2 r12 1/0.75/0.5, p8 40/10/2 r12 0.8847871/0.6635903/0.44239354, p10 13/14/2 r12 1/0.75/0.5 c
 lights	switches: as before, frame 1	5: p2 10/10/2 r8 1/0.75/0.5, p4 20/10/2 r16 1/0.5/0.25, p6 30/10/2 r8 1/0.75/0.5, p8 40/10/2 r8 0.86576736/0.6493255/0.43288368, p10 13/14/2 r8 1/0.75/0.5
 casters	switches: as before, frame 1	5: p2 10/10/2 r8 1/0.75/0.5, p4 20/10/2 r16 1/0.5/0.25, p6 30/10/2 r8 1/0.75/0.5, p8 40/10/2 r8 0.86576736/0.6493255/0.43288368, p10 13/14/2 r8 1/0.75/0.5 c
-terms	switches: as before, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 0/0/0
 counts	switches: as before, frame 1	walked 5 (0 0), in 5 (0), out 0 (0 0 0 0 0), area 0 0
 set	switches: as before, frame 1	static 0 dynamic 5 unsettled 0, closed, set 4 a90663870f5e048b: 10 10 2 r12 1 0.75 0.5, 20 10 2 r24 1 0.5 0.25, 30 10 2 r12 1 0.75 0.5, 40 10 2 r12 0.876106 0.6570795 0.438053, re-closed 6+1, all keyed again, asks for a walk
 said	switches: as before, frame 1	LightmapBake: static light db light 3 left the set after the close (moved, animated, off, hidden or black) -- (10.00,10.00,2.00) r 12.00 col (1.00,0.75,0.50); the set re-closes without it | LightmapBake: static light db light 5 left the set after the close (moved, animated, off, hidden or black) -- (20.00,10.00,2.00) r 24.00 col (1.00,0.50,0.25); the set re-closes without it | LightmapBake: static light db light 7 left the set after the close (moved, animated, off, hidden or black) -- (30.00,10.00,2.00) r 12.00 col (1.00,0.75,0.50); the set re-closes without it | LightmapBake: static light db light 9 left the set after the close (moved, animated, off, hidden or black) -- (40.00,10.00,2.00) r 12.00 col (0.88,0.66,0.44); the set re-closes without it
@@ -4101,7 +4074,7 @@ digest	a long session: part 0	eb146978
 digest	a long session: part 1	a2d9649d
 digest	a long session: part 2	5b9a274b
 digest	a long session: part 3	4a32b3ef
-digest	a long session: part 4	8fc6ddb4
+digest	a long session: part 4	850f57d4
 digest	a long session: part 5	0c9c848e
 digest	a long session: part 6	b90253c2
 digest	a long session: part 7	2a1724d1
@@ -4109,10 +4082,10 @@ digest	a long session: part 8	c15fed0b
 digest	a long session: part 9	35a6423d
 digest	a long session: part 10	5b0c7675
 digest	a long session: part 11	b5441ac0
-digest	a long session: part 12	8ade28a5
-digest	a long session: part 13	03cbb25e
-digest	a long session: part 14	cc9d20be
-digest	a long session: part 15	8fc8a208
+digest	a long session: part 12	6c3eeea3
+digest	a long session: part 13	171b7073
+digest	a long session: part 14	6ced8a9b
+digest	a long session: part 15	9c2810b3
 digest	a long session: part 16	c21264ba
 digest	a long session: part 17	f5dab9b1
 digest	a long session: part 18	ffad2d58
@@ -4512,7 +4485,7 @@ set	a campfire that is moved: everybody leaves, frame 2	static 0 dynamic 0 unset
 said	a campfire that is moved: everybody leaves, frame 2	LightmapBake: static set closed on final values -- walk 1 past LoadArea's return, 0 lights (3 placeable lights registered, class NOT asked), 0 dynamic -- no static light, nothing to bake
 lights	brighter than white: one that stands, frame 1	1: p2 10/10/2 r16 1/0.5/0.25
 casters	brighter than white: one that stands, frame 1	1: p2 10/10/2 r16 1/0.5/0.25
-terms	brighter than white: one that stands, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 0.10732/0.053661/0.02683
+terms	brighter than white: one that stands, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 0/0/0
 counts	brighter than white: one that stands, frame 1	walked 1 (0 0), in 1 (0), out 0 (0 0 0 0 0), area 0 0
 set	brighter than white: one that stands, frame 1	static 0 dynamic 1 unsettled 0, open 1, set 0 0, re-closed 0+0
 cubes	brighter than white: one that stands, frame 1	0 of 0: 
@@ -4523,19 +4496,16 @@ said	brighter than white: one that stands, frame 1	-
 counts	brighter than white: one that stands, frame 2	kept 1 (0 0), in 1 (0), out 0 (0 0 0 0 0), area 0 0
 lights	brighter than white: overbright 1, frame 1	1: p2 10/10/2 r16 1.370351/0.6851755/0.34258774
 casters	brighter than white: overbright 1, frame 1	1: p2 10/10/2 r16 1.370351/0.6851755/0.34258774
-terms	brighter than white: overbright 1, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 0.14707/0.073534/0.036767
 counts	brighter than white: overbright 1, frame 1	walked 1 (0 0), in 1 (0), out 0 (0 0 0 0 0), area 0 0
 set	brighter than white: overbright 1, frame 1	static 0 dynamic 1 unsettled 0, open 2, set 0 0, re-closed 0+0
 counts	brighter than white: overbright 1, frame 2	kept 1 (0 0), in 1 (0), out 0 (0 0 0 0 0), area 0 0
 lights	brighter than white: overbright 0.25, frame 1	1: p2 10/10/2 r16 1.1067512/0.5533756/0.2766878
 casters	brighter than white: overbright 0.25, frame 1	1: p2 10/10/2 r16 1.1067512/0.5533756/0.2766878
-terms	brighter than white: overbright 0.25, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 0.11878/0.059389/0.029695
 counts	brighter than white: overbright 0.25, frame 1	walked 1 (0 0), in 1 (0), out 0 (0 0 0 0 0), area 0 0
 set	brighter than white: overbright 0.25, frame 1	static 0 dynamic 1 unsettled 0, open 3, set 0 0, re-closed 0+0
 counts	brighter than white: overbright 0.25, frame 2	kept 1 (0 0), in 1 (0), out 0 (0 0 0 0 0), area 0 0
 lights	brighter than white: overbright 0, frame 1	1: p2 10/10/2 r16 1/0.5/0.25
 casters	brighter than white: overbright 0, frame 1	1: p2 10/10/2 r16 1/0.5/0.25
-terms	brighter than white: overbright 0, frame 1	scene this, ambient none (0/0/0), diffuse none (0/0/0) from 0/0/0, sun none (0/0/0), fading False, at the focus 0.10732/0.053661/0.02683
 counts	brighter than white: overbright 0, frame 1	walked 1 (0 0), in 1 (0), out 0 (0 0 0 0 0), area 0 0
 set	brighter than white: overbright 0, frame 1	static 0 dynamic 1 unsettled 0, open 4, set 0 0, re-closed 0+0
 counts	brighter than white: overbright 0, frame 2	kept 1 (0 0), in 1 (0), out 0 (0 0 0 0 0), area 0 0

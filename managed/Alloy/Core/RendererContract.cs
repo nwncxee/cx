@@ -86,6 +86,14 @@ internal static class RendererContract
         }
     }
 
+    /// <summary>Every walk over the lamps that lights an opaque or a see-through surface takes <c>light.bounce</c> by one
+    /// rule (the fragment library holds two of them), and the sun's share goes with it: a creature that fades out must not
+    /// lose the light on its back, or on some of its parts, as it does.</summary>
+    private static bool BounceWalked
+        => ShaderSource.Get("cx_deferred_cs.glsl").Contains("CxGroundShare(N, baked < 0.5)")
+           && AlloyLights.FragmentLib.Split("CxGroundShare(N, baked < 0.5)").Length == 3
+           && OwnedLitFsMain.Contains("CxGroundShare(N, !baked)");
+
     /// <summary>The <c>CxPass</c> contract, off-device. <see cref="AlloyRenderer"/>'s <c>Pb*</c> offsets
     /// against a std140 layout computed from the GLSL declaration itself -- a member moved in the file and not
     /// in C# stages every term after it into its neighbour, silently -- then every embedded stage through
@@ -112,7 +120,7 @@ internal static class RendererContract
             ("uBounds", AlloyRenderer.PbBounds), ("uShBudget", AlloyRenderer.PbShBudget),
             ("uLightFloor", AlloyRenderer.PbLightFloor), ("uFullModel", AlloyRenderer.PbFullModel),
             ("uSunPenum", AlloyRenderer.PbSunPenum), ("uSearchTaps", AlloyRenderer.PbSearchTaps),
-            ("uAmbWrap", AlloyRenderer.PbAmbWrap),
+            ("uAmbWrap", AlloyRenderer.PbAmbWrap), ("uBounce", AlloyRenderer.PbBounce),
             ("uBorderBox", AlloyRenderer.PbBorderBox), ("uBorderColor", AlloyRenderer.PbBorderColor),
             ("uCloudMap", AlloyRenderer.PbShadeMap), ("uCloudSlope", AlloyRenderer.PbShadeSlope), ("uCloudShade", AlloyRenderer.PbShade),
             ("uLocalDynNear", AlloyRenderer.PbDynNear) };
@@ -321,6 +329,8 @@ internal static class RendererContract
                   // ...while the ambient takes the RAW dot, and only as far as light.ambientwrap asks: stock's
                   // ambient is flat, so a constant here darkens the shade side of every character for everyone.
                   && AmbientFlat
+                  // ...and what the ground sends back up reaches a surface however it is drawn
+                  && BounceWalked
                   // ...and the fullbright stage must DECODE for the scene: #132 made the target linear,
                   // so a stage that passed its display-space texel through would be wrong by a gamma
                   // wherever the engine is not drawing beside it.

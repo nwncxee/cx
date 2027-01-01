@@ -27,7 +27,8 @@ internal static class SceneFeedLightingSelfCheck
         DbId world = default, otherWorld = default, gui = default;
         DbId sunObj = default, fxObj = default, composedObj = default, torchObj = default;
         DbId ambLit = default, difLit = default;
-        DbId fxPart = default, composedPart = default, torchPart = default;
+        DbId lampObj = default;
+        DbId fxPart = default, composedPart = default, torchPart = default, lampPart = default;
 
         try
         {
@@ -155,9 +156,30 @@ internal static class SceneFeedLightingSelfCheck
             check.Expect(Near(ghostIgnored, expectedDark, 1e-3f),
                          $"post-departure fade ghost does not illuminate focus ({ghostIgnored})");
 
-            // 6. Bright daylight with null exclude: must return bright (>= 0.8660) so darkvision stays OFF.
             Lighting.Fadeout.V = 0;
             SceneInputs.Revoke();
+
+            // 5b. A stock lamp post (fx_placeable01: radius 10, LightColor.2da row 6 = 1.9, 1.9, 1.0), 3.87 up, with the
+            // engine's default cutoff setting of 2. It is SHADED out to 10 x 2 x 1.9 = 38 units, but the engine asks
+            // how lit the focus is with the radius 10: 8 units away sqrt(64 + 14.98) = 8.887 leaves 0.1113 of it, and
+            // darkvision stays on; 4 units away 5.566 leaves 0.4434, and it goes out.
+            lampObj = AllocObj(world, focus + new Vector3(8f, 0f, 3.87f));
+            lampPart = AllocPartLight(lampObj, focus + new Vector3(8f, 0f, 3.87f), new Vector3(1.9f, 1.9f, 1f), radius: 10f, ambientOnly: false);
+            var cutoff = new FrameHoist { RadiusMult = 2f };
+            DbLights.Walk(world, in cutoff);
+            Vector3 farLamp = SceneFeed.LightingAt(world, default);
+            check.Expect(FrameInputs.LightCount == 1 && MathF.Abs(FrameInputs.AreaLightPosRange[0].W - 38f) < 1e-2f
+                         && Near(farLamp, expectedDark + 0.11134f * new Vector3(1.9f, 1.9f, 1f), 1e-3f) && farLamp.Length() < BrightThreshold,
+                         $"a lamp 8 units away is no light to see by, however far it shades ({farLamp}, |c|={farLamp.Length():F4})");
+            SceneDb.PartWorld[lampPart.Index] = Matrix4x4.CreateTranslation(focus + new Vector3(4f, 0f, 3.87f));
+            SceneDb.Parts.Mark(lampPart.Index, Dirty.Xform);
+            DbLights.Walk(world, in cutoff);
+            Vector3 nearLamp = SceneFeed.LightingAt(world, default);
+            check.Expect(Near(nearLamp, new Vector3(1f, 1f, 0.35f + 0.4434f), 1e-3f) && nearLamp.Length() >= BrightThreshold,
+                         $"and 4 units away it is ({nearLamp}, |c|={nearLamp.Length():F4})");
+            SceneDb.ObjVisible[lampObj.Index] = false;
+
+            // 6. Bright daylight with null exclude: must return bright (>= 0.8660) so darkvision stays OFF.
             SceneDb.LitColour[ambLit.Index] = new Vector3(0.35f, 0.35f, 0.35f);
             SceneDb.LitColour[difLit.Index] = new Vector3(0.50f, 0.50f, 0.45f);
             SceneDb.Lights.Mark(ambLit.Index, Dirty.Material);
@@ -179,9 +201,11 @@ internal static class SceneFeedLightingSelfCheck
             FreePartLight(fxPart);
             FreePartLight(composedPart);
             FreePartLight(torchPart);
+            FreePartLight(lampPart);
             if (!ambLit.IsNull) SceneDb.Lights.Free(ambLit);
             if (!difLit.IsNull) SceneDb.Lights.Free(difLit);
             if (!torchObj.IsNull) SceneDb.Objects.Free(torchObj);
+            if (!lampObj.IsNull) SceneDb.Objects.Free(lampObj);
             if (!composedObj.IsNull) SceneDb.Objects.Free(composedObj);
             if (!fxObj.IsNull) SceneDb.Objects.Free(fxObj);
             if (!sunObj.IsNull) SceneDb.Objects.Free(sunObj);

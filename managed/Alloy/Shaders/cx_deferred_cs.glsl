@@ -821,6 +821,8 @@ vec3 CxClusteredLightLmCached(vec3 worldPos, vec3 N, vec3 V, float viewDepth, fl
 #endif
         spec -= mSpc * (1.0 - mix(1.0, mv, dfade));
     }
+    float gnd = CxGroundShare(N, baked < 0.5);
+    if (gnd > 0.0) acc += CxLampBounce(gnd, worldPos, N, viewDepth, dfade);
     cxLod = 1.0;
     spec *= uDayDim;
     cxAmbWalk *= uDayDim;

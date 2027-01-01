@@ -83,6 +83,29 @@ internal static partial class DbInputs
         return true;
     }
 
+    /// <summary>The colour and the radius that the engine keeps in the light <paramref name="id"/> names
+    /// (<c>PartLight+0x64</c>, <c>+0x70</c>). The rig's rows are what the engine SHADES with: a radius stretched by the
+    /// multiplier, by the cutoff setting and by a colour above 1, which is divided down for it. What asks how lit a
+    /// place is (<c>LightManager::GetEmitterLighting</c> @0x5c1970) takes neither.</summary>
+    internal static bool StoredLight(IntPtr id, out Vector3 colour, out float radius)
+    {
+        (colour, radius) = (default, 0f);
+        long lit = (long)id - (long)LitId(0);
+        if (lit >= 0)
+        {
+            if (lit >= SceneDb.Lights.Capacity || !SceneDb.Lights.LiveAt((int)lit)) return false;
+            int lp = PartOfLit((int)lit);
+            (colour, radius) = (DbAnim.LitColour3(lp, SceneDb.LitColour[(int)lit]), DbAnim.LitRadius1(lp, SceneDb.LitRange[(int)lit]));
+            return true;
+        }
+        int p = (int)((long)id - 1);
+        if (p < 0 || !SceneDb.Parts.LiveAt(p) || NodeOf(p) is not { } nd) return false;
+        int l = LitOf(p);
+        colour = DbAnim.LitColour3(p, l >= 0 ? SceneDb.LitColour[l] : Rest3(nd, CtlColor, Vector3.One));
+        radius = DbAnim.LitRadius1(p, l >= 0 ? SceneDb.LitRange[l] : Rest1(nd, CtlRadius, 1f));
+        return true;
+    }
+
     /// <summary>The identity a <see cref="SceneDb.Lights"/> record carries into the rig and the bake. Offset
     /// past the part-index space so a tile light and an object light can never collide on one id.</summary>
     internal static IntPtr LitId(int lit) => (IntPtr)(SceneDb.MaxParts + 1L + lit);
