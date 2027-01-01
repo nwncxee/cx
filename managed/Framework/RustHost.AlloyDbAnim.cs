@@ -5,15 +5,6 @@ using System.Runtime.InteropServices;
 namespace CX.Framework;
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct RustP18SkinTailPlan
-{
-    public byte FillTail, _p0, _p1, _p2;
-    public uint FillStart, FillCount;
-    public int NextTailSlot;
-    public uint NextTailLimit;
-}
-
-[StructLayout(LayoutKind.Sequential)]
 internal struct RustP18WallBudgetPlan
 {
     public byte Allowed, Rolled, _p0, _p1, _p2, _p3, _p4, _p5;
@@ -46,13 +37,6 @@ internal struct RustP18BehaviorPoseOut
     public Vector3 Pos;
     public Quaternion Rot;
     public byte Changed, _p0, _p1, _p2;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustP18WeaveNormalOut
-{
-    public byte Changed, OverOneDeg, _p0, _p1;
-    public float AngleDeg;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -136,68 +120,13 @@ public static unsafe partial class RustHost
         return r;
     }
 
-    // ---- 2. Weave, Skin, SkinNames & Stitch (`cxrs_p18_db_anim_skin_*`, `stitch_*`, `weave_*`) ----
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p18_db_anim_skin_slot_count(int* mapPtr, nuint mapLen);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_skin_palette_tail_plan(uint limit, int slot, byte freshSlot, int tailSlot, uint tailLimit, RustP18SkinTailPlan* outPlan);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_skin_build_slot_nodes(int* mapPtr, nuint mapLen, int* outPtr, nuint outLen);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p18_db_anim_skin_map_node(int* mapPtr, nuint mapLen, int slot);
+    // ---- 2. Skin & Stitch (`cxrs_p18_db_anim_skin_store_affine`, `stitch_pack_bone_indices`) ----
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_db_anim_skin_store_affine(Matrix4x4* src, Matrix4x4* outMat);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern uint cxrs_p18_db_anim_stitch_pair_key(nuint a, nuint b);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern long cxrs_p18_db_anim_stitch_cell_key_f32(float px, float py, float pz, float dx, float dy, float dz);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_db_anim_stitch_pack_bone_indices(ushort* idxPtr, nuint idxLen, uint* outPtr, nuint outLen, RustP18StitchPackResult* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_weave_matrix_near(Matrix4x4* a, Matrix4x4* b);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_weave_normal_changed(Vector3* nv, Vector3* nAvg, RustP18WeaveNormalOut* outNrm);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_weave_reortho_tangent(Vector3* nLocal, Vector4* tAuth, Vector4* outTan);
-
-    internal static int P18DbAnimSkinSlotCount(ReadOnlySpan<int> map)
-    {
-        fixed (int* p = map)
-            return cxrs_p18_db_anim_skin_slot_count(p, (nuint)map.Length);
-    }
-
-    internal static RustP18SkinTailPlan P18DbAnimSkinTailPlan(int limit, int slot, bool freshSlot, int tailSlot, int tailLimit)
-    {
-        RustP18SkinTailPlan p = default;
-        cxrs_p18_db_anim_skin_palette_tail_plan(
-            (uint)Math.Max(0, limit), slot, freshSlot ? (byte)1 : (byte)0,
-            tailSlot, (uint)Math.Max(0, tailLimit), &p);
-        return p;
-    }
-
-    internal static void P18DbAnimSkinBuildSlotNodes(ReadOnlySpan<int> map, Span<int> outNodes)
-    {
-        fixed (int* mp = map)
-        fixed (int* op = outNodes)
-            cxrs_p18_db_anim_skin_build_slot_nodes(mp, (nuint)map.Length, op, (nuint)outNodes.Length);
-    }
-
-    internal static int P18DbAnimSkinMapNode(ReadOnlySpan<int> map, int slot)
-    {
-        fixed (int* p = map)
-            return cxrs_p18_db_anim_skin_map_node(p, (nuint)map.Length, slot);
-    }
 
     internal static Matrix4x4 P18DbAnimSkinStoreAffine(in Matrix4x4 w)
     {
@@ -206,38 +135,12 @@ public static unsafe partial class RustHost
         return dst;
     }
 
-    internal static long P18DbAnimStitchCellKey(Vector3 p, float dx, float dy, float dz)
-        => cxrs_p18_db_anim_stitch_cell_key_f32(p.X, p.Y, p.Z, dx, dy, dz);
-
-    internal static uint P18DbAnimStitchPairKey(int a, int b)
-        => (a >= 0 && b >= 0) ? cxrs_p18_db_anim_stitch_pair_key((nuint)a, (nuint)b) : uint.MaxValue;
-
     internal static RustP18StitchPackResult P18DbAnimStitchPackBones(ReadOnlySpan<ushort> indices, Span<uint> outPacked)
     {
         RustP18StitchPackResult r = default;
         fixed (ushort* ip = indices)
         fixed (uint* op = outPacked)
             cxrs_p18_db_anim_stitch_pack_bone_indices(ip, (nuint)indices.Length, op, (nuint)outPacked.Length, &r);
-        return r;
-    }
-
-    internal static bool P18DbAnimWeaveMatrixNear(in Matrix4x4 a, in Matrix4x4 b)
-    {
-        Matrix4x4 ma = a, mb = b;
-        return cxrs_p18_db_anim_weave_matrix_near(&ma, &mb) != 0;
-    }
-
-    internal static RustP18WeaveNormalOut P18DbAnimWeaveNormalChanged(Vector3 nv, Vector3 nAvg)
-    {
-        RustP18WeaveNormalOut r = default;
-        cxrs_p18_db_anim_weave_normal_changed(&nv, &nAvg, &r);
-        return r;
-    }
-
-    internal static Vector4 P18DbAnimWeaveReorthoTangent(Vector3 nLocal, Vector4 tAuth)
-    {
-        Vector4 r = default;
-        cxrs_p18_db_anim_weave_reortho_tangent(&nLocal, &tAuth, &r);
         return r;
     }
 

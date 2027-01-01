@@ -1,8 +1,7 @@
 //! Verus-verified pure `#![no_std]` + `alloc` cores for Phase 18 Slice 2 (`alloy_db_anim`):
 //! - `DbAnim.cs`, `DbAnim.Runs.cs`, `DbAnim.Pose.cs`, `DbAnim.PoseLayer.cs`,
 //!   `DbAnim.LookAt.cs`, `DbAnim.Behavior.cs` (`pose_runs`)
-//! - `DbAnim.Weave.cs`, `DbAnim.Skin.cs`, `DbAnim.SkinNames.cs`, `DbAnim.Stitch.cs`,
-//!   `DbAnim.Parts.cs` (`weave_skin`)
+//! - `alloy::db::skins`, `DbAnim.Stitch.cs` (`weave_skin`)
 //! - `DbAnim.Dangly*.cs`, `DbAnim.Lod.cs`, `DbAnim.ViewGate.cs`, `DbAnim.Dyn.cs` (`dangly_lod`)
 //! - `DbAnim.Events.cs`, `DbAnim.Rate.cs`, `DbAnim.Census.cs`, `DbAnim.Api.cs` (`events_rate`)
 //!
