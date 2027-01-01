@@ -508,13 +508,18 @@ pub fn fmod_pos_f64(x: f64, y: f64) -> f64 {
 mod tests {
     use super::*;
 
+    /// The same number by its bits. Which bits "no number" has is not laid down, and Miri throws dice for them; the processor has always the same.
+    fn same(a: f32, b: f32) -> bool {
+        a.to_bits() == b.to_bits() || cfg!(miri) && a.is_nan() && b.is_nan()
+    }
+
     /// What the processor says is what the general way comes to, at every size of number and at both ends of where it is asked.
     #[test]
     fn the_processors_root_has_the_same_bits() {
         let ends = [1, 0x007f_ffff, 0x0080_0000, 0x7f7f_ffff, 0x7f80_0000, 0x7fc0_0000, 0x8000_0000, 0xbf80_0000];
         for x in (0..0x7f80_0000).step_by(if cfg!(miri) { 9_999_991 } else { 9973 }).chain(ends).map(f32::from_bits) {
             let general = if x <= 0.0 { 0.0 } else { sqrt_f64(f64::from(x)) as f32 };
-            assert_eq!(sqrt_f32(x).to_bits(), general.to_bits(), "{x:e}");
+            assert!(same(sqrt_f32(x), general), "{x:e}");
         }
     }
 
@@ -524,8 +529,8 @@ mod tests {
         let ends = [0x6061_5cf6, 0xe061_5cf6, 0x7f7f_ffff, 0x7f80_0000, 0xff80_0000, 0x7fc0_0000, 0x3f80_0000, 0xbf80_0000];
         for x in (0..u32::MAX).step_by(if cfg!(miri) { 19_999_999 } else { 19_937 }).chain(ends).map(f32::from_bits) {
             let (wide, quarter) = (f64::from(x), core::f64::consts::FRAC_PI_2);
-            assert_eq!(sin_f32(x).to_bits(), (sin_f64(wide) as f32).to_bits(), "the sine of {x:e}");
-            assert_eq!(cos_f32(x).to_bits(), (sin_f64(wide + quarter) as f32).to_bits(), "the cosine of {x:e}");
+            assert!(same(sin_f32(x), sin_f64(wide) as f32), "the sine of {x:e}");
+            assert!(same(cos_f32(x), sin_f64(wide + quarter) as f32), "the cosine of {x:e}");
             let to = clamp_f32(x, 0.0, 1.0);
             if to > 0.5 {
                 let long = 2.0 * asin_small_f64(sqrt_f64((1.0 - f64::from(to)) * 0.5));
