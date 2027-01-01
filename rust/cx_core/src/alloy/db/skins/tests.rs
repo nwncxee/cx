@@ -452,7 +452,7 @@ fn whoever_wears_too_much_is_left_as_he_is() {
     let top = Rc::new(Worn::chain(&[5]).with(ring(0, &[3], 0, 0.0, [0.0, 0.6, 0.8])));
     let mut t = Town::new(64, 128);
     let b = make(&mut t, &body);
-    for _ in 0..31 {
+    for _ in 1..weave::PARTS {
         let g = make(&mut t, &top);
         wear(&mut t, g, b, 1);
     }

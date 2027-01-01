@@ -23,7 +23,7 @@ const NEAR: f32 = 1e-4;
 /// The cosine of the widest angle over which normals are made one; what meets more sharply is an edge.
 const SMOOTH: f32 = 0.5;
 /// Pieces and vertices of one creature that are looked at. Whoever has more is not sewn at all, and not in part.
-const PARTS: usize = 32;
+pub(super) const PARTS: usize = if cfg!(miri) { 6 } else { 32 };
 const VERTICES: usize = 1 << 16;
 /// How deep pieces hang on pieces that are still sewn to the others.
 const DEEP: usize = 3;
