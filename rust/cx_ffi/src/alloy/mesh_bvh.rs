@@ -1,7 +1,6 @@
 use alloc::vec::Vec;
 use cx_core::alloy::db::mesh_bvh::{
-    build_bvh, f32_bits_to_ord, ord_to_f32_bits, overlap_raw_bits, FaceOrdBounds, OrdVec3,
-    MAX_FACES,
+    build_bvh, f32_bits_to_ord, ord_to_f32_bits, FaceOrdBounds, OrdVec3, MAX_FACES,
 };
 
 #[repr(C)]
@@ -146,82 +145,12 @@ pub unsafe extern "C" fn cxrs_mesh_bvh_build(
     tree.nodes as i32
 }
 
-/// Zero-allocation stack-bounded AABB overlap query over raw IEEE-754 `u32` coordinate triplets.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_mesh_bvh_overlap(
-    bmin_raw: *const u32,
-    bmax_raw: *const u32,
-    left: *const i32,
-    start: *const i32,
-    count: *const i32,
-    order: *const i32,
-    nodes: usize,
-    face_count: usize,
-    qlo_x: f32,
-    qlo_y: f32,
-    qlo_z: f32,
-    qhi_x: f32,
-    qhi_y: f32,
-    qhi_z: f32,
-    out_faces: *mut i32,
-    out_cap: usize,
-    out_full: *mut u8,
-    out_stack_full: *mut u64,
-) -> i32 {
-    if !out_full.is_null() {
-        unsafe { *out_full = 0; }
-    }
-    if !out_stack_full.is_null() {
-        unsafe { *out_stack_full = 0; }
-    }
-    if nodes == 0
-        || face_count == 0
-        || nodes > (usize::MAX / 3)
-        || bmin_raw.is_null()
-        || bmax_raw.is_null()
-        || left.is_null()
-        || start.is_null()
-        || count.is_null()
-        || order.is_null()
-        || qlo_x.is_nan()
-        || qlo_y.is_nan()
-        || qlo_z.is_nan()
-        || qhi_x.is_nan()
-        || qhi_y.is_nan()
-        || qhi_z.is_nan()
-    {
-        return 0;
-    }
-    let out_slice = if out_faces.is_null() || out_cap == 0 {
-        &mut []
-    } else {
-        unsafe { core::slice::from_raw_parts_mut(out_faces, out_cap) }
-    };
-    let bmin_s = unsafe { core::slice::from_raw_parts(bmin_raw, nodes * 3) };
-    let bmax_s = unsafe { core::slice::from_raw_parts(bmax_raw, nodes * 3) };
-    let left_s = unsafe { core::slice::from_raw_parts(left, nodes) };
-    let start_s = unsafe { core::slice::from_raw_parts(start, nodes) };
-    let count_s = unsafe { core::slice::from_raw_parts(count, nodes) };
-    let order_s = unsafe { core::slice::from_raw_parts(order, face_count) };
-
-    let qlo = to_ord(Vec3F32 { x: qlo_x, y: qlo_y, z: qlo_z });
-    let qhi = to_ord(Vec3F32 { x: qhi_x, y: qhi_y, z: qhi_z });
-    let res = overlap_raw_bits(bmin_s, bmax_s, left_s, start_s, count_s, order_s, nodes, qlo, qhi, out_slice);
-    if !out_full.is_null() {
-        unsafe { *out_full = res.full; }
-    }
-    if !out_stack_full.is_null() {
-        unsafe { *out_stack_full = res.stack_full; }
-    }
-    res.count as i32
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn miri_bvh_build_and_overlap() {
+    fn miri_bvh_build() {
         let mut positions = Vec::new();
         let mut face_verts = Vec::new();
         for i in 0..16 {
@@ -260,41 +189,20 @@ mod tests {
         assert!(nodes >= 1);
         assert_eq!(degraded, 0);
 
-        let mut bmin_raw = Vec::with_capacity((nodes as usize) * 3);
-        let mut bmax_raw = Vec::with_capacity((nodes as usize) * 3);
-        for u in 0..(nodes as usize) {
-            bmin_raw.extend_from_slice(&[bmin[u].x.to_bits(), bmin[u].y.to_bits(), bmin[u].z.to_bits()]);
-            bmax_raw.extend_from_slice(&[bmax[u].x.to_bits(), bmax[u].y.to_bits(), bmax[u].z.to_bits()]);
+        let (mut of_leaves, mut near) = (Vec::new(), Vec::new());
+        for u in (0..nodes as usize).filter(|&u| left[u] < 0) {
+            let leaf = &order[start[u] as usize..][..count[u] as usize];
+            for &f in leaf {
+                let x = f as f32;
+                assert!(bmin[u].x <= x && bmax[u].x >= x + 1.0 && bmin[u].y <= 0.0 && bmax[u].y >= 1.0);
+            }
+            of_leaves.extend_from_slice(leaf);
+            if bmin[u].x <= 6.8 && bmax[u].x >= 4.2 {
+                near.extend_from_slice(leaf);
+            }
         }
-
-        let mut hits = [0i32; 32];
-        let mut full = 0u8;
-        let mut stack_full = 0u64;
-        let n = unsafe {
-            cxrs_mesh_bvh_overlap(
-                bmin_raw.as_ptr(),
-                bmax_raw.as_ptr(),
-                left.as_ptr(),
-                start.as_ptr(),
-                count.as_ptr(),
-                order.as_ptr(),
-                nodes as usize,
-                16,
-                4.2,
-                0.0,
-                -1.0,
-                6.8,
-                1.0,
-                1.0,
-                hits.as_mut_ptr(),
-                hits.len(),
-                &mut full,
-                &mut stack_full,
-            )
-        };
-        assert_eq!(full, 0);
-        assert_eq!(stack_full, 0);
-        let slice = &hits[..(n as usize)];
-        assert!(slice.contains(&4) && slice.contains(&5) && slice.contains(&6));
+        assert!(near.contains(&4) && near.contains(&5) && near.contains(&6));
+        of_leaves.sort_unstable();
+        assert!(of_leaves.iter().copied().eq(0..16));
     }
 }

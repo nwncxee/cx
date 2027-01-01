@@ -149,6 +149,7 @@ fn stated(node: i32, (displacement, tightness, period, holds): &(f32, f32, f32, 
 mod forms;
 mod hangs;
 mod session;
+mod stays;
 mod walls;
 
 use crate::alloy::db::posing::Shapes;

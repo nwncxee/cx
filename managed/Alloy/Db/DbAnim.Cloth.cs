@@ -424,7 +424,7 @@ public static unsafe partial class DbAnim
         {
             s += $" | strands: {(frames > 0 ? v->Strands / frames : 0)} part(s)/frame, {v->Capsules / v->Strands} body capsule(s) each"
                + (v->BodiesKept > 0 ? $" ({v->BodiesKept} cached)" : "");
-            if (v->CapsulesDropped != 0) s += $", {v->CapsulesDropped} body part(s) past the {DanglyBody.MaxCapsules} cap";
+            if (v->CapsulesDropped != 0) s += $", {v->CapsulesDropped} body part(s) past the {DanglyRig.MaxCapsules} cap";
         }
         if (_steps.Head->CloaksSwung != 0) s += $" | {(frames > 0 ? (float)_steps.Head->CloaksSwung / frames : 0f):F1} cloak(s)/frame swing";
         _steps.Head->CloaksSwung = 0;

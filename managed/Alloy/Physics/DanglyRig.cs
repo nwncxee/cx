@@ -17,6 +17,10 @@ public sealed partial class DanglyRig
     /// <summary>Joints one rig may carry: the largest grid the spec allows, four columns of six segments
     /// plus each column's kinematic root.</summary>
     public const int MaxJoints = 28;
+    /// <summary>Limbs of its wearer that a worn strand keeps out of.</summary>
+    public const int MaxCapsules = 32;
+    /// <summary>The constraint at which a vertex is pinned.</summary>
+    internal const float ConstraintMax = 255f;
 
     public DanglyClass Class;
     /// <summary>Per render vertex: 0 for an anchor (constraint 0 or 255+), else <c>1 - c/255</c>.</summary>

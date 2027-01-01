@@ -20,13 +20,6 @@ public sealed unsafe partial class MeshBvh
         Vector3* outBmin, Vector3* outBmax, int* outLeft, int* outStart, int* outCount, int* outOrder,
         nuint nodeCap, ulong* outDegraded);
 
-    [DllImport("cxrs")]
-    private static extern int cxrs_mesh_bvh_overlap(
-        uint* bminRaw, uint* bmaxRaw, int* left, int* start, int* count, int* order,
-        nuint nodes, nuint faceCount,
-        float qloX, float qloY, float qloZ, float qhiX, float qhiY, float qhiZ,
-        int* outFaces, nuint outCap, byte* outFull, ulong* outStackFull);
-
     /// <summary>Traversal stack depth for <see cref="Cast"/>; an overflow is counted (<see cref="StackFull"/>)
     /// rather than silently dropping a subtree.</summary>
     private const int MaxDepth = 128;
@@ -187,65 +180,6 @@ public sealed unsafe partial class MeshBvh
         GC.KeepAlive(positionsOf);
         return best;
     }
-
-    /// <summary>Faces of <paramref name="mesh"/> whose boxes touch the mesh-space box <paramref name="lo"/>..
-    /// <paramref name="hi"/>, into <paramref name="faces"/>: through its tree if one is already built, else by a walk
-    /// over every face. Never builds one, so it is safe inside a frame. <paramref name="full"/> says faces were lost.</summary>
-    public static int Overlap(MeshDef mesh, Vector3 lo, Vector3 hi, Span<int> faces, out bool full)
-    {
-        MeshBvh? tree;
-        lock (_w.Gate) _cache.TryGetValue(mesh, out tree);
-        if (tree != null && tree.Usable) return tree.Overlap(lo, hi, faces, out full);
-        int n = 0;
-        full = false;
-        (Kept<FaceDef> facesOf, Kept<Vector3> positionsOf) = (mesh.Faces, mesh.Positions);
-        ReadOnlySpan<FaceDef> all = facesOf;
-        ReadOnlySpan<Vector3> positions = positionsOf;
-        for (int i = 0; i < all.Length; i++)
-        {
-            ref readonly FaceDef f = ref all[i];
-            if ((uint)f.V0 >= (uint)positions.Length || (uint)f.V1 >= (uint)positions.Length
-                || (uint)f.V2 >= (uint)positions.Length) continue;
-            Vector3 a = positions[f.V0], b = positions[f.V1], c = positions[f.V2];
-            if (!Touch(Vector3.Min(a, Vector3.Min(b, c)), Vector3.Max(a, Vector3.Max(b, c)), lo, hi)) continue;
-            if (n == faces.Length) { full = true; break; }
-            faces[n++] = i;
-        }
-        GC.KeepAlive(facesOf);
-        GC.KeepAlive(positionsOf);
-        return n;
-    }
-
-    /// <summary>The tree's half of <see cref="Overlap(MeshDef, Vector3, Vector3, Span{int}, out bool)"/>: the faces
-    /// of every leaf whose box touches the box, unfiltered.</summary>
-    private int Overlap(Vector3 lo, Vector3 hi, Span<int> faces, out bool full)
-    {
-        byte fullByte = 0;
-        ulong stackFull = 0;
-        ReadOnlySpan<uint> bminRaw = MemoryMarshal.Cast<Vector3, uint>(_bmin.AsSpan(0, _nodes));
-        ReadOnlySpan<uint> bmaxRaw = MemoryMarshal.Cast<Vector3, uint>(_bmax.AsSpan(0, _nodes));
-        int n;
-        fixed (uint* bminPtr = bminRaw)
-        fixed (uint* bmaxPtr = bmaxRaw)
-        fixed (int* leftPtr = _left)
-        fixed (int* startPtr = _start)
-        fixed (int* countPtr = _count)
-        fixed (int* orderPtr = _order)
-        fixed (int* outPtr = faces)
-        {
-            n = cxrs_mesh_bvh_overlap(
-                bminPtr, bmaxPtr, leftPtr, startPtr, countPtr, orderPtr,
-                (nuint)_nodes, (nuint)_order.Length,
-                lo.X, lo.Y, lo.Z, hi.X, hi.Y, hi.Z,
-                outPtr, (nuint)faces.Length, &fullByte, &stackFull);
-        }
-        if (stackFull > 0) StackFull += (long)stackFull;
-        full = fullByte != 0;
-        return n;
-    }
-
-    private static bool Touch(Vector3 alo, Vector3 ahi, Vector3 blo, Vector3 bhi)
-        => alo.X <= bhi.X && ahi.X >= blo.X && alo.Y <= bhi.Y && ahi.Y >= blo.Y && alo.Z <= bhi.Z && ahi.Z >= blo.Z;
 
     /// <summary>Which child of <paramref name="node"/> the segment reaches first, by the squared distance
     /// from its origin to each child's box.</summary>

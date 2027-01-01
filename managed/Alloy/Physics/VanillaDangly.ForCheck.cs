@@ -24,8 +24,6 @@ public static class VanillaDangly
     /// <summary>The fixed step: what a 60 fps machine runs.</summary>
     public const float StepDt = 1f / 60f;
 
-    internal const float ConstraintMax = 255f;
-
     /// <summary>Advance <paramref name="s"/> by <paramref name="dt"/> and write the drawn positions (node space)
     /// into <paramref name="dst"/>. Returns the largest vertex move against the previous draw, or
     /// <see cref="float.PositiveInfinity"/> when the part teleported.</summary>
@@ -52,5 +50,5 @@ public static class VanillaDangly
 
     /// <summary>How far, per axis, the stock solve lets a vertex of constraint <paramref name="c"/> stray from
     /// its rest position.</summary>
-    internal static float Cap(float displacement, float c) => displacement * (1f - c / ConstraintMax);
+    internal static float Cap(float displacement, float c) => displacement * (1f - c / DanglyRig.ConstraintMax);
 }

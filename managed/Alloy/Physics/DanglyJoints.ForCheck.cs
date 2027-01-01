@@ -6,13 +6,12 @@ namespace CX.Alloy.Physics;
 
 /// <summary>What one frame of <see cref="DanglyJoints.Step"/> is driven by: the part's world transform, the
 /// air (mean wind and point-source push, m/s; the air clock; how much gust and turbulence to apply), the frame
-/// time, the knobs, already read, the static faces a Swing part keeps clear of, and who wears it.</summary>
+/// time, the knobs, already read, and who wears it.</summary>
 public readonly struct DanglyInputs
 {
     public readonly Matrix4x4 PartWorld;
     public readonly Vector3 Mean, Point;
     public readonly float Time, Field, Dt, WindGain, Tilt, Cage;
-    public readonly DanglyColliders? Walls;
     /// <summary>A creature wears the part: a turning rig on it still swings, but no further than the cage allows.</summary>
     public readonly bool Worn;
     /// <summary>The capsules a worn strand keeps out of, or null for none.</summary>
@@ -22,11 +21,11 @@ public readonly struct DanglyInputs
     public readonly float Strand;
 
     public DanglyInputs(Matrix4x4 partWorld, Vector3 mean, Vector3 point, float time, float field, float dt,
-                        float windGain, float tilt, float cage, DanglyColliders? walls = null, bool worn = false,
+                        float windGain, float tilt, float cage, bool worn = false,
                         DanglyBody? body = null, float strand = 1f)
     {
         PartWorld = partWorld; Mean = mean; Point = point; Time = time; Field = field; Dt = dt;
-        WindGain = windGain; Tilt = tilt; Cage = cage; Walls = walls; Worn = worn; Body = body; Strand = strand;
+        WindGain = windGain; Tilt = tilt; Cage = cage; Worn = worn; Body = body; Strand = strand;
     }
 }
 
@@ -51,8 +50,8 @@ public sealed class DanglyJointsState
     }
 }
 
-/// <summary>The joint solver Sway, Jiggle and Swing share (docs/spec/dangly-motions.md, section 5), backed by
-/// <c>cx_core::alloy_sims_core::dangly_joints_step</c>.</summary>
+/// <summary>The joint solver Sway, Jiggle and Swing share (docs/spec/dangly-motions.md, section 5), which is Rust's, for the checks: a frame's cloth is
+/// stepped in Rust from end to end. Its walls are checked there as well.</summary>
 public static class DanglyJoints
 {
     /// <summary>Advance <paramref name="s"/> by one frame and write <see cref="DanglyRig.BoneCount"/> node-space
@@ -98,23 +97,13 @@ public static class DanglyJoints
             Seeded = s.Seeded ? (byte)1 : (byte)0,
             HasWorld = s.HasWorld ? (byte)1 : (byte)0,
         };
-        DanglyColliders? walls = inp.Walls;
         DanglyBody? body = inp.Body;
         bool published = RustHost.P17AsDanglyJointsStep(
             in p,
             rig.JointRest, rig.JointParent, rig.JointCap,
             rig.DragDiag, rig.DragOff, rig.BoneJoint,
             ref hdr, s.X, s.V, s.Published, s.Target,
-            walls != null ? walls.Plane : ReadOnlySpan<Vector4>.Empty,
-            walls != null ? walls.Edge0 : ReadOnlySpan<Vector4>.Empty,
-            walls != null ? walls.Edge1 : ReadOnlySpan<Vector4>.Empty,
-            walls != null ? walls.Edge2 : ReadOnlySpan<Vector4>.Empty,
-            walls != null ? walls.Faces : 0,
-            walls != null ? walls.First : ReadOnlySpan<int>.Empty,
-            walls != null ? walls.Count : ReadOnlySpan<int>.Empty,
-            walls != null ? walls.PairFace : ReadOnlySpan<int>.Empty,
-            walls != null ? walls.PairClear : ReadOnlySpan<float>.Empty,
-            walls != null ? walls.Pairs : 0,
+            default, default, default, default, 0, default, default, default, default, 0,
             body != null ? body.A : ReadOnlySpan<Vector3>.Empty,
             body != null ? body.B : ReadOnlySpan<Vector3>.Empty,
             body != null ? body.R : ReadOnlySpan<float>.Empty,

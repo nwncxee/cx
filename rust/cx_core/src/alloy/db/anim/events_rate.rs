@@ -138,16 +138,6 @@ pub fn rate_phase_due(pass: i32, root_idx: i32, stride: u32) -> bool {
     ((a + b) & mask) == 0
 }
 
-/// True iff object's dangly parts should hang rigid at rest (`DbAnim.Rate.RateRestsDangly`).
-#[inline]
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(rest =>
-    ensures
-        rest == (rate_on && band >= 2u8),
-))]
-pub const fn rate_rests_dangly(rate_on: bool, band: u8) -> bool {
-    rate_on && band >= 2
-}
-
 /// Clamp rate band index into `0..=3`.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(clamped =>

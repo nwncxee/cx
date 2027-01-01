@@ -5,13 +5,6 @@ using System.Runtime.InteropServices;
 namespace CX.Framework;
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct RustP18WallBudgetPlan
-{
-    public byte Allowed, Rolled, _p0, _p1, _p2, _p3, _p4, _p5;
-    public long NextWindowAt, NextSpent;
-}
-
-[StructLayout(LayoutKind.Sequential)]
 internal struct RustP18StitchPackResult
 {
     public uint Written, ClampedIndices;
@@ -40,27 +33,13 @@ internal struct RustP18BehaviorPoseOut
 }
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct RustP18DanglyFadeOut
-{
-    public float NextLeft, MoveDist;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustP18DynMorphPlan
-{
-    public int PosFrame, UvFrame;
-    public float PosAlpha, UvAlpha;
-    public byte LerpPos, LerpUv, _p0, _p1;
-}
-
-[StructLayout(LayoutKind.Sequential)]
 internal struct RustP18RateRankCutoffs
 {
     public float Rank1MaxSq, Rank2MaxSq, Rank4MaxSq;
 }
 
 /// <summary>Phase 18 Slice 2 (<c>alloy_db_anim</c>) thin P/Invoke bridge for Verus-verified <c>DbAnim*</c>
-/// animation run queue, pose sampling, look-at, behavior, skin/weave/stitch, dangly/LOD/morph, and event/rate cores.</summary>
+/// animation run queue, look-at, behavior, stitch, LOD, and event/rate cores.</summary>
 public static unsafe partial class RustHost
 {
     // ---- 1. Pose, Runs, LookAt & Behavior (`cxrs_p18_db_anim_run_*`, `pose_*`, `lookat_*`, `beh_*`) ----
@@ -120,20 +99,10 @@ public static unsafe partial class RustHost
         return r;
     }
 
-    // ---- 2. Skin & Stitch (`cxrs_p18_db_anim_skin_store_affine`, `stitch_pack_bone_indices`) ----
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_skin_store_affine(Matrix4x4* src, Matrix4x4* outMat);
+    // ---- 2. Stitch (`cxrs_p18_db_anim_stitch_pack_bone_indices`) ----
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_db_anim_stitch_pack_bone_indices(ushort* idxPtr, nuint idxLen, uint* outPtr, nuint outLen, RustP18StitchPackResult* outRes);
-
-    internal static Matrix4x4 P18DbAnimSkinStoreAffine(in Matrix4x4 w)
-    {
-        Matrix4x4 src = w, dst = default;
-        cxrs_p18_db_anim_skin_store_affine(&src, &dst);
-        return dst;
-    }
 
     internal static RustP18StitchPackResult P18DbAnimStitchPackBones(ReadOnlySpan<ushort> indices, Span<uint> outPacked)
     {
@@ -144,46 +113,7 @@ public static unsafe partial class RustHost
         return r;
     }
 
-    // ---- 3. Dangly, LOD, ViewGate & Dyn (`cxrs_p18_db_anim_dangly_*`, `lod_*`, `viewgate_*`, `dyn_*`) ----
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_dangly_choose_path(byte cls, byte hasRig, byte autoMotion, byte kindOn, byte skinning, byte posed);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p18_db_anim_dangly_cell_for(int bones);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern float cxrs_p18_db_anim_dangly_reach(byte isShear, float arm, float cone, float* jointCapsPtr, nuint jointCapsLen, float cage);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_dangly_posed_check(Quaternion* partRot, Quaternion* restRot, Vector3* partPos, Vector3* restPos);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_dangly_near_rest(Vector3* curPtr, nuint curLen, Vector3* restPtr, nuint restLen);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_dangly_fade_step(float left, float dt, Vector3* excessPtr, nuint excessLen, Vector3* dstPtr, nuint dstLen, RustP18DanglyFadeOut* outFade);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_dangly_mean_wind(byte windy, byte interior, float baseX, float baseY, float breeze, float clock, float speedPerUnit, Vector3* outWind);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern uint cxrs_p18_db_anim_dangly_body_hash_mix(uint h, uint v);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_dangly_wall_source_ok(byte isModel, byte visible, byte isCreature, byte attached, byte classification);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_dangly_wall_budget_check(long now, long windowAt, long spent, long windowTicks, long budgetTicks, RustP18WallBudgetPlan* outPlan);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_dangly_wall_pose_held(Matrix4x4* a, Matrix4x4* b);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_dangly_sphere_touches(Vector4* s, Vector3* lo, Vector3* hi);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_dangly_part_box_touches(Vector3* bmin, Vector3* bmax, Matrix4x4* w, Vector3* lo, Vector3* hi);
+    // ---- 3. LOD & Dyn (`cxrs_p18_db_anim_lod_*`, `dyn_*`) ----
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_db_anim_lod_levels(byte hasLevel1, byte hasLevel2);
@@ -191,96 +121,15 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern ulong cxrs_p18_db_anim_dyn_splitmix64(ulong z);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_dyn_morph_plan(float t, float period, int vf, int tf, RustP18DynMorphPlan* outPlan);
-
-    internal static byte P18DbAnimDanglyChoosePath(byte cls, bool hasRig, bool autoMotion, bool kindOn, bool skinning, bool posed)
-        => cxrs_p18_db_anim_dangly_choose_path(
-            cls, hasRig ? (byte)1 : (byte)0, autoMotion ? (byte)1 : (byte)0,
-            kindOn ? (byte)1 : (byte)0, skinning ? (byte)1 : (byte)0, posed ? (byte)1 : (byte)0);
-
-    internal static int P18DbAnimDanglyCellFor(int bones) => cxrs_p18_db_anim_dangly_cell_for(bones);
-
-    internal static float P18DbAnimDanglyReach(bool isShear, float arm, float cone, ReadOnlySpan<float> jointCaps, float cage)
-    {
-        fixed (float* cp = jointCaps)
-            return cxrs_p18_db_anim_dangly_reach(isShear ? (byte)1 : (byte)0, arm, cone, cp, (nuint)jointCaps.Length, cage);
-    }
-
-    internal static bool P18DbAnimDanglyPosedCheck(Quaternion partRot, Quaternion restRot, Vector3 partPos, Vector3 restPos)
-        => cxrs_p18_db_anim_dangly_posed_check(&partRot, &restRot, &partPos, &restPos) != 0;
-
-    internal static bool P18DbAnimDanglyNearRest(ReadOnlySpan<Vector3> cur, ReadOnlySpan<Vector3> rest)
-    {
-        fixed (Vector3* cp = cur)
-        fixed (Vector3* rp = rest)
-            return cxrs_p18_db_anim_dangly_near_rest(cp, (nuint)cur.Length, rp, (nuint)rest.Length) != 0;
-    }
-
-    internal static RustP18DanglyFadeOut P18DbAnimDanglyFadeStep(float left, float dt, ReadOnlySpan<Vector3> excess, Span<Vector3> dst)
-    {
-        RustP18DanglyFadeOut r = default;
-        fixed (Vector3* ep = excess)
-        fixed (Vector3* dp = dst)
-            cxrs_p18_db_anim_dangly_fade_step(left, dt, ep, (nuint)excess.Length, dp, (nuint)dst.Length, &r);
-        return r;
-    }
-
-    internal static Vector3 P18DbAnimDanglyMeanWind(bool windy, bool interior, float baseX, float baseY, float breeze, float clock, float speedPerUnit)
-    {
-        Vector3 r = default;
-        cxrs_p18_db_anim_dangly_mean_wind(windy ? (byte)1 : (byte)0, interior ? (byte)1 : (byte)0, baseX, baseY, breeze, clock, speedPerUnit, &r);
-        return r;
-    }
-
-    internal static uint P18DbAnimDanglyBodyHashMix(uint h, uint v) => cxrs_p18_db_anim_dangly_body_hash_mix(h, v);
-
-    internal static bool P18DbAnimDanglyWallSourceOk(bool isModel, bool visible, bool isCreature, bool attached, byte cls)
-        => cxrs_p18_db_anim_dangly_wall_source_ok(
-            isModel ? (byte)1 : (byte)0, visible ? (byte)1 : (byte)0,
-            isCreature ? (byte)1 : (byte)0, attached ? (byte)1 : (byte)0, cls) != 0;
-
-    internal static RustP18WallBudgetPlan P18DbAnimDanglyWallBudgetCheck(long now, long windowAt, long spent, long windowTicks, long budgetTicks)
-    {
-        RustP18WallBudgetPlan r = default;
-        cxrs_p18_db_anim_dangly_wall_budget_check(now, windowAt, spent, windowTicks, budgetTicks, &r);
-        return r;
-    }
-
-    internal static bool P18DbAnimDanglyWallPoseHeld(in Matrix4x4 a, in Matrix4x4 b)
-    {
-        Matrix4x4 ma = a, mb = b;
-        return cxrs_p18_db_anim_dangly_wall_pose_held(&ma, &mb) != 0;
-    }
-
-    internal static bool P18DbAnimDanglySphereTouches(Vector4 s, Vector3 lo, Vector3 hi)
-        => cxrs_p18_db_anim_dangly_sphere_touches(&s, &lo, &hi) != 0;
-
-    internal static bool P18DbAnimDanglyPartBoxTouches(Vector3 bmin, Vector3 bmax, in Matrix4x4 w, Vector3 lo, Vector3 hi)
-    {
-        Matrix4x4 mw = w;
-        return cxrs_p18_db_anim_dangly_part_box_touches(&bmin, &bmax, &mw, &lo, &hi) != 0;
-    }
-
     internal static byte P18DbAnimLodLevels(bool hasLevel1, bool hasLevel2)
         => cxrs_p18_db_anim_lod_levels(hasLevel1 ? (byte)1 : (byte)0, hasLevel2 ? (byte)1 : (byte)0);
 
     internal static ulong P18DbAnimDynSplitMix64(ulong z) => cxrs_p18_db_anim_dyn_splitmix64(z);
 
-    internal static RustP18DynMorphPlan P18DbAnimDynMorphPlan(float t, float period, int vf, int tf)
-    {
-        RustP18DynMorphPlan r = default;
-        cxrs_p18_db_anim_dyn_morph_plan(t, period, vf, tf, &r);
-        return r;
-    }
-
     // ---- 4. Events, Rate & Census (`cxrs_p18_db_anim_event_*`, `rate_*`, `census_*`) ----
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_db_anim_event_depth_ok(int depth);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_rate_rests_dangly(byte rateOn, byte band);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern float cxrs_p18_db_anim_rate_crowd_scale(int activeCreatures);
@@ -328,7 +177,4 @@ public static unsafe partial class RustHost
         => cxrs_p18_db_anim_rate_choose_effective_band(
             dist, near, far, veryFar, rankDistSq, r1, r2, r4,
             isCreature ? (byte)1 : (byte)0, isPlayer ? (byte)1 : (byte)0, cur);
-
-    internal static bool P18DbAnimRateRestsDangly(bool rateOn, byte band)
-        => cxrs_p18_db_anim_rate_rests_dangly(rateOn ? (byte)1 : (byte)0, band) != 0;
 }
