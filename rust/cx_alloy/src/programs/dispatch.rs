@@ -27,11 +27,11 @@ use super::source::{self as chain, HostLog, with_chain, with_chain_if_here};
 use crate::device::PassDevice;
 use crate::{
     PASS_AIR, PASS_BLOOM, PASS_CASTER_GATHER, PASS_CULL, PASS_DEFERRED, PASS_FOG, PASS_HDR_SPACE, PASS_LIGHT_GRID,
-    PASS_LIGHTMAP, PASS_MOTION, PASS_OIT, PASS_OWNED, PASS_PROBE, PASS_SKY_VIEW, PASS_SSAO, PASS_SSR, PASS_WEATHER,
-    PASS_WX_SURFACE,
+    PASS_LIGHTMAP, PASS_MOTION, PASS_OIT, PASS_OWNED, PASS_PROBE, PASS_SKY_VIEW, PASS_SNOW_SHEET, PASS_SSAO, PASS_SSR,
+    PASS_WEATHER, PASS_WX_SURFACE,
 };
 use crate::{
-    air, bloom, caster_gather, cull, fog, light_grid, lightmap, motion, oit, sky_view, ssao, status, weather,
+    air, bloom, caster_gather, cull, fog, light_grid, lightmap, motion, oit, sky_view, snow_sheet, ssao, status, weather,
 };
 
 /// The dispatch slot `slot` of `pass` holds; `None` for one that is not a slot of the kind loaded here.
@@ -113,6 +113,7 @@ pub fn find(pass: u8, slot: u32) -> Option<Dispatch> {
             let (label, file) = *SURFACE.get(n as usize)?;
             Dispatch::held(label, file)
         }
+        (PASS_SNOW_SHEET, snow_sheet::SLOT_VERTICES) => Dispatch::held("vk near snow surface", "cx_snowsheet_c"),
         (PASS_AIR, air::SLOT_DUST) => Dispatch::defined("vk air dust", "cx_airdust_cs", AIR_DIV, ""),
         (PASS_SKY_VIEW, sky_view::SLOT_BAKE) => Dispatch::untold("vk sky bake", "cx_skybake", false),
         (PASS_PROBE, probe::SLOT_BOX) => Dispatch::untold("vk probe box chain", "cx_probe_box_c", false),

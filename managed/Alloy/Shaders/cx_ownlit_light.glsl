@@ -80,7 +80,11 @@
     // irradiance as its radiance stands in for the per-light lobes the loop no longer runs.
     vec3 lmIrr, lmDir, lmSub;
     float lmDirLen;
+#ifdef CX_SNOW_SHEET
+    CxChart chart = CxChart(vec4(-1.0, 0.0, 0.0, 0.0), vec4(-1.0));   // nothing was baked onto the near surface
+#else
     CxChart chart = uChart[vDraw];
+#endif
     bool baked = CxLightmap(chart.rec, vChart, lmIrr, lmDir, lmDirLen);
     // CX-51: the mirrored draw of the planar reflection skips the loop, its cube shadows and the re-binning they need:
     // the lightmap still brings every static light, and a reflection is the last place a torch's own lobe shows

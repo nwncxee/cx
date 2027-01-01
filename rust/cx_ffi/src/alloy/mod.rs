@@ -60,6 +60,7 @@ pub mod pass_motion;
 pub mod pass_oit;
 pub mod pass_sky;
 pub mod pass_sky_view;
+pub mod pass_snow_sheet;
 pub mod pass_ssao;
 pub mod pass_ssr;
 pub mod post;

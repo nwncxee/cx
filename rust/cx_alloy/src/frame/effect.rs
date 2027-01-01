@@ -82,7 +82,7 @@ macro_rules! effects {
         pub mod kind {
             $( pub const $kind: u32 = $id; )*
             /// A native stage's own pass, whose terms are the stage's frame ([`super::NativeTerms`]).
-            pub const STAGE_PASS: u32 = 29;
+            pub const STAGE_PASS: u32 = 30;
         }
         $(
             $(#[$m])*
@@ -531,6 +531,32 @@ effects! {
         sun_media: f32 = "uSunMedia" if 1,
         local_media: f32 = "uLocalMedia" if 1;
         has: u32,
+    }
+
+    /// The near snow surface's vertices: where it lies (`cx_core::alloy::pass::snow_sheet::SheetPlan`, member for member), then
+    /// the weather's terms as the lit stage takes them.
+    SnowSheetTerms = SNOW_SHEET 29, None {
+        grid: each_vec4 [2] = "uSheetGrid",
+        focus: vec4 = "uSheetFocus",
+        area: vec4 = "uSheetArea",
+        water: each_vec4 [4] = "uSheetWaterBox",
+        water_z: vec4 = "uSheetWaterZ",
+        items: each_vec4 [24] = "uSheetItem",
+        count: ivec2 = "uSheetCount",
+        cover_vp: mat4 = "uCoverVp",
+        cover_inv: mat4 = "uCoverVpInv",
+        weather: vec4 = "uWeather",
+        snow_look: vec4 = "uSnowLook",
+        cover_layer: vec4 = "uCoverLayer",
+        edge: vec4 = "uWxEdge",
+        run: vec4 = "uWxRun",
+        track_bounds: vec4 = "uTrackBounds",
+        cover_esm: vec4 = "uCoverEsmP",
+        snow_area: vec4 = "uSnowArea",
+        snow_map: vec4 = "uSnowMapXf",
+        snow_form: vec4 = "uSnowForm",
+        eye: vec3 = "uEyePos",
+        cache: f32 = "uWxCache",
     }
 }
 

@@ -47,7 +47,7 @@ internal struct RustAlloyLitTerms
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustAlloyNativeTerms : IRustEffect
 {
-    public static uint Kind => 29;
+    public static uint Kind => 30;
     public Matrix4x4 InvVp, PrevVp;
     public Vector3 Eye;
     public int Frame, Main, Fresh, ViewW, ViewH, Overlay;

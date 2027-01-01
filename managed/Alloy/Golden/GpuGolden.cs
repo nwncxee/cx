@@ -142,6 +142,7 @@ internal static partial class GpuGolden
         AirPassSelfCheck(vk, check, log);
         WaterSnapshotSelfCheck(vk, check, log);
         WaterCoverSelfCheck(vk, check, log);
+        SnowSheetSelfCheck(vk, check, log);
         FluidFxSelfCheck(vk, check, log);
         DisplayBlendSelfCheck(vk, check, log);
         PipelineLibrarySelfCheck(vk, check, log);

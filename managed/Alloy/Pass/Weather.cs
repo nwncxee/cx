@@ -86,6 +86,7 @@ internal static unsafe partial class Weather
         Puddles = G.Slider("puddles", "Puddle coverage", 0f, 1f, 0.05f, 0.5f, tier: Tier.Advanced,
                            help: "How much standing water pools on flat ground during rain. Lower keeps small dips; higher creates broad puddles.").AllowServer();
         DeclareSurfaceAdvKnobs();
+        DeclareSheetKnob(out SnowSheet);
 
         G.Section("Footsteps");
         DeclareTrackKnobs();

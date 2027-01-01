@@ -1,0 +1,159 @@
+//! The near snow surface's C ABI (`cx_alloy::snow_sheet`, `cx_core::alloy::pass::snow_sheet`), for the shim's
+//! `AlloyRenderer.VkSnowSheet`: whether and where a frame draws it, its stage begun, and its dispatch recorded.
+//!
+//! **Thread:** every export is the game thread's. Three calls a frame while the surface draws, none while it is off.
+
+use cx_alloy::snow_sheet::{SNOW_SHEET, SheetOut};
+use cx_core::alloy::pass::snow_sheet::{IMAGE_H, IMAGE_W, SheetAsk, SheetBox, SheetPlan, VERTICES, draws, plan};
+use cx_vk::Device;
+use cx_vk::types::ImageId;
+
+use super::pass::{dev_in, out_ok};
+use super::pass_fog::{FogBindSet, set_in};
+
+const FAILED: u8 = cx_alloy::status::FAILED;
+
+/// The `n` boxes at `p`; `None` for a bad pointer.
+///
+/// # Safety
+/// `p` valid for `n` reads (null at 0).
+unsafe fn boxes<'a>(p: *const SheetBox, n: u32) -> Option<&'a [SheetBox]> {
+    if n == 0 {
+        return Some(&[]);
+    }
+    (!p.is_null() && p.is_aligned()).then(|| unsafe { core::slice::from_raw_parts(p, n as usize) })
+}
+
+/// Would a frame asked for as `*ask` draw the surface? Asked before anything is gathered for it. 0 for a bad argument.
+///
+/// # Safety
+/// `ask` readable and aligned.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_alloy_snow_sheet_draws(ask: *const SheetAsk) -> u8 {
+    u8::from(!ask.is_null() && ask.is_aligned() && draws(&unsafe { ask.read() }))
+}
+
+/// Where the surface of that frame lies, into `*out`: clear of what it would bury of the `n_things` things that can move, and of
+/// the `n_waters` parts of water. 0 when the frame draws none, or for a bad argument.
+///
+/// # Safety
+/// `ask` readable and aligned; the lists valid for their counts and aligned (null at 0); `out` writable and aligned.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_alloy_snow_sheet_plan(
+    ask: *const SheetAsk,
+    things: *const SheetBox,
+    n_things: u32,
+    waters: *const SheetBox,
+    n_waters: u32,
+    out: *mut SheetPlan,
+) -> u8 {
+    if unsafe { cxrs_alloy_snow_sheet_draws(ask) } == 0 || !out_ok(out) {
+        return 0;
+    }
+    let (Some(things), Some(waters)) = (unsafe { boxes(things, n_things) }, unsafe { boxes(waters, n_waters) }) else {
+        return 0;
+    };
+    let p = plan(&unsafe { ask.read() }, things, waters);
+    unsafe { out.write(p) };
+    1
+}
+
+/// Whether the stage stands on `dev` (`SheetState::begin`): `READY`, `NEED_PROGRAMS`, or `FAILED` once it was refused.
+///
+/// # Safety
+/// `dev` as [`dev_in`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_alloy_snow_sheet_begin(dev: *const Device) -> u8 {
+    let Some(d) = (unsafe { dev_in(dev) }) else { return FAILED };
+    SNOW_SHEET.lock().begin(d)
+}
+
+/// The shim was refused the surface's image or one of its draws: it stands down, which is said once.
+///
+/// # Safety
+/// `dev` as [`dev_in`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_alloy_snow_sheet_stand_down(dev: *const Device) {
+    if let Some(d) = unsafe { dev_in(dev) } {
+        SNOW_SHEET.lock().stand_down(d);
+    }
+}
+
+/// Records the dispatch over `*set`, which writes `image`, into the shared encoder; `RECORDED` with the bytes for
+/// `cxrs_alloy_take`. `FAILED` for a bad argument.
+///
+/// # Safety
+/// `set` readable and aligned, its lists as [`set_in`]; `out` writable and aligned.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_alloy_snow_sheet_record(set: *const FogBindSet, image: u32, out: *mut SheetOut) -> u8 {
+    if !out_ok(out) || set.is_null() || !set.is_aligned() {
+        return FAILED;
+    }
+    let s = unsafe { set.read() };
+    let Some(b) = (unsafe { set_in(&s) }) else { return FAILED };
+    let mut o = SheetOut::default();
+    SNOW_SHEET.lock().record(&b, ImageId(image), &mut o);
+    unsafe { out.write(o) };
+    o.status
+}
+
+/// The byte size of a shared struct, for the shim's mirror check: 0 `SheetAsk`, 1 `SheetPlan`, 2 `SheetBox`, 3
+/// `SheetOut`; then the numbers it holds of its own: 4 and 5 the sides of the image, 6 the vertices of a draw. 0 for another.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_alloy_snow_sheet_abi_size(which: u8) -> usize {
+    match which {
+        0 => size_of::<SheetAsk>(),
+        1 => size_of::<SheetPlan>(),
+        2 => size_of::<SheetBox>(),
+        3 => size_of::<SheetOut>(),
+        4 => IMAGE_W as usize,
+        5 => IMAGE_H as usize,
+        6 => VERTICES as usize,
+        _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ASK: SheetAsk = SheetAsk {
+        focus: [10.0, 10.0, 0.0],
+        cover: 1.0,
+        full_m: 0.1,
+        extent: [40.0, 40.0],
+        on: 1,
+        view: 1,
+        maps: 1,
+        _pad: 0,
+        _pad2: [0; 2],
+    };
+
+    #[test]
+    fn a_plan_is_made_of_the_lists_and_none_while_off() {
+        let bag = SheetBox { min: [10.5, 9.5, 0.0], max: [11.5, 10.5, 0.25], door: 0 };
+        let water = SheetBox { min: [0.0, 0.0, -1.0], max: [10.0, 10.0, -1.0], door: 0 };
+        let ask = |a: &SheetAsk, n_things, n_waters| {
+            let mut p = SheetPlan::default();
+            let got = unsafe { cxrs_alloy_snow_sheet_plan(a, &bag, n_things, &water, n_waters, &mut p) };
+            (got, p)
+        };
+        let (got, p) = ask(&ASK, 1, 1);
+        assert_eq!((got, p.count, p.items[0], p.water_z[0]), (1, [1, 1], [11.0, 10.0, 0.0, 0.5], -1.0));
+        assert_eq!(ask(&ASK, 0, 0).1.count, [0, 0]);
+        assert_eq!(ask(&SheetAsk { on: 0, ..ASK }, 1, 1), (0, SheetPlan::default()));
+    }
+
+    #[test]
+    fn bad_pointers_are_refused() {
+        let (mut p, mut o) = (SheetPlan::default(), SheetOut::default());
+        assert_eq!(unsafe { cxrs_alloy_snow_sheet_draws(core::ptr::null()) }, 0);
+        assert_eq!(unsafe { cxrs_alloy_snow_sheet_plan(&ASK, core::ptr::null(), 1, core::ptr::null(), 0, &mut p) }, 0);
+        assert_eq!(unsafe { cxrs_alloy_snow_sheet_plan(&ASK, core::ptr::null(), 0, core::ptr::null(), 0, core::ptr::null_mut()) }, 0);
+        assert_eq!(unsafe { cxrs_alloy_snow_sheet_begin(core::ptr::null()) }, FAILED);
+        unsafe { cxrs_alloy_snow_sheet_stand_down(core::ptr::null()) };
+        assert_eq!(unsafe { cxrs_alloy_snow_sheet_record(core::ptr::null(), 1, &mut o) }, FAILED);
+        let of = |which| cxrs_alloy_snow_sheet_abi_size(which);
+        assert_eq!([0, 1, 2, 3, 4, 5, 6, 7].map(of), [40, 536, 28, 8, 254, 128, 265_776, 0]);
+    }
+}

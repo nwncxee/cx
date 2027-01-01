@@ -59,7 +59,7 @@ internal static unsafe partial class Weather
     internal static Vector4 SnowMapXf => _ground.Held && _ground.Scene == AlloyRenderer.DbPassScene.Value ? _ground.Lies : default;
 
     /// <summary>Whether the near snow surface draws this frame, in which case the ground below it keeps no prints.</summary>
-    internal static bool SnowSheetLive => false;
+    internal static bool SnowSheetLive => AlloyRenderer.SnowSheetDraws;
 
     private static void SnowTerms(ref RustAlloyLitTerms t, bool on)
     {

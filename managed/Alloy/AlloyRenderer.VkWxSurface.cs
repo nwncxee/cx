@@ -590,6 +590,7 @@ public sealed unsafe partial class AlloyRenderer
             "uCoverDepth" => (s.CoverDepth, s.Clamp),
             "uSnowMap" => (s.SnowMap, s.Clamp),
             "uSnowClump" => (Weather.ClumpHeldVk ? s.SnowClump : default, s.Tile),
+            "uSnowSheet" => (_vkSheet.Holds ? _vkSheet.Vertices : default, s.NearClamp),
             _ => (default, default),
         };
         return !img.IsNull;

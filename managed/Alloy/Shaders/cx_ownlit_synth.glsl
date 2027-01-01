@@ -1,3 +1,8 @@
+#ifdef CX_SNOW_SHEET
+// the ground leaves its prints to the near surface where that stands; the near surface shows its own
+#define uSnowForm vec4(uSnowForm.xyz, 0.0)
+#endif
+
 /// Is this fragment outside a split part's solid interior? Coverage times the part's own opacity, so a ghost has none.
 bool CxSolidCut(float coverage, float alpha)
 {
@@ -379,7 +384,9 @@ void main()
     // three samples.
     bool plt = CxPltOn(vDraw);
     float arriveBias = uLodBias + (1.0 - arrive) * (1.0 - arrive) * CX_ARRIVE_MIPS;
-#if defined(CX_BLENDED_LIT) || defined(CX_DEFERRED)
+#ifdef CX_SNOW_SHEET
+    vec4 texel = vec4(1.0);   // the near surface is no mesh's: it has no texture to read
+#elif defined(CX_BLENDED_LIT) || defined(CX_DEFERRED)
     vec4 texel = plt ? CxPltResolve(uTex, uv, arriveBias, vDraw)
                : arrive < 1.0 ? textureGrad(uTex, uv, du1 * exp2(arriveBias), du2 * exp2(arriveBias))
                : earlyTex.a >= 0.0 && (slots & CX_SLOT_HEIGHT) == 0 ? earlyTex
@@ -393,7 +400,9 @@ void main()
     {
         // A PLT's alpha comes out of the palette, not out of a mip of the pair texture, so the sharp-alpha
         // re-read the stand-in fade wants is already in `texel` -- one resolve, not two.
+#ifndef CX_SNOW_SHEET
         if (!plt) texel.a = textureGrad(uTex, uv, tapDx, tapDy).a;
+#endif
         texel.rgb = mix(vec3(1.0), texel.rgb, smoothstep(0.0, 0.35, arrive));
     }
     if (earlyA >= 0.0) texel.a = earlyA;
@@ -453,6 +462,10 @@ void main()
 #endif
     texel.rgb = mix(texel.rgb, CX_ENV_GREY, envLevel);
     vec3 albedo = CxLinear(texel.rgb);
+#ifdef CX_SNOW_SHEET
+    // snow all through: where the weather's own cover thins, the same snow is under it
+    albedo = CxSnowTint(uWeatherLook.y, 0.5, 0.0);
+#endif
 #if !defined(CX_DECAL_WRITE) && !defined(CX_CONTENT_PROGRAM)
     float cxDecalCover = CxDecalFold(albedo, d.emi.w);
     // 53 = the decal layer: how much of this surface's albedo the folded decals took, black where none did

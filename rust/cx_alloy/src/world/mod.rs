@@ -147,6 +147,8 @@ pub mod kind {
     pub const GLASS: u8 = 34;
     /// The colour of the ground from above, for the grass that takes its own from there.
     pub const GROUND_COLOUR: u8 = 35;
+    /// The near snow surface's depth, over what the prepass laid.
+    pub const SNOW_SHEET: u8 = 36;
 
     /// Does pass `k` draw the world's own surfaces, which the depth test sets against each other? These draw through the
     /// unjittered camera, the frame's jitter moving their viewport ([`super::WorldFrame::jitter`]): a camera that holds the
@@ -154,7 +156,7 @@ pub mod kind {
     pub const fn surfaces(k: u8) -> bool {
         matches!(
             k,
-            GBUF | PREPASS | DECAL | COVER | OIT_FRONT | OIT | BLENDED | WATER | GLOW | MOVER | HIGHLIGHT_MASK | GLASS
+            GBUF | PREPASS | DECAL | COVER | OIT_FRONT | OIT | BLENDED | WATER | GLOW | MOVER | HIGHLIGHT_MASK | GLASS | SNOW_SHEET
         )
     }
 
@@ -200,6 +202,7 @@ pub mod kind {
             FLUID_OBSTACLES => "the fluid's obstacles",
             GLASS => "the glass",
             GROUND_COLOUR => "the ground's colour",
+            SNOW_SHEET => "the near snow surface's depth",
             _ => "a world pass",
         }
     }

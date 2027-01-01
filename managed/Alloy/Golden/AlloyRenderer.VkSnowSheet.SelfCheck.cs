@@ -1,0 +1,73 @@
+using System;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using CX.Framework;
+using CX.Rhi;
+
+namespace CX.Alloy;
+
+/// <summary>The near snow surface's checks that need no device: off it does nothing at all, and the plan keeps the grids on
+/// their lattice and the snow under its cap. What its stage writes is <see cref="GpuGolden"/>'s.</summary>
+public sealed unsafe partial class AlloyRenderer
+{
+    internal static void SnowSheetSelfCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "SnowSheet.SelfCheck");
+        check.Expect(RustHost.cxrs_alloy_snow_sheet_abi_size(0) == (nuint)Unsafe.SizeOf<RustAlloySheetAsk>()
+                     && RustHost.cxrs_alloy_snow_sheet_abi_size(1) == (nuint)Unsafe.SizeOf<RustAlloySheetPlan>()
+                     && RustHost.cxrs_alloy_snow_sheet_abi_size(2) == (nuint)Unsafe.SizeOf<RustAlloySheetBox>()
+                     && RustHost.cxrs_alloy_snow_sheet_abi_size(3) == (nuint)Unsafe.SizeOf<RustAlloySheetOut>(),
+                     "the near snow surface's ask, plan, box and record answer are the size Rust reads and writes");
+        check.Expect(RustHost.cxrs_alloy_snow_sheet_abi_size(4) == RustHost.SheetImageW && RustHost.cxrs_alloy_snow_sheet_abi_size(5) == RustHost.SheetImageH
+                     && RustHost.cxrs_alloy_snow_sheet_abi_size(6) == RustHost.SheetVertices,
+                     "the near snow surface's image and its draw have the sides and the vertices Rust counts on");
+        SheetOffSelfCheck(check);
+        SheetPlanSelfCheck(check);
+        log.Info(check.Ok ? "SnowSheet.SelfCheck: passed" : "SnowSheet.SelfCheck: FAILED");
+    }
+
+    private static void SheetOffSelfCheck(Checker check)
+    {
+        // Given the setting off, as it ships, and a frame before that drew the surface
+        // When Alloy arms the next frame, with no device and no command list to reach for
+        // Then it touches neither, and the frame draws no surface
+        check.Expect(!Weather.SnowSheet.Default, "the near snow surface ships off");
+        bool was = Weather.SnowSheet.V;
+        VkSheetState state = _vkSheet;
+        try
+        {
+            Weather.SnowSheet.V = false;
+            _vkSheet = new VkSheetState { Live = true };
+            VkSheetArm(null!, null!, default, true);
+            check.Expect(!_vkSheet.Live && !SnowSheetDraws && !Weather.SnowSheetLive && _vkSheet.Dev == null,
+                         "with the setting off nothing is asked, made or drawn");
+            check.Expect(VkSheetDepth(null!, null!, default, null, 0f, 0f), "with the setting off the depth has nothing to lay, and the frame goes on");
+            check.Expect(Weather.SheetAsk(true).On == 0, "with the setting off the surface is not asked for");
+        }
+        finally
+        {
+            Weather.SnowSheet.V = was;
+            _vkSheet = state;
+        }
+    }
+
+    private static void SheetPlanSelfCheck(Checker check)
+    {
+        // Given a player's view of a snowed-over area, and the focus moving less than a cell and then further
+        // When Alloy asks where the surface lies
+        // Then the grids stand still, then move by whole cells, and the snow stands 15 cm at most
+        var ask = new RustAlloySheetAsk { Focus = new Vector3(40f, 31f, 2f), Cover = 1f, FullM = 3f, Extent = new Vector2(80f, 80f), On = 1, View = 1, Maps = 1 };
+        RustAlloySheetPlan at = default, near = default, far = default;
+        bool asked = RustHost.cxrs_alloy_snow_sheet_draws(&ask) != 0 && RustHost.cxrs_alloy_snow_sheet_plan(&ask, null, 0, null, 0, &at) != 0;
+        ask.Focus.X += 0.05f;
+        asked &= RustHost.cxrs_alloy_snow_sheet_plan(&ask, null, 0, null, 0, &near) != 0;
+        ask.Focus.X += 1f;
+        asked &= RustHost.cxrs_alloy_snow_sheet_plan(&ask, null, 0, null, 0, &far) != 0;
+        float cells = (far.Grid[0].X - at.Grid[0].X) / at.Grid[1].Z;
+        check.Expect(asked && at.Focus.W == 0.15f, $"snow three metres deep stands 15 cm at most (got {at.Focus.W})");
+        check.Expect(near.Grid[0] == at.Grid[0] && near.Grid[1] == at.Grid[1], "a step within a cell moves no vertex");
+        check.Expect(cells > 3f && MathF.Abs(cells - MathF.Round(cells)) < 1e-3f, $"a metre's step moves the grids by whole cells (got {cells})");
+        ask.View = 0;
+        check.Expect(RustHost.cxrs_alloy_snow_sheet_draws(&ask) == 0, "a reflection, a probe or another secondary view draws no surface");
+    }
+}

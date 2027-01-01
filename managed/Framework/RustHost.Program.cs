@@ -22,7 +22,7 @@ internal enum ProgEffect
 {
     Halos = ProgId.Glass + 1, HighlightGlow, Beams, Particles, ParticleMotion, ParticleEffect, Rain, Snow, RainMesh, SnowMesh, Splashes, RainMotion,
     StormSky, StormBolts, AirParticles, AirRibbons, AirDustUp, FluidSplash, FluidUnderwater, SpillMotion, ContentLit,
-    CasterDepth, CasterMasked, LightmapBake, IdView,
+    CasterDepth, CasterMasked, LightmapBake, IdView, SnowSheet, SnowSheetDepth,
 }
 
 /// <summary>How a request for a program went (<c>ProgGot</c>, <c>cx_ffi/src/alloy/program.rs</c>).</summary>

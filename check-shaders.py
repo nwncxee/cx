@@ -765,6 +765,10 @@ def programs(g):
         # CX-188: the deferred twin -- the same two defines Programs.WithDeferred injects, in the same place
         "clustered lit (deferred twin)": (g["cx_ownlit_vs"], g["cx_ownlit_fs"].replace("#version 460 core\n", "#version 460 core\n#define CX_DEFERRED 1\n#define CX_GBUF_OUT 1\n", 1)),
         "clustered lit (deferred twin, deferred sun)": (g["cx_ownlit_vs"], define(define(define(nosun(g["cx_ownlit_fs"]), "CX_DEFERRED 1"), "CX_GBUF_OUT 1"), "CX_DEFERRED_SUN 1")),
+        # the near surface's own vertices under the deferred twin, and under the depth prepass's stage
+        "near snow surface": (g["cx_snowsheet_v"], define(define(define(g["cx_ownlit_fs"], "CX_GBUF_OUT 1"), "CX_DEFERRED 1"), "CX_SNOW_SHEET 1")),
+        "near snow surface depth": (g["cx_snowsheet_v"], g["cx_depth_f"]),
+        "near snow surface vertices": (g["cx_snowsheet_c"],),
         "clustered lit (decal layer writer)": (g["cx_ownlit_vs"], g["cx_ownlit_fs"].replace("#version 460 core\n", "#version 460 core\n#define CX_DECAL_WRITE 1\n", 1)),
         "clustered lit (blended)": (g["cx_ownlit_vs"], define(define(nosun(g["cx_ownlit_fs"]), "CX_NO_HOT 1"), "CX_BLENDED_LIT 1")),
         "clustered lit (glass)": (g["cx_ownlit_vs"], define(define(define(nosun(g["cx_ownlit_fs"]), "CX_NO_HOT 1"), "CX_BLENDED_LIT 1"), "CX_GLASS 1")),

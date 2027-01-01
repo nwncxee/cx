@@ -34,7 +34,7 @@ internal static partial class GpuGolden
         RustHost.ProgTaker = _ => { asked++; return 0; };
         try
         {
-            for (uint id = 0; id <= (uint)ProgEffect.IdView; id++)
+            for (uint id = 0; id <= (uint)ProgEffect.SnowSheetDepth; id++)
             {
                 if (id == (uint)ProgEffect.ContentLit) continue;
                 if (!vk.MeshShaders && id is (uint)ProgEffect.RainMesh or (uint)ProgEffect.SnowMesh) continue;
@@ -59,7 +59,7 @@ internal static partial class GpuGolden
         }
         finally { RustHost.ProgTaker = null; }
         AlloyRenderer.DispatchWaveSelfCheck(vk, check);
-        const int Programs = 54, Dispatches = 70, Stages = 42;
+        const int Programs = 56, Dispatches = 71, Stages = 42;
         int want = Programs - (vk.MeshShaders ? 0 : 2) + Dispatches - (vk.WaveOps ? 0 : 3) + Stages;
         check.Expect(asked == want, $"warm-up: {asked} programs were loaded, not {want}");
         check.Expect(late.Length == 0, $"warm-up: compiled where it was loaded:{late}");

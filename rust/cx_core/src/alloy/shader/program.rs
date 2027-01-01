@@ -85,10 +85,13 @@ pub enum Id {
     LightmapBake,
     /// The view of the prepass's ids.
     IdView,
+    /// The near snow surface: its own vertices under the lit ground's deferred stage, and the depth it lays first.
+    SnowSheet,
+    SnowSheetDepth,
 }
 
 /// Every id, by its number.
-pub const IDS: [Id; 55] = [
+pub const IDS: [Id; 57] = [
     Id::Fullbright,
     Id::Lit,
     Id::LitDeferred,
@@ -144,6 +147,8 @@ pub const IDS: [Id; 55] = [
     Id::CasterMasked,
     Id::LightmapBake,
     Id::IdView,
+    Id::SnowSheet,
+    Id::SnowSheetDepth,
 ];
 
 impl Id {
@@ -239,6 +244,11 @@ pub const NO_SWAY: &str = "its vertex stage does not put last frame's blade back
 
 /// Why the far blades have no program of their own: they are drawn with the near ones'.
 pub const NO_FAR: &str = "its stages do not light a blade by its tuft (an override without the far arm)";
+
+/// Why the near snow surface has no program: it is shaded as the ground beside it is, or not drawn.
+pub const NO_SHEET: &str = "its fragment stage does not shade a snow surface (an override without the CX_SNOW_SHEET arm)";
+/// The define the near snow surface is shaded under.
+const SHEET: &str = "CX_SNOW_SHEET";
 
 /// The bindings `id`'s samplers take by name.
 fn units(id: Id) -> BTreeMap<String, u32> {
@@ -466,6 +476,16 @@ fn stages(id: Id, c: &mut Ctx) -> Result<ResolvedText, &'static str> {
             let (vs, fs, _) = c.pair(WATER, &what);
             pair(c.finish(&vs, true), c.finish(&fs, true))
         }
+        Id::SnowSheet => {
+            let (_, fs) = c.lit();
+            if !fs.contains(SHEET) {
+                return Err(NO_SHEET);
+            }
+            let fs = define(&deferred(&fs), &format!("{SHEET} 1"));
+            let vs = c.own("cx_snowsheet_v");
+            pair(c.finish(&vs, true), c.finish(&fs, false))
+        }
+        Id::SnowSheetDepth => fixed(c, "cx_snowsheet_v", "cx_depth_f"),
         Id::WaterFluid => fixed(c, "cx_flwater_vs", "cx_flwater_fs"),
         Id::Motion => fixed(c, "cx_motion_v", "cx_motion_f"),
         Id::HighlightMask => fixed(c, "cx_depth_v", "cx_hilitemask_f"),

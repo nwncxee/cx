@@ -30,7 +30,8 @@ fn every(k: &Kind) -> Loose {
     (k.names)(&mut |n| {
         let name = Span { at: names.len() as u32, len: n.len() as u32 };
         names.push_str(n);
-        let stride = if matches!(n, "uFoot" | "uPlanes" | "uAirHidden") { 16 } else { 0 };
+        let lists = matches!(n, "uFoot" | "uPlanes" | "uAirHidden" | "uSheetGrid" | "uSheetWaterBox" | "uSheetItem");
+        let stride = if lists { 16 } else { 0 };
         fields.push(LooseField { name, offset: fields.len() as i32 * ROOM, bytes: ROOM, stride, ints: 0 });
     });
     Loose::of_shim("test", &names, &fields, fields.len() * ROOM as usize).unwrap()
