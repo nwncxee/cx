@@ -164,7 +164,7 @@ public static unsafe partial class DbAnim
     }
 
     /// <summary>What a call comes back for. From <see cref="Pose"/> and <see cref="Xform"/> on it is a <see cref="PoseAsk"/> and an <see cref="Asked"/>.</summary>
-    private enum StepAsks { Nothing, Event, Behaviour, Before, After, Cloth, Aim, Stitch, Lines, Skins, Pose = 16, Xform = 32 }
+    private enum StepAsks { Nothing, Event, Behaviour, Before, After, Cloth, Aim, Sewn, Lines, Told, Bones, Pose = 16, Xform = 32 }
 
     /// <summary>Which share of a step <see cref="cxrs_steps_part"/> does.</summary>
     private enum StepPart { Advance, Look, Finish, Pose, Marks }
@@ -172,7 +172,7 @@ public static unsafe partial class DbAnim
     /// <summary><see cref="StepAsk.Which"/> of an event from which on it is one of the animation's own.</summary>
     private const int EventKey = 3;
 
-    [DllImport("cxrs")] private static extern IntPtr cxrs_steps_new(IntPtr xforms, IntPtr poser, StepView* view, int* layout, int n);
+    [DllImport("cxrs")] private static extern IntPtr cxrs_steps_new(IntPtr xforms, IntPtr poser, IntPtr skins, IntPtr poses, StepView* view, int* layout, int n);
     [DllImport("cxrs")] private static extern StepAsks cxrs_steps_animate(IntPtr t, StepInput* by);
     [DllImport("cxrs")] private static extern StepAsks cxrs_steps_answered(IntPtr t);
     [DllImport("cxrs")] private static extern void cxrs_steps_drop_to(IntPtr t, int depth);
@@ -201,7 +201,7 @@ public static unsafe partial class DbAnim
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_steps_look_begin(IntPtr t, int i, DbId target, DbId head, DbId at, float yaw, float pitch, float dist);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_steps_look_end(IntPtr t, int i);
 
-    private static IntPtr OpenSteps(IntPtr xforms, IntPtr poser, out StepView view)
+    private static IntPtr OpenSteps(IntPtr xforms, IntPtr poser, IntPtr skins, IntPtr poses, out StepView view)
     {
         StepRow r; StepAsk a; StepTold t; StepHead h; StepRun n; StepLook l; StepRate e; StepInput i; StepPlay p; StepView v;
         ReadOnlySpan<int> layout =
@@ -231,7 +231,7 @@ public static unsafe partial class DbAnim
         ];
         static int Lies(void* whole, void* field) => StructPlace.At(whole, field);
         IntPtr made;
-        fixed (StepView* to = &view) fixed (int* at = layout) made = cxrs_steps_new(xforms, poser, to, at, layout.Length);
+        fixed (StepView* to = &view) fixed (int* at = layout) made = cxrs_steps_new(xforms, poser, skins, poses, to, at, layout.Length);
         if (made == IntPtr.Zero) throw new InvalidOperationException("the step's structs are not Rust's");
         return made;
     }
@@ -248,6 +248,7 @@ public static unsafe partial class DbAnim
         h->Curved = AnimKnobs.Curves.V;
         h->Eased = AnimKnobs.Crossfade.V;
         h->Driven = ChannelSink != null;
+        _skinView->Quiet = StagePool.Quiet;
     }
 
     /// <summary>Goes through with a call that came back with <paramref name="what"/> and was begun with <paramref name="depth"/> jobs under way. What
@@ -262,6 +263,7 @@ public static unsafe partial class DbAnim
             {
                 int said = h->Out;
                 for (int k = 0; k < h->ToldN; k++) Do(in h->Told[k]);
+                if (_skinView->ToldN != 0) HearSkins();
                 if ((h->QueueFull | h->NoBlock) != 0) SayFull();
                 if (what == StepAsks.Nothing) { done = true; return said; }
                 Answer(what, h->Ask);
@@ -288,7 +290,8 @@ public static unsafe partial class DbAnim
                 yes = Aims(obj.Index, a.Clip, a.Which, out float yaw, out float pitch);
                 (to.Yaw, to.Pitch) = (yaw, pitch);
                 break;
-            case StepAsks.Stitch: yes = StitchIfDue(obj); break;
+            case StepAsks.Sewn: PublishSewn(); break;
+            case StepAsks.Bones: StateBones(new SkinNeed { Model = a.Id, Part = a.Clip, Obj = a.Which }); break;
             case StepAsks.Lines: if (SceneDb.SceneObjects[obj.Index] is { } members) StepLineModels(members); break;
             case >= StepAsks.Xform: Answer((Asked)(what - StepAsks.Xform), ref _head->Ask); break;
             case >= StepAsks.Pose: AnswerPose((PoseAsk)(what - StepAsks.Pose), _posing->Request.Obj, ClipAt(a.Clip)!, ref _posing->Question); break;
@@ -304,7 +307,6 @@ public static unsafe partial class DbAnim
         {
             case Told.Gust: Gust(i, e.Was, e.Now); break;
             case Told.Mist: Wakes(e.Was, e.Now); break;
-            case Told.OwnSkin: SkinObject(SceneDb.Objects.IdAt(i)); break;
             // Asked again here: the one before may have been the same object's, and left it without a box to carry (or with one that is no number).
             case Told.Carried: if (HitFeed.Armed && SceneDb.HitObjSphereR[i] > 0f) HitFeed.RefreshCarried(i); break;
             case Told.Lost: ReportLostAnchor(i, new DbId(e.On)); break;

@@ -1,13 +1,15 @@
 //! The scene as the step has it: what the pose step and the transform step have of it, and those two.
 
+use crate::alloy::db::poses::Poses;
 use crate::alloy::db::posing::{self, Posing};
+use crate::alloy::db::skins::Skins;
 use crate::alloy::db::transforms::{self, V3, Xforms};
 
-pub(super) use posing::index;
+pub(in crate::alloy::db) use posing::index;
 pub(super) use transforms::CREATURE;
 
 /// Whoever makes one says of [`Self::x`] and [`Self::p`] what each of them wants said, that both are of one scene, that the columns beside them
-/// have as many rows, and that nobody else is in a call of [`Self::xforms`] or [`Self::posing`] while this is used.
+/// have as many rows, and that nobody else is in a call of [`Self::xforms`], [`Self::posing`], [`Self::skins`] or [`Self::poses`] while this is used.
 #[derive(Clone, Copy)]
 pub struct World {
     pub x: transforms::World,
@@ -18,6 +20,11 @@ pub struct World {
     pub mist_prev: *mut V3,
     pub xforms: *mut Xforms,
     pub posing: *mut Posing,
+    pub part_enabled: *const u8,
+    /// The first of a part's matrices among all there are, below 0 when it has none.
+    pub part_bone_base: *mut i32,
+    pub skins: *mut Skins,
+    pub poses: *mut Poses,
 }
 
 /// How far up a tree its root is looked for.
@@ -33,6 +40,33 @@ impl World {
     #[inline(always)]
     pub(super) fn pose(&self) -> &mut Posing {
         unsafe { &mut *self.posing }
+    }
+
+    #[inline(always)]
+    pub(super) fn skin(&self) -> &mut Skins {
+        unsafe { &mut *self.skins }
+    }
+
+    #[inline(always)]
+    pub(in crate::alloy::db) fn poses(&self) -> &mut Poses {
+        unsafe { &mut *self.poses }
+    }
+
+    #[inline(always)]
+    pub(in crate::alloy::db) fn part_enabled(&self, p: usize) -> bool {
+        p < self.p.part_count && unsafe { self.part_enabled.add(p).read() } != 0
+    }
+
+    #[inline(always)]
+    pub(in crate::alloy::db) fn bone_base(&self, p: usize) -> i32 {
+        if p < self.p.part_count { unsafe { self.part_bone_base.add(p).read() } } else { -1 }
+    }
+
+    #[inline(always)]
+    pub(in crate::alloy::db) fn put_bone_base(&self, p: usize, at: i32) {
+        if p < self.p.part_count {
+            unsafe { self.part_bone_base.add(p).write(at) };
+        }
     }
 
     #[inline(always)]
@@ -113,7 +147,7 @@ impl World {
     }
 
     /// The object whose tree object `i` is a piece of, or itself.
-    pub(super) fn tree_root(&self, mut i: usize) -> usize {
+    pub(in crate::alloy::db) fn tree_root(&self, mut i: usize) -> usize {
         for _ in 0..TREE_DEEP {
             let up = self.x.obj_attach_to(i);
             if self.x.obj_seam_flags(i) & self.x.shell.piece == 0 || !self.x.lives(up) {

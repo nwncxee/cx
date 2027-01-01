@@ -28,6 +28,9 @@ mod view;
 mod world;
 
 pub use levels::Level;
+pub(super) use math::{abs, add, dot, dot4, sub, times};
+#[cfg(test)]
+pub(super) use math::build;
 pub use math::{Mat, Quat, V3};
 pub use view::{Gate, Looks};
 pub(in crate::alloy::db) use world::{CREATURE, WIND};

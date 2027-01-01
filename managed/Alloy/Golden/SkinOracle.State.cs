@@ -18,7 +18,7 @@ public static unsafe partial class DbAnim
     {
         private readonly Dictionary<string, string> _said = new(StringComparer.Ordinal);
         private readonly Counts _was = Counted();
-        private readonly (int Skins, int Seams, bool NoSlot, double Budget) _once = (_named.Said, _stitch.Said, _skinNoSlotSaid, _stitch.BudgetMs);
+        private readonly (int Skins, int Seams, int NoSlot, long Budget) _once = (_skinView->LostSaid, _skinView->SewnSaid, _skinView->NoSlotSaid, _skinView->BudgetNs);
         private readonly long _base = MeshArena.Holders;
         private readonly int _slots = Slots();
         private Counts _had;
@@ -26,30 +26,30 @@ public static unsafe partial class DbAnim
         internal SkinSaid()
         {
             SessionBegins();
-            _stitch.BudgetMs = Everybody;
+            MaySew(Everybody);
             _had = Counted();
         }
 
         /// <summary>The time a frame may sew for: as long as it takes, or no more than one body. Anything between would hang on the clock.</summary>
         internal const double Everybody = 1e9, OneBody = 0;
-        internal static void MaySew(double ms) => _stitch.BudgetMs = ms;
+        internal static void MaySew(double ms) => _skinView->BudgetNs = (long)(ms * 1e6);
         /// <summary>The log says the first few of a kind again.</summary>
-        internal static void SaysAnew() => (_named.Said, _stitch.Said) = (0, 0);
+        internal static void SaysAnew() => (_skinView->LostSaid, _skinView->SewnSaid) = (0, 0);
 
         public void Dispose()
         {
-            (_named.Said, _stitch.Said, _skinNoSlotSaid, _stitch.BudgetMs) = _once;
+            (_skinView->LostSaid, _skinView->SewnSaid, _skinView->NoSlotSaid, _skinView->BudgetNs) = _once;
             (_skinned, _skinNoBind, _skinNoSlot) = (_was.Skinned, _was.NoBind, _was.NoSlot);
-            (_named.Palettes, _named.Lost) = (_was.Named, _was.Lost);
-            (_stitch.Creatures, _stitch.Vertices, _stitch.Refused, _stitch.Deferred) = (_was.Sewn, _was.Vertices, _was.Refused, _was.Later);
+            (_skinView->Named, _skinView->Lost) = (_was.Named, _was.Lost);
+            (_skinView->Creatures, _skinView->Vertices, _skinView->Refused, _skinView->Deferred) = (_was.Sewn, _was.Vertices, _was.Refused, _was.Later);
         }
 
         private struct Counts { public int Skinned, NoBind, NoSlot; public long Named, Lost, Sewn, Vertices, Refused, Later, SkinOnly; }
 
         private static Counts Counted() => new()
         {
-            Skinned = _skinned, NoBind = _skinNoBind, NoSlot = _skinNoSlot, Named = _named.Palettes, Lost = _named.Lost,
-            Sewn = _stitch.Creatures, Vertices = _stitch.Vertices, Refused = _stitch.Refused, Later = _stitch.Deferred, SkinOnly = _skinOnly,
+            Skinned = _skinned, NoBind = _skinNoBind, NoSlot = _skinNoSlot, Named = _skinView->Named, Lost = _skinView->Lost,
+            Sewn = _skinView->Creatures, Vertices = _skinView->Vertices, Refused = _skinView->Refused, Later = _skinView->Deferred, SkinOnly = _skinOnly,
         };
 
         /// <summary>Slots of the pose table that a part of the scene holds.</summary>
@@ -191,5 +191,12 @@ public static unsafe partial class DbAnim
     }
 
     /// <summary>The table part <paramref name="p"/>'s palette was last solved by: the part of each bone, and the pose it is bound in.</summary>
-    private static (int[] Bone, Matrix4x4[] Bind) BoundForCheck(int p) => _named.Bind[p] is { } st ? (st.Bone, st.Bind) : ([], []);
+    private static (int[] Bone, Matrix4x4[] Bind) BoundForCheck(int p)
+    {
+        var bones = new List<int>();
+        var binds = new List<Matrix4x4>();
+        Matrix4x4 bind;
+        for (int b; (b = cxrs_skins_bone_at(_skins, p, bones.Count, &bind)) > -2;) { bones.Add(b); binds.Add(bind); }
+        return ([.. bones], [.. binds]);
+    }
 }

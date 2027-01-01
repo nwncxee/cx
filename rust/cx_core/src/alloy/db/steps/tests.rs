@@ -1,5 +1,6 @@
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
+use alloc::rc::Rc;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -10,6 +11,9 @@ use crate::alloy::db::posing;
 use crate::alloy::db::transforms::tests::Stage as MoveStage;
 use crate::alloy::db::transforms::{CREATURE, WIND};
 use super::world::index;
+use crate::alloy::db::poses::Poses;
+use crate::alloy::db::skins::Skins;
+use crate::alloy::db::skins::tests::Worn;
 
 mod audit;
 mod gate;
@@ -17,13 +21,16 @@ mod look;
 mod runs;
 mod walk;
 
+/// The skins of an object were laid over their bones: [`Heard::Told`], though nobody is told.
+pub(in crate::alloy::db) const LAID: i32 = -1;
+
 /// `ObjAnim.Animating`.
-pub(super) const ANIMATES: u32 = 1;
-pub(super) const FRAME: f32 = 1.0 / 32.0;
+pub(in crate::alloy::db) const ANIMATES: u32 = 1;
+pub(in crate::alloy::db) const FRAME: f32 = 1.0 / 32.0;
 
 /// Something C# heard of or did, in the order in which it did.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Heard {
+pub(in crate::alloy::db) enum Heard {
     /// Object, animation, what of it.
     Event(u32, usize, i32),
     Behaviour(u32, f32),
@@ -40,7 +47,7 @@ pub(super) enum Heard {
 
 /// What the game does while it hears of an event.
 #[derive(Clone, Debug)]
-pub(super) enum Act {
+pub(in crate::alloy::db) enum Act {
     Play(u32, usize, i32),
     Stop(u32),
     Drop(u32),
@@ -53,44 +60,54 @@ pub(super) enum Act {
 
 /// How long an animation is, how long it fades in, and when its marks are.
 #[derive(Clone, Debug)]
-pub(super) struct Said {
-    pub(super) length: f32,
-    pub(super) fade: f32,
-    pub(super) marks: Vec<f32>,
+pub(in crate::alloy::db) struct Said {
+    pub(in crate::alloy::db) length: f32,
+    pub(in crate::alloy::db) fade: f32,
+    pub(in crate::alloy::db) marks: Vec<f32>,
 }
 
 /// A scene of its own, with the step in it, and C# and the game behind it.
-pub(super) struct Town {
-    pub(super) s: Steps,
-    pub(super) x: MoveStage,
-    pub(super) p: PoseStage,
+pub(in crate::alloy::db) struct Town {
+    pub(in crate::alloy::db) s: Steps,
+    pub(in crate::alloy::db) skins: Box<Skins>,
+    pub(in crate::alloy::db) poses: Box<Poses>,
+    /// By part whether it is there to be seen, and where its palette is.
+    pub(in crate::alloy::db) seen: Vec<u8>,
+    pub(in crate::alloy::db) base: Vec<i32>,
+    /// What a model says of its bones.
+    pub(in crate::alloy::db) bones: BTreeMap<u32, Rc<Worn>>,
+    /// By part what its vertices hang on since it was sewn, empty when that is as before.
+    pub(in crate::alloy::db) sewn: BTreeMap<usize, (Vec<u16>, Vec<[f32; 4]>)>,
+    pub(in crate::alloy::db) x: MoveStage,
+    pub(in crate::alloy::db) p: PoseStage,
     /// What `p` made for itself, before it was given the objects of `x`.
     own: posing::World,
     scene_on: Box<[u8; 4]>,
-    pub(super) said: Vec<Said>,
+    pub(in crate::alloy::db) said: Vec<Said>,
     /// By animation the row it was stated in; by row, the animation.
     row_of: BTreeMap<usize, i32>,
     clip_at: BTreeMap<i32, usize>,
-    pub(super) heard: Vec<Heard>,
-    pub(super) acts: Vec<(Heard, Act)>,
+    pub(in crate::alloy::db) heard: Vec<Heard>,
+    pub(in crate::alloy::db) acts: Vec<(Heard, Act)>,
     /// What is done about each event, by who heard of it and how many there were.
-    pub(super) game: Option<fn(&mut Self, Heard)>,
-    pub(super) events: usize,
+    pub(in crate::alloy::db) game: Option<fn(&mut Self, Heard)>,
+    pub(in crate::alloy::db) events: usize,
     /// What the layer answers before and after, where a head is to turn, whether a behaviour kept its object, whether skins were sewn.
-    pub(super) corrects: (bool, bool),
-    pub(super) aim: Option<(f32, f32)>,
-    pub(super) sews: bool,
+    pub(in crate::alloy::db) corrects: (bool, bool),
+    pub(in crate::alloy::db) aim: Option<(f32, f32)>,
+    /// There is no room for what is sewn.
+    pub(in crate::alloy::db) full: bool,
     threw: bool,
     /// How often it came back for nothing but what it told.
-    pub(super) stops: usize,
+    pub(in crate::alloy::db) stops: usize,
     // the game of long sessions
-    pub(super) seed: u32,
-    pub(super) who: Vec<u32>,
-    pub(super) deep: usize,
+    pub(in crate::alloy::db) seed: u32,
+    pub(in crate::alloy::db) who: Vec<u32>,
+    pub(in crate::alloy::db) deep: usize,
 }
 
 impl Town {
-    pub(super) fn new(objects: usize, parts: usize) -> Self {
+    pub(in crate::alloy::db) fn new(objects: usize, parts: usize) -> Self {
         let (mut x, mut p) = (MoveStage::new(objects, parts), PoseStage::new(objects, parts));
         let (own, w) = (p.w, x.w);
         p.w = posing::World {
@@ -98,34 +115,34 @@ impl Town {
             obj_flags: w.obj_flags, part_obj: w.part_obj, part_pos: w.part_pos.cast_mut(), part_rot: w.part_rot.cast_mut(), part_scale: w.part_scale.cast_mut(), ..own
         };
         Self {
-            s: Steps::new(objects, w.scene_count), x, p, own, scene_on: Box::new([1; 4]), said: vec![], row_of: BTreeMap::new(), clip_at: BTreeMap::new(), heard: vec![], acts: vec![],
-            game: None, events: 0, corrects: (false, false), aim: None, sews: false, threw: false, stops: 0,
+            s: Steps::new(objects, w.scene_count, || 0), skins: Box::new(Skins::new(objects, parts)), poses: Box::default(), seen: vec![1; parts], base: vec![-1; parts], bones: BTreeMap::new(), sewn: BTreeMap::new(), x, p, own, scene_on: Box::new([1; 4]), said: vec![], row_of: BTreeMap::new(), clip_at: BTreeMap::new(), heard: vec![], acts: vec![],
+            game: None, events: 0, corrects: (false, false), aim: None, full: false, threw: false, stops: 0,
             seed: 0, who: vec![], deep: 0,
         }
     }
 
     /// Made anew for each call: the two steps are reached by it alone until that comes back.
-    pub(super) fn w(&mut self) -> World {
+    pub(in crate::alloy::db) fn w(&mut self) -> World {
         let x = self.x.w;
         World {
             x, p: self.p.w, scene_anim_on: self.scene_on.as_ptr(), seam_prev: x.obj_seam_prev.cast_mut(), mist_prev: x.obj_mist_prev.cast_mut(), xforms: &raw mut self.x.x,
-            posing: &raw mut self.p.p,
+            posing: &raw mut self.p.p, part_enabled: self.seen.as_ptr(), part_bone_base: self.base.as_mut_ptr(), skins: &raw mut *self.skins, poses: &raw mut *self.poses,
         }
     }
 
     /// An animation that lifts the first part by 4 in each second.
-    pub(super) fn anim(&mut self, length: f32, fade: f32, marks: &[f32]) -> usize {
+    pub(in crate::alloy::db) fn anim(&mut self, length: f32, fade: f32, marks: &[f32]) -> usize {
         self.anim_by(4.0, length, fade, marks)
     }
 
-    pub(super) fn anim_by(&mut self, by: f32, length: f32, fade: f32, marks: &[f32]) -> usize {
+    pub(in crate::alloy::db) fn anim_by(&mut self, by: f32, length: f32, fade: f32, marks: &[f32]) -> usize {
         self.p.anims.push(vec![node(1, -1, vec![track(CTL_POSITION, 3, &[0.0, 64.0], &[0.0, 0.0, 0.0, 0.0, 0.0, 64.0 * by])])]);
         self.said.push(Said { length, fade, marks: marks.to_vec() });
         self.said.len() - 1
     }
 
     /// The row that animation `a` is stated in, as C# finds it.
-    pub(super) fn clip(&mut self, a: usize) -> i32 {
+    pub(in crate::alloy::db) fn clip(&mut self, a: usize) -> i32 {
         if let Some(&row) = self.row_of.get(&a)
             && self.clip_at.get(&row) == Some(&a)
         {
@@ -140,7 +157,7 @@ impl Town {
     }
 
     /// An object at `at` whose parts are called 1, 2 and so on, each above the one before.
-    pub(super) fn make(&mut self, at: V3, parts: usize) -> u32 {
+    pub(in crate::alloy::db) fn make(&mut self, at: V3, parts: usize) -> u32 {
         let names: Vec<u32> = (1..=parts as u32).collect();
         let model = self.p.models.iter().position(|m| m.iter().map(|n| n.0.name).eq(names.iter().copied())).map_or_else(|| self.p.chain(&names), |m| m as u32 + 1);
         let id = self.x.make(at, parts, false);
@@ -165,12 +182,22 @@ impl Town {
         id
     }
 
-    pub(super) fn part_id(&self, id: u32, k: usize) -> u32 {
+    /// Whether `id` has skins, as C# finds when it goes through the parts.
+    pub(in crate::alloy::db) fn skinned(&mut self, id: u32, is: bool) {
+        self.s.rows[index(id)].skin = is.into();
+    }
+
+    /// Object `id` is sewn by whoever wears it, and not by itself as well.
+    pub(in crate::alloy::db) fn not_sewn_alone(&mut self, id: u32) {
+        self.s.rows[index(id)].stitch = 0;
+    }
+
+    pub(in crate::alloy::db) fn part_id(&self, id: u32, k: usize) -> u32 {
         self.x.w.parts().id_at(self.x.part(id, k))
     }
 
     /// Object `id` has another tree, as when somebody changes clothes, and what it had is free for the next.
-    pub(super) fn dresses(&mut self, id: u32) {
+    pub(in crate::alloy::db) fn dresses(&mut self, id: u32) {
         let (i, w) = (index(id), self.x.w);
         let n = w.obj_part_count(i) as usize;
         // SAFETY: nobody else has the tables.
@@ -184,7 +211,7 @@ impl Town {
     }
 
     /// As C# does when an object is destroyed.
-    pub(super) fn drop(&mut self, id: u32) {
+    pub(in crate::alloy::db) fn drop(&mut self, id: u32) {
         let i = index(id);
         self.s.seat(i);
         self.s.active_remove(i);
@@ -192,29 +219,29 @@ impl Town {
         self.s.active_remove(i);
     }
 
-    pub(super) fn lives(&self, id: u32) -> bool {
+    pub(in crate::alloy::db) fn lives(&self, id: u32) -> bool {
         self.x.w.lives(id)
     }
 
-    pub(super) fn row(&mut self, id: u32) -> &mut crate::alloy::db::transforms::Row {
+    pub(in crate::alloy::db) fn row(&mut self, id: u32) -> &mut crate::alloy::db::transforms::Row {
         self.x.x.row(index(id)).expect("a row")
     }
 
     /// `piece` is worn on part `k` of `on`.
-    pub(super) fn wear(&mut self, piece: u32, on: u32, k: usize) {
+    pub(in crate::alloy::db) fn wear(&mut self, piece: u32, on: u32, k: usize) {
         self.x.rides(piece, on, k, 0);
         self.x.set(self.x.w.obj_seam_flags, index(piece), crate::alloy::db::transforms::tests::PIECE);
         self.p.set(self.p.w.piece_next, index(piece), self.p.w.piece_head(index(on)));
         self.p.set(self.p.w.piece_head, index(on), piece);
     }
 
-    pub(super) fn creature(&mut self, id: u32) {
+    pub(in crate::alloy::db) fn creature(&mut self, id: u32) {
         self.x.set(self.x.w.obj_flags, index(id), CREATURE);
     }
 
     // ---- what runs ----
 
-    pub(super) fn run(&mut self, id: u32, k: usize) -> &mut Run {
+    pub(in crate::alloy::db) fn run(&mut self, id: u32, k: usize) -> &mut Run {
         let i = index(id);
         assert!(k < usize::from(self.s.rows[i].run_n), "it runs");
         let s = self.s.slot(i, k);
@@ -222,21 +249,21 @@ impl Town {
     }
 
     /// The animations that run on `id`, the newest first.
-    pub(super) fn runs(&mut self, id: u32) -> Vec<usize> {
+    pub(in crate::alloy::db) fn runs(&mut self, id: u32) -> Vec<usize> {
         let clips: Vec<i32> = (0..usize::from(self.s.rows[index(id)].run_n)).map(|k| self.run(id, k).clip).collect();
         clips.iter().map(|c| self.clip_at[c]).collect()
     }
 
-    pub(super) fn time(&mut self, id: u32, k: usize) -> f32 {
+    pub(in crate::alloy::db) fn time(&mut self, id: u32, k: usize) -> f32 {
         self.run(id, k).time
     }
 
-    pub(super) fn play(&mut self, id: u32, a: usize, flags: i32) -> i32 {
+    pub(in crate::alloy::db) fn play(&mut self, id: u32, a: usize, flags: i32) -> i32 {
         self.play_as(id, a, flags, 1.0, 0.0)
     }
 
     /// As C# finds which one is played again.
-    pub(super) fn play_as(&mut self, id: u32, a: usize, flags: i32, speed: f32, fade: f32) -> i32 {
+    pub(in crate::alloy::db) fn play_as(&mut self, id: u32, a: usize, flags: i32, speed: f32, fade: f32) -> i32 {
         if !self.lives(id) {
             return 0;
         }
@@ -255,7 +282,7 @@ impl Town {
         self.calls(|s, w| s.play::<Std>(w, id, Play { speed, fade, flags, reuse, clip, scale: 1.0 }))
     }
 
-    pub(super) fn stop(&mut self, id: u32) {
+    pub(in crate::alloy::db) fn stop(&mut self, id: u32) {
         self.s.stop(index(id));
         let w = self.w();
         self.s.moved(&w, index(id));
@@ -263,7 +290,7 @@ impl Town {
 
     // ---- a frame ----
 
-    pub(super) fn input(&self) -> Input {
+    pub(in crate::alloy::db) fn input(&self) -> Input {
         Input {
             scene: self.world(), dt: FRAME, dist: 0.0, eye: [0.0; 3], eye_known: 0, looks_known: 0, levels: 0, pad: 0, player: 0, interface: 1.0, level_reach: 0.0, level_band: 0.0,
             looks: crate::alloy::db::transforms::Looks::default(), lit_n: 0, lit_pos: core::ptr::null(), lit_reach: core::ptr::null(), lit_focus: [0.0; 3], lit_far: 0.0,
@@ -271,36 +298,36 @@ impl Town {
     }
 
     /// The scene that everybody is in.
-    pub(super) fn world(&self) -> u32 {
+    pub(in crate::alloy::db) fn world(&self) -> u32 {
         // SAFETY: the stage's table, that nobody else has.
         unsafe { (*self.x.w.scenes).id_at(1) }
     }
 
     /// Another scene.
-    pub(super) fn panel(&mut self) -> u32 {
+    pub(in crate::alloy::db) fn panel(&mut self) -> u32 {
         // SAFETY: as above.
         unsafe { (*self.x.w.scenes.cast_mut()).alloc() }
     }
 
-    pub(super) fn walk_as(&mut self, by: Input) -> i32 {
+    pub(in crate::alloy::db) fn walk_as(&mut self, by: Input) -> i32 {
         // SAFETY: who has lamps in it says how many.
         self.calls(|s, w| unsafe { s.animate::<Std>(w, &by) })
     }
 
     /// A walk over the world, and the frame's end.
-    pub(super) fn frame(&mut self, dt: f32) {
+    pub(in crate::alloy::db) fn frame(&mut self, dt: f32) {
         let by = Input { dt, ..self.input() };
         self.walk_as(by);
         self.calls(|s, w| s.settle::<Std>(w, 1.0));
         self.x.taken();
     }
 
-    pub(super) fn step(&mut self, id: u32, dt: f32) -> i32 {
+    pub(in crate::alloy::db) fn step(&mut self, id: u32, dt: f32) -> i32 {
         self.calls(|s, w| s.step::<Std>(w, id, dt, 0))
     }
 
     /// Makes a call, and does what it asks until it is done.
-    pub(super) fn calls(&mut self, call: impl FnOnce(&mut Steps, &World) -> i32) -> i32 {
+    pub(in crate::alloy::db) fn calls(&mut self, call: impl FnOnce(&mut Steps, &World) -> i32) -> i32 {
         let depth = self.s.head.depth;
         let w = self.w();
         let mut what = call(&mut self.s, &w);
@@ -308,6 +335,8 @@ impl Town {
             for t in self.s.told.clone() {
                 self.heard.push(Heard::Told(t.what, t.obj as usize));
             }
+            self.heard.extend(self.skins.done.drain(..).map(|(i, sewn)| if sewn { Heard::Stitch(self.x.w.objects().id_at(i)) } else { Heard::Told(LAID, i) }));
+            self.skins.heard();
             let out = self.s.head.out;
             if what == ask::NOTHING {
                 assert_eq!(self.s.head.depth, depth, "it leaves the stack as it was");
@@ -339,12 +368,20 @@ impl Town {
             ask::CLOTH => Heard::Cloth(a.id),
             ask::AIM if a.which < 0 => Heard::Finds(a.id),
             ask::AIM => Heard::Aim(a.id),
-            ask::STITCH => Heard::Stitch(a.id),
             ask::LINES => Heard::Lines(a.id),
-            ask::SKINS => {
+            ask::TOLD => {
                 self.stops += 1;
                 return;
             }
+            // nobody here has any, but for those a check gave some
+            ask::BONES => {
+                return match self.bones.get(&a.id) {
+                    Some(m) => m.state(&mut self.skins, a.id),
+                    None => Worn::default().state(&mut self.skins, a.id),
+                };
+            }
+            ask::SEWN if self.full => return,
+            ask::SEWN => return self.sewn.extend(self.skins.holds_all().into_iter().map(|(p, bones, shares)| (p, (bones, shares)))),
             ask::XFORM.. => return self.x.answer(what - ask::XFORM),
             _ => return self.p.answer(self.clip_at[&a.clip], what - ask::POSE),
         };
@@ -369,14 +406,13 @@ impl Town {
             ask::BEHAVIOUR => self.x.w.lives(a.id),
             ask::BEFORE => self.corrects.0,
             ask::AFTER => self.corrects.1,
-            ask::STITCH => self.sews,
             ask::AIM => self.aim.is_some(),
             _ => false,
         });
         (to.yaw, to.pitch) = self.aim.unwrap_or_default();
     }
 
-    pub(super) fn acts(&mut self, act: Act) {
+    pub(in crate::alloy::db) fn acts(&mut self, act: Act) {
         match act {
             Act::Play(id, a, flags) => _ = self.play(id, a, flags),
             Act::Stop(id) => self.stop(id),
@@ -392,32 +428,32 @@ impl Town {
     }
 
     /// What was heard since the last time, but for what is only told.
-    pub(super) fn taken(&mut self) -> Vec<Heard> {
+    pub(in crate::alloy::db) fn taken(&mut self) -> Vec<Heard> {
         core::mem::take(&mut self.heard).into_iter().filter(|h| !matches!(h, Heard::Told(..) | Heard::Lines(_))).collect()
     }
 
-    pub(super) fn told(&mut self, what: i32) -> Vec<usize> {
+    pub(in crate::alloy::db) fn told(&mut self, what: i32) -> Vec<usize> {
         core::mem::take(&mut self.heard).into_iter().filter_map(|h| if let Heard::Told(w, i) = h { (w == what).then_some(i) } else { None }).collect()
     }
 
     /// How often `id` was composed.
-    pub(super) fn composed(&mut self, id: u32) -> i32 {
+    pub(in crate::alloy::db) fn composed(&mut self, id: u32) -> i32 {
         // SAFETY: the step has a row of it for each object.
         unsafe { self.x.x.view().counts.add(index(id)).read() }
     }
 
     /// Where the first part of `id` was lifted to.
-    pub(super) fn height(&self, id: u32) -> f32 {
+    pub(in crate::alloy::db) fn height(&self, id: u32) -> f32 {
         self.p.w.part_pos(self.x.part(id, 0))[2]
     }
 
     /// What the audit found, by the place of each kind.
-    pub(super) fn audited(&self) -> Vec<(usize, i32)> {
+    pub(in crate::alloy::db) fn audited(&self) -> Vec<(usize, i32)> {
         (0..).map_while(|k| Some((k, self.s.audited(k)?.1))).filter(|k| k.1 != 0).collect()
     }
 
     /// Nothing is held that nobody plays, and nobody is stepped or has a block who has none.
-    pub(super) fn check(&mut self) {
+    pub(in crate::alloy::db) fn check(&mut self) {
         let mut plays = BTreeMap::<i32, u32>::new();
         for i in 0..self.x.w.object_count {
             let r = self.s.rows[i];

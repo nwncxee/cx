@@ -190,8 +190,10 @@ public static unsafe partial class DbAnim
     // the pose step marks the rows of this one, so it is opened after it: fields begin in the order they stand in, file by file
     private static readonly IntPtr _poser = OpenPosing(out _posing);
     private static readonly PoseHead* _posing;
-    // and the step goes over both
-    private static readonly IntPtr _stepper = OpenSteps(_xforms, _poser, out _steps);
+    private static readonly IntPtr _skins = OpenSkins(out _skinView);
+    private static readonly SkinView* _skinView;
+    // and the step goes over all of them
+    private static readonly IntPtr _stepper = OpenSteps(_xforms, _poser, _skins, PoseTable.Handle, out _steps);
     private static readonly StepView _steps;
     private static readonly Col<XformRow> _rows = new(_place.Rows, SceneDb.MaxObjects);
     private static readonly Col<XformLevel> _levels = new(_place.Levels, SceneDb.MaxObjects);
@@ -272,6 +274,7 @@ public static unsafe partial class DbAnim
     private static void Compose(int i, ComposeCause why = ComposeCause.Other, How way = How.Whole) 
     {
         int depth = _steps.Head->Depth;
+        _skinView->Quiet = StagePool.Quiet;
         Heard(cxrs_steps_compose(_stepper, i, why, way), depth);
     }
 

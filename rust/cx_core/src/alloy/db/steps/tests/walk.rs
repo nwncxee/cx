@@ -136,7 +136,7 @@ fn a_step_asks_in_the_games_order() {
     t.step(id, FRAME);
     assert_eq!(t.taken(), [Heard::Behaviour(id, FRAME), Heard::Before(id), Heard::Aim(id), Heard::After(id), Heard::Cloth(id), Heard::Stitch(id)]);
     t.s.head.layer = layer::RESTS;
-    t.s.rows[index(id)].anim_at = 0;
+    (t.s.rows[index(id)].anim_at, t.s.rows[index(id)].stitch) = (0, 1);
     t.step(id, FRAME);
     assert_eq!(t.taken(), [Heard::Behaviour(id, FRAME), Heard::Aim(id), Heard::Cloth(id), Heard::Stitch(id)], "who has nothing to correct is not asked");
     t.check();
@@ -240,10 +240,10 @@ fn skins_go_with_the_body_that_wears_them() {
     t.frame(FRAME);
     t.heard.clear();
     t.frame(FRAME);
-    assert!(t.told(told::SKIN).is_empty());
+    assert!(t.told(LAID).is_empty());
     t.play(body, a, LOOP | NO_FADE_IN);
     t.frame(FRAME);
-    assert_eq!(t.told(told::SKIN), [index(cloak)]);
+    assert_eq!(t.told(LAID), [index(cloak)]);
     t.stop(body);
     t.frame(FRAME);
     t.heard.clear();
@@ -251,7 +251,7 @@ fn skins_go_with_the_body_that_wears_them() {
     let w = t.w();
     t.s.moved(&w, index(other));
     t.frame(FRAME);
-    assert_eq!(t.told(told::SKIN), [index(other)]);
+    assert_eq!(t.told(LAID), [index(other)]);
     assert_eq!(t.s.skins_owed(), 0);
     t.check();
 }
@@ -298,7 +298,7 @@ fn a_box_beyond_measure_is_heard_of_at_once() {
         let mut what = unsafe { t.s.animate::<Std>(&w, &by) };
         let mut n = 0;
         while what != ask::NOTHING {
-            n += i32::from(what == ask::SKINS);
+            n += i32::from(what == ask::TOLD);
             let w = t.w();
             what = t.s.answered::<Std>(&w);
         }
@@ -413,24 +413,23 @@ fn skins_are_laid_in_their_turn() {
     }
     t.taken();
     t.frame(0.25);
-    let heard: Vec<Heard> = t.heard.iter().filter(|h| matches!(h, Heard::Event(..) | Heard::Told(told::SKIN, _))).copied().collect();
-    let of = |id: u32| [Heard::Event(id, a, EVENT_KEY), Heard::Told(told::SKIN, index(id))];
+    let heard: Vec<Heard> = t.heard.iter().filter(|h| matches!(h, Heard::Event(..) | Heard::Told(LAID, _))).copied().collect();
+    let of = |id: u32| [Heard::Event(id, a, EVENT_KEY), Heard::Told(LAID, index(id))];
     assert_eq!(heard, [of(all[1]), of(all[0])].concat());
     assert!(!t.heard.iter().any(|h| matches!(h, Heard::Lines(_))), "that is for panels");
     let was = t.stops;
     t.frame(FRAME);
-    assert_eq!(t.stops - was, 2, "also when there is nothing to hear");
+    assert_eq!(t.stops, was, "and nobody is asked for it");
     assert_eq!(t.x.w.objects().dirty_at(index(all[0])), 0, "the frame took what was marked");
     t.step(all[0], 0.25);
     t.stop(all[0]);
     t.frame(FRAME);
-    t.s.rows[index(all[0])].stitch = 1;
     for sews in [false, true] {
-        t.sews = sews;
+        t.s.rows[index(all[0])].stitch = u8::from(sews);
         t.s.rows[index(all[0])].anim_at = 0;
         t.heard.clear();
         t.step(all[0], FRAME);
-        assert_eq!(t.told(told::SKIN).len(), usize::from(sews));
+        assert_eq!(t.told(LAID).len(), usize::from(sews));
     }
 }
 
@@ -457,7 +456,7 @@ fn skins_of_pieces_on_pieces() {
     let w = t.w();
     t.s.moved(&w, index(body));
     t.frame(FRAME);
-    assert_eq!(t.told(told::SKIN), [body, all[1], beside, all[2], all[3], all[4]].map(index));
+    assert_eq!(t.told(LAID), [body, all[1], beside, all[2], all[3], all[4]].map(index));
     t.check();
 }
 
@@ -487,7 +486,7 @@ fn skins_that_are_owed_are_laid_at_the_end() {
         t.s.active_remove(index(body));
         assert_eq!(t.s.skins_owed(), 4);
         t.calls(|s, w| s.settle::<Std>(w, 1.0));
-        let mut laid = t.told(told::SKIN);
+        let mut laid = t.told(LAID);
         laid.dedup();
         laid.sort_unstable();
         laid.dedup();
