@@ -86,12 +86,12 @@ internal static class RendererContract
         }
     }
 
-    /// <summary>Every walk over the lamps that lights an opaque or a see-through surface takes <c>light.bounce</c>, and the
-    /// sun's share goes with it: a creature that fades out must not lose the light on its back as it does.</summary>
+    /// <summary>Every walk over the lamps that lights an opaque or a see-through surface takes <c>light.bounce</c> by one
+    /// rule (the fragment library holds two of them), and the sun's share goes with it: a creature that fades out must not
+    /// lose the light on its back, or on some of its parts, as it does.</summary>
     private static bool BounceWalked
         => ShaderSource.Get("cx_deferred_cs.glsl").Contains("CxGroundShare(N, baked < 0.5)")
-           && AlloyLights.FragmentLib.Contains("CxGroundShare(N, baked < 0.5)")
-           && AlloyLights.FragmentLib.Contains("CxGroundShare(N, onMover > 0.5)")
+           && AlloyLights.FragmentLib.Split("CxGroundShare(N, baked < 0.5)").Length == 3
            && OwnedLitFsMain.Contains("CxGroundShare(N, !baked)");
 
     /// <summary>The <c>CxPass</c> contract, off-device. <see cref="AlloyRenderer"/>'s <c>Pb*</c> offsets

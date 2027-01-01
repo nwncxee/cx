@@ -883,8 +883,8 @@ vec3 CxClusteredLightLm(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float on
         float sh = mix(1.0, CxLocalShadowQ(aSlot, worldPos, N, aNdl, onMover, viewDepth, false), dfade);
         acc += aLit * mix(uLocalFloor, 1.0, sh); spec += aSpc * sh;
     }
-    // leaves pass onMover 0: a crown's worth of cards would each walk the lamps behind it for this
-    float gnd = CxGroundShare(N, onMover > 0.5);
+    // a creature that fades is rigid parts as well as skin, so onMover would light its head and not its back
+    float gnd = CxGroundShare(N, baked < 0.5);
     if (gnd > 0.0) acc += CxLampBounce(gnd, worldPos, N, viewDepth, dfade);
     spec *= uDayDim;
     cxAmbWalk = cxAmbWalk * uDayDim + vol;
