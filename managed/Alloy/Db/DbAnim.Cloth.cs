@@ -206,9 +206,11 @@ public static unsafe partial class DbAnim
     /// <summary>States the cloth of <paramref name="m"/>, and the meshes an animation may give other forms.</summary>
     private static void StateCloth(ModelDef m, uint model)
     {
-        var nodes = new ClothNode[m.Nodes.Length];
-        var hangs = new List<ClothHang>();
-        var held = new List<GCHandle>();   // (a rig's numbers are read before the call comes back; the rest is the model's own, which does not move)
+        ClothWords w = _clothWords;
+        if (w.Nodes.Length < m.Nodes.Length) w.Nodes = new ClothNode[Math.Max(m.Nodes.Length, 2 * w.Nodes.Length)];
+        Span<ClothNode> nodes = w.Nodes.AsSpan(0, m.Nodes.Length);
+        (List<ClothHang> hangs, List<GCHandle> held) = (w.Hangs, w.Held);
+        nodes.Clear(); hangs.Clear();
         try
         {
             for (int k = 0; k < nodes.Length; k++)
@@ -227,8 +229,13 @@ public static unsafe partial class DbAnim
             fixed (ClothNode* nodesAt = nodes) fixed (ClothHang* hangsAt = CollectionsMarshal.AsSpan(hangs))
                 cxrs_cloths_state(_cloths, model, new SkinMany { At = nodesAt, N = nodes.Length }, new SkinMany { At = hangsAt, N = hangs.Count });
         }
-        finally { foreach (GCHandle h in held) h.Free(); }
+        finally { foreach (GCHandle h in held) h.Free(); held.Clear(); }
     }
+
+    /// <summary>What a model is stated with, kept for the next. A rig's numbers are held only until the call comes back; the rest is the model's own,
+    /// which does not move.</summary>
+    private sealed class ClothWords { internal ClothNode[] Nodes = new ClothNode[64]; internal readonly List<ClothHang> Hangs = []; internal readonly List<GCHandle> Held = []; }
+    private static readonly ClothWords _clothWords = new();
 
     private static ClothRig RigOf(DanglyRig r, List<GCHandle> held)
     {
