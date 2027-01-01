@@ -63,6 +63,10 @@ internal sealed class SceneTables : IDisposable
     /// <summary>What the mesh arena was held by before the script.</summary>
     private readonly long _holders = MeshArena.Holders;
 
+    /// <summary>Whose the part rows past the window were: the script hands all of them out once, and the marks of those whose object went
+    /// without a fold would hang on which checks ran before.</summary>
+    private readonly List<(int Row, DbId Obj)> _leftOver = [];
+
     /// <summary>With it set, every row a step changes is written out here as well as hashed.</summary>
     internal StringBuilder? Said;
 
@@ -96,6 +100,12 @@ internal sealed class SceneTables : IDisposable
             byte[] row = made.ToArray();
             for (int at = 0; at < head.Length; at += row.Length) row.CopyTo(head[at..]);
         }
+        for (int p = Window; p < SceneDb.MaxParts; p++)
+        {
+            if (SceneDb.PartObj[p].IsNull) continue;
+            _leftOver.Add((p, SceneDb.PartObj[p]));
+            SceneDb.PartObj[p] = default;
+        }
         foreach (Table t in Tables)
         {
             _tables[t.T] = t.T.FreshForCheck();
@@ -109,6 +119,7 @@ internal sealed class SceneTables : IDisposable
         foreach ((Column c, byte[]? bytes, object?[]? refs) in _aside)
             if (bytes != null) bytes.CopyTo(Head(c));
             else for (int i = 0; i < refs!.Length; i++) c.Refer(i, refs[i]);
+        foreach ((int p, DbId obj) in _leftOver) SceneDb.PartObj[p] = obj;
     }
 
     private static Span<byte> Head(Column c) => Bytes(c, 0, Math.Min(c.Length, Window * c.Stride));
