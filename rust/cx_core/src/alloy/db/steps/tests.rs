@@ -187,6 +187,12 @@ impl Town {
         self.s.rows[index(id)].skin = is.into();
     }
 
+    /// Whether what `id` wears is to be sewn, whatever was said of it before.
+    pub(in crate::alloy::db) fn sews(&mut self, id: u32, is: bool) {
+        self.s.rows[index(id)].stitch = is.into();
+        self.s.active_add(index(id));
+    }
+
     pub(in crate::alloy::db) fn part_id(&self, id: u32, k: usize) -> u32 {
         self.x.w.parts().id_at(self.x.part(id, k))
     }

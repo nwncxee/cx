@@ -593,6 +593,16 @@ fn what_is_put_on_does_not_take_its_seam_apart() {
     let had = t.skins.view.creatures;
     t.frame(FRAME);
     assert_eq!(t.skins.view.creatures, had, "and that is the end of it");
+
+    // the body is not due itself: the top's being due is the body's from now on
+    let (b, g) = (make(&mut t, &body), make(&mut t, &top));
+    t.frame(FRAME);
+    wear(&mut t, g, b, 1);
+    t.sews(b, false);
+    t.sews(g, true);
+    t.frame(FRAME);
+    t.frame(FRAME);
+    assert!([b, g].map(|id| t.x.part(id, 0)).iter().all(|&p| t.skins.sewn[p].is_some()));
 }
 
 /// A bone, a slot and a part that are not whose they should be, each found as what it is.
