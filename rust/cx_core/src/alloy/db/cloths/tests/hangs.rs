@@ -1,6 +1,7 @@
 //! Cloth that swings by joints, and how it goes over to the engine's way and back.
 
 use super::*;
+use crate::alloy::db::cloths::forms::DEFORM;
 use crate::alloy::db::poses::Turn;
 use crate::alloy::sims::{DANGLY_CLASS_JIGGLE, DANGLY_CLASS_STATIC, DANGLY_CLASS_SWAY};
 
@@ -241,4 +242,99 @@ fn nothing_of_it_stays_no_number() {
             assert!(m.iter().all(|v| v.is_finite() && v.abs() < 10.0), "after {bad}: {m:?}");
         }
     }
+}
+
+/// Who has a cell after somebody else finds nothing of theirs: a bone that no joint moves rests, and he was where he is.
+#[test]
+fn a_cell_has_nothing_of_who_had_it() {
+    let mut t = Town::new(8, 16);
+    let one = t.hang([0.0, 0.0, 9.0], vec![strip(3)]);
+    let p = t.x.part(one, 1);
+    t.sways_on(one, FRAME);
+    t.poses.pose(Turn::Still);
+    let (w, had) = (t.w(), t.cell(p));
+    cells::matrices(&w, had.at, had.n).fill([7.0; 16]);
+    t.poses.pose(Turn::Still);
+    t.air.cloths.recycled(&w, p);
+
+    let mut n = strip(3);
+    n.rig.as_mut().unwrap().bone_joint[0] = -1;
+    // (of another model than the first)
+    let next = t.hang([0.0; 3], vec![n, mesh_of(1)]);
+    let q = t.x.part(next, 1);
+    t.p.settle();
+    t.sways_on(next, FRAME);
+    assert_eq!(t.cell(q), had);
+    assert_ne!(t.p.marks(q) & DEFORM, 0, "its shadow is another");
+    let one = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+    assert_eq!(t.bones(q)[0], one);
+    t.poses.pose(Turn::Still);
+    let [now, was] = t.lifts(had.at + 2);
+    assert_eq!(now, was);
+}
+
+/// Whoever is moved as a whole is not held by an animation; and one that only crosses its rest has it as long as before.
+#[test]
+fn it_is_held_until_it_has_rested_long_enough() {
+    let mut t = Town::new(4, 16);
+    let id = t.hang([0.0; 3], vec![strip(3)]);
+    let (p, root) = (t.x.part(id, 1), t.x.part(id, 0));
+    t.x.set(t.x.w.part_parent, p, root as i32);
+    t.x.set(t.x.w.part_pos, root, [3.0, 0.0, 1.0]);
+    t.sways_on(id, FRAME);
+    assert!(!t.air.cloths.part(p).unwrap().held);
+    let was = t.x.w.part_pos(p);
+    for _ in 0..3 {
+        t.x.set(t.x.w.part_pos, p, [0.0, 0.0, was[2] + 0.5]);
+        t.sways_on(id, FRAME);
+        t.x.set(t.x.w.part_pos, p, was);
+        for _ in 0..12 {
+            t.sways_on(id, FRAME);
+            assert!(t.air.cloths.part(p).unwrap().held, "three eighths of a second are not enough");
+        }
+    }
+}
+
+/// A shape that the joints drew further out than the engine's way goes is handed over as it is, and what is too much of it fades.
+#[test]
+fn what_is_too_much_of_a_shape_fades() {
+    let mut t = Town::new(4, 16);
+    let mut n = strip(3);
+    n.hang.as_mut().unwrap().0 = 0.02;
+    let id = t.hang([0.0; 3], vec![n]);
+    let p = t.x.part(id, 1);
+    t.x.set(t.x.w.part_parent, p, t.x.part(id, 0) as i32);
+    t.air.wind.base = [0.0, 2.0, 0.0];
+    for _ in 0..40 {
+        t.sways_on(id, FRAME);
+    }
+    let (bones, rest, was) = (t.bones(p), strip(3).places, t.x.w.part_pos(p));
+    let drew: Vec<V3> = rest.iter().enumerate().map(|(v, at)| crate::alloy::db::skins::placed(*at, &bones[v / 2])).collect();
+    assert!(drew[5][1] - rest[5][1] > 0.1, "it blows out: {:?}", drew[5]);
+    t.air.wind.base = [0.0; 3];
+    t.x.set(t.x.w.part_pos, p, [0.0, 0.0, was[2] + 0.5]);
+    t.sways_on(id, 0.001);
+    let h = t.air.cloths.part(p).unwrap();
+    let (s, fade) = (h.stock.as_ref().unwrap(), h.fade.as_ref().unwrap());
+    for v in 0..rest.len() {
+        let (now, past) = (super::facts::places(&s.now)[v], super::facts::places(&fade.past)[v]);
+        assert!((0..3).all(|k| (now[k] - rest[v][k]).abs() <= 0.02 + 1e-6), "vertex {v} is at {now:?}");
+        assert!((0..3).all(|k| (now[k] + past[k] - drew[v][k]).abs() < 0.005), "vertex {v} jumps");
+    }
+}
+
+/// The engine's way sends nothing that did not move.
+#[test]
+fn what_hangs_still_is_not_sent() {
+    let mut t = Town::new(4, 16);
+    let id = t.hang([0.0; 3], vec![strip(3)]);
+    (t.view().auto, t.view().breeze) = (0, 0.0);
+    t.sways_on(id, FRAME);
+    t.air.hears();
+    for _ in 0..if cfg!(miri) { 60 } else { 600 } {
+        t.sways_on(id, FRAME);
+    }
+    let did = t.view().produced;
+    t.sways_on(id, FRAME);
+    assert_eq!(t.view().produced, did);
 }

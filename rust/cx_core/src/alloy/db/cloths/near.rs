@@ -427,6 +427,29 @@ mod tests {
         assert_eq!(kept([0.0; 3], |n| wall(n, -2.0, true)).0.faces, 0);
     }
 
+    /// A face that lies slantwise may share a box with what the cloth reaches and be further off than that.
+    #[test]
+    fn how_far_it_reaches_is_measured_to_the_face() {
+        let slant = |far: f32| {
+            let d = far * core::f32::consts::SQRT_2;
+            kept([0.0; 3], |n| n.offer([d, 0.0, -4.0], [d, 0.0, 4.0], [0.0, d, 0.0])).0.faces + kept([0.0; 3], |n| n.offer([d, 0.0, 4.0], [d, 0.0, -4.0], [0.0, d, 0.0])).0.faces
+        };
+        assert_eq!((slant(1.4), slant(1.9)), (1, 0));
+    }
+
+    #[test]
+    fn one_twice_as_large_reaches_twice_as_far() {
+        let (rest, twice) = ([[0.0; 3], [0.0, 0.0, -1.0]], [2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
+        let c = Hangs { rest: &rest, parent: &[-1, 0], ..Hangs::default() };
+        for (world, faces) in [(&HERE, 0), (&twice, 1)] {
+            let (mut near, mut to) = (Near::default(), Faces::NONE);
+            assert!(near.begin(&c, world));
+            near.offer([-9.0, -1.5, -9.0], [0.0, -1.5, 9.0], [9.0, -1.5, -9.0]);
+            near.finish(&mut to);
+            assert_eq!(to.faces, faces);
+        }
+    }
+
     #[test]
     fn the_nearest_vertex_says_how_near_a_joint_may_come() {
         // 2 cm nearer the wall than its joint; and one made 5 cm inside it, which does not count
@@ -446,6 +469,7 @@ mod tests {
         });
         assert_eq!(to.faces as usize, DANGLY_MAX_FACES);
         assert!(dropped >= 5);
+        assert!(to.pairs > 0 && to.pair_face[..to.pairs as usize].iter().all(|&f| (0..to.faces).contains(&f)), "none is of a face that was let go");
         let far = to.plane.iter().map(|p| p.w).fold(0.0, f32::max);
         assert!((far - (0.02 + 0.001 * (DANGLY_MAX_FACES - 1) as f32)).abs() < 1e-5, "{far}");
     }

@@ -85,7 +85,7 @@ fn it_keeps_clear_of_the_wall_it_hangs_at() {
 
 #[test]
 fn a_creature_a_door_and_what_is_held_are_no_walls() {
-    for (k, said) in ["a creature", "a door", "held by somebody", "not seen", "far off", "hidden", "of another scene", "without a mesh"].into_iter().enumerate() {
+    for (k, said) in ["a creature", "a door", "held by somebody", "not seen", "far off", "hidden", "of another scene", "without a mesh", "merged", "not drawn"].into_iter().enumerate() {
         let mut y = Yard::new();
         let id = y.wall(if k == 4 { [0.0, 20.0, 0.0] } else { [0.0; 3] });
         let (i, p) = (index(id), y.t.x.part(id, 0));
@@ -102,6 +102,8 @@ fn a_creature_a_door_and_what_is_held_are_no_walls() {
                 t.x.set(t.x.w.obj_scene, i, panel);
             }
             7 => t.air.shape[p] = core::ptr::null(),
+            8 => t.p.set(t.p.w.part_merged, p, 1),
+            9 => y.quad.shape.drawn = 0,
             _ => {}
         }
         y.hangs(0);
@@ -147,4 +149,67 @@ fn it_does_not_blow_through() {
     let (with, without) = (deepest(true), deepest(false));
     assert!(without < -0.06, "the wind blows it no further than {without}");
     assert!(with > -0.035, "it goes {with} into the wall, which is three centimetres behind it");
+}
+
+/// One that is turned inside out by its own size still has its front in front.
+#[test]
+fn a_mirrored_wall_is_a_wall() {
+    let mut y = Yard::new();
+    let id = y.wall([0.0; 3]);
+    let p = y.t.x.part(id, 0);
+    let mut world = y.t.x.w.part_world(p);
+    world[0] = -world[0];
+    y.t.x.set(y.t.x.w.part_world, p, world);
+    y.hangs(0);
+    assert_eq!(y.hangs(1), Some(2));
+}
+
+#[test]
+fn it_is_no_wall_to_itself() {
+    let mut y = Yard::new();
+    let (i, w) = (index(y.cloth), y.t.x.w);
+    let [.., a, b, c, _] = w.part_world(y.p);
+    y.t.air.shape[y.p] = &raw const *y.quad.shape;
+    y.t.p.set(y.t.p.w.part_kind, y.p, MESH);
+    y.t.x.set(w.obj_kind, i, MODEL);
+    y.t.x.set(w.obj_sphere, i, [a, b, c, 2.0]);
+    y.hangs(0);
+    assert_eq!(y.hangs(1), Some(0));
+}
+
+/// A look that takes a millisecond is the only one of a sixtieth of a second; the next one waits, and has its turn.
+#[test]
+fn they_look_one_after_the_other() {
+    let mut y = Yard::new();
+    let other = y.t.hang([4.0, 4.0, 3.0], vec![strip(3)]);
+    y.t.frame(FRAME);
+    let v = y.t.view();
+    (v.held_at, v.held_each) = (1000 * SECOND, 0);
+    let both = |y: &mut Yard, on: i64| {
+        y.t.view().held_at += on;
+        [y.cloth, other].map(|id| {
+            y.t.sways_on(id, FRAME);
+            let p = y.t.x.part(id, 1);
+            y.t.air.cloths.part(p).unwrap().walls.as_ref().unwrap().ready
+        })
+    };
+    assert_eq!(both(&mut y, 0), [false; 2]);
+    y.t.view().held_each = SECOND / 1000;
+    assert_eq!(both(&mut y, SECOND), [true, false]);
+    assert_eq!(both(&mut y, SECOND / 20), [true; 2]);
+}
+
+/// A mesh offers as many faces as it may, and that there were more is counted.
+#[test]
+fn a_mesh_of_very_many_faces_is_cut_short() {
+    let most = super::super::walls::MESH_FACES;
+    for (n, cut) in [(most, 0), (most + 1, 1)] {
+        let mut y = Yard::new();
+        // (on edge to it, so that none of them is kept)
+        let faces = vec![Face { v: [0, 0, 2], rest: [0; 9] }; n];
+        y.quad.shape.faces = many(&faces);
+        y.wall([0.0; 3]);
+        y.hangs(0);
+        assert_eq!((y.hangs(1), y.t.view().wall_truncated), (Some(0), cut));
+    }
 }

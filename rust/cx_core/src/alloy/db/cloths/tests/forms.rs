@@ -2,6 +2,8 @@
 
 use super::*;
 
+/// As `Dirty.Material`.
+const MATERIAL: u32 = 1 << 1;
 const REST: [V3; 3] = [[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
 
 fn mesh() -> Node {
@@ -86,6 +88,7 @@ fn a_place_that_comes_too_late_is_given_back() {
     let got = Got { range: 7, recipe: 3, recipe_gen: 1 };
     t.morphs(p, &one, 0.0, 1.0);
     let old = t.form(p).unwrap().n;
+    assert_ne!(t.p.marks(p) & crate::alloy::db::cloths::forms::DEFORM, 0);
     let w = t.w();
     t.air.cloths.gone(&w, t.x.part(id, 0), 2);
     assert!(t.form(p).is_none());
@@ -98,7 +101,9 @@ fn a_place_that_comes_too_late_is_given_back() {
     assert!(!t.air.cloths.ranged(p, new, got), "and it has one only once");
     t.air.cloths.heard();
     t.air.recipe[p] = 3;
+    t.p.settle();
     t.air.cloths.recycled(&w, p);
+    assert_eq!(t.p.marks(p) & MATERIAL, MATERIAL, "the recipe it is drawn with is another's next");
     let said = t.air.cloths.work.said.clone();
     assert_eq!(said, [Said { what: said::DROP, part: p as i32, form: new, lives: 1, got }]);
 }
@@ -137,4 +142,20 @@ fn three_hundred_and_twenty_have_forms_and_lose_them() {
     }
     assert_eq!(t.air.cloths.work.forms.len(), 0);
     assert_eq!(t.air.cloths.work.said.iter().filter(|s| s.what == said::DROP).count(), WANT, "each gives its place back once");
+}
+
+/// Whose mesh has another number of vertices gives up what it had, and takes a place that is as large.
+#[test]
+fn another_mesh_is_another_form() {
+    let mut t = Town::new(4, 8);
+    let id = t.hang([0.0; 3], vec![mesh()]);
+    let (p, w) = (t.x.part(id, 1), t.w());
+    let takes = |t: &mut Town, n: usize| t.air.cloths.work.with(p, |work, h| work.take_form(&w, p, h, &vec![[0.0; 3]; n], true));
+    assert!(takes(&mut t, 3));
+    t.air.hears();
+    assert!(takes(&mut t, 3) && t.air.cloths.work.said.is_empty());
+    assert!(takes(&mut t, 5));
+    assert_eq!(t.air.cloths.work.said.iter().map(|s| s.what).collect::<Vec<_>>(), [said::DROP, said::TAKE]);
+    assert_eq!(t.form(p).unwrap().now.len(), 5);
+    assert!(!t.air.cloths.work.with(p, |work, h| work.take_form(&w, p, h, &[], true)));
 }
