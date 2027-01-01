@@ -679,6 +679,26 @@ fn pieces_that_hang_on_each_other_stay_where_they_are() {
     assert_eq!([t.x.at(a), t.x.at(b)], at);
 }
 
+/// Who rides one of those has nothing to do with that: he is on his part, wherever it stays.
+#[test]
+fn who_rides_a_piece_in_a_ring_has_his_place() {
+    let mut t = Town::new(8, 32);
+    let (man, a, b) = (t.make([1.0, 0.0, 0.0], 2), t.make([0.0; 3], 2), t.make([0.0; 3], 2));
+    let c = t.make([0.0; 3], 2);
+    t.wear(a, man, 1);
+    t.wear(b, man, 1);
+    t.frame(FRAME);
+    for (id, on) in [(a, b), (b, a)] {
+        t.x.set(t.x.w.obj_attach_part, index(id), t.x.part(on, 1) as i32);
+        t.x.moved(id, 1);
+    }
+    t.wear(c, man, 1);
+    t.x.set(t.x.w.obj_attach_part, index(c), t.x.part(a, 1) as i32);
+    t.frame(FRAME);
+    let on = crate::alloy::db::transforms::math::place_of(&t.x.w.part_world(t.x.part(a, 1)));
+    assert!(on != [0.0; 3] && t.x.at(c) == on, "{:?} on {on:?}", t.x.at(c));
+}
+
 /// A piece that is put on what it wears itself is of another size, and elsewhere, whenever it was composed: it is left for the next frame at some time.
 #[test]
 fn a_ring_of_wearers_ends_the_frame() {

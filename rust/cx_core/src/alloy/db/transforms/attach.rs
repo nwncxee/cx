@@ -151,9 +151,13 @@ impl Xforms {
     }
 
     /// Whether `piece` of `up`'s tree is object `i`, or is put on a part of that, by however many others. Nobody is put on a part that goes wherever he
-    /// goes: he would be further off each time, and never done.
-    fn hangs_on(w: &World, mut piece: u32, i: usize, up: u32) -> bool {
-        for _ in 0..super::MAX_CHAIN {
+    /// goes: he would be further off each time, and never done. Who only rides on a ring of others is met nowhere in it, and has his place.
+    ///
+    /// The walk has no bound that a long ring could run out of: each step has one way on, so it meets `i`, comes to an end, or comes back to `seen`, which
+    /// is put where the walk is after one step more, then two, four and so on, and lies in the ring with room for all of it at some time.
+    pub fn hangs_on(w: &World, mut piece: u32, i: usize, up: u32) -> bool {
+        let (mut seen, mut left, mut stride) = (piece, 1u32, 1u32);
+        loop {
             if piece == up || !w.lives(piece) {
                 return false;
             }
@@ -164,8 +168,15 @@ impl Xforms {
                 Some(part) => w.part_obj(part),
                 None => return false,
             };
+            if piece == seen {
+                return false;
+            }
+            left -= 1;
+            if left == 0 {
+                stride = stride.saturating_mul(2);
+                (seen, left) = (piece, stride);
+            }
         }
-        true
     }
 
     // ---- where that is ----
