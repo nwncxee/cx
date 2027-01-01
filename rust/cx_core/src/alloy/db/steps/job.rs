@@ -619,6 +619,13 @@ impl Steps {
         if self.rows[i].stitch == 0 {
             return Ok(false);
         }
+        // whoever was put on since is sewn with its wearer: by itself it would take that seam apart again
+        let root = w.tree_root(i);
+        if root != i {
+            self.rows[i].stitch = 0;
+            self.sew_due(w, w.x.objects().id_at(root));
+            return Ok(false);
+        }
         let s = &mut self.sewing;
         let skins = w.skin();
         if s.counts && s.n > 0 && s.took >= skins.budget_ns() {

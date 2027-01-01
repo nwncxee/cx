@@ -187,11 +187,6 @@ impl Town {
         self.s.rows[index(id)].skin = is.into();
     }
 
-    /// Object `id` is sewn by whoever wears it, and not by itself as well.
-    pub(in crate::alloy::db) fn not_sewn_alone(&mut self, id: u32) {
-        self.s.rows[index(id)].stitch = 0;
-    }
-
     pub(in crate::alloy::db) fn part_id(&self, id: u32, k: usize) -> u32 {
         self.x.w.parts().id_at(self.x.part(id, k))
     }

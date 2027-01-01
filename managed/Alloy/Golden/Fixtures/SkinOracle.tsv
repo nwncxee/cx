@@ -2977,65 +2977,59 @@ counts	pieces on pieces: 9 deep, frame 2	-
 answers	pieces on pieces: 9 deep, frame 2	-
 said	pieces on pieces: 9 deep, frame 2	-
 skins	pieces on pieces: 10 deep, frame 1	o11 1 slot 10 0/0/0 6a6d1161
-bones	pieces on pieces: 10 deep, frame 1	o2 1 [neck_g=o1:3 head_g=o1:4] bound cd5d3222 | o11 1 [rhand_g=- rforearm_g=-] bound f4311527
-sewn	pieces on pieces: 10 deep, frame 1	o2 no more
-vertices	pieces on pieces: 10 deep, frame 1	o2 no more
+bones	pieces on pieces: 10 deep, frame 1	o11 1 [rhand_g=- rforearm_g=-] bound f4311527
+vertices	pieces on pieces: 10 deep, frame 1	-
 boxes	pieces on pieces: 10 deep, frame 1	o11 -0.125/-0.125/3.5..0.125/0.125/3.75 r0.21650635 r2.1213202
-marks	pieces on pieces: 10 deep, frame 1	o11=147 o10=17; 8 5f8db21f: p45=128
-held	pieces on pieces: 10 deep, frame 1	11 by 11 slots of 11, 14 meshes, 1 sewn; to sew nobody; to step 1; skins owed 0
-counts	pieces on pieces: 10 deep, frame 1	palettes 7 by name 7 skin only 1 lost 4
+marks	pieces on pieces: 10 deep, frame 1	o11=147 o10=17; 9 d9e7fc7f: p45=128
+held	pieces on pieces: 10 deep, frame 1	11 by 11 slots of 11, 15 meshes, 2 sewn; to sew nobody; to step 1; skins owed 0
+counts	pieces on pieces: 10 deep, frame 1	palettes 22 by name 22 skin only 1 lost 4 sewn 1 vertices 16
 answers	pieces on pieces: 10 deep, frame 1	sfo_glove grown 1
 said	pieces on pieces: 10 deep, frame 1	DbAnim: skin bone "neck_g" of "sfo_head" resolves to no part of the composition -- the vertices weighted to it stay in their BIND POSE. Counted on [dbanim] as skin-lostbone. | DbAnim: skin bone "head_g" of "sfo_head" resolves to no part of the composition -- the vertices weighted to it stay in their BIND POSE. Counted on [dbanim] as skin-lostbone. | DbAnim: skin bone "rhand_g" of "sfo_glove" resolves to no part of the composition -- the vertices weighted to it stay in their BIND POSE. Counted on [dbanim] as skin-lostbone. | DbAnim: skin bone "rforearm_g" of "sfo_glove" resolves to no part of the composition -- the vertices weighted to it stay in their BIND POSE. Counted on [dbanim] as skin-lostbone.
 skins	pieces on pieces: 10 deep, frame 2	-
 bones	pieces on pieces: 10 deep, frame 2	-
-sewn	pieces on pieces: 10 deep, frame 2	-
-vertices	pieces on pieces: 10 deep, frame 2	o2 1 24 0.25/0/1.5 .. 0.17677669/-0.17677669/1.75 da105ac5 | o11 1 24 0.125/0/3.5 .. 0.088388346/-0.088388346/3.75 d11a47d1
+vertices	pieces on pieces: 10 deep, frame 2	o11 1 24 0.125/0/3.5 .. 0.088388346/-0.088388346/3.75 d11a47d1
 boxes	pieces on pieces: 10 deep, frame 2	-
 marks	pieces on pieces: 10 deep, frame 2	-; -
 counts	pieces on pieces: 10 deep, frame 2	-
 answers	pieces on pieces: 10 deep, frame 2	-
 said	pieces on pieces: 10 deep, frame 2	-
-skins	pieces on pieces: walks, frame 1	5 b01ac6ba: o1 11 slot 1 0/0/0 cf14b118
-vertices	pieces on pieces: walks, frame 1	11 78dfe5d0: o1 11 24 0.25/0.0007014649/0.751403 .. 0.17931163/-0.17350341/1.501403 5e372042
+skins	pieces on pieces: walks, frame 1	5 33ee3767: o1 11 slot 1 0/0/0 cf14b118
+vertices	pieces on pieces: walks, frame 1	11 6193e64e: o1 11 24 0.25/0.0007014649/0.751403 .. 0.17931163/-0.17350341/1.501403 5e372042
 boxes	pieces on pieces: walks, frame 1	11 0d5b8d7c: o1 -0.25/-0.24929853/0.751403..0.25/0.25070146/1.501403 r0.5153882 r2.1213202
 marks	pieces on pieces: walks, frame 1	o1=9; 9 65d04409: p2=8
 counts	pieces on pieces: walks, frame 1	palettes 5 by name 5
-skins	pieces on pieces: walks, frame 2	5 62c0c51e: o1 11 slot 1 0/0/0 37b564aa
-vertices	pieces on pieces: walks, frame 2	11 b138ebd8: o1 11 24 0.25/0.0026847266/0.7553694 .. 0.18627454/-0.16405395/1.5053694 e3af63cf
+skins	pieces on pieces: walks, frame 2	5 e0d23e24: o1 11 slot 1 0/0/0 37b564aa
+vertices	pieces on pieces: walks, frame 2	11 f45b2240: o1 11 24 0.25/0.0026847266/0.7553694 .. 0.18627454/-0.16405395/1.5053694 e3af63cf
 boxes	pieces on pieces: walks, frame 2	11 8106eed8: o1 -0.25/-0.24731527/0.7553694..0.25/0.2526847/1.5053694 r0.5153882 r2.1213202
-skins	pieces on pieces: walks, frame 3	5 2fc9aaca: o1 11 slot 1 0/0/0 fd18ac54
-vertices	pieces on pieces: walks, frame 3	11 76016e00: o1 11 24 0.25/0.0057666795/0.7615334 .. 0.19647431/-0.14882259/1.5115334 ab95d47a
+skins	pieces on pieces: walks, frame 3	5 495a4322: o1 11 slot 1 0/0/0 fd18ac54
+vertices	pieces on pieces: walks, frame 3	11 7d20420b: o1 11 24 0.25/0.0057666795/0.7615334 .. 0.19647431/-0.14882259/1.5115334 ab95d47a
 boxes	pieces on pieces: walks, frame 3	11 1c213d77: o1 -0.25/-0.24423333/0.7615334..0.25/0.2557667/1.5115334 r0.5153882 r2.1213202
-skins	pieces on pieces: walks, frame 4	5 9bd5b4cd: o1 11 slot 1 0/0/0 d42ba00b
-vertices	pieces on pieces: walks, frame 4	11 5e12f9a6: o1 11 24 0.25/0.009764219/0.7695285 .. 0.20852004/-0.12814657/1.5195285 68bdc58d
+skins	pieces on pieces: walks, frame 4	5 9b060faa: o1 11 slot 1 0/0/0 d42ba00b
+vertices	pieces on pieces: walks, frame 4	11 712be12b: o1 11 24 0.25/0.009764219/0.7695285 .. 0.20852004/-0.12814657/1.5195285 68bdc58d
 boxes	pieces on pieces: walks, frame 4	11 bffde8a5: o1 -0.25/-0.24023578/0.7695285..0.25/0.25976422/1.5195285 r0.5153882 r2.1213202
-skins	pieces on pieces: the fifth is bent, frame 1	9 71239b6f: o1 11 slot 1 0/0/0 774de381
-vertices	pieces on pieces: the fifth is bent, frame 1	11 3e21d122: o1 11 24 0.25/0.014494238/0.7789885 .. 0.22094311/-0.102484986/1.5289885 190faf23
+skins	pieces on pieces: the fifth is bent, frame 1	9 7062ab5e: o1 11 slot 1 0/0/0 774de381
+vertices	pieces on pieces: the fifth is bent, frame 1	11 65c472c3: o1 11 24 0.25/0.014494238/0.7789885 .. 0.22094311/-0.102484986/1.5289885 190faf23
 boxes	pieces on pieces: the fifth is bent, frame 1	11 091ac512: o1 -0.25/-0.23550576/0.7789885..0.25/0.26449424/1.5289885 r0.5153882 r2.1213202
 marks	pieces on pieces: the fifth is bent, frame 1	7 d6e789dc: o6=1; 14 26b9e9b4: p30=512
 counts	pieces on pieces: the fifth is bent, frame 1	palettes 10 by name 10
-skins	pieces on pieces: the fifth is bent, frame 2	5 b9c3b25a: o1 11 slot 1 0/0/0 67fe4e5a
-vertices	pieces on pieces: the fifth is bent, frame 2	11 a34eb3c6: o1 11 24 0.25/0.019773634/0.7895473 .. 0.23233096/-0.0725428/1.5395473 73b65d40
+skins	pieces on pieces: the fifth is bent, frame 2	5 fd7fafb0: o1 11 slot 1 0/0/0 67fe4e5a
+vertices	pieces on pieces: the fifth is bent, frame 2	11 46ebcb40: o1 11 24 0.25/0.019773634/0.7895473 .. 0.23233096/-0.0725428/1.5395473 73b65d40
 boxes	pieces on pieces: the fifth is bent, frame 2	11 4fb2747e: o1 -0.25/-0.23022637/0.7895473..0.25/0.26977363/1.5395473 r0.5153882 r2.1213202
 marks	pieces on pieces: the fifth is bent, frame 2	o1=9; 9 65d04409: p2=8
 counts	pieces on pieces: the fifth is bent, frame 2	palettes 5 by name 5
-skins	pieces on pieces: the seventh goes, frame 1	6 bb09fd63: o1 11 slot 1 0/0/0 9d3f3875
-bones	pieces on pieces: the seventh goes, frame 1	o2 1 [neck_g=o1:3 head_g=o1:4 torso_g=o1:2] bound e6eece93
-sewn	pieces on pieces: the seventh goes, frame 1	o2 1 3 bones b945f334 bound 0 85d4805c weights daccd641 slots 5351bc39; 1 Lit, Skinned Skinned 24 x1 box -0.25/-0.25/0.5..0.25/0.25/0.75 38c69a0a
-vertices	pieces on pieces: the seventh goes, frame 1	7 44555e82: o1 11 24 0.25/0.025419299/0.8008386 .. 0.24147084/-0.039324988/1.5508386 b5a163a1
+skins	pieces on pieces: the seventh goes, frame 1	5 69b337f6: o1 11 slot 1 0/0/0 9d3f3875
+vertices	pieces on pieces: the seventh goes, frame 1	7 98cdb145: o1 11 24 0.25/0.025419299/0.8008386 .. 0.24147084/-0.039324988/1.5508386 b5a163a1
 boxes	pieces on pieces: the seventh goes, frame 1	7 1f73e95d: o1 -0.25/-0.2245807/0.8008386..0.25/0.2754193/1.5508386 r0.5153882 r2.1213202
-marks	pieces on pieces: the seventh goes, frame 1	5 269eef72: o9=273; 20 c29be708: p45=256
+marks	pieces on pieces: the seventh goes, frame 1	5 269eef72: o9=273; 19 c3bc1197: p45=256
 held	pieces on pieces: the seventh goes, frame 1	7 by 7 slots of 7, 11 meshes, 2 sewn; to sew nobody; to step 1; skins owed 0
-counts	pieces on pieces: the seventh goes, frame 1	palettes 15 by name 15 sewn 1 vertices 16
+counts	pieces on pieces: the seventh goes, frame 1	palettes 10 by name 10 sewn 1 vertices 16
 skins	pieces on pieces: the seventh goes, frame 2	5 f89a5120: o1 11 slot 1 0/0/0 6f8d298b
-bones	pieces on pieces: the seventh goes, frame 2	-
-sewn	pieces on pieces: the seventh goes, frame 2	-
-vertices	pieces on pieces: the seventh goes, frame 2	7 85419279: o1 11 24 0.25/0.031248126/0.8124962 .. 0.24748601/-0.004116755/1.5624962 98f2c716
+vertices	pieces on pieces: the seventh goes, frame 2	7 21238af2: o1 11 24 0.25/0.031248126/0.8124962 .. 0.24748601/-0.004116755/1.5624962 98f2c716
 boxes	pieces on pieces: the seventh goes, frame 2	7 2eed32cc: o1 -0.25/-0.21875188/0.8124962..0.25/0.28124812/1.5624962 r0.5153882 r2.1213202
 marks	pieces on pieces: the seventh goes, frame 2	o1=9; 9 65d04409: p2=8
 counts	pieces on pieces: the seventh goes, frame 2	palettes 5 by name 5
 skins	pieces on pieces: the seventh goes, frame 3	5 836ce951: o1 11 slot 1 0/0/0 be96b71c
-vertices	pieces on pieces: the seventh goes, frame 3	7 268df49b: o1 11 24 0.25/0.03707701/0.824154 .. 0.24994001/0.031600684/1.574154 e936f8a4
+vertices	pieces on pieces: the seventh goes, frame 3	7 50e05e78: o1 11 24 0.25/0.03707701/0.824154 .. 0.24994001/0.031600684/1.574154 e936f8a4
 boxes	pieces on pieces: the seventh goes, frame 3	7 54460f61: o1 -0.25/-0.21292299/0.824154..0.25/0.287077/1.574154 r0.5153882 r2.1213202
 skins	pieces on pieces: the second goes, frame 1	o1 11 slot 1 0/0/0 a14f5e52 | o2 1 slot 0 -0.21864606/0.18084121/0.055744648 646894f7
 vertices	pieces on pieces: the second goes, frame 1	o1 11 24 0.25/0.04272285/0.83544564 .. 0.24888805/0.06627599/1.5854456 9f6c5320 | o2 1 24 0.15933584/0.23536786/1.5854456 .. 0.23876326/0.07465017/1.7685668 d8406b1d

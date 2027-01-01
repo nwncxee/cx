@@ -547,6 +547,28 @@ fn a_frame_sews_no_longer_than_it_may() {
     assert_eq!(after, [(1, 2), (2, 3), (3, 3), (3, 3)], "one a frame, and each in its turn");
 }
 
+/// A top that had its tree made before it was put on is due for sewing by itself, and has its turn after the body had it.
+#[test]
+fn what_is_put_on_does_not_take_its_seam_apart() {
+    let body = Rc::new(Worn::chain(&[2, 3]).with(ring(0, &[3], 0, 1.0, [0.0, 0.0, 1.0])));
+    let top = Rc::new(Worn::chain(&[5]).with(ring(0, &[3], 0, 0.0, [0.0, 0.6, 0.8])));
+    let mut t = Town::new(16, 64);
+    for first in [false, true] {
+        let made = if first { [&top, &body].map(|m| make(&mut t, m)) } else { [&body, &top].map(|m| make(&mut t, m)) };
+        let (b, g) = if first { (made[1], made[0]) } else { (made[0], made[1]) };
+        let w = t.w();
+        t.s.sew_due(&w, g);
+        wear(&mut t, g, b, 1);
+        t.frame(FRAME);
+        t.frame(FRAME);
+        let parts = [b, g].map(|id| t.x.part(id, 0));
+        assert!(parts.iter().all(|&p| t.skins.sewn[p].is_some()), "the top was made first: {first}");
+    }
+    let had = t.skins.view.creatures;
+    t.frame(FRAME);
+    assert_eq!(t.skins.view.creatures, had, "and that is the end of it");
+}
+
 /// C# is asked once for what a model says, and one that it does not state has no skin.
 #[test]
 fn a_model_is_stated_once() {

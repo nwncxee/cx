@@ -128,7 +128,6 @@ impl Session {
                 if at != id && self.who[k].on.is_none() && self.who[on].on.is_none() && !worn {
                     let part = self.dice.roll(parts);
                     wear(&mut self.t, id, at, part);
-                    self.t.not_sewn_alone(id);
                     self.who[k].on = Some((at, part));
                 }
             }
