@@ -11,14 +11,14 @@ const DOOR: u8 = 8;
 struct Quad {
     _places: Vec<V3>,
     _faces: Vec<Face>,
-    shape: Box<Shape>,
+    shape: Lasting<Shape>,
 }
 
 impl Quad {
     fn new() -> Self {
         let places = vec![[-1.0, 0.0, -1.0], [1.0, 0.0, -1.0], [1.0, 0.0, 1.0], [-1.0, 0.0, 1.0]];
         let faces = vec![Face { v: [0, 2, 1], rest: [0; 9] }, Face { v: [0, 3, 2], rest: [0; 9] }];
-        let shape = Box::new(Shape { faces: many(&faces), places: many(&places), lo: places[0], hi: places[2], drawn: 1 });
+        let shape = Lasting::new(Box::new(Shape { faces: many(&faces), places: many(&places), lo: places[0], hi: places[2], drawn: 1 }));
         Self { _places: places, _faces: faces, shape }
     }
 }
@@ -47,7 +47,7 @@ impl Yard {
         let at = [x + by[0], y - 0.03 + by[1], z + by[2]];
         let id = t.make(at, 1);
         let (p, w) = (t.x.part(id, 0), t.x.w);
-        t.air.shape[p] = &raw const *self.quad.shape;
+        t.air.shape[p] = self.quad.shape.0;
         t.p.set(t.p.w.part_kind, p, MESH);
         t.x.set(w.obj_kind, index(id), MODEL);
         t.x.set(w.obj_sphere, index(id), [at[0], at[1], at[2], 2.0]);
@@ -169,7 +169,7 @@ fn it_is_no_wall_to_itself() {
     let mut y = Yard::new();
     let (i, w) = (index(y.cloth), y.t.x.w);
     let [.., a, b, c, _] = w.part_world(y.p);
-    y.t.air.shape[y.p] = &raw const *y.quad.shape;
+    y.t.air.shape[y.p] = y.quad.shape.0;
     y.t.p.set(y.t.p.w.part_kind, y.p, MESH);
     y.t.x.set(w.obj_kind, i, MODEL);
     y.t.x.set(w.obj_sphere, i, [a, b, c, 2.0]);

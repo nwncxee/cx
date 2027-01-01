@@ -43,6 +43,9 @@ fn each_kind_goes_its_way() {
     assert_eq!(of(DANGLY_CLASS_JIGGLE, |_| ()), [0, 1, 0, 0, 0]);
     assert_eq!(of(DANGLY_CLASS_SWING, |_| ()), [0, 0, 1, 0, 0]);
     assert_eq!(of(DANGLY_CLASS_STATIC, |_| ()), [0, 0, 0, 0, 1]);
+    if cfg!(miri) {
+        return; // (the knobs choose among the same ways)
+    }
     assert_eq!(of(DANGLY_CLASS_STATIC, |v| v.auto = 0), [0, 0, 0, 0, 1], "it would come to rest anyway");
     assert_eq!(of(DANGLY_CLASS_SWING, |v| v.auto = 0), [0, 0, 0, 1, 0]);
     assert_eq!(of(DANGLY_CLASS_SWING, |v| v.swing = 0), [0, 0, 0, 1, 0]);
@@ -134,7 +137,10 @@ fn what_it_was_a_frame_ago_is_its_own() {
         assert_eq!(was, before);
         assert_ne!(now, was, "it trails behind");
     }
-    for _ in 0..if cfg!(miri) { 400 } else { 2000 } {
+    if cfg!(miri) {
+        return; // (to hang still takes it some hundred frames)
+    }
+    for _ in 0..2000 {
         t.sways_on(id, FRAME);
         t.poses.pose(Turn::Still);
     }
@@ -148,8 +154,9 @@ fn what_it_was_a_frame_ago_is_its_own() {
 fn far_off_it_lets_go_of_all() {
     let mut t = Town::new(4, 16);
     let id = t.hang([0.0; 3], vec![strip(3)]);
-    let (p, w) = (t.x.part(id, 1), t.w());
+    let p = t.x.part(id, 1);
     t.sways_on(id, FRAME);
+    let w = t.w();
     let did = t.air.cloths.walk(&w, index(id), 0, Far { rests: true, no_walls: true }).unwrap_or_default();
     assert_eq!((did, t.air.cloths.part(p).is_none(), t.base[p], t.kept().0), (Walked { rigid: 1, walls: 0 }, true, -1, 0));
     t.sways_on(id, FRAME);

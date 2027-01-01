@@ -63,6 +63,37 @@ pub fn many<T: Copy>(v: &[T]) -> Many<T> {
     Many { at: v.as_ptr(), n: v.len() as i32 }
 }
 
+/// What C# has and Rust keeps the address of. A box may not be moved once its address was given away, and this may.
+pub struct Lasting<T>(*mut T);
+
+impl<T> Lasting<T> {
+    fn new(of: Box<T>) -> Self {
+        Self(Box::into_raw(of))
+    }
+}
+
+impl<T> core::ops::Deref for Lasting<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        // SAFETY: it came out of a box and goes with this.
+        unsafe { &*self.0 }
+    }
+}
+
+impl<T> core::ops::DerefMut for Lasting<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        // SAFETY: as above, and a check changes it only between two calls of the cloth.
+        unsafe { &mut *self.0 }
+    }
+}
+
+impl<T> Drop for Lasting<T> {
+    fn drop(&mut self) {
+        // SAFETY: as above, and nobody asks the cloth anything after it.
+        drop(unsafe { Box::from_raw(self.0) });
+    }
+}
+
 /// The cloth of a scene, and what it needs of it besides the step's.
 #[expect(dead_code, reason = "columns that the cloth reads through its pointers and no check writes")]
 pub struct Air {
@@ -76,8 +107,8 @@ pub struct Air {
     pub lo: Vec<V3>,
     pub hi: Vec<V3>,
     pub shape: Vec<*const Shape>,
-    pub wind: Box<Wind>,
-    pub impulses: Box<WorldImpulsesCore>,
+    pub wind: Lasting<Wind>,
+    pub impulses: Lasting<WorldImpulsesCore>,
     pub models: BTreeMap<u32, Rc<Sewn>>,
     /// The places C# gave out in the arena, by what is drawn from each: a part, and the number of its form. And how many there ever were.
     pub ranges: BTreeMap<i32, (i32, u32)>,
@@ -91,10 +122,10 @@ impl Air {
         let (visible, gust, class) = (vec![1u8; objects], vec![0.5f32; objects], vec![0u8; objects]);
         let (mesh, recipe, slot) = (vec![0i32; parts], vec![-1i32; parts], vec![-1i32; parts]);
         let (lo, hi, shape) = (vec![[0.0f32; 3]; parts], vec![[0.0f32; 3]; parts], vec![core::ptr::null::<Shape>(); parts]);
-        let (mut wind, mut impulses) = (Wind::calm(), Box::new(WorldImpulsesCore::new()));
+        let (wind, impulses) = (Lasting::new(Wind::calm()), Lasting::new(Box::new(WorldImpulsesCore::new())));
         let at = Place {
             obj_visible: visible.as_ptr(), obj_gust: gust.as_ptr(), obj_class: class.as_ptr(), part_mesh: mesh.as_ptr(), part_recipe: recipe.as_ptr(), part_slot: slot.as_ptr(), part_lo: lo.as_ptr(),
-            part_hi: hi.as_ptr(), part_shape: shape.as_ptr(), grid: core::ptr::null(), wind: &raw mut *wind, impulses: &raw mut *impulses, skinned: |_| true, write, ticks, tick_rate: SECOND,
+            part_hi: hi.as_ptr(), part_shape: shape.as_ptr(), grid: core::ptr::null(), wind: wind.0, impulses: impulses.0, skinned: |_| true, write, ticks, tick_rate: SECOND,
         };
         let mut cloths = Box::new(Cloths::new(parts, at));
         let v = &mut *cloths.work.view;
