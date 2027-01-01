@@ -696,6 +696,26 @@ fn models_nobody_states_are_not_asked_for_in_turn() {
     assert_eq!(t.poses.take(-2), Some(0));
 }
 
+/// What C# did not know when it was asked it is asked for with the next that is laid, and a model it states late gives its skin then.
+#[test]
+fn a_model_that_is_stated_late_has_its_skin() {
+    let m = Rc::new(Worn::chain(&[2, 3]).with(by_number(0, &[1])));
+    let mut t = Town::new(8, 32);
+    let id = make(&mut t, &m);
+    t.x.settle();
+    let (w, i, model) = (t.w(), index(id), t.p.w.obj_model(index(id)));
+    for _ in 0..2 {
+        let need = t.skins.lay(&w, i, &mut 0).expect_err("it is asked for");
+        assert_eq!(need.model, model);
+        t.skins.wants(need);
+        assert_eq!(t.skins.lay(&w, i, &mut 0), Ok(()));
+        assert!(palette(&mut t, id, 0).is_none());
+    }
+    m.state(&mut t.skins, model);
+    assert_eq!(t.skins.lay(&w, i, &mut 0), Ok(()));
+    assert!(palette(&mut t, id, 0).is_some());
+}
+
 /// C# is asked once for what a model says, and one that it does not state has no skin.
 #[test]
 fn a_model_is_stated_once() {
