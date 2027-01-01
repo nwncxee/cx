@@ -199,6 +199,32 @@ fn a_call_that_is_given_up_leaves_nothing_behind() {
     t.check();
 }
 
+/// The same where C# throws as it is asked what a model says of its bones, which is in the middle of a skin.
+#[test]
+fn a_skin_that_is_given_up_is_not_gone_on_with() {
+    let mut t = Town::new(8, 32);
+    let (man, hat) = (t.make([0.0; 3], 2), t.make([0.0; 3], 3));
+    t.wear(hat, man, 1);
+    for of in [man, hat] {
+        t.skinned(man, of == man);
+        t.skinned(hat, of == hat);
+        for id in [man, hat] {
+            t.x.moved(id, 1);
+        }
+        let (w, by) = (t.w(), t.input());
+        // SAFETY: it has no lamps.
+        let mut what = unsafe { t.s.animate::<Std>(&w, &by) };
+        while what != ask::BONES {
+            assert!(what != ask::NOTHING, "a skin is laid");
+            what = t.s.answered::<Std>(&w);
+        }
+        t.s.drop_to(&w, 0);
+        t.check();
+    }
+    t.frame(FRAME);
+    t.check();
+}
+
 /// What the wind and the mist hear of: from where to where, once, and nothing of one that is new.
 #[test]
 fn who_moves_is_told_of_to_wind_and_mist() {

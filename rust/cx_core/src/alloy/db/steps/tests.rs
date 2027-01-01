@@ -475,6 +475,7 @@ impl Town {
         assert_eq!(self.audited(), []);
         assert_eq!(self.s.clips.unheld(), self.s.clips.len() - plays.len());
         assert!(self.s.jobs.is_empty() && self.s.hits.is_empty() && self.s.head.depth == 0 && self.s.wait == Wait::Own, "nothing is under way");
+        assert!(self.s.laying.is_none() && self.s.piece.is_none() && self.s.pieces.is_empty(), "and no skin is half laid");
         assert_eq!(self.s.active.iter().filter(|&&i| self.s.rows[i as usize].active_at == 0).count(), 0);
     }
 }

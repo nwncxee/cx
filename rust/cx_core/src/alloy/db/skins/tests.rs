@@ -573,6 +573,20 @@ fn nobody_hangs_on_a_bone_that_he_does_not_have() {
     assert!(found.len() == 2 && found.iter().all(|f| f.1.len() == 4 && f.3.is_empty() && f.4.is_empty()), "but they shine alike: {found:?}");
 }
 
+/// A palette has room for so many bones: the one that sewing adds may be the last of them, and when there is none left the seam stays.
+#[test]
+fn a_sewn_piece_may_need_every_bone_there_is() {
+    let body = Rc::new(Worn::chain(&[2, 3]).with(ring(0, &[3], 0, 1.0, [0.0, 0.0, 1.0])));
+    for (own, bones) in [(BONES - 1, Some(BONES)), (BONES, None)] {
+        let names: Vec<u32> = (5..5 + own as u32).collect();
+        let top = Rc::new(Worn::chain(&[5]).with(ring(0, &names, 0, 0.0, [0.0, 0.0, 1.0])));
+        let mut t = Town::new(8, 32);
+        let [b, g] = dressed(&mut t, [&body, &top], 1);
+        let found = sewn(&mut t, b);
+        assert_eq!(found.iter().map(|f| (f.0, f.5.len(), f.4[0])).collect::<Vec<_>>(), bones.map(|n| (t.x.part(g, 0) as i32, n, n as u16 - 1)).into_iter().collect::<Vec<_>>());
+    }
+}
+
 /// A top that is due for sewing by itself, as one is that was taken for the body of what hangs deep down on it, has its turn after the body had it.
 #[test]
 fn what_is_put_on_does_not_take_its_seam_apart() {
