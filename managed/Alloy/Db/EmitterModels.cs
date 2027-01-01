@@ -14,9 +14,15 @@ public readonly struct ModelColumn
 {
     private readonly ModelDef?[] _of;
     private readonly Col<uint> _row;
+    /// <summary>Of objects alone: what the model is classified as, which says whether a cloth keeps clear of it.</summary>
+    private readonly Col<byte> _class;
     private readonly bool _objects;
 
-    internal ModelColumn(int length, string row, bool objects = false) => (_of, _row, _objects) = (new ModelDef?[length], SceneColumnBook.Bind<uint>(row, length), objects);
+    internal ModelColumn(int length, string row, string? classes = null)
+    {
+        (_of, _row, _objects) = (new ModelDef?[length], SceneColumnBook.Bind<uint>(row, length), classes != null);
+        if (classes != null) _class = SceneColumnBook.Bind<byte>(classes, length);
+    }
 
     public int Length => _of.Length;
 
@@ -35,7 +41,9 @@ public readonly struct ModelColumn
             uint now = value == null ? 0 : EmitterModels.RowOf(value);
             EmitterModels.Named(now, _row[i]);
             (_of[i], _row[i]) = (value, now);
-            if (_objects) DbAnim.ModelIs(i, value);
+            if (!_objects) return;
+            _class[i] = value?.Classification ?? 0;
+            DbAnim.ModelIs(i, value);
         }
     }
 }

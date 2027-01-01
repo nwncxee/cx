@@ -36,13 +36,14 @@ internal sealed class SceneTables : IDisposable
     ];
 
     /// <summary>One column: <paramref name="Stride"/> elements a row, <paramref name="Size"/> bytes each. A column of
-    /// references is an array and has no <paramref name="Lent"/> memory; its size is 0. One of <paramref name="Models"/> is written by
-    /// the column alone, which files their ids as well.</summary>
-    private sealed record Column(string Name, object?[]? Refs, ModelColumn? Models, ILentColumn? Lent, Table Of, int Stride, int Size)
+    /// references is an array and has no <paramref name="Lent"/> memory; its size is 0. One of <paramref name="Models"/> or
+    /// <paramref name="Meshes"/> is written by the column alone, which files what Rust has of them as well.</summary>
+    private sealed record Column(string Name, object?[]? Refs, ModelColumn? Models, MeshColumn? Meshes, ILentColumn? Lent, Table Of, int Stride, int Size)
     {
         internal void Refer(int at, object? to)
         {
             if (Models is { } models) models[at] = (ModelDef?)to;
+            else if (Meshes is { } meshes) meshes[at] = (MeshDef?)to;
             else Refs![at] = to;
         }
 
@@ -75,13 +76,13 @@ internal sealed class SceneTables : IDisposable
         foreach (FieldInfo f in typeof(SceneDb).GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic).OrderBy(f => f.Name, StringComparer.Ordinal))
         {
             object? held = f.GetValue(null);
-            (ModelColumn? models, ILentColumn? lent) = (held as ModelColumn?, held as ILentColumn);
-            object?[]? refs = models?.AllForCheck ?? held as object?[];
+            (ModelColumn? models, MeshColumn? meshes, ILentColumn? lent) = (held as ModelColumn?, held as MeshColumn?, held as ILentColumn);
+            object?[]? refs = models?.AllForCheck ?? meshes?.AllForCheck ?? held as object?[];
             if (refs == null && lent == null) { if (held is Array) Unclaimed.Add(f.Name); continue; }
             int length = refs?.Length ?? lent!.Length;
             Table? of = Tables.FirstOrDefault(t => t.Prefixes.Any(p => f.Name.StartsWith(p, StringComparison.Ordinal)) && length % t.T.Capacity == 0);
             if (of == null || length == 0) { Unclaimed.Add(f.Name); continue; }
-            _columns.Add(new Column(f.Name, refs, models, lent, of, length / of.T.Capacity, lent == null ? 0 : lent.Bytes.Length / length));
+            _columns.Add(new Column(f.Name, refs, models, meshes, lent, of, length / of.T.Capacity, lent == null ? 0 : lent.Bytes.Length / length));
         }
         foreach (Column c in _columns)
         {

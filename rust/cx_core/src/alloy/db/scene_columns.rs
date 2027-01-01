@@ -169,6 +169,8 @@ pub const COLUMNS: &[Column] = &[
     col("ObjKindOf", Objects, 1, Maker),
     // the id Rust knows the row's model by, which C# writes beside the model itself
     col("ObjModelRow", Objects, 4, Maker),
+    // and what that is classified as
+    col("ObjModelClass", Objects, 1, Maker),
     col("ObjScene", Objects, 4, ZERO).names(Scenes),
     col("ObjCrossScene", Objects, 4, ZERO).names(Scenes),
     col("ObjSceneKinds", Objects, 1, ZERO),
@@ -244,6 +246,8 @@ pub const COLUMNS: &[Column] = &[
     col("PartAlpha", Parts, 4, ONES),
     col("PartSelfIllum", Parts, 12, EMPTY),
     col("PartMesh", Parts, 4, Empty(Fill::Words(&[NONE]))).names_ranges(),
+    // where the faces of the mesh it is drawn with are, which C# writes beside the mesh itself
+    col("PartShape", Parts, 8, Maker),
     col("PartRefObj", Parts, 4, EMPTY).names(Objects),
     col("PartDetonate", Parts, 1, ZERO),
     col("PartKindOf", Parts, 1, EMPTY),

@@ -236,7 +236,8 @@ public sealed class ControllerTrack
 /// triangle list over them, and the faces the walkmesh, hit test and shadow passes read.</summary>
 public sealed class MeshDef
 {
-    public Kept<Vector3> Positions = Kept<Vector3>.Empty;
+    private Kept<Vector3> _positions = Kept<Vector3>.Empty;
+    public Kept<Vector3> Positions { get => _positions; set { _positions = value; Reshape(); } }
     /// <summary>Final (welded, smoothing-group) normals: the per-model source <c>MeshLod</c> reads.</summary>
     public Kept<Vector3> Normals = Kept<Vector3>.Empty;
     /// <summary>xyz tangent, w handedness; empty when the mesh has no UVs to derive them from.</summary>
@@ -251,7 +252,8 @@ public sealed class MeshDef
     public Kept<float> Room = Kept<float>.Empty;
     /// <summary>Triangle list into the vertex arrays, three per face, in face order.</summary>
     public Kept<uint> Indices = Kept<uint>.Empty;
-    public Kept<FaceDef> Faces = Kept<FaceDef>.Empty;
+    private Kept<FaceDef> _faces = Kept<FaceDef>.Empty;
+    public Kept<FaceDef> Faces { get => _faces; set { _faces = value; Reshape(); } }
 
     /// <summary>Texture names: <c>bitmap</c>/<c>texture0</c> then <c>texture1..3</c>; empty for none.</summary>
     public string[] Textures = { "", "", "", "" };
@@ -262,9 +264,14 @@ public sealed class MeshDef
     public Vector3 Diffuse = Vector3.One, Ambient = Vector3.One, Specular;
     public float Shininess;
     public int TransparencyHint, TileFade;
-    public bool Render = true, Shadow = true, Beaming, Lightmapped, RotateTexture;
+    private bool _render = true;
+    public bool Render { get => _render; set { _render = value; Reshape(); } }
+    public bool Shadow = true, Beaming, Lightmapped, RotateTexture;
+    private Vector3 _bMin, _bMax;
     /// <summary>Model-space bounds of this mesh, its average point and its total face area.</summary>
-    public Vector3 BMin, BMax, Average;
+    public Vector3 BMin { get => _bMin; set { _bMin = value; Reshape(); } }
+    public Vector3 BMax { get => _bMax; set { _bMax = value; Reshape(); } }
+    public Vector3 Average;
     public float Radius, SurfaceArea;
     /// <summary><c>MeshArena.ReclaimEpoch</c> when the arena last refused this mesh, 0 never: a retry at the same
     /// value is refused without re-hashing.</summary>
@@ -293,12 +300,24 @@ public sealed class MeshDef
     /// <c>render = 0</c> and <c>shadow = 0</c>.</summary>
     public bool WalkMesh;
 
+    /// <summary>What Rust reads of it, once a part is drawn with it.</summary>
+    private Kept<MeshShape>? _shape;
+
+    /// <summary>Where that lies for as long as this lives.</summary>
+    internal unsafe MeshShape* ShapeAt => (MeshShape*)System.Runtime.CompilerServices.Unsafe.AsPointer(ref (_shape ??= MeshShape.Of(this)).Own[0]);
+
+    private void Reshape()
+    {
+        if (_shape is { } s) s.Own[0].Write(this);
+    }
+
     /// <summary>A field-for-field copy, for a consumer that owns per-INSTANCE geometry (the part-boundary
     /// stitch): the arrays are shared until the caller replaces the ones it rewrites, so a copy that changes
     /// only its normals costs one array.</summary>
     public MeshDef Copy()
     {
         var m = (MeshDef)MemberwiseClone();
+        m._shape = null;
         m.ArenaKey = 0;   // the copy may change, and must not find the original's range
         return m;
     }
