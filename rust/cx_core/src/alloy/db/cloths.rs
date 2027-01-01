@@ -463,7 +463,8 @@ impl Cloths {
     pub fn gone(&mut self, w: &World, first: usize, n: usize) {
         // (from the last form that was made on, in which order C# gives their places back)
         let work = &mut self.work;
-        let them = first..first.saturating_add(n);
+        // (who says more than there are has every part there is walked, and no more)
+        let them = first..first.saturating_add(n).min(work.rows.len());
         for k in (0..work.forms.len()).rev() {
             if let Some(p) = work.forms.get(k).map(|&p| p as usize).filter(|p| them.contains(p)) {
                 work.with(p, |work, h| work.drop_form(w, p, h, false));

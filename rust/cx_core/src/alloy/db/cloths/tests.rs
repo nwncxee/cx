@@ -279,3 +279,21 @@ impl Town {
         }
     }
 }
+
+/// A row that C# calls too long ends where the table does, and nobody behind it or before it loses anything.
+#[test]
+fn a_row_of_parts_ends_with_the_table() {
+    let mut t = Town::new(4, 16);
+    let (one, two) = (t.hang([0.0; 3], vec![strip(3)]), t.hang([4.0, 0.0, 0.0], vec![strip(3)]));
+    t.sways_on(one, FRAME);
+    t.sways_on(two, FRAME);
+    let [(a, p), (b, q)] = [one, two].map(|id| (t.x.part(id, 0), t.x.part(id, 1)));
+    assert!(a < b && t.air.cloths.part(p).is_some() && t.air.cloths.part(q).is_some());
+    let w = t.w();
+    for first in [16, usize::MAX] {
+        t.air.cloths.gone(&w, first, usize::MAX);
+    }
+    assert!(t.air.cloths.part(q).is_some());
+    t.air.cloths.gone(&w, b, usize::MAX);
+    assert_eq!((t.air.cloths.part(p).is_some(), t.air.cloths.part(q).is_none()), (true, true));
+}
