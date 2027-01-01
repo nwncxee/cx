@@ -101,18 +101,16 @@ pub mod ask {
     /// The corrections of the pose of `id` are taken back before its animations go on; they are made anew after. Whether that wrote anything.
     pub const BEFORE: i32 = 3;
     pub const AFTER: i32 = 4;
-    /// The cloth of `id` swings.
-    pub const CLOTH: i32 = 5;
     /// Where the head of `id` is to be turned to so that it looks at `which`. Whether anywhere; `yaw` and `pitch`.
-    pub const AIM: i32 = 6;
+    pub const AIM: i32 = 5;
     /// The pieces that `id` wears were sewn together: each is drawn as it is now ([`super::super::skins::View::sewn`]).
-    pub const SEWN: i32 = 7;
+    pub const SEWN: i32 = 6;
     /// The walk is over: what stands in no scene and is drawn with this one is stepped.
-    pub const LINES: i32 = 8;
+    pub const LINES: i32 = 7;
     /// Nothing but what it is told: a box beyond all measure.
-    pub const TOLD: i32 = 9;
-    /// What model `id` says of its bones: that of part `clip`, or of object `which` when `clip` is below 0.
-    pub const BONES: i32 = 10;
+    pub const TOLD: i32 = 8;
+    /// What model `id` says of its bones and its cloth: that of part `clip`, or of object `which` when `clip` is below 0.
+    pub const BONES: i32 = 9;
     pub const POSE: i32 = 16;
     pub const XFORM: i32 = 32;
 }
@@ -148,8 +146,7 @@ pub struct Ask {
 
 /// What C# does when a call comes back, in this order, before it answers. It calls for nothing meanwhile.
 pub mod told {
-    /// The object went from `was` to `now` in the wind; through the mist.
-    pub const GUST: i32 = 101;
+    /// The object went from `was` to `now` through the mist.
     pub const MIST: i32 = 102;
     // and `transforms::event`, but for those that end here
 }
@@ -195,7 +192,7 @@ pub struct Head {
     pub curved: u8,
     pub eased: u8,
     pub driven: u8,
-    /// Cloaks swing by themselves, in the air of the world at [`Self::air`].
+    /// Cloaks swing by themselves.
     pub cloaks: u8,
     pub pad: [u8; 2],
     pub ask: Ask,
@@ -217,9 +214,6 @@ pub struct Head {
     pub world_held: i32,
     pub clips_n: i32,
     pub cloaks_swung: i32,
-    /// The wind of the area in metres a second, and the time its gusts go by.
-    pub air: V3,
-    pub air_clock: f32,
 }
 
 /// Where C# finds all of it. None of it ever moves but the runs, whose place [`Head::runs`] is.
@@ -240,6 +234,8 @@ enum Wait {
     #[default]
     Own,
     Pose,
+    /// The same, for what a mesh is that changes its form.
+    Shape,
     Xforms,
 }
 
@@ -299,7 +295,7 @@ impl Steps {
         let head = Head {
             told: core::ptr::null(), runs: runs.lent(), told_n: 0, runs_n: runs.len() as i32, out: 0, depth: 0, frame: 1, settling: 0, layer: 0, curved: 0, eased: 0, driven: 0, cloaks: 0, pad: [0; 2],
             ask: Ask::default(), objects: 0, skipped: 0, idle: 0, runs_done: 0, crossfades: 0, dropped: 0, look_ats: 0, queue_full: 0, no_block: 0, traced: 0, skin_only: 0, world_walks: 0,
-            panel_walks: 0, world_steps: 0, world_held: 0, clips_n: 0, cloaks_swung: 0, air: [0.0; 3], air_clock: 0.0,
+            panel_walks: 0, world_steps: 0, world_held: 0, clips_n: 0, cloaks_swung: 0,
         };
         Self {
             head: One::new(head),

@@ -439,6 +439,17 @@ impl Posing {
         Ok(())
     }
 
+    /// Has `of` give the mesh of the part it was asked for the shape it has now: which of them there are, when it is, and how much of it counts. Whether that
+    /// changed anything is the answer to [`ask::MORPH`], unless it cannot be said yet.
+    pub fn shape<E>(&mut self, w: &World, of: impl FnOnce(usize, &Shapes, f32, f32) -> Result<bool, E>) -> Result<(), E> {
+        let (q, r) = (self.head.question, self.head.request);
+        self.head.question.fit = 0;
+        let Ok(p) = usize::try_from(q.part) else { return Ok(()) };
+        if let Some(shapes) = self.tracks.anim(r.anim).and_then(|a| a.shapes(q.node)).filter(|_| p < w.part_count) {
+            self.head.question.fit = of(p, shapes, r.t, r.w)?.into();
+        }
+        Ok(())
+    }
 
     /// The place, turn and scale that node `node` of animation `anim` has at `t`, each where it drives one: 1, 2 and 4 say which.
     pub fn sample<M: Maths>(&mut self, anim: u64, node: i32, t: f32, scale: f32, curved: bool, to: (&mut V3, &mut Quat, &mut f32)) -> i32 {

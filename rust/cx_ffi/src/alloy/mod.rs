@@ -9,6 +9,7 @@ pub mod content_rows;
 pub mod content_pairs;
 pub mod content_stage;
 pub mod content_table;
+pub mod cloths;
 pub mod colours;
 pub mod core;
 pub mod db;

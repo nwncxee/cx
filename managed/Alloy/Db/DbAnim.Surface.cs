@@ -32,10 +32,13 @@ public static unsafe partial class DbAnim
         return false;
     }
 
+    /// <summary>How deep pieces on pieces are gone into.</summary>
+    private const int SurfaceDepth = 3;
+
     /// <summary>The drawn meshes of <paramref name="obj"/> and of its pieces, each with its box's diagonal squared for a size.</summary>
     private static void SurfaceOf(DbId obj, Span<int> list, Span<float> sizes, ref int n, int depth)
     {
-        if (depth > BodyDepth || !SceneDb.Objects.Valid(obj)) return;
+        if (depth > SurfaceDepth || !SceneDb.Objects.Valid(obj)) return;
         int o = obj.Index, first = SceneDb.ObjPartFirst[o], end = first + SceneDb.ObjPartCount[o];
         for (int p = first; SceneDb.ObjVisible[o] && p < end && n < list.Length; p++)
         {

@@ -25,33 +25,33 @@ public sealed unsafe partial class AlloyRenderer
     private static long _dbRecModel, _dbRecOther;
     private static bool _mvSkinned, _mvDangly;
 
-    /// <summary>Dangly positions from before this frame's solve, part-local xyz, appended per owned part by
-    /// <see cref="NoteDanglyPrev"/> and reset by the first append of a new frame. Native and growing for
-    /// <c>EnsureBoneSlots</c>' reason.</summary>
-    private static NativeBuffer<float> _dpStage;
-    private static int _dpUsed, _dpSeq = -1;
-    /// <summary>Per ownership slot: the frame its snapshot is from, and where in <see cref="_dpStage"/> and
+    /// <summary>Dangly positions from before this frame's solve, part-local xyz, which Rust appends per owned part
+    /// (<c>cloths::swing</c>), the first of a new frame at the start.</summary>
+    private static Lent<float> DpStage => new(DbAnim.ClothSaysAt->Was, _dpUsed);
+    private static ref int _dpUsed => ref DbAnim.ClothSaysAt->WasN;
+    private static ref int _dpSeq => ref DbAnim.ClothSaysAt->WasFrame;
+    /// <summary>Per ownership slot: the frame its snapshot is from, and where in <see cref="DpStage"/> and
     /// how many vertices.</summary>
-    private static readonly int[] _oDpAt = StageTable.Pinned<int>(MaxOwned), _oDpBase = new int[MaxOwned], _oDpN = new int[MaxOwned];
+    private static readonly int[] _oDpAt = StageTable.Pinned<int>(MaxOwned), _oDpBase = StageTable.Pinned<int>(MaxOwned), _oDpN = StageTable.Pinned<int>(MaxOwned);
+
+    /// <summary>Where the cloth in Rust finds whom a slot draws, and writes what it does to those it moves.</summary>
+    internal static void ClothSeats(DbAnim.ClothView* v)
+    {
+        v->Seats = (int*)Unsafe.AsPointer(ref Unsafe.AsRef(in _oDbPart[0]));
+        v->SeatsN = MaxOwned;
+        v->WasAt = StageTable.Place(_oDpAt);
+        v->WasFirst = StageTable.Place(_oDpBase);
+        v->WasCount = StageTable.Place(_oDpN);
+        v->MovedBy = StageTable.Place(_oDanglyAcc);
+        v->MovedAt = StageTable.Place(_oDanglyMovedAt);
+    }
+
+    /// <summary>...and what it asks of the renderer. Unarmed, <see cref="_frameSeq"/> stands still and the stage would never begin anew.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void ClothMoment(DbAnim.ClothView* v) => (v->Armed, v->Frame, v->Skinning) = (_armed, _frameSeq, Skinning);
+
     /// <summary>Last frame's dangly vertices, read by the mover sweep alone.</summary>
     internal const uint BindDanglyPrev = SsboSlots.DanglyPrev;
-
-    /// <summary>The dangly solve's hand-off, called before it overwrites <paramref name="outgoing"/>: keep the
-    /// outgoing positions of an OWNED part for the mover sweep. Main thread, per dangly part per frame;
-    /// allocates only when the stage grows, and a refused grow drops the part to its rigid vectors.</summary>
-    internal static void NoteDanglyPrev(int part, ReadOnlySpan<Vector3> outgoing)
-    {
-        // Unarmed, _frameSeq stands still and the stage would never reset.
-        int i = _armed ? SlotOfPart(part) : -1;
-        if (i < 0) return;
-        if (_dpSeq != _frameSeq) { _dpSeq = _frameSeq; _dpUsed = 0; }
-        int cap = RustHost.P19SceneNextDanglyPrevCap(_dpUsed, outgoing.Length, _dpStage.Length);
-        if (cap < 0 || (cap > _dpStage.Length && !_dpStage.Grow(cap))) return;
-        int floats = outgoing.Length * 3;
-        MemoryMarshal.Cast<Vector3, float>(outgoing).CopyTo(_dpStage.Span.Slice(_dpUsed, floats));
-        _oDpAt[i] = _frameSeq; _oDpBase[i] = _dpUsed; _oDpN[i] = outgoing.Length;
-        _dpUsed += floats;
-    }
 
     /// <summary>Was slot <paramref name="i"/>'s dangly solve snapshotted this frame?</summary>
     private static bool DanglyPrevNow(int i) => _oDpAt[i] == _frameSeq && _dpSeq == _frameSeq;

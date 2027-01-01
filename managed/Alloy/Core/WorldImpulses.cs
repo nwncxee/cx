@@ -227,6 +227,14 @@ internal static partial class WorldImpulses
 
     // ---- CPU physics samplers (cloth/dangly & particles) ------------------------------------------------
 
+    /// <summary>What the cloth in Rust goes by: whether blasts are felt and walkers leave wakes, and how much cloth feels of a blast.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static unsafe void SayTo(DbAnim.ClothView* v)
+    {
+        (v->Blasts, v->Wakes) = (Enabled.V && Strength.V > 0f, Enabled.V);
+        v->ClothGain = Enabled.V ? Strength.V * Cloth.V : 0f;
+    }
+
     /// <summary>Evaluate transient air velocity (world m/s) at <paramref name="at"/> for cloth, banners, hair,
     /// and swaying plants (<see cref="DbAnim"/>). Fast single-branch exit when no impulses are live.</summary>
     internal static Vector3 SampleClothVelocity(Vector3 at)

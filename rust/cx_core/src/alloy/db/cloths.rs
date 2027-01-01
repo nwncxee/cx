@@ -236,7 +236,7 @@ pub struct Hung {
 impl Hung {
     /// Nothing is known of it that would not be the same of any other.
     fn is_bare(&self) -> bool {
-        !self.held && self.cell.n == 0 && self.joints.is_none() && self.stock.is_none() && self.walls.is_none() && self.body.is_none() && self.form.is_none()
+        !self.held && self.cell.n == 0 && self.joints.is_none() && self.stock.is_none() && self.walls.is_none() && self.body.is_none() && self.form.is_none() && self.fade.as_ref().is_none_or(|f| f.left <= 0.0)
     }
 }
 
@@ -413,6 +413,12 @@ impl Cloths {
         self.work.wakes(was, now);
     }
 
+    /// The air clock in walk `pass` and the wind of the area, in metres a second and as strong as cloth has it, for what swings by other rules.
+    pub fn air(&mut self, pass: i32) -> (f32, V3) {
+        let (clock, mean) = self.work.air(true, pass);
+        (clock, mean.map(|c| c * self.work.view.wind_gain))
+    }
+
     /// What is known of part `p`.
     pub fn part(&self, p: usize) -> Option<&Hung> {
         let at = (*self.work.rows.get(p)? as usize).checked_sub(1)?;
@@ -423,6 +429,12 @@ impl Cloths {
     #[inline]
     pub fn cell_of(&self, p: usize) -> i32 {
         self.part(p).map_or(0, |h| h.cell.n)
+    }
+
+    /// Part `p` has `n` matrices of a slot it shares.
+    #[cfg(test)]
+    pub(super) fn cut(&mut self, p: usize, n: i32) {
+        self.work.with(p, |_, h| h.cell.n = n);
     }
 
     /// The vertices `was` of part `p` are what it is still drawn with, for how far each moves until the next frame.
@@ -451,7 +463,7 @@ impl Cloths {
             if work.rows.get(p).is_some_and(|&at| at != 0) {
                 work.with(p, |work, h| {
                     work.drop_rig(w, p, h);
-                    *h = Hung::default();
+                    *h = Hung { held: h.held, rest_for: h.rest_for, fade: h.fade.take(), ..Hung::default() };
                 });
             }
         }
@@ -619,3 +631,6 @@ impl Work {
         (v.cells, v.cells_high, v.forms) = (self.cells.live, self.cells.high, self.forms.len() as i32);
     }
 }
+
+#[cfg(test)]
+pub(super) mod tests;

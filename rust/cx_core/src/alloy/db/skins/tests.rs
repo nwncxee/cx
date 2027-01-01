@@ -296,7 +296,8 @@ fn who_is_not_seen_has_no_palette() {
     t.seen[parts[0]] = 1;
     assert_eq!(again(&mut t), ([0, -1], 1), "the slot is free for the next");
     // what cloth has put there is cloth's
-    (t.base[parts[1]], t.skins.cells[parts[1]]) = (77, 8);
+    t.base[parts[1]] = 77;
+    t.air.cloths.cut(parts[1], 8);
     let w = t.w();
     parts.iter().for_each(|&p| t.skins.bare(&w, p));
     assert_eq!((parts.map(|p| t.base[p]), taken(&t)), ([-1, 77], 0));
@@ -658,7 +659,7 @@ fn the_audit_finds_what_is_anothers() {
     let slot = t.base[p] as usize / BONES;
     t.poses.give(slot);
     assert_eq!(found(&mut t), [(8, 1)]);
-    t.skins.cells[p] = 2;
+    t.air.cloths.cut(p, 2);
     assert_eq!(found(&mut t), [], "cloth's are not looked at");
     t.drop(b);
     assert_eq!(found(&mut t), [(7, 1)]);

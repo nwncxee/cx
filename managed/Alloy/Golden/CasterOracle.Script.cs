@@ -209,10 +209,10 @@ internal static partial class RecipeOracle
             Stays("it holds its breath", 34);
             foreach (float by in (float[])[1e-4f, 0.02f, 0.5f, float.PositiveInfinity])
             {
-                foreach (int p in PartsOf(y)) AlloyRenderer.NoteDanglyMoved(p, by, 0.01f);
+                foreach (int p in PartsOf(y)) DbAnim.NoteDanglyMoved(p, by, 0.01f);
                 Folds($"cloth moves by {by}", 4);
             }
-            for (int k = 0; k < 8; k++) { foreach (int p in PartsOf(z)) AlloyRenderer.NoteDanglyMoved(p, 0.004f, 0.01f); Fold($"it leans slowly, {k}"); }
+            for (int k = 0; k < 8; k++) { foreach (int p in PartsOf(z)) DbAnim.NoteDanglyMoved(p, 0.004f, 0.01f); Fold($"it leans slowly, {k}"); }
             Stays("no wind", 36);
             Moves(x, new Vector3(3, 0, 0)); Pose(cell, 4f, 64); Folds("the body walks", 3);
             Gone(x); AlloyRenderer.DbFreeBone(bones); Folds("and goes", 3);

@@ -9,6 +9,7 @@
 
 use alloc::boxed::Box;
 
+use cx_core::alloy::db::cloths::Cloths;
 use cx_core::alloy::db::poses::Poses;
 use cx_core::alloy::db::skins::Skins;
 use cx_core::alloy::db::steps::{Ask, Head, Input, Look, Play, Rate, Row, Run, Steps, Told, View, World};
@@ -26,12 +27,12 @@ pub struct Stepper {
 }
 
 /// Every struct of this ABI, as `DbAnim.OpenSteps` measures it.
-const LAYOUT: [usize; 154] = layout! {
+const LAYOUT: [usize; 152] = layout! {
     Row { run_n dangly skin light band stitch look behaves active_at block_at anim_at speed speed_to speed_rate vis_to vis_rate due overdue held far queued pad cloak }
     Ask { id clip which dt yes yaw pitch }
     Told { what obj on value was now }
     Head { told runs told_n runs_n out depth frame settling layer curved eased driven cloaks pad ask objects skipped idle runs_done crossfades dropped look_ats queue_full no_block traced
-        skin_only world_walks panel_walks world_steps world_held clips_n cloaks_swung air air_clock }
+        skin_only world_walks panel_walks world_steps world_held clips_n cloaks_swung }
     Run { clip flags rate prev time blend fade pos_scale done pad }
     Look { target at head yaw_limit pitch_limit max_dist rot weight aimed aim_yaw aim_pitch }
     Rate { eye origin on world_active pad pass world_pass overdue_flushes player last_scene seen last_seen ranked crowd_scale rank dist mid far very_far deferred rigid walls no_camera
@@ -45,17 +46,17 @@ const LAYOUT: [usize; 154] = layout! {
 /// when C# lays one of the structs out in another way: `theirs` are its numbers for [`LAYOUT`].
 ///
 /// # Safety
-/// `xforms`, `poser`, `skins` and `poses` are what those four answered, `view` has room for one, and `theirs` has `n` numbers.
+/// `xforms`, `poser`, `skins`, `cloths` and `poses` are what those five answered, `view` has room for one, and `theirs` has `n` numbers.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_steps_new(
-    xforms: *mut Transforms, poser: *mut Poser, skins: *mut Skins, poses: *mut Poses, view: *mut View, theirs: *const i32, n: i32,
+    xforms: *mut Transforms, poser: *mut Poser, skins: *mut Skins, cloths: *mut Cloths, poses: *mut Poses, view: *mut View, theirs: *const i32, n: i32,
 ) -> *mut Stepper {
     // SAFETY: the caller's.
     unsafe {
-        if !laid_out(theirs, n, &LAYOUT) || xforms.is_null() || poser.is_null() || skins.is_null() || poses.is_null() || view.is_null() {
+        if !laid_out(theirs, n, &LAYOUT) || xforms.is_null() || poser.is_null() || skins.is_null() || cloths.is_null() || poses.is_null() || view.is_null() {
             return core::ptr::null_mut();
         }
-        open(live((*xforms).world, (*poser).world, &raw mut (*xforms).of, &raw mut (*poser).of, skins, poses), view)
+        open(live((*xforms).world, (*poser).world, &raw mut (*xforms).of, &raw mut (*poser).of, skins, cloths, poses), view)
     }
 }
 
@@ -335,6 +336,11 @@ mod tests {
     use alloc::alloc::{Layout, alloc_zeroed, dealloc};
     use alloc::vec::Vec;
     use core::ptr::{null, null_mut};
+    use crate::alloy::cloths::{
+        cxrs_cloths_forget, cxrs_cloths_form, cxrs_cloths_gone, cxrs_cloths_heard, cxrs_cloths_lose, cxrs_cloths_note_moved, cxrs_cloths_note_was, cxrs_cloths_ranged, cxrs_cloths_recycled,
+        cxrs_cloths_seen, cxrs_cloths_state, cxrs_cloths_store, cxrs_cloths_walk,
+    };
+    use cx_core::alloy::db::cloths::{self, HangIn, Place, Seen, Store, said};
     use cx_core::alloy::db::emitters::Emitters;
     use cx_core::alloy::db::piece_links::PieceCounts;
     use cx_core::alloy::db::posing::{self, Posing, ask as pose_ask};
@@ -390,7 +396,13 @@ mod tests {
         };
         let mut poser = Poser { of: Posing::default(), world: pose };
         let (mut skins, mut poses) = (Skins::new(OBJECTS, PARTS), Poses::default());
-        let (xf, ps, sk, po) = (&raw mut xforms, &raw mut poser, &raw mut skins, &raw mut poses);
+        let (slots, shapes) = (p(4).cast::<i32>(), p(8).cast());
+        let hangs = Place {
+            obj_visible: null(), obj_gust: null(), obj_class: null(), part_mesh: p(4).cast(), part_recipe: p(4).cast(), part_slot: slots, part_lo: p(12).cast(), part_hi: p(12).cast(), part_shape: shapes,
+            grid: null(), wind: null_mut(), impulses: null_mut(), skinned: |_| false, write: |_, _, _| true, ticks: monotonic_ticks, tick_rate: tick_frequency(),
+        };
+        let mut cloths = Cloths::new(PARTS, hangs);
+        let (xf, ps, sk, cl, po) = (&raw mut xforms, &raw mut poser, &raw mut skins, &raw mut cloths, &raw mut poses);
         // SAFETY: every row written is one of the columns above, every pointer handed over is to a local with room, and the step is freed once.
         unsafe {
             base.write_bytes(0xFF, PARTS);
@@ -419,13 +431,14 @@ mod tests {
             let mut other = ours;
             other[7] += 4;
             let mut view = core::mem::MaybeUninit::<View>::uninit();
-            assert!(cxrs_steps_new(xf, ps, sk, po, view.as_mut_ptr(), other.as_ptr(), n).is_null());
-            assert!(cxrs_steps_new(null_mut(), ps, sk, po, view.as_mut_ptr(), ours.as_ptr(), n).is_null());
-            assert!(cxrs_steps_new(xf, null_mut(), sk, po, view.as_mut_ptr(), ours.as_ptr(), n).is_null());
-            assert!(cxrs_steps_new(xf, ps, null_mut(), po, view.as_mut_ptr(), ours.as_ptr(), n).is_null());
-            assert!(cxrs_steps_new(xf, ps, sk, null_mut(), view.as_mut_ptr(), ours.as_ptr(), n).is_null());
-            assert!(cxrs_steps_new(xf, ps, sk, po, null_mut(), ours.as_ptr(), n).is_null());
-            let world = World { x, p: pose, scene_anim_on: scene_on, seam_prev: x.obj_seam_prev.cast_mut(), mist_prev: x.obj_mist_prev.cast_mut(), xforms: &raw mut (*xf).of, posing: &raw mut (*ps).of, part_enabled: enabled, part_bone_base: base, skins: sk, poses: po };
+            assert!(cxrs_steps_new(xf, ps, sk, cl, po, view.as_mut_ptr(), other.as_ptr(), n).is_null());
+            assert!(cxrs_steps_new(null_mut(), ps, sk, cl, po, view.as_mut_ptr(), ours.as_ptr(), n).is_null());
+            assert!(cxrs_steps_new(xf, null_mut(), sk, cl, po, view.as_mut_ptr(), ours.as_ptr(), n).is_null());
+            assert!(cxrs_steps_new(xf, ps, null_mut(), cl, po, view.as_mut_ptr(), ours.as_ptr(), n).is_null());
+            assert!(cxrs_steps_new(xf, ps, sk, null_mut(), po, view.as_mut_ptr(), ours.as_ptr(), n).is_null());
+            assert!(cxrs_steps_new(xf, ps, sk, cl, null_mut(), view.as_mut_ptr(), ours.as_ptr(), n).is_null());
+            assert!(cxrs_steps_new(xf, ps, sk, cl, po, null_mut(), ours.as_ptr(), n).is_null());
+            let world = World { x, p: pose, scene_anim_on: scene_on, seam_prev: x.obj_seam_prev.cast_mut(), mist_prev: x.obj_mist_prev.cast_mut(), xforms: &raw mut (*xf).of, posing: &raw mut (*ps).of, part_enabled: enabled, part_bone_base: base, skins: sk, cloths: cl, poses: po };
             let t = open(world, view.as_mut_ptr());
             let view = view.assume_init();
             // no such rows, and nobody of such a name
@@ -512,7 +525,42 @@ mod tests {
             assert_eq!(cxrs_steps_step(t, man, 0.0, 0), ask::NOTHING, "it had its step in this walk");
             cxrs_steps_pass(t, 1);
             assert_eq!(cxrs_steps_step(t, man, 0.0, 0), ask::POSE + pose_ask::FIT);
-            assert_eq!((cxrs_steps_answered(t), cxrs_steps_answered(t), (*h).out), (ask::CLOTH, ask::NOTHING, 1));
+            // three points of a banner, the first of which is held
+            let air = (*cl).view();
+            ((*air).dt, (*air).enabled, (*air).auto) = (1.0 / 30.0, 1, 1);
+            let (rest, holds) = ([[0.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 0.0, -2.0]], [255.0, 127.0, 0.0]);
+            let sews = |swings: u8, places| cloths::NodeIn { turn: [0.0, 0.0, 0.0, 1.0], place: [0.0; 3], swings, drawn: 1, pad: [0; 2], places, uv: Many::NONE };
+            let sewn = [sews(0, Many::NONE), sews(1, Many::of(&rest))];
+            let hung = [HangIn { node: 1, displacement: 1.0, tightness: 1.0, period: 1.0, constraints: Many::of(&holds), rigged: 0, rig: core::mem::zeroed() }];
+            assert_eq!((cxrs_steps_answered(t), (*h).ask.id, (*h).ask.clip), (ask::BONES, 7, first as i32), "what its cloth is was not said yet");
+            cxrs_cloths_state(cl, 7, Many::of(&sewn), Many::of(&hung));
+            assert_eq!((cxrs_steps_answered(t), (*h).out, (*air).stocked, (*air).said_n), (ask::NOTHING, 1, 1, 1));
+            let told = (*air).said.read();
+            assert_eq!((told.what, told.part), (said::TAKE, skinned));
+            cxrs_cloths_heard(cl);
+            for p in [-1, PARTS as i32, i32::MIN, i32::MAX, first as i32] {
+                assert_eq!((cxrs_cloths_ranged(cl, p, told.form, 5, 6, 7), cxrs_cloths_form(cl, p, &mut null()), cxrs_cloths_note_moved(t, p, 1.0)), (0, 0, 0));
+                cxrs_cloths_note_was(t, p, Many::of(&rest));
+                cxrs_cloths_recycled(t, p);
+                assert_eq!(if p == first as i32 { 0 } else { cxrs_cloths_walk(t, p, 1, &mut need) }, 0);
+                cxrs_cloths_gone(t, p, if p == first as i32 { 0 } else { p });
+            }
+            assert_eq!((cxrs_cloths_ranged(cl, skinned, told.form, 5, 6, 7), cxrs_cloths_ranged(cl, skinned, told.form, 5, 6, 7)), (1, 0), "it is heard of once");
+            let (mut at, mut seen, mut store) = (null(), core::mem::MaybeUninit::<Seen>::uninit(), core::mem::MaybeUninit::<Store>::uninit());
+            assert_eq!((cxrs_cloths_form(cl, skinned, &mut at), at.read()), (3, rest[0]));
+            cxrs_cloths_seen(cl, skinned, seen.as_mut_ptr());
+            cxrs_cloths_store(cl, store.as_mut_ptr());
+            let (seen, store) = (seen.assume_init(), store.assume_init());
+            assert_eq!((seen.stock_now.all().len(), seen.stock_seeded, seen.got.range, seen.joints, store.forms.all()), (3, 1, 5, 0, &[skinned as u32][..]));
+            cxrs_cloths_lose(t);
+            cxrs_cloths_forget(cl, 7);
+            assert_eq!((cxrs_cloths_walk(t, me, 1, &mut need), need.model, need.part, cxrs_cloths_walk(t, me, 1, &mut need)), (-1, 7, first as i32, 0), "it is asked for once");
+            cxrs_cloths_state(cl, 7, Many::of(&sewn), Many::of(&hung));
+            assert_eq!((cxrs_cloths_walk(t, me, 1, &mut need), (*air).stocked), (0, 2));
+            cxrs_cloths_gone(t, first as i32, 2);
+            let told = (*air).said.read();
+            assert_eq!(((*air).said_n, told.what, told.got.range, told.lives, (*air).forms), (1, said::DROP, 5, 0, 0));
+            cxrs_cloths_heard(cl);
             assert_eq!(cxrs_steps_alone(t, man, 0.0, 1.0), ask::POSE + pose_ask::FIT);
             cxrs_steps_drop_to(t, 0);
             cxrs_steps_rebind(t, me, 0, -1, 1.0);

@@ -1,8 +1,8 @@
 # Dangly motions
 
 What moves a danglymesh node, and the contract between the pieces that do it: the rig built at load
-(`DanglyRig`), the CPU solvers (`VanillaDangly`, `DanglyJoints`) and the scene-DB wiring (`DbAnim.Dangly`)
-that draws a rigged part through the GPU skinning path and a vanilla one through its own vertex range. The design rests on a content census (9,689 danglymesh nodes over the base game and a
+(`DanglyRig`), the CPU solvers (`vanilla_dangly_run` and `dangly_joints_step` in `cx_core::alloy::sims`) and the
+scene-DB wiring (`cx_core::alloy::db::cloths`) that draws a rigged part through the GPU skinning path and a vanilla one through its own vertex range. The design rests on a content census (9,689 danglymesh nodes over the base game and a
 large persistent world's haks) that found four populations, each with its own authored motion. One
 force law for all of them is what made the previous solve fail: a force in world units moves a 2 cm hair
 lock and a 12 m ship rope by amounts 40x apart.
@@ -161,7 +161,7 @@ is still published once it adds up; measured in the part's own frame, so a cloak
 walking creature settles, and a part leaning still in a steady wind is settled. A publishing frame reports
 its largest node-space joint move to the shadow-caster verdict, which `dangly.still` thresholds.
 
-## 5b. Walls (`DanglyColliders`, `DbAnim.DanglyWalls`)
+## 5b. Walls (`cloths::walls`, `cloths::near`)
 
 A Swing part keeps clear of the static geometry it hangs beside, read from what the scene draws: every visible
 model's drawn trimesh in the part's scene (tiles as merged and drawn, placeables static or not) at its placed
@@ -171,8 +171,8 @@ another dangly mesh: those move, and a snapshot of them would be a ghost.
 - **When.** A part gathers its faces once it has held its pose for 0.5 s, and again every 10 s so a placeable
   that arrives or goes later is seen; no gather starts once 0.5 ms of gathering has been spent in the current
   1/60 s of wall clock. The frame its pose changes it drops them and waits again, so a cloak on a creature
-  never collides and a banner on a tile or a placeable always does. A gather never builds a mesh tree: it
-  reads a mesh through the tree the hit test already built for it, or walks its faces.
+  never collides and a banner on a tile or a placeable always does. A gather walks the faces of each mesh whose
+  box it reaches, in the order the mesh has them.
 - **Gather.** A moving joint's reach is a sphere about its column's pinned root, as wide as the chain to it.
   A face (front counter-clockwise) is kept for the joint when it is in that reach and the joint rests in front
   of it -- so a face the cloth hangs behind, the back of the wall it hangs on included, is never a wall for it.
@@ -187,7 +187,7 @@ another dangly mesh: those move, and a snapshot of them would be a ghost.
   is then taken from where it was left, so the contact is inelastic and a banner the wind presses to its wall
   settles there.
 
-## 5c. Worn strands (`DanglyBody`, `DbAnim.DanglyBody`)
+## 5c. Worn strands (`cloths::body`)
 
 A strand a creature wears is a pendulum reined in by what hair has and a free chain lacks: a shape spring back
 to its authored hang (3 rad/s at `dangly.strand` 1, divided by the knob), damping of 2.5/s on its motion

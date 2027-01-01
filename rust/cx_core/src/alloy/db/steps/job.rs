@@ -130,6 +130,7 @@ impl Steps {
     /// # Safety
     /// The lamps of `by` are as many as it says.
     pub unsafe fn animate<M: Maths>(&mut self, w: &World, by: &Input) -> i32 {
+        self.airs(w);
         self.begin();
         if !w.x.scenes().valid(by.scene) {
             return self.over(0);
@@ -162,6 +163,7 @@ impl Steps {
 
     /// Steps object `id`, which is `depth` deep in the behaviours of others. Whether it is there still.
     pub fn step<M: Maths>(&mut self, w: &World, id: u32, dt: f32, depth: i32) -> i32 {
+        self.airs(w);
         self.begin();
         self.jobs.push(Job::Step(Stepping::new(id, dt, depth)));
         self.run::<M>(w)
@@ -169,6 +171,7 @@ impl Steps {
 
     /// A share of a step of object `id`, for checks: see [`part`].
     pub fn part<M: Maths>(&mut self, w: &World, id: u32, dt: f32, which: i32) -> i32 {
+        self.airs(w);
         self.begin();
         if !w.x.lives(id) {
             return self.over(0);
@@ -185,6 +188,7 @@ impl Steps {
 
     /// Steps object `id` whether it was stepped or not, and composes what moved.
     pub fn alone<M: Maths>(&mut self, w: &World, id: u32, dt: f32, interface: f32) -> i32 {
+        self.airs(w);
         self.begin();
         if !w.x.lives(id) {
             return self.over(0);
@@ -198,6 +202,7 @@ impl Steps {
 
     /// Has object `id` play something: see [`Play`]. What the game is answered.
     pub fn play<M: Maths>(&mut self, w: &World, id: u32, of: Play) -> i32 {
+        self.airs(w);
         self.begin();
         if !w.x.lives(id) {
             return self.over(0);
@@ -241,6 +246,7 @@ impl Steps {
 
     /// C# did what it was asked.
     pub fn answered<M: Maths>(&mut self, w: &World) -> i32 {
+        self.airs(w);
         self.told.clear();
         if self.jobs.is_empty() {
             return self.comes_back(ask::NOTHING);
@@ -249,8 +255,9 @@ impl Steps {
             Wait::Own => Ok(()),
             Wait::Pose => {
                 let asks = w.pose().answered::<M>(&w.p);
-                self.posed(asks)
+                self.posed::<M>(w, asks)
             }
+            Wait::Shape => self.posed::<M>(w, pose_ask::MORPH),
             Wait::Xforms => {
                 let asks = w.xf().answered(&w.x);
                 self.composed(w, asks)
@@ -266,6 +273,7 @@ impl Steps {
     pub fn drop_to(&mut self, w: &World, depth: i32) {
         self.laying = None;
         w.skin().asks_anew();
+        w.cloth().asks_anew();
         while self.jobs.len() > usize::try_from(depth).unwrap_or(0) {
             match self.jobs.pop() {
                 Some(Job::Call(wait)) => self.wait = wait,
@@ -389,7 +397,16 @@ impl Steps {
     // ---- the two other steps ----
 
     /// The pose step is done, or asks something.
-    pub(super) fn posed(&mut self, asks: i32) -> Result<(), i32> {
+    pub(super) fn posed<M: Maths>(&mut self, w: &World, mut asks: i32) -> Result<(), i32> {
+        while asks == pose_ask::MORPH {
+            // (as many as the object and its pieces have parts)
+            if let Err(need) = w.pose().shape(&w.p, |p, shapes, t, much| w.cloth().morph(w, p, shapes, t, much)) {
+                self.wait = Wait::Shape;
+                return Err(self.wants_cloth(w, need));
+            }
+            self.airs(w);
+            asks = w.pose().answered::<M>(&w.p);
+        }
         if asks == pose_ask::NOTHING {
             return Ok(());
         }
@@ -587,6 +604,13 @@ impl Steps {
     /// C# is asked what a model says of its bones.
     pub(super) fn wants(&mut self, w: &World, need: Need) -> i32 {
         w.skin().wants(need);
+        (self.head.ask.id, self.head.ask.clip, self.head.ask.which) = (need.model, need.part, need.obj);
+        ask::BONES
+    }
+
+    /// The same of its cloth.
+    pub(super) fn wants_cloth(&mut self, w: &World, need: Need) -> i32 {
+        w.cloth().wants(need);
         (self.head.ask.id, self.head.ask.clip, self.head.ask.which) = (need.model, need.part, need.obj);
         ask::BONES
     }

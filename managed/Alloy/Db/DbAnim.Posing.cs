@@ -10,10 +10,10 @@ using CX.Services.Anim;
 namespace CX.Alloy.Db;
 
 /// <summary>The pose step's half in Rust (<c>cx_core::alloy::db::posing</c>): what a run makes of the parts of an object and of the pieces it
-/// wears is one call, which comes back with a question when an animation was not stated yet, or when a mesh changes its shape.</summary>
+/// wears is one call, which comes back with a question when an animation was not stated yet.</summary>
 public static unsafe partial class DbAnim
 {
-    private enum PoseAsk { Nothing, Fit, Piece, Morph }
+    private enum PoseAsk { Nothing, Fit, Piece }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct PoseRequest
@@ -152,11 +152,6 @@ public static unsafe partial class DbAnim
                 int under = q.Node < 0 ? 0 : ChildOf(anim, q.Node, piece);
                 if (under < 0 || ModelCache.BindUnder(piece, anim, under) is not { Bound: > 0 } bind) break;
                 q.Fit = StateFit(bind);
-                break;
-            case PoseAsk.Morph:
-                int before = _morphs;
-                Morph(q.Part, anim.Nodes[q.Node].AnimMesh!, _posing->Request.T, _posing->Request.W);
-                q.Fit = _morphs != before ? 1u : 0u;
                 break;
         }
         if (_posing->Crammed != 0 && !_crammed.Said) SayCrammed();
