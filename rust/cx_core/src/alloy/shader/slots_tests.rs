@@ -174,6 +174,10 @@ fn stage_images_take_units_of_their_own() {
     let text = "uniform sampler2D uA;\nuniform sampler2D uA_prev;\nuniform sampler3D uV;\nlayout(rgba16f) uniform image2D uOut;\n";
     let u = stage_units(Units::Post.table(), text, &list, 0).unwrap();
     assert_eq!((u["uA"], u["uA_prev"], u["uV"], u.get("uOut")), (STAGE_UNIT_BASE, 37, 38, None));
+    // a unit the program's own text names is passed over
+    let hosted = ["layout(binding = 36) uniform sampler2D uOurs;\nlayout(binding = 38) uniform sampler2D uToo;\nlayout(binding = 39, r32f) uniform image2D uImg;\n", text].concat();
+    let u = stage_units(Units::Post.table(), &hosted, &list, 0).unwrap();
+    assert_eq!((u["uA"], u["uA_prev"], u["uV"]), (37, 39, 40));
     // the image a pass writes keeps its image unit though a sampler of its name stands earlier
     let both = "uniform sampler2D uA;\nlayout(rgba16f) uniform image2D uA;\n";
     assert_eq!(stage_units(Default::default(), both, &list, 1).unwrap()["uA"], 0);
@@ -192,6 +196,9 @@ fn a_stage_image_that_cannot_be_met_says_why() {
     let text: String = names.iter().map(|n| ["uniform sampler2D ", n, ";\n"].concat()).collect();
     assert!(stage_units(Default::default(), &text, &many[..12], 6).is_ok());
     assert_eq!(why(&text, &many, 6), "more than 12 stage samplers are needed on Vulkan");
+    let hosted = ["layout(binding = 36) uniform sampler2D uOurs;\n", &text].concat();
+    assert!(stage_units(Default::default(), &hosted, &many[..11], 6).is_ok());
+    assert_eq!(why(&hosted, &many[..12], 6), "more than 11 stage samplers are needed on Vulkan");
 }
 
 #[test]

@@ -1618,6 +1618,14 @@ def stage_sampler_room():
     return int(slots.group(1)) - int(base.group(1))
 
 
+def stage_units_claimed(src):
+    """How many of those slots a program's own text already names, which its images are then placed past (slots.rs, stage_units)."""
+    base = re.search(r"\bTextureSlots\.ResourceBase == (\d+)",
+                     open(os.path.join(MANAGED, "Alloy/Pass/StageResources.SelfCheck.cs"), encoding="utf-8").read())
+    return len({u for u in map(int, re.findall(r"layout\(binding\s*=\s*(\d+)\)\s*uniform\s+\w*sampler", COMMENTS_RE.sub(" ", src)))
+                if u >= int(base.group(1))})
+
+
 def stage_samplers(src, images):
     """The stage's own images one program samples, counted as the client counts them: every declaration in its text takes
     a slot, one the preprocessor would drop included, but for an image the program writes."""
@@ -1873,10 +1881,11 @@ def engine_programs(raw, g):
             fail(f"`{im['name']}` is declared `history` but no frame pass writes it as an image")
     if overlay is not None and overlay not in written:
         fail(f"the overlay image `{overlay}` is not written as an image by any frame pass")
-    room, sampled = stage_sampler_room(), 0
+    sampled = 0
     for name, stages in texts.items():
         got = stage_samplers(stages[-1], images)
         sampled = max(sampled, len(got))
+        room = stage_sampler_room() - stage_units_claimed(stages[-1])
         if len(got) > room:
             fail(f"{name}: samples {len(got)} of its images, past the {room} a stage has slots for: {', '.join(got)}")
     if not sampled:

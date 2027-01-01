@@ -342,11 +342,11 @@ pub struct StageImage<'a> {
 }
 
 /// The first sampled unit of the stage images (the shim's `TextureSlots.ResourceBase`), and the end of the sampled range.
-pub const STAGE_UNIT_BASE: u32 = 38;
+pub const STAGE_UNIT_BASE: u32 = 36;
 const STAGE_UNIT_END: u32 = 48;
 
-/// `units` with a binding of its own for every one of `images` that `text` declares: a sampler from [`STAGE_UNIT_BASE`], an
-/// image below `storage`. Images go first, so a name a pass writes keeps its image unit though a library's preprocessed-out
+/// `units` with a binding of its own for every one of `images` that `text` declares: a sampler from [`STAGE_UNIT_BASE`], past
+/// the units `text` itself names (a stage hosted in the lit one shares them with the snow's), an image below `storage`. Images go first, so a name a pass writes keeps its image unit though a library's preprocessed-out
 /// sampler declares it earlier. `Err` says why a declaration cannot be met.
 pub fn stage_units(
     mut units: BTreeMap<String, u32>,
@@ -357,6 +357,8 @@ pub fn stage_units(
     let opaques = glsl_scan_opaques(text.as_bytes());
     let at = |start: u32, len: u32| text.get(start as usize..(start + len) as usize).unwrap_or("");
     let mut taken: Vec<&str> = Vec::new();
+    let claimed = |unit: u32| opaques.iter().any(|o| o.has_binding != 0 && o.binding == unit && !at(o.type_start, o.type_len).starts_with("image"));
+    let room = (STAGE_UNIT_BASE..STAGE_UNIT_END).filter(|&u| !claimed(u)).count();
     let (mut tex, mut img) = (STAGE_UNIT_BASE, 0);
     for storing in [true, false] {
         for o in &opaques {
@@ -378,12 +380,15 @@ pub fn stage_units(
                 let (a, b) = (if volume { "3D" } else { "2D" }, if im.volume { "3d" } else { "2d" });
                 return Err(format!("`{name}` is declared {a} but its cx_image is {b}"));
             }
+            while !storing && claimed(tex) {
+                tex += 1;
+            }
             let next = if storing { &mut img } else { &mut tex };
             if storing && *next >= storage {
                 return Err(format!("more than {storage} image units are needed"));
             }
             if !storing && *next >= STAGE_UNIT_END {
-                return Err(format!("more than {} stage samplers are needed on Vulkan", STAGE_UNIT_END - STAGE_UNIT_BASE));
+                return Err(format!("more than {room} stage samplers are needed on Vulkan"));
             }
             units.insert(name.into(), *next);
             *next += 1;
