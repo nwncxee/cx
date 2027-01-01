@@ -607,3 +607,46 @@ fn a_layer_that_rests_is_as_one_that_says_no() {
         assert!(asked.0.windows(2).any(|w| w[0] != w[1]), "something moved");
     }
 }
+
+/// A tree that changed is asked for the node a piece hung on, and the piece itself may be the only one left that has one of that name.
+#[test]
+fn a_piece_on_its_own_part_stays_where_it_is() {
+    let mut t = Town::new(8, 32);
+    let (man, hat) = (t.make([1.0, 0.0, 0.0], 2), t.make([0.0; 3], 2));
+    t.wear(hat, man, 1);
+    t.skinned(man, true);
+    t.skinned(hat, true);
+    t.frame(FRAME);
+    let (at, own) = (t.x.at(hat), t.x.part(hat, 1));
+    t.x.set(t.x.w.obj_attach_part, index(hat), own as i32);
+    // larger than the piece is, so that it would be of another size whenever it was put there
+    t.x.set(t.x.w.part_scale, own, 2.0);
+    t.x.goes(man, [5.0, 0.0, 0.0]);
+    t.x.moved(hat, 1);
+    for _ in 0..3 {
+        t.frame(FRAME);
+    }
+    assert_eq!((t.x.at(hat), t.s.skins_owed()), (at, 0));
+    assert!(t.x.x.head.no_part > 0 && t.x.x.head.rings == 0);
+}
+
+/// The same by way of another piece.
+#[test]
+fn pieces_that_hang_on_each_other_stay_where_they_are() {
+    let mut t = Town::new(8, 32);
+    let (man, a, b) = (t.make([1.0, 0.0, 0.0], 2), t.make([0.0; 3], 2), t.make([0.0; 3], 2));
+    for id in [a, b] {
+        t.wear(id, man, 1);
+        t.skinned(id, true);
+        t.x.set(t.x.w.part_scale, t.x.part(id, 1), 2.0);
+    }
+    t.skinned(man, true);
+    t.frame(FRAME);
+    let at = [t.x.at(a), t.x.at(b)];
+    for (id, on) in [(a, b), (b, a)] {
+        t.x.set(t.x.w.obj_attach_part, index(id), t.x.part(on, 1) as i32);
+        t.x.moved(id, 1);
+    }
+    t.frame(FRAME);
+    assert_eq!([t.x.at(a), t.x.at(b)], at);
+}

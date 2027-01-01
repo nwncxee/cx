@@ -84,7 +84,7 @@ impl Xforms {
         if !w.lives(up) {
             return self.seat_by_behaviour(w, i);
         }
-        let mut part = self.part_in_tree(w, up, w.obj_attach_part(i));
+        let mut part = self.part_in_tree(w, i, up, w.obj_attach_part(i));
         // A label whose part was not found rides the root: what the game says of its place is in pixels and no place in the panel's world.
         if part.is_none() && w.obj_kind(i) == TEXT {
             part = w.parts_of(index(up)).next().filter(|&p| w.parts().live_at(p));
@@ -127,8 +127,8 @@ impl Xforms {
         Ok(Seat::On { part, beside: a.pos })
     }
 
-    /// Part `part` when it is of `up`'s tree, the pieces of other models in that included.
-    fn part_in_tree(&mut self, w: &World, up: u32, part: i32) -> Option<usize> {
+    /// Part `part`, for object `i`, when it is of `up`'s tree: the pieces of other models in that included, but for `i` itself and what hangs on it.
+    fn part_in_tree(&mut self, w: &World, i: usize, up: u32, part: i32) -> Option<usize> {
         let part = w.live_part(part)?;
         let mut owner = w.part_obj(part);
         if owner == up {
@@ -140,11 +140,32 @@ impl Xforms {
             }
             owner = w.obj_attach_to(index(owner));
             if owner == up {
+                if Self::hangs_on(w, w.part_obj(part), i, up) {
+                    return None;
+                }
                 self.head.on_piece += 1;
                 return Some(part);
             }
         }
         None
+    }
+
+    /// Whether `piece` of `up`'s tree is object `i`, or is put on a part of that, by however many others. Nobody is put on a part that goes wherever he
+    /// goes: he would be further off each time, and never done.
+    fn hangs_on(w: &World, mut piece: u32, i: usize, up: u32) -> bool {
+        for _ in 0..super::MAX_CHAIN {
+            if piece == up || !w.lives(piece) {
+                return false;
+            }
+            if index(piece) == i {
+                return true;
+            }
+            piece = match w.live_part(w.obj_attach_part(index(piece))) {
+                Some(part) => w.part_obj(part),
+                None => return false,
+            };
+        }
+        true
     }
 
     // ---- where that is ----
