@@ -2,6 +2,7 @@
 
 use super::*;
 use run_flag::{LOOP, NO_FADE_IN};
+use crate::alloy::db::poses::{BONES, Palette};
 
 fn events(t: &mut Town) -> Vec<(u32, i32)> {
     t.taken().into_iter().filter_map(|h| if let Heard::Event(id, _, which) = h { Some((id, which)) } else { None }).collect()
@@ -219,6 +220,7 @@ fn a_skin_that_is_given_up_is_not_gone_on_with() {
             what = t.s.answered::<Std>(&w);
         }
         t.s.drop_to(&w, 0);
+        assert!(w.skin().ask(&w, t.x.part(of, 0), &mut Palette([0; BONES * 16])).is_err(), "what was asked for then is asked for again");
         t.check();
     }
     t.frame(FRAME);

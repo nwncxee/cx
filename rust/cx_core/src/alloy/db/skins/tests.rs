@@ -691,6 +691,9 @@ fn models_nobody_states_are_not_asked_for_in_turn() {
     t.x.settle();
     let (part, mut to) = (t.x.part(hat, 0), Palette([0; BONES * 16]));
     assert_eq!(none(&mut t, &mut |s| s.ask(&w, part, &mut to)), of[..1]);
+    // who waits for that holds no slot meanwhile: the next that is taken is the first there is
+    assert_eq!(t.skins.lay(&w, index(hat), &mut 0).map_err(|n| n.model), Err(of[0]));
+    assert_eq!(t.poses.take(-2), Some(0));
 }
 
 /// C# is asked once for what a model says, and one that it does not state has no skin.
