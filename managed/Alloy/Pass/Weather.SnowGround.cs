@@ -21,7 +21,7 @@ internal static unsafe partial class Weather
 
     private static void DeclareSnowGroundKnobs()
     {
-        _groundKnobs.Thick = G.Slider("snowthick", "Snow thickness", 0.02f, 0.15f, 0.01f, 0.1f, "m", Tier.ChatOnly,
+        _groundKnobs.Thick = G.Slider("snowthick", "Snow thickness", 0.02f, 0.25f, 0.01f, 0.14f, "m", Tier.ChatOnly,
                              help: "How deep the snow on open ground is once it has fully settled.").AllowServer();
         _groundKnobs.Roads = G.Slider("snowroads", "Clear roads", 0f, 1f, 0.05f, 1f, tier: Tier.ChatOnly,
                              help: "How little snow stays on roads, paths and doorsteps. 1 = the road always shows, 0 = it is as deep in snow as the field beside it.").AllowServer();

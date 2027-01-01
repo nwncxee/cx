@@ -90,7 +90,7 @@ bool CxSheetLump(int n, out vec3 p, out vec3 nrm, out float up)
     vec3 s = CxSheetAt(xy);
     float here = s.z * focus.w * (1.0 - smoothstep(0.6 * CX_LUMP_FAR_M, CX_LUMP_FAR_M, distance(xy, focus.xy)));
     if (s.y < 0.01 || a.z >= here) return false;
-    float size = mix(0.011, 0.03, b.x * b.x) * smoothstep(0.0, 0.2, here - a.z);
+    float size = mix(0.016, 0.05, b.x * b.x) * smoothstep(0.0, 0.2, here - a.z);
     float turn = b.y * 6.2831853;
     vec2 cs = vec2(cos(turn), sin(turn));
     vec3 far = 0.7 + 0.6 * c, near = 0.7 + 0.6 * vec3(c.z, c.x, b.z);

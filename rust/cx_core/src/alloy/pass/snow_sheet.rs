@@ -15,7 +15,7 @@ pub const GROUP: i32 = 8;
 pub const INNER_M: f32 = 0.075;
 pub const OUTER_M: f32 = 0.225;
 /// The deepest the snow stands over the ground, in metres.
-pub const MAX_DEPTH_M: f32 = 0.15;
+pub const MAX_DEPTH_M: f32 = 0.25;
 /// The lumps: one to a cell at most, this many cells a side, and the triangles of one.
 pub const LUMP_SIDE: i32 = 56;
 pub const LUMP_TRIS: i32 = 8;
@@ -374,7 +374,7 @@ mod tests {
     #[test]
     fn the_plan_holds_the_depth_cap_and_the_area() {
         let p = plan(&ASK, &[], &[]);
-        assert_eq!(p.focus, [40.0, 31.0, 2.0, 0.15]);
+        assert_eq!(p.focus, [40.0, 31.0, 2.0, MAX_DEPTH_M]);
         assert_eq!(p.area, [0.0, 0.0, 80.0, 80.0]);
         assert_eq!(p.count, [0, 0]);
     }

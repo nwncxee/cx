@@ -319,3 +319,30 @@ fn nothing_it_is_fed_breaks_it() {
     let said: Vec<String> = vec![format!("{:?}", hooks(b"[TILE1DOOR0]\nX=nan\nY=1e9\n"))];
     assert_eq!(said[0], "[Hook { tile: 1, at: [0.0, 5.0] }]");
 }
+
+#[test]
+fn what_lies_between_the_drifts_nodes_has_no_corners() {
+    let of = |v: [f32; 4], t: f32| curve(t).iter().zip(v).map(|(w, v)| w * v).sum::<f32>();
+    let v = [0.3, -1.0, 2.0, 0.5, -0.7];
+    let (left, right) = ([v[0], v[1], v[2], v[3]], [v[1], v[2], v[3], v[4]]);
+    assert!((of([1.0; 4], 0.37) - 1.0).abs() < 1e-6, "even stays even");
+    assert!((of(left, 1.0) - of(right, 0.0)).abs() < 1e-6, "one piece goes on where the other ends");
+    let slopes = [of(left, 1.0) - of(left, 0.99), of(right, 0.01) - of(right, 0.0)].map(|d| d / 0.01);
+    assert!((slopes[0] - slopes[1]).abs() < 0.05, "and as steep: {slopes:?}");
+
+    // in the map: the slope turns no more sharply on the lines of the nodes than between them, where the light would show it
+    let mut g = SnowGround::new(8, 8).unwrap();
+    g.look([7, 7], [0.6, 0.6], 0.0, [0.0; 2]);
+    g.close();
+    let g = done(g);
+    let (n, px) = (g.side(), g.pixels().unwrap());
+    let drift = |x: usize, y: usize| i32::from(px[4 * (y * n + x) + 1]);
+    let mut turns = [0i32; FIELD_STEP];
+    for y in 60..n - 60 {
+        for x in 60..n - 60 {
+            turns[x % FIELD_STEP] += (drift(x - 1, y) - 2 * drift(x, y) + drift(x + 1, y)).abs();
+        }
+    }
+    let (least, most) = (turns.iter().min().unwrap(), turns.iter().max().unwrap());
+    assert!(*most < least * 3 / 2, "{turns:?}");
+}

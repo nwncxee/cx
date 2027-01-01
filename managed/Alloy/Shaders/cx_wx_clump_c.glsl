@@ -1,5 +1,5 @@
-// The lump tile (cx_wx_snowmap's uSnowClump), baked once per device: the angular chunks disturbed snow breaks into, 2 to 8 cm
-// across, over a 4 m tile that repeats seamlessly. A heavier lump takes ground from its neighbours, so the sizes mix and
+// The lump tile (cx_wx_snowmap's uSnowClump), baked once per device: the angular chunks disturbed snow breaks into, 4 to 16 cm
+// across, over an 8 m tile that repeats seamlessly. A heavier lump takes ground from its neighbours, so the sizes mix and
 // every border is straight.
 #version 460 core
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -7,7 +7,7 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(rgba8, binding = 0) writeonly uniform image2D uOut;
 uniform int uSize;
 
-/// Lumps along the tile before any is swallowed: 4 cm each.
+/// Lumps along the tile before any is swallowed: 8 cm each.
 const int CX_CLUMP_CELLS = 100;
 /// The heaviest lump's pull, in squared cells.
 const float CX_CLUMP_PULL = 1.4;

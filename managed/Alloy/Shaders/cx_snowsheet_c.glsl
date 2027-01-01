@@ -37,7 +37,7 @@ const float CX_SHEET_SLOPE_M = 0.225;
 const float CX_SHEET_FADE_M = 1.2;
 /// Snow stands above the ground only where the ground is already white all over: it rises between these shares of the
 /// supply that closes its cover.
-const vec2 CX_SHEET_RISE = vec2(0.8, 1.3);
+const vec2 CX_SHEET_RISE = vec2(1.0, 2.0);
 /// What a full-depth print leaves under the foot: this share of the snow, and no more than so many metres.
 const vec2 CX_SHEET_PACKED = vec2(0.35, 0.025);
 
@@ -155,7 +155,7 @@ vec4 CxSheetVertex(vec2 xy, float cell, bool outer)
     CxSnowGround g = CxSnowUneven(CxSnowGroundAt(xy), noise, uSnowLight.w);
     float fell = uWeather.y * CxSnowFieldSample(p, N, 0.0, true, false).x * CxSnowSlope(N.z, N.z, uSnowLook.w, noise.x);
     float margin = CxSnowMargin(CxSnowSupply(fell, g.holds, g.heat), g.drift, 0.0);
-    float depth = min(CxSnowDepthM(fell, g) * smoothstep(CX_SHEET_RISE.x, CX_SHEET_RISE.y, margin / CX_SNOW_EDGE), uSheetFocus.w) * keep;
+    float depth = min(CxSnowDepthM(fell, g, 0.0) * smoothstep(CX_SHEET_RISE.x, CX_SHEET_RISE.y, margin / CX_SNOW_EDGE), uSheetFocus.w) * keep;
 
     float rim, trodden = CxSheetTrodden(p, cell, rim);
     float packed = min(depth * CX_SHEET_PACKED.x, CX_SHEET_PACKED.y);

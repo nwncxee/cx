@@ -28,10 +28,10 @@ public sealed unsafe partial class AlloyRenderer
 
     private static void SheetOffSelfCheck(Checker check)
     {
-        // Given the setting off, as it ships, and a frame before that drew the surface
+        // Given the setting, which ships on, turned off, and a frame before that drew the surface
         // When Alloy arms the next frame, with no device and no command list to reach for
         // Then it touches neither, and the frame draws no surface
-        check.Expect(!Weather.SnowSheet.Default, "the near snow surface ships off");
+        check.Expect(Weather.SnowSheet.Default, "the near snow surface ships on");
         bool was = Weather.SnowSheet.V;
         VkSheetState state = _vkSheet;
         try
@@ -55,7 +55,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         // Given a player's view of a snowed-over area, and the focus moving less than a cell and then further
         // When Alloy asks where the surface lies
-        // Then the grids stand still, then move by whole cells, and the snow stands 15 cm at most
+        // Then the grids stand still, then move by whole cells, and the snow stands 25 cm at most
         var ask = new RustAlloySheetAsk { Focus = new Vector3(40f, 31f, 2f), Cover = 1f, FullM = 3f, Extent = new Vector2(80f, 80f), On = 1, View = 1, Maps = 1 };
         RustAlloySheetPlan at = default, near = default, far = default;
         bool asked = RustHost.cxrs_alloy_snow_sheet_draws(&ask) != 0 && RustHost.cxrs_alloy_snow_sheet_plan(&ask, null, 0, null, 0, &at) != 0;
@@ -64,7 +64,7 @@ public sealed unsafe partial class AlloyRenderer
         ask.Focus.X += 1f;
         asked &= RustHost.cxrs_alloy_snow_sheet_plan(&ask, null, 0, null, 0, &far) != 0;
         float cells = (far.Grid[0].X - at.Grid[0].X) / at.Grid[1].Z;
-        check.Expect(asked && at.Focus.W == 0.15f, $"snow three metres deep stands 15 cm at most (got {at.Focus.W})");
+        check.Expect(asked && at.Focus.W == 0.25f, $"snow three metres deep stands 25 cm at most (got {at.Focus.W})");
         check.Expect(near.Grid[0] == at.Grid[0] && near.Grid[1] == at.Grid[1], "a step within a cell moves no vertex");
         check.Expect(cells > 3f && MathF.Abs(cells - MathF.Round(cells)) < 1e-3f, $"a metre's step moves the grids by whole cells (got {cells})");
         ask.Eye = new Vector2(ask.Focus.X, ask.Focus.Y - 5f);

@@ -243,7 +243,8 @@ struct Lay {
 pub const MIX_STEPS: i32 = 24;
 const WIND_STEPS: f32 = 64.0;
 
-/// The drifts of one seed at every fourth texel.
+/// The drifts of one seed at every fourth texel, from one node before the map's first texel on. What lies between is a smooth
+/// curve through them: the lit stage shades their slope, and where straight lines met the snow showed their squares.
 #[derive(Default)]
 struct Field {
     of: Option<Lay>,
@@ -510,7 +511,7 @@ impl SnowGround {
     }
 
     fn nodes(&self) -> usize {
-        self.side.div_ceil(FIELD_STEP) + 1
+        self.side.div_ceil(FIELD_STEP) + 3
     }
 
     fn field_rows(&self, k: usize) -> usize {
@@ -789,7 +790,7 @@ impl SnowGround {
         let Some(out) = field.v.get_mut(row * nodes..(row + 1) * nodes) else { return };
         let turn = lay.wind as f32 / WIND_STEPS * core::f32::consts::TAU;
         let (cos, sin) = (cos_f32(turn), sin_f32(turn));
-        let metre = |node: usize, offset: i32| ((node * FIELD_STEP) as f32 + 0.5) * m - MARGIN_M as f32 + offset as f32 / 100.0;
+        let metre = |node: usize, offset: i32| ((node * FIELD_STEP) as f32 - FIELD_STEP as f32 + 0.5) * m - MARGIN_M as f32 + offset as f32 / 100.0;
         let y = metre(row, lay.offset[1]);
         for (i, v) in out.iter_mut().enumerate() {
             let x = metre(i, lay.offset[0]);
@@ -811,24 +812,24 @@ impl SnowGround {
             _ => [cos_f32(turn), sin_f32(turn)],
         }
         .map(|s| s / FIELD_ONE);
-        let (j, v) = (y / FIELD_STEP, (y % FIELD_STEP) as f32 / FIELD_STEP as f32);
+        let (j, v) = (y / FIELD_STEP, curve((y % FIELD_STEP) as f32 / FIELD_STEP as f32));
         let [w, h] = self.cells;
         let corner = |metres: f32, cells: usize| {
             let t = clamp_f32(metres / TILE_M as f32, 0.0, cells as f32);
             let i = (t as usize).min(cells - 1);
-            (i, t - i as f32)
+            (i, smooth(0.0, 1.0, t - i as f32))
         };
         let (ty, tv) = corner(self.metre_at(y), h);
+        let curves: [[f32; 4]; FIELD_STEP] = core::array::from_fn(|k| curve(k as f32 / FIELD_STEP as f32));
         for x in 0..n {
-            let (i, u) = (x / FIELD_STEP, (x % FIELD_STEP) as f32 / FIELD_STEP as f32);
+            let (i, u) = (x / FIELD_STEP, curves[x % FIELD_STEP]);
             let mut d = 0.0;
             for (f, share) in self.fields.iter().zip(share) {
-                let Some([a, b]) = f.v.get(j * nodes + i..j * nodes + i + 2).and_then(|s| <[i16; 2]>::try_from(s).ok()) else { continue };
-                let Some([c, e]) = f.v.get((j + 1) * nodes + i..(j + 1) * nodes + i + 2).and_then(|s| <[i16; 2]>::try_from(s).ok()) else {
-                    continue;
-                };
-                let [a, b, c, e] = [a, b, c, e].map(f32::from);
-                d += share * lerp(lerp(a, b, u), lerp(c, e, u), v);
+                for (row, v) in v.iter().enumerate() {
+                    let from = (j + row) * nodes + i;
+                    let Some(four) = f.v.get(from..from + 4) else { continue };
+                    d += share * v * four.iter().zip(&u).map(|(&a, u)| f32::from(a) * u).sum::<f32>();
+                }
             }
             let (tx, tu) = corner(self.metre_at(x), w);
             let tree = |dx: usize, dy: usize| f32::from(self.trees[(ty + dy) * (w + 1) + tx + dx]);
@@ -967,6 +968,12 @@ fn noise(p: [f32; 2], size: f32, seed: u32) -> f32 {
 fn spread(d: f32) -> f32 {
     let x = 1.6 * d;
     clamp_f32(0.575 * x / (1.0 + x.abs()), -0.5, 0.5)
+}
+
+/// What four nodes in a row count for at `t` between the middle two: a uniform cubic B-spline, whose slope has no corners.
+fn curve(t: f32) -> [f32; 4] {
+    let (s, t2, t3) = (1.0 - t, t * t, t * t * t);
+    [s * s * s / 6.0, (3.0 * t3 - 6.0 * t2 + 4.0) / 6.0, (3.0 * (t + t2 - t3) + 1.0) / 6.0, t3 / 6.0]
 }
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {

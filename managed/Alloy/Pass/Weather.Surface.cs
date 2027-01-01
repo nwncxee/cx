@@ -83,7 +83,7 @@ internal static unsafe partial class Weather
                           help: "Rain running down a wall it strikes: streaks rather than an even sheen, and a darker band where the run-off collects at the foot. 0 = even.").AllowServer();
         ShoreRim = G.Slider("shorerim", "Puddle rim", 0f, 1f, 0.05f, 0.7f, tier: Tier.ChatOnly,
                             help: "Ground right at a puddle's edge is soaked through: a darker, more saturated rim around standing water. 0 = none.").AllowServer();
-        SnowAlbedo = G.Slider("snowalbedo", "Snow brightness", 0.3f, 1f, 0.05f, 0.9f, tier: Tier.ChatOnly,
+        SnowAlbedo = G.Slider("snowalbedo", "Snow brightness", 0.3f, 1f, 0.05f, 0.75f, tier: Tier.ChatOnly,
                               help: "Albedo of settled snow. Fresh snow is near white.").AllowServer();
         SnowSlope = G.Slider("snowslope", "Snow holds to", 10f, 85f, 5f, 55f, "°", Tier.ChatOnly,
                              help: "Steepest slope snow still lies on. Higher = snow on steeper roofs and banks.").AllowServer();

@@ -154,7 +154,7 @@
                         // The mounds (0..1) and the metres of snow under open sky. Their derivatives are taken ahead of the
                         // per-pixel shelter and cover branches, so 2x2 quad helpers stay in uniform control flow.
                         vec2 wxRise = vec2(wxNz.w * (1.0 - uSnowLight.w * smoothstep(0.35, 0.75, wxNz.z) * 0.55) * 0.72,
-                                           CxSnowDepthM(uWeather.y, wxGround));
+                                           CxSnowDepthM(uWeather.y, wxGround, wxPx));
                         wxRiseDx = dFdx(wxRise); wxRiseDy = dFdy(wxRise);
                         vec4 wxSnowField = CxSnowFieldSample(vWorld, Ng, wxShelFb, uOit == 0, uSnowLook.z > 0.0 && up > 0.72);
                         float wxSnowOpen = wxSnowField.x;
@@ -178,10 +178,14 @@
                                     wxTrackSampled = true;
                                 }
                                 wxTrod = max(wxGround.broken, CxSnowPrintLumps(wxTrack.x, wxTrackRim));
-                                float wxWhole = uSnowForm.x * CxSnowLumpNear(wxPx, vDepth);
+                                float wxWhole = min(uSnowForm.x * 1.4, 1.0) * CxSnowLumpNear(wxPx, vDepth);
                                 wxLumps = uSnowForm.x * CxSnowBroken(wxMargin, wxTrod);
                                 if (wxWhole > 0.0 && wxLumps > 0.0) wxClump = CxSnowClumpAt(vWorld.xy, wxNz.z, wxPx);
+                            #ifdef CX_SNOW_SHEET
+                                float wxCov = 1.0;   // what stands up is snow all through, however thin the map has it here
+                            #else
                                 float wxCov = CxSnowCover(wxMargin, wxClump.a, wxWhole);
+                            #endif
                                 wxLumps *= wxCov;
                                 wxLumpsLost = wxLumps * (1.0 - CxSnowLumpNear(wxPx, vDepth));
                                 wxLumps -= wxLumpsLost;
@@ -194,30 +198,36 @@
                             else wxBare = smoothstep(-0.06, 0.0, wxMargin);
                             // a deep hollow needs next to nothing to keep snow: it is no darker until some has fallen
                             wxBare *= smoothstep(0.0, 0.1, wxFell);
+                        #ifdef CX_SNOW_SHEET
+                            wxBare = 0.0;
+                        #endif
                         }
                     }
                     // ground at the foot of the snow lies in its shade, and damp from it
-                    albedo *= 1.0 - 0.30 * wxBare;
+                    albedo *= 1.0 - 0.42 * wxBare;
                     if (wxSnow > 0.0)
                     {
                         float wxDepthScale = clamp(uSnowPom.x / 0.25, 0.0, 2.0);
                         float wxH0 = CxSnowHeight(wxNz, uSnowLight.w, wxPile);
                         // xy = the slope of the mounds, zw = of the snow's own depth: its drifts, its banks and the lip it ends in
                         vec4 wxG = vec4(0.0);
+                        float wxSide = 0.0;
                         float wxBumpFade = smoothstep(45.0, 26.0, vDepth) * wxThick * wxDepthScale;
                         float wxDet = dp1.x * dp2.y - dp1.y * dp2.x;
                         float wxScale2 = max(dot(dp1.xy, dp1.xy) * dot(dp2.xy, dp2.xy), 1e-12);
                         if (wxDet * wxDet > 1e-4 * wxScale2 && abs(wxDet) > 1e-9)
                         {
                             vec4 wxGrad = vec4(dp2.y * wxRiseDx - dp1.y * wxRiseDy, dp1.x * wxRiseDy - dp2.x * wxRiseDx).xzyw / wxDet;
-                            wxG = clamp(wxGrad * vec4(0.18, 0.18, 1.8, 1.8), vec4(-0.65), vec4(0.65));
+                            wxSide = length(wxGrad.zw);
+                            wxG = clamp(wxGrad * vec4(0.30, 0.30, 2.4, 2.4), vec4(-0.65, -0.65, -1.0, -1.0), vec4(0.65, 0.65, 1.0, 1.0));
                             wxG.xy *= uSnowLook.y * 3.4 * wxBumpFade * step(wxH0, 0.999);
                             wxG.zw *= smoothstep(60.0, 35.0, vDepth);
                         }
                         // lumps: each its own shade, the cracks between them in the blue of the snow's shadow
                         float wxCrack = wxLumps * (1.0 - smoothstep(0.0, 0.45, wxClump.b));
                         vec3 wxSnowCol = CxSnowTint(uWeatherLook.y, wxH0, wxPile) * CxSnowPackedTint(uWeather.y, wxPacked)
-                                       * (1.0 + (wxClump.a - 0.5) * 0.14 * wxLumps) * mix(vec3(1.0), vec3(0.74, 0.83, 0.96), wxCrack);
+                                       * (1.0 + (wxClump.a - 0.5) * 0.14 * wxLumps) * mix(vec3(1.0), vec3(0.74, 0.83, 0.96), wxCrack)
+                                       * CxSnowSideTint(wxSide * smoothstep(60.0, 35.0, vDepth));
                         // packed snow shines a little, and so does the crust the wind polishes onto what nothing trod; lumps too
                         // small to see are roughness
                         float wxGlaze = uSnowArea.z * smoothstep(0.45, 0.80, wxNz.w) * (1.0 - wxTrod) * (1.0 - wxPacked);

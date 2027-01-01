@@ -30,7 +30,7 @@ float CxSnowSlope(float up, float geoUp, float cosSlope, float nMed)
 }
 
 /// How much of a surface's own relief (0 deep in it .. 1 on its crests) and of the fine noise shows in the edge of the cover.
-float CxSnowRough(float surfH, float nFine) { return (surfH - 0.5) * 0.25 + (nFine - 0.5) * 0.12; }
+float CxSnowRough(float surfH, float nFine) { return (surfH - 0.5) * 0.25 + (nFine - 0.5) * 0.2; }
 
 /// Snow cover 0..1 from `margin`, the supply past what the point needs. With `whole` at 1 it comes and goes a lump at a
 /// time, each where its own random number `lump` says; at 0 it is one soft ramp, for pixels too large to hold a lump.
@@ -44,8 +44,11 @@ float CxSnowCover(float margin, float lump, float whole)
 /// How much lumps show at a pixel `px` metres wide, `dist` metres off: gone before they are too small to hold still.
 float CxSnowLumpNear(float px, float dist)
 {
-    return (1.0 - smoothstep(0.010, 0.024, px)) * (1.0 - smoothstep(20.0, 32.0, dist));
+    return (1.0 - smoothstep(0.018, 0.042, px)) * (1.0 - smoothstep(20.0, 32.0, dist));
 }
+
+/// The side the snow ends in, where its depth falls by `slope` metres a metre: seen through more snow, it is bluer and darker.
+vec3 CxSnowSideTint(float slope) { return mix(vec3(1.0), vec3(0.66, 0.77, 0.93), smoothstep(0.12, 0.6, slope)); }
 
 /// How broken a footprint leaves the snow, 0..1: its walls and the crumbs round it, less its packed floor.
 float CxSnowPrintLumps(float print, float rim)

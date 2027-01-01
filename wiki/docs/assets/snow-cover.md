@@ -11,6 +11,20 @@ When it snows in an outdoor area, snow settles on the ground, the roofs and the 
 
 You can set any of this yourself, and leave the rest automatic.
 
+## Where roads and fires are
+
+CX works this out from the area itself, once, when snow first lies there. No one has to mark anything.
+
+**Roads stay clear** apart from some snow in the ruts, with a low bank along each side. CX looks at each tile in this order:
+
+1. **The material.** A floor whose `.mtr` sets [`CxSnowCover`](mtr-additions.md) below `1` holds that share of the snow.
+2. **The walkmesh.** A surface whose name in `surfacemat.2da` says road, street, path, trail or lane is a road. So is a strip of dirt or stone in a tile that is otherwise grass, sand, snow or leaves. A tile that is all dirt or all stone counts as a field or a square, and snow lies on it as anywhere else.
+3. **The tileset.** If the walkmesh shows nothing, but the `.set` names a side of the tile road, street, path, trail or lane, a way 3 m wide runs between those sides.
+
+CX does not look at the picture on the ground. A road that is only painted on grass, with a grass walkmesh, is buried like the grass: give its material a `CxSnowCover`.
+
+**Fires melt a ring** about 1 to 2 m wide. A fire is a particle emitter whose texture has `flame` or `fire` in its name, on a tile or on a **static** placeable, no more than about 2.5 m above the ground. A lamp on a tall post melts nothing, and neither does a fire that a script places later.
+
 ## What you can set
 
 | Field | Range | What it sets |

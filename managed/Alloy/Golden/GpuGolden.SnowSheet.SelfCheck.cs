@@ -72,7 +72,7 @@ internal static partial class GpuGolden
         if (f != null)
             for (int y = 0; y < SheetVerts; y++)
             for (int x = 0; x < 2 * SheetVerts; x++) most = MathF.Max(most, f[x, y].Y);
-        check.Expect(MathF.Abs(most - 0.15f) < 1e-4f, $"snow surface golden: 0.4 m of snow stands 0.15 m ({most:F4} m; {why})");
+        check.Expect(MathF.Abs(most - 0.25f) < 1e-4f, $"snow surface golden: 0.4 m of snow stands 0.25 m ({most:F4} m; {why})");
 
         static bool In(Vector2 p, Vector4 box) => p.X > box.X && p.Y > box.Y && p.X < box.Z && p.Y < box.W;
     }

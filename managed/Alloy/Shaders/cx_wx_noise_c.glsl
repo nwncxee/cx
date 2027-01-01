@@ -8,6 +8,8 @@ layout(rgba16f, binding = 0) writeonly uniform image2D uOut;
 uniform int uSize;
 
 const float CX_TILE_M = 32.0;
+/// How far from a wind ripple's crest its round top reaches, as a share of the way to the trough.
+const float CX_RIPPLE_ROUND = 0.35;
 
 /// Exact floored integer quotient for positive divisor <c>b</c> using non-negative division only.
 int CxFloorDiv(int a, int b)
@@ -82,7 +84,9 @@ vec4 CxWxNoiseEval(vec2 p)
     float broad = CxPNoiseWind(wp + warp, ivec2(5, 10), 73.0);
     broad = broad * broad * (3.0 - 2.0 * broad);
     float ripRaw = CxPNoiseWind(wp + warp * 0.7, ivec2(8, 28), 89.0);
-    float sastrugi = 1.0 - abs(ripRaw * 2.0 - 1.0);
+    // the crest is rounded over a few texels: a knife edge is a slope no texel holds, and the light strings it with beads
+    float rip = ripRaw * 2.0 - 1.0;
+    float sastrugi = 1.0 - (sqrt(rip * rip + CX_RIPPLE_ROUND * CX_RIPPLE_ROUND) - CX_RIPPLE_ROUND) / (sqrt(1.0 + CX_RIPPLE_ROUND * CX_RIPPLE_ROUND) - CX_RIPPLE_ROUND);
     sastrugi *= sastrugi;
     float powder = CxPNoise2(p + warp * 0.25, ivec2(160, 160), 113.0);
     float mound = clamp(0.10 + 0.52 * broad + 0.28 * sastrugi * (0.45 + 0.55 * broad) + 0.10 * powder, 0.0, 1.0);

@@ -93,8 +93,8 @@ internal static partial class GpuGolden
             1.0f, 1.0f, cos55, 0.35f, 1.0f, 0.0f, 0.0f, 0.85f, 0.5f, 0.5f, 0.004f, 0f,
             // 8: outer feathered canopy edge (open 0.18, neutral relief 0.5)
             1.0f, 1.0f, cos55, 1.0f, 0.18f, 0.0f, 0.0f, 0.5f, 0.5f, 0.5f, 0.004f, 0f,
-            // 9: mid feathered canopy edge (open 0.44, neutral relief 0.5)
-            1.0f, 1.0f, cos55, 1.0f, 0.44f, 0.0f, 0.0f, 0.5f, 0.5f, 0.5f, 0.004f, 0f,
+            // 9: mid feathered canopy edge (open 0.39, neutral relief 0.5)
+            1.0f, 1.0f, cos55, 1.0f, 0.39f, 0.0f, 0.0f, 0.5f, 0.5f, 0.5f, 0.004f, 0f,
         ];
         const int nCases = 10;
         float[]? got = pipe.IsNull ? null : RunCases(vk, log, pipe, nCases, cases, nCases * SnowSurfOut, "golden snow surface");
@@ -131,7 +131,7 @@ internal static partial class GpuGolden
         // Snow thins out towards a shelter: none well under it, and part of a cover on the way there
         int o8 = 8 * SnowSurfOut, o9 = 9 * SnowSurfOut;
         check.Expect(got[o8 + 3] == 0f && got[o9 + 3] > 0.2f && got[o9 + 3] < 0.9f,
-            FormattableString.Invariant($"snow surface: shelter edge cov(0.18)={got[o8 + 3]:F3} (want 0), cov(0.44)={got[o9 + 3]:F3} (want part)"));
+            FormattableString.Invariant($"snow surface: shelter edge cov(0.18)={got[o8 + 3]:F3} (want 0), cov(0.39)={got[o9 + 3]:F3} (want part)"));
 
         // Trough tint is cooler and dimmer than crest tint
         check.Expect(got[o6 + 7] > got[o6 + 5] && got[o5 + 5] > got[o6 + 5],
@@ -352,7 +352,7 @@ internal static partial class GpuGolden
     {
         const int NoiseTileIn = 2, NoiseTileOut = 20;
         string noise = ShaderSource.Get("cx_wx_noise_c.glsl");
-        string tileConst = Declaration(noise, "CX_TILE_M");
+        string tileConst = Declaration(noise, "CX_TILE_M") + Declaration(noise, "CX_RIPPLE_ROUND");
         string edgeHashFn = Function(noise, "float CxWxEdgeHash(");
         string floorDivFn = Function(noise, "int CxFloorDiv(");
         string wrapIntFn = Function(noise, "int CxWrapInt(");
@@ -459,7 +459,7 @@ internal static partial class GpuGolden
     /// <summary>The weather noise tile's own functions as <c>cx_wx_noise_c</c> ships them, for a golden to evaluate it by.</summary>
     private static string NoiseTileFunctions()
     {
-        string noise = ShaderSource.Get("cx_wx_noise_c.glsl"), all = Declaration(noise, "CX_TILE_M");
+        string noise = ShaderSource.Get("cx_wx_noise_c.glsl"), all = Declaration(noise, "CX_TILE_M") + Declaration(noise, "CX_RIPPLE_ROUND");
         foreach (string fn in (ReadOnlySpan<string>)["float CxWxEdgeHash(", "int CxFloorDiv(", "int CxWrapInt(", "vec2 CxWrapWind(", "float CxPNoise(",
                                                      "float CxPNoise2(", "float CxPNoiseWind(", "vec4 CxWxNoiseEval("])
             all += Function(noise, fn);
@@ -496,7 +496,7 @@ internal static partial class GpuGolden
                         float c = CxSnowCover(margin, 0.5, 0.0);
                         cover += c; least = min(least, c); most = max(most, c);
                         white += c * CxSnowPackedHides(amount, 1.0 - holds, n.y);
-                        metres += CxSnowMetres(0.1, amount, lie, holds, heat);
+                        metres += CxSnowMetres(0.1, amount, lie, holds, heat, 0.0);
                         whole += CxSnowBroken(margin, 0.0) == 0.0 ? 1.0 : 0.0;
                     }
                 uOut[o] = cover / 2304.0;
@@ -548,7 +548,7 @@ internal static partial class GpuGolden
     }
 
     /// <summary>
-    /// The snow's lump tile as <c>cx_wx_clump_c</c> bakes it: the same one tile over, lumps a few centimetres across that each
+    /// The snow's lump tile as <c>cx_wx_clump_c</c> bakes it: the same one tile over, lumps some centimetres across that each
     /// keep one random number and are parted by cracks, and how <c>cx_wx_snow</c> takes them: whole near the camera, smoothed
     /// out at a large footprint.
     /// </summary>
@@ -578,7 +578,7 @@ internal static partial class GpuGolden
                     low = min(low, v.b); high = max(high, v.b);
                     leastTilt = min(leastTilt, min(v.r, v.g)); mostTilt = max(mostTilt, max(v.r, v.g));
                 }
-                float near = CxSnowLumpNear(0.004, 5.0), far = CxSnowLumpNear(0.03, 5.0);
+                float near = CxSnowLumpNear(0.004, 5.0), far = CxSnowLumpNear(0.05, 5.0);
                 uOut[o] = max(max(apart.x, apart.y), max(apart.z, apart.w));
                 uOut[o + 1u] = lumps;
                 uOut[o + 2u] = low;
@@ -602,9 +602,9 @@ internal static partial class GpuGolden
         for (int c = 0; c < nCases; c++)
         {
             int b = c * LumpOut;
-            float chord = 400f / got[b + 1];
+            float chord = 800f / got[b + 1];
             check.Expect(got[b] < 2e-3f, FormattableString.Invariant($"snow lump tile: case {c} differs by {got[b]:E2} one tile over"));
-            check.Expect(chord > 1.5f && chord < 6f, FormattableString.Invariant($"snow lump tile: a walk crosses a lump every {chord:F1} cm (want 1.5 to 6)"));
+            check.Expect(chord > 3f && chord < 12f, FormattableString.Invariant($"snow lump tile: a walk crosses a lump every {chord:F1} cm (want 3 to 12)"));
             check.Expect(got[b + 2] >= 0f && got[b + 2] < 0.05f && got[b + 3] > 0.8f && got[b + 3] <= 1f,
                 FormattableString.Invariant($"snow lump tile: heights run from {got[b + 2]:F2} to {got[b + 3]:F2} (want cracks at 0 and crests near 1)"));
             check.Expect(got[b + 4] >= 0f && got[b + 4] < 0.35f && got[b + 5] > 0.65f && got[b + 5] <= 1f,

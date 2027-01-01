@@ -72,7 +72,7 @@ float CxTuftBuried(vec3 root, float dist)
     float cover = uSnowLies.x * (bare > 0.0 ? CxTuftOpen(root) : 0.0);
     if (cover <= 0.0) return 0.0;
     vec4 noise = textureLod(uWxNoise, (root.xy + uSnowArea.xy) / 32.0, 0.0);
-    return min(bare * CxSnowDepthM(cover, CxSnowUneven(CxSnowGroundAt(root.xy), noise, uSnowLies.y)), 0.45);
+    return min(bare * CxSnowDepthM(cover, CxSnowUneven(CxSnowGroundAt(root.xy), noise, uSnowLies.y), 0.0), 0.45);
 }
 
 void main()
