@@ -573,7 +573,7 @@ fn nobody_hangs_on_a_bone_that_he_does_not_have() {
     assert!(found.len() == 2 && found.iter().all(|f| f.1.len() == 4 && f.3.is_empty() && f.4.is_empty()), "but they shine alike: {found:?}");
 }
 
-/// A top that had its tree made before it was put on is due for sewing by itself, and has its turn after the body had it.
+/// A top that is due for sewing by itself, as one is that was taken for the body of what hangs deep down on it, has its turn after the body had it.
 #[test]
 fn what_is_put_on_does_not_take_its_seam_apart() {
     let body = Rc::new(Worn::chain(&[2, 3]).with(ring(0, &[3], 0, 1.0, [0.0, 0.0, 1.0])));

@@ -27,7 +27,7 @@ pub struct World {
     pub poses: *mut Poses,
 }
 
-/// How far up a tree its root is looked for.
+/// How far up a tree its root is looked for: as far as C# goes down one for a name (`SceneDb.PieceDepthCap`).
 const TREE_DEEP: usize = 8;
 
 impl World {

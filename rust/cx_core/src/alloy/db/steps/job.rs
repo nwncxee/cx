@@ -631,7 +631,7 @@ impl Steps {
         if self.rows[i].stitch == 0 {
             return Ok(false);
         }
-        // whoever was put on since is sewn with its wearer: by itself it would take that seam apart again
+        // (the look up a tree ends after so many steps, and who was found there may be worn himself: sewn alone he would take his own seam apart)
         let root = w.tree_root(i);
         if root != i {
             self.rows[i].stitch = 0;
