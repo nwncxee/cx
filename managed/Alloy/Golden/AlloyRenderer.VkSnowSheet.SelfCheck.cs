@@ -59,7 +59,7 @@ public sealed unsafe partial class AlloyRenderer
         var ask = new RustAlloySheetAsk { Focus = new Vector3(40f, 31f, 2f), Cover = 1f, FullM = 3f, Extent = new Vector2(80f, 80f), On = 1, View = 1, Maps = 1 };
         RustAlloySheetPlan at = default, near = default, far = default;
         bool asked = RustHost.cxrs_alloy_snow_sheet_draws(&ask) != 0 && RustHost.cxrs_alloy_snow_sheet_plan(&ask, null, 0, null, 0, &at) != 0;
-        ask.Focus.X += 0.05f;
+        ask.Focus.X += 0.03f;
         asked &= RustHost.cxrs_alloy_snow_sheet_plan(&ask, null, 0, null, 0, &near) != 0;
         ask.Focus.X += 1f;
         asked &= RustHost.cxrs_alloy_snow_sheet_plan(&ask, null, 0, null, 0, &far) != 0;
