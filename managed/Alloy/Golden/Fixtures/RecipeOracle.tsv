@@ -19,6 +19,9 @@
 # never does: a row that moves with it is a fault. To take the new rows, copy `actual.tsv` of the folder the failure names under this head.
 #
 # 2026-12-28, scene maps: texture13 and texture14 are drawn in the place of texture0 and texture1, which orc_full states with the rest.
+#
+# 2027-01-01, lying snow: CxSnowCover is a share, so 0.5 holds half the snow of open ground. Its eighths stand in the slot flags and their
+# parameter word; only the row of the switch at 0.5 moved.
 material	empty	"orc_mtr"
 fold	empty	0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 0,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 1,0,0,0 orm False feet Auto slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,0,0,0,0,0 feat 2,-1,0,0 orm False feet Auto slots 0
 material	blank lines	"orc_mtr"
@@ -344,7 +347,7 @@ fold	switches float 0	0,0,0,8.81620763e-39,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,2,0,0,
 material	switches float 1	"orc_mtr" float "CxSnowCover"=1:3f800000 float "CxRainWetness"=1:3f800000 float "CxFootprints"=1:3f800000 float "CxOrm"=1:3f800000
 fold	switches float 1	0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,5,0,0,0,0 feat 0,0,0,0 orm True feet On slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,5,0,0,0,0 feat 1,0,0,0 orm True feet On slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,5,0,0,0,0 feat 2,-1,0,0 orm True feet On slots 0
 material	switches float 0.5	"orc_mtr" float "CxSnowCover"=0.5:3f000000 float "CxRainWetness"=0.5:3f000000 float "CxFootprints"=0.5:3f000000 float "CxOrm"=0.5:3f000000
-fold	switches float 0.5	0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,2,0,0,0,0 feat 0,0,0,0 orm False feet Off slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,2,0,0,0,0 feat 1,0,0,0 orm False feet Off slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,2,0,0,0,0 feat 2,-1,0,0 orm False feet Off slots 0
+fold	switches float 0.5	0,0,0,1.50463277e-36,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,2,0,0,0,0 feat 0,0,0,0 orm False feet Off slots 4000000 | 0,0,0,1.50463277e-36,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,2,0,0,0,0 feat 1,0,0,0 orm False feet Off slots 4000000 | 0,0,0,1.50463277e-36,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,2,0,0,0,0 feat 2,-1,0,0 orm False feet Off slots 4000000
 material	switches float 3	"orc_mtr" float "CxSnowCover"=3:40400000 float "CxRainWetness"=3:40400000 float "CxFootprints"=3:40400000 float "CxOrm"=3:40400000
 fold	switches float 3	0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,9,0,0,0,0 feat 0,0,0,0 orm True feet Sand slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,9,0,0,0,0 feat 1,0,0,0 orm True feet Sand slots 0 | 0,0,0,0,0,0,0,0,-1,-1,0,-1,0,0,0,-1,-1,9,0,0,0,0 feat 2,-1,0,0 orm True feet Sand slots 0
 material	switches float 5	"orc_mtr" float "CxSnowCover"=5:40a00000 float "CxRainWetness"=5:40a00000 float "CxFootprints"=5:40a00000 float "CxOrm"=5:40a00000
