@@ -762,7 +762,7 @@ public sealed unsafe partial class ObjectSlots : ISeamProvider
             nint ishell = Facade.ObjectShell(inst);
             // The engine's reference rebuild installs no attach behaviour, so the variant goes with it.
             if (target.IsNull) AttachAt(inst, ishell, id, p, 0);
-            else AttachAt(inst, ishell, target, PartByName(target, (byte*)partName), 0);
+            else AttachAt(inst, ishell, target, PartByName(target, (byte*)partName, inst), 0);
             LookAt(id, inst);
         }
         SceneDb.Touch(id, Dirty.Tree | Dirty.Xform);

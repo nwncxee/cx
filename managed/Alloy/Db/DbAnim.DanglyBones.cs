@@ -15,14 +15,16 @@ public static unsafe partial class DbAnim
     /// <summary>Cell sizes, by log2: 2, 4, ... 64 bones.</summary>
     private const int DanglyCellClasses = 7;
 
+    private readonly struct CellBones { public ref int this[int part] => ref _skinView->Cells[part]; }
+
     /// <summary>Which cell each part holds, the free cells per size class, the slots they were cut from, and
     /// the scratch one part's solver writes before the store. One owner, so a reset is one assignment.</summary>
     private sealed class DanglyBoneState
     {
         /// <summary>The part's absolute bone index, plus one; 0 = no range.</summary>
         internal readonly int[] At = new int[SceneDb.MaxParts];
-        /// <summary>Bones the part's cell holds, 0 = none.</summary>
-        internal readonly int[] Cell = new int[SceneDb.MaxParts];
+        /// <summary>Bones the part's cell holds, 0 = none. The skins read it: a slot that is cut into cells is not theirs to give back.</summary>
+        internal readonly CellBones Cell = default;
         /// <summary>The part's largest excursion (<see cref="DanglyReach"/>), which the caster sphere's pose slack
         /// comes from.</summary>
         internal readonly float[] Reach = new float[SceneDb.MaxParts];
@@ -114,7 +116,7 @@ public static unsafe partial class DbAnim
     {
         Span<Matrix4x4> dst = AlloyRenderer.DbBoneCell(at, cell);
         int n = Math.Min(dst.Length, bones.Length);
-        for (int b = 0; b < n; b++) dst[b] = Store(bones[b]);
+        for (int b = 0; b < n; b++) dst[b] = RustHost.P18DbAnimSkinStoreAffine(in bones[b]);
     }
 
     /// <summary>Release the bone range and the joint state of every part of <paramref name="first"/>'s range:
@@ -192,6 +194,7 @@ public static unsafe partial class DbAnim
         for (int p = 0; p < SceneDb.MaxParts; p++)
         {
             if (st.Cell[p] == 0) continue;
+            st.Cell[p] = 0;
             SceneDb.PartBoneBase[p] = -1;
             _dangly.Joints[p] = null;
         }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::alloy::sims::{DANGLY_CLASS_STATIC, DANGLY_CLASS_SWING, Mat4F, QuatXyzw, Vec3F, Vec4F};
+use crate::alloy::sims::{DANGLY_CLASS_STATIC, DANGLY_CLASS_SWING, Mat4F, QuatXyzw, Vec3F};
 
 fn id_mat() -> Mat4F {
     Mat4F {
@@ -175,19 +175,12 @@ fn runs_ramp_fade_advance_rebind_and_lookat_nan_fixes() {
 // ===========================================================================
 
 #[test]
-fn skin_slots_palette_names_and_stitch_invariants() {
+fn skin_slots_palette_and_stitch_invariants() {
     // Signed overflow fix on i32::MAX bone map entry.
     assert_eq!(skin_slot_count(&[]), 0);
     assert_eq!(skin_slot_count(&[-1, -5]), 0);
     assert_eq!(skin_slot_count(&[0, 3, 2]), 4);
     assert_eq!(skin_slot_count(&[i32::MAX]), i32::MAX);
-
-    assert_eq!(skin_palette_limit(-4), 0);
-    assert_eq!(skin_palette_limit(12), 12);
-    assert_eq!(skin_palette_limit(999), ANIM_BONE_COUNT);
-
-    assert_eq!(skin_part_bone_slot(-1), -1);
-    assert_eq!(skin_part_bone_slot(skin_bone_base_from_slot(17)), 17);
 
     // Tail fill plan.
     let tp = skin_palette_tail_plan(10, 3, true, -1, 0);
@@ -197,51 +190,19 @@ fn skin_slots_palette_names_and_stitch_invariants() {
     let tp_shrink = skin_palette_tail_plan(8, 3, false, 3, 10);
     assert_eq!((tp_shrink.fill_tail, tp_shrink.fill_start, tp_shrink.fill_count), (1, 8, 56));
 
-    // SlotNodes first-writer-wins & MapNode agreement.
+    // SlotNodes first-writer-wins.
     let map = [-1, 2, 0, 2, 1];
     let mut sn = [0i32; 4];
     skin_build_slot_nodes(&map, &mut sn);
     assert_eq!(sn, [2, 4, 1, -1]);
-    for s in 0..4 {
-        assert_eq!(sn[s], skin_map_node(&map, s as i32));
-    }
 
-    // Case-insensitive bone name matching & hash.
-    assert!(skin_name_is_root(b"RoOt"));
-    assert!(!skin_name_is_root(b"root2"));
-    assert!(skin_name_eq_ascii_ci(b"Head_G", b"head_g"));
-    assert!(!skin_name_eq_ascii_ci(b"Head_G", b"head_h"));
-    assert_eq!(skin_name_hash_ci(b"Torso_B"), skin_name_hash_ci(b"torso_b"));
-
-    // Stitch budgets, pair keys, packing & out-of-palette clamping.
-    assert!(stitch_can_accept(2, 100));
-    assert!(!stitch_can_accept(1, 100));
-    assert!(!stitch_can_accept(33, 100));
-    assert!(!stitch_can_accept(4, ANIM_MAX_STITCH_VERTS + 1));
-    assert_eq!(stitch_pair_key(3, 9), stitch_pair_key(9, 3));
-    assert_ne!(stitch_part_mask_bit(0), stitch_part_mask_bit(31));
-
+    // Packing & out-of-palette clamping.
     let raw_idx = [1u16, 2, 63, 70, 5, 6, 7, 8];
     let mut packed = [0u32; 2];
     let pr = stitch_pack_bone_indices(&raw_idx, &mut packed);
     assert_eq!(pr, StitchPackResult { written: 2, clamped_indices: 1 });
     assert_eq!(packed[0], 1 | (2 << 8) | (63 << 16) | (0 << 24));
     assert_eq!(packed[1], 5 | (6 << 8) | (7 << 16) | (8 << 24));
-
-    // Weave influences NaN weight & negative bone part filtering.
-    let mut slots = [0u16; 4];
-    let mut wgts = [0.0f32; 4];
-    let cnt = weave_normalize_influences(
-        Vec4F { x: f32::NAN, y: 0.25, z: 0.75, w: 0.5 },
-        [0, 1, 2, 3],
-        &[10, 11, 12, -1],
-        0b1111,
-        &mut slots,
-        &mut wgts,
-    );
-    assert_eq!(cnt, 2);
-    assert_eq!(slots[..2], [1, 2]);
-    assert!((wgts[0] - 0.25).abs() < 1e-6 && (wgts[1] - 0.75).abs() < 1e-6);
 
     // Cell key NaN-safe + store affine.
     assert_eq!(stitch_cell_key_f32(Vec3F { x: f32::NAN, y: 0.0, z: 0.0 }, 0.0, 0.0, 0.0), 0);

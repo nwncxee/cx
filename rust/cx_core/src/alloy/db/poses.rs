@@ -284,6 +284,20 @@ impl Poses {
         true
     }
 
+    /// Whose `slot` is, [`NOBODY`] for a free one and one there is no room for.
+    pub fn owner_of(&self, slot: usize) -> i32 {
+        self.owner.get(slot).copied().unwrap_or(NOBODY)
+    }
+
+    /// Where the pose of `slot` is solved, which is published with the next [`Self::pose`]. `None` when there is no room for it.
+    pub fn solve(&mut self, slot: usize) -> Option<&mut Palette> {
+        if slot >= self.solved.len() && !self.solvable(slot.checked_add(1)?) {
+            return None;
+        }
+        *self.changed[slot / 64].get_mut() |= 1 << (slot % 64);
+        Some(self.solved.0[slot].get_mut())
+    }
+
     /// Room to solve a pose into the first `slots`. A slot past the pair's room has none.
     pub fn solvable(&mut self, slots: usize) -> bool {
         if slots <= self.solved.len() {

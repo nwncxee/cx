@@ -3,7 +3,8 @@
 use super::runs::{Play, Playing};
 use super::step::{Advancing, Stepping};
 use super::world::index;
-use super::{Steps, Told, Wait, World, ask, part, told};
+use super::{Sewing, Steps, Told, Wait, World, ask, part};
+use crate::alloy::db::skins::Need;
 use crate::alloy::db::posing::{Maths, ask as pose_ask};
 use crate::alloy::db::transforms::{Looks, V3, ask as xform_ask, cause, event, flag, how};
 
@@ -101,6 +102,9 @@ pub(super) struct Alone {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Skinning {
     k: usize,
+    /// Where the list ended when this turn began, and how many turns there were.
+    end: usize,
+    turns: u32,
     i: usize,
     at: SkinAt,
 }
@@ -113,7 +117,9 @@ enum SkinAt {
 }
 
 impl Skinning {
-    const NEW: Self = Self { k: 0, i: 0, at: SkinAt::Next };
+    const NEW: Self = Self { k: 0, end: 0, turns: 0, i: 0, at: SkinAt::Next };
+    /// What moves by its own skins being laid would come again and again: after so many turns the rest waits for the next frame.
+    const TURNS: u32 = if cfg!(miri) { 4 } else { 16 };
 }
 
 impl Steps {
@@ -147,6 +153,7 @@ impl Steps {
             // SAFETY: the caller's.
             gate.light(by.lit_focus, by.lit_far, (0..n).map(|k| unsafe { (by.lit_pos.add(k).read(), by.lit_reach.add(k).read()) }));
         }
+        self.sewing = Sewing { counts: world, ..Sewing::default() };
         let levels = (world && by.eye_known != 0).then_some((by.levels != 0, by.level_reach, by.level_band));
         let walk = Walking { scene: by.scene, dt: by.dt, interface: by.interface, world, k: self.active.len(), i: 0, at: WalkAt::Next, eye: by.eye, levels };
         self.jobs.push(Job::Walk(walk));
@@ -257,6 +264,8 @@ impl Steps {
 
     /// A call of C# is given up, which something threw out of: whatever began since there were `depth` jobs.
     pub fn drop_to(&mut self, w: &World, depth: i32) {
+        self.laying = None;
+        w.skin().asks_anew();
         while self.jobs.len() > usize::try_from(depth).unwrap_or(0) {
             match self.jobs.pop() {
                 Some(Job::Call(wait)) => self.wait = wait,
@@ -338,7 +347,10 @@ impl Steps {
     /// What `job` holds is let go, whether it came to its end or not.
     fn ends(&mut self, w: &World, job: &Job) {
         match job {
-            Job::Walk(_) => self.rate_end(w),
+            Job::Walk(_) => {
+                self.rate_end(w);
+                self.sewing.counts = false;
+            }
             Job::Alone(j) if j.at == WalkAt::Stepped => self.alone_ends(w, j),
             Job::Advance(j) => {
                 self.clips.let_go(j.clip);
@@ -464,7 +476,7 @@ impl Steps {
                         return Flow::Asks(what);
                     }
                 }
-                WalkAt::Composed if self.urgent => return Flow::Asks(ask::SKINS),
+                WalkAt::Composed if self.urgent => return Flow::Asks(ask::TOLD),
                 WalkAt::Composed => {
                     j.at = WalkAt::Skinned;
                     if !self.skins.is_empty() {
@@ -514,7 +526,14 @@ impl Steps {
         loop {
             match j.at {
                 SkinAt::Next => {
-                    // (what is composed meanwhile comes behind)
+                    // (what is composed meanwhile comes behind, in the next turn)
+                    if j.k >= j.end {
+                        if j.turns == Skinning::TURNS || j.k >= self.skins.len() {
+                            self.skins.drain(..j.k.min(self.skins.len()));
+                            return Ok(());
+                        }
+                        (j.end, j.turns) = (self.skins.len(), j.turns + 1);
+                    }
                     let Some(&i) = self.skins.get(j.k) else {
                         self.skins.clear();
                         return Ok(());
@@ -533,7 +552,7 @@ impl Steps {
                     }
                 }
                 SkinAt::Carried => {
-                    self.skin_tree(w, j.i);
+                    self.skin_tree(j.i, w);
                     j.at = SkinAt::Tree;
                 }
                 SkinAt::Tree => {
@@ -544,25 +563,40 @@ impl Steps {
         }
     }
 
-    /// The skins of object `i`, then in [`Self::skin_pieces`] those of the pieces of its tree, whose bones are its parts.
-    pub(super) fn skin_tree(&mut self, w: &World, i: usize) {
-        self.skin_one(i);
+    /// The skins of object `i`, then those of the pieces of its tree, whose bones are its parts: all of them in [`Self::skin_pieces`].
+    pub(super) fn skin_tree(&mut self, i: usize, w: &World) {
+        self.laying = Some((i, 0));
         self.piece = None;
         self.pieces.clear();
         self.pieces.push(w.p.links().pieces(i as u32));
     }
 
-    fn skin_one(&mut self, i: usize) {
-        if self.rows[i].skin != 0 {
-            self.tell(told::SKIN, i, [0.0; 3], [0.0; 3]);
+    /// Lays the skins over their bones that are under way, from where that was left.
+    #[inline]
+    fn lay(&mut self, w: &World) -> Result<(), i32> {
+        if let Some((i, k)) = &mut self.laying
+            && self.rows[*i].skin != 0
+            && let Err(need) = w.skin().lay(w, *i, k)
+        {
+            return Err(self.wants(w, need));
         }
+        self.laying = None;
+        Ok(())
     }
 
-    /// Those of the pieces that are left. A piece that hangs on another that far down has none of its own.
+    /// C# is asked what a model says of its bones.
+    pub(super) fn wants(&mut self, w: &World, need: Need) -> i32 {
+        w.skin().wants(need);
+        (self.head.ask.id, self.head.ask.clip, self.head.ask.which) = (need.model, need.part, need.obj);
+        ask::BONES
+    }
+
+    /// Those that are left. A piece that hangs on another that far down has none of its own.
     pub(super) fn skin_pieces(&mut self, w: &World) -> Result<(), i32> {
         const DEEP: usize = 4;
+        self.lay(w)?;
         if let Some(c) = self.piece.take() {
-            self.piece_composed(w, c);
+            self.piece_composed(w, c)?;
         }
         while let Some(walk) = self.pieces.last_mut() {
             let Some(c) = walk.step(&mut w.p.links()) else {
@@ -578,13 +612,67 @@ impl Steps {
                 self.one(w, c, cause::OTHER, how::IF_STALE)?;
                 self.piece = None;
             }
-            self.piece_composed(w, c);
+            self.piece_composed(w, c)?;
         }
         Ok(())
     }
 
-    fn piece_composed(&mut self, w: &World, c: usize) {
+    fn piece_composed(&mut self, w: &World, c: usize) -> Result<(), i32> {
         w.unflag(c, flag::SKIN_DUE);
-        self.skin_one(c);
+        self.laying = Some((c, 0));
+        self.lay(w)
+    }
+
+    // ---- seams ----
+
+    /// Sews what object `id` wears together, if that is due and there is time for it. Whether it did; or what C# is asked, [`ask::SEWN`] when there are
+    /// pieces to draw and [`Self::sewn`] is the next.
+    pub(super) fn sew(&mut self, w: &World, id: u32) -> Result<bool, i32> {
+        let i = index(id);
+        if self.rows[i].stitch == 0 {
+            return Ok(false);
+        }
+        // (the look up a tree ends after so many steps, and who was found there may be worn himself: sewn alone he would take his own seam apart)
+        let root = w.tree_root(i);
+        if root != i {
+            self.rows[i].stitch = 0;
+            self.sew_due(w, w.x.objects().id_at(root));
+            return Ok(false);
+        }
+        let s = &mut self.sewing;
+        let skins = w.skin();
+        if s.counts && s.n > 0 && s.took >= skins.budget_ns() {
+            skins.defers();
+            self.active_add(i);
+            return Ok(false);
+        }
+        s.since = if s.counts { (self.clock)() } else { 0 };
+        match skins.sew(w, id) {
+            Err(need) => Err(self.wants(w, need)),
+            Ok(pieces) => {
+                self.rows[i].stitch = 0;
+                if pieces {
+                    self.head.ask.id = id;
+                    return Err(ask::SEWN);
+                }
+                self.sewed(w, id);
+                Ok(true)
+            }
+        }
+    }
+
+    /// C# has the pieces that came of it.
+    pub(super) fn sewn(&mut self, w: &World, id: u32) {
+        w.skin().sewn(w, id);
+        self.sewed(w, id);
+    }
+
+    fn sewed(&mut self, _w: &World, _id: u32) {
+        #[cfg(test)]
+        _w.skin().done.push((index(_id), true));
+        let s = &mut self.sewing;
+        if s.counts {
+            (s.took, s.n) = (s.took + (self.clock)() - s.since, s.n + 1);
+        }
     }
 }

@@ -118,7 +118,9 @@ internal static unsafe partial class EmitterModels
     /// <summary>Says anew what <paramref name="m"/> says. A model never changes once it was read; those that a check makes do.</summary>
     internal static void Restate(ModelDef m)
     {
-        if (Lives(m.EmitterRow)) State(m, m.EmitterRow);
+        if (!Lives(m.EmitterRow)) return;
+        State(m, m.EmitterRow);
+        DbAnim.BonesForgotten(m.EmitterRow);
     }
 
     private static uint State(ModelDef m, uint id)

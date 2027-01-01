@@ -5,7 +5,6 @@
 1 managed/Alloy/CreatureParity.cs
 1 managed/Alloy/Db/DbAnim.Pose.cs
 1 managed/Alloy/Db/DbAnim.SelfCheck.Skin.cs
-6 managed/Alloy/Db/DbAnim.Weave.cs
 3 managed/Alloy/Db/DbEmitterChannels.cs
 4 managed/Alloy/Db/DbGui.cs
 1 managed/Alloy/Db/DbInputs.Flicker.cs

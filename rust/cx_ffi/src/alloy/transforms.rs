@@ -116,6 +116,14 @@ pub unsafe extern "C" fn cxrs_xforms_let_go(t: *mut Transforms, i: i32) {
     }
 }
 
+/// Whether `piece` is object `i` or hangs on it: see [`Xforms::hangs_on`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_xforms_hangs_on(t: *const Transforms, piece: u32, i: i32, up: u32) -> u8 {
+    // SAFETY: the module's.
+    let t = unsafe { &*t };
+    row(t, i).map_or(0, |i| u8::from(Xforms::hangs_on(&t.world, piece, i, up)))
+}
+
 /// Object `i` has another tree than the `n` parts from `first` on: see [`Xforms::new_tree`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_xforms_new_tree(t: *mut Transforms, i: i32, first: i32, n: i32) {

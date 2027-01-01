@@ -18,6 +18,7 @@ public static unsafe partial class DbAnim
     private static void ComposePending(DbId then = default)
     {
         int depth = _steps.Head->Depth;
+        _skinView->Quiet = StagePool.Quiet;
         Heard(cxrs_steps_pending(_stepper, GuiScaleNow(), then.Value), depth);
     }
 

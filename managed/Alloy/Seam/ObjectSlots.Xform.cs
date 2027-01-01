@@ -277,11 +277,13 @@ public sealed unsafe partial class ObjectSlots
     /// <summary>The part index in <see cref="SceneDb.Parts"/> whose node is named <paramref name="name"/>, or
     /// -1. <c>Gob::GetPart</c> @0x43c630 matches <c>"root"</c> case-insensitively to the root and otherwise
     /// runs <c>FindPart</c> over LOD 0's tree only, so the seam searches the object's one part range. Matches
-    /// the engine's NUL-terminated bytes directly: it is called every update, so it may not allocate.</summary>
-    internal static int PartByName(DbId obj, byte* name) => PartByName(obj, name, 0);
+    /// the engine's NUL-terminated bytes directly: it is called every update, so it may not allocate.
+    /// Who <paramref name="rider"/> is to be put on that part is neither found himself, nor is what hangs on him: nobody rides on
+    /// his own node, and the game never saw those when it put him there.</summary>
+    internal static int PartByName(DbId obj, byte* name, DbId rider = default) => PartByName(obj, name, rider, obj, 0);
 
-    /// <inheritdoc cref="PartByName(DbId, byte*)"/>
-    private static int PartByName(DbId obj, byte* name, int depth)
+    /// <inheritdoc cref="PartByName(DbId, byte*, DbId)"/>
+    private static int PartByName(DbId obj, byte* name, DbId rider, DbId top, int depth)
     {
         if (depth >= SceneDb.PieceDepthCap || !SceneDb.Objects.Valid(obj)) return -1;
         int first = SceneDb.ObjPartFirst[obj.Index], count = SceneDb.ObjPartCount[obj.Index];
@@ -292,13 +294,16 @@ public sealed unsafe partial class ObjectSlots
             ModelDef? m = SceneDb.PartModel[p];
             if (m == null) continue;
             int n = SceneDb.PartNode[p];
-            if ((uint)n < (uint)m.Nodes.Length && AsciiEq(name, m.Nodes[n].Name)) return p;
+            if ((uint)n >= (uint)m.Nodes.Length || !AsciiEq(name, m.Nodes[n].Name)) continue;
+            if (rider.IsNull || depth == 0 || !DbAnim.HangsOn(obj, rider, top)) return p;
+            break;
         }
         // Not in the object's own range: a composed body part (Gob::Append) keeps its own range, and the
         // game addresses the whole composition by name.
         foreach (DbId c in SceneDb.Pieces(obj))
         {
-            int p = PartByName(c, name, depth + 1);
+            if (!rider.IsNull && c.Value == rider.Value) continue;
+            int p = PartByName(c, name, rider, top, depth + 1);
             if (p >= 0) return p;
         }
         return -1;
@@ -325,10 +330,10 @@ public sealed unsafe partial class ObjectSlots
     /// <c>Gob::Append</c> anchors a piece on a node an earlier piece brought (a forearm under a bicep), and a
     /// tree change re-anchors each rider by the node name it first attached to, wherever that node lives.
     /// Two overloads of one question must not give two answers.</summary>
-    internal static int PartByName(DbId obj, string? name) => PartByName(obj, name, 0);
+    internal static int PartByName(DbId obj, string? name, DbId rider = default) => PartByName(obj, name, rider, obj, 0);
 
-    /// <inheritdoc cref="PartByName(DbId, string?)"/>
-    private static int PartByName(DbId obj, string? name, int depth)
+    /// <inheritdoc cref="PartByName(DbId, string?, DbId)"/>
+    private static int PartByName(DbId obj, string? name, DbId rider, DbId top, int depth)
     {
         if (depth >= SceneDb.PieceDepthCap || !SceneDb.Objects.Valid(obj)) return -1;
         int first = SceneDb.ObjPartFirst[obj.Index], count = SceneDb.ObjPartCount[obj.Index];
@@ -339,12 +344,14 @@ public sealed unsafe partial class ObjectSlots
             ModelDef? m = SceneDb.PartModel[p];
             if (m == null) continue;
             int n = SceneDb.PartNode[p];
-            if ((uint)n < (uint)m.Nodes.Length
-                && string.Equals(m.Nodes[n].Name, name, StringComparison.OrdinalIgnoreCase)) return p;
+            if ((uint)n >= (uint)m.Nodes.Length || !string.Equals(m.Nodes[n].Name, name, StringComparison.OrdinalIgnoreCase)) continue;
+            if (rider.IsNull || depth == 0 || !DbAnim.HangsOn(obj, rider, top)) return p;
+            break;
         }
         foreach (DbId c in SceneDb.Pieces(obj))
         {
-            int p = PartByName(c, name, depth + 1);
+            if (!rider.IsNull && c.Value == rider.Value) continue;
+            int p = PartByName(c, name, rider, top, depth + 1);
             if (p >= 0) return p;
         }
         return -1;

@@ -2,6 +2,7 @@
 
 use super::*;
 use run_flag::{LOOP, NO_FADE_IN};
+use crate::alloy::db::poses::{BONES, Palette};
 
 fn events(t: &mut Town) -> Vec<(u32, i32)> {
     t.taken().into_iter().filter_map(|h| if let Heard::Event(id, _, which) = h { Some((id, which)) } else { None }).collect()
@@ -136,7 +137,7 @@ fn a_step_asks_in_the_games_order() {
     t.step(id, FRAME);
     assert_eq!(t.taken(), [Heard::Behaviour(id, FRAME), Heard::Before(id), Heard::Aim(id), Heard::After(id), Heard::Cloth(id), Heard::Stitch(id)]);
     t.s.head.layer = layer::RESTS;
-    t.s.rows[index(id)].anim_at = 0;
+    (t.s.rows[index(id)].anim_at, t.s.rows[index(id)].stitch) = (0, 1);
     t.step(id, FRAME);
     assert_eq!(t.taken(), [Heard::Behaviour(id, FRAME), Heard::Aim(id), Heard::Cloth(id), Heard::Stitch(id)], "who has nothing to correct is not asked");
     t.check();
@@ -199,6 +200,33 @@ fn a_call_that_is_given_up_leaves_nothing_behind() {
     t.check();
 }
 
+/// The same where C# throws as it is asked what a model says of its bones, which is in the middle of a skin.
+#[test]
+fn a_skin_that_is_given_up_is_not_gone_on_with() {
+    let mut t = Town::new(8, 32);
+    let (man, hat) = (t.make([0.0; 3], 2), t.make([0.0; 3], 3));
+    t.wear(hat, man, 1);
+    for of in [man, hat] {
+        t.skinned(man, of == man);
+        t.skinned(hat, of == hat);
+        for id in [man, hat] {
+            t.x.moved(id, 1);
+        }
+        let (w, by) = (t.w(), t.input());
+        // SAFETY: it has no lamps.
+        let mut what = unsafe { t.s.animate::<Std>(&w, &by) };
+        while what != ask::BONES {
+            assert!(what != ask::NOTHING, "a skin is laid");
+            what = t.s.answered::<Std>(&w);
+        }
+        t.s.drop_to(&w, 0);
+        assert!(w.skin().ask(&w, t.x.part(of, 0), &mut Palette([0; BONES * 16])).is_err(), "what was asked for then is asked for again");
+        t.check();
+    }
+    t.frame(FRAME);
+    t.check();
+}
+
 /// What the wind and the mist hear of: from where to where, once, and nothing of one that is new.
 #[test]
 fn who_moves_is_told_of_to_wind_and_mist() {
@@ -240,10 +268,10 @@ fn skins_go_with_the_body_that_wears_them() {
     t.frame(FRAME);
     t.heard.clear();
     t.frame(FRAME);
-    assert!(t.told(told::SKIN).is_empty());
+    assert!(t.told(LAID).is_empty());
     t.play(body, a, LOOP | NO_FADE_IN);
     t.frame(FRAME);
-    assert_eq!(t.told(told::SKIN), [index(cloak)]);
+    assert_eq!(t.told(LAID), [index(cloak)]);
     t.stop(body);
     t.frame(FRAME);
     t.heard.clear();
@@ -251,7 +279,7 @@ fn skins_go_with_the_body_that_wears_them() {
     let w = t.w();
     t.s.moved(&w, index(other));
     t.frame(FRAME);
-    assert_eq!(t.told(told::SKIN), [index(other)]);
+    assert_eq!(t.told(LAID), [index(other)]);
     assert_eq!(t.s.skins_owed(), 0);
     t.check();
 }
@@ -298,7 +326,7 @@ fn a_box_beyond_measure_is_heard_of_at_once() {
         let mut what = unsafe { t.s.animate::<Std>(&w, &by) };
         let mut n = 0;
         while what != ask::NOTHING {
-            n += i32::from(what == ask::SKINS);
+            n += i32::from(what == ask::TOLD);
             let w = t.w();
             what = t.s.answered::<Std>(&w);
         }
@@ -413,24 +441,23 @@ fn skins_are_laid_in_their_turn() {
     }
     t.taken();
     t.frame(0.25);
-    let heard: Vec<Heard> = t.heard.iter().filter(|h| matches!(h, Heard::Event(..) | Heard::Told(told::SKIN, _))).copied().collect();
-    let of = |id: u32| [Heard::Event(id, a, EVENT_KEY), Heard::Told(told::SKIN, index(id))];
+    let heard: Vec<Heard> = t.heard.iter().filter(|h| matches!(h, Heard::Event(..) | Heard::Told(LAID, _))).copied().collect();
+    let of = |id: u32| [Heard::Event(id, a, EVENT_KEY), Heard::Told(LAID, index(id))];
     assert_eq!(heard, [of(all[1]), of(all[0])].concat());
     assert!(!t.heard.iter().any(|h| matches!(h, Heard::Lines(_))), "that is for panels");
     let was = t.stops;
     t.frame(FRAME);
-    assert_eq!(t.stops - was, 2, "also when there is nothing to hear");
+    assert_eq!(t.stops, was, "and nobody is asked for it");
     assert_eq!(t.x.w.objects().dirty_at(index(all[0])), 0, "the frame took what was marked");
     t.step(all[0], 0.25);
     t.stop(all[0]);
     t.frame(FRAME);
-    t.s.rows[index(all[0])].stitch = 1;
     for sews in [false, true] {
-        t.sews = sews;
+        t.s.rows[index(all[0])].stitch = u8::from(sews);
         t.s.rows[index(all[0])].anim_at = 0;
         t.heard.clear();
         t.step(all[0], FRAME);
-        assert_eq!(t.told(told::SKIN).len(), usize::from(sews));
+        assert_eq!(t.told(LAID).len(), usize::from(sews));
     }
 }
 
@@ -457,7 +484,7 @@ fn skins_of_pieces_on_pieces() {
     let w = t.w();
     t.s.moved(&w, index(body));
     t.frame(FRAME);
-    assert_eq!(t.told(told::SKIN), [body, all[1], beside, all[2], all[3], all[4]].map(index));
+    assert_eq!(t.told(LAID), [body, all[1], beside, all[2], all[3], all[4]].map(index));
     t.check();
 }
 
@@ -487,7 +514,7 @@ fn skins_that_are_owed_are_laid_at_the_end() {
         t.s.active_remove(index(body));
         assert_eq!(t.s.skins_owed(), 4);
         t.calls(|s, w| s.settle::<Std>(w, 1.0));
-        let mut laid = t.told(told::SKIN);
+        let mut laid = t.told(LAID);
         laid.dedup();
         laid.sort_unstable();
         laid.dedup();
@@ -607,4 +634,89 @@ fn a_layer_that_rests_is_as_one_that_says_no() {
         assert_eq!(asked, rests);
         assert!(asked.0.windows(2).any(|w| w[0] != w[1]), "something moved");
     }
+}
+
+/// A tree that changed is asked for the node a piece hung on, and the piece itself may be the only one left that has one of that name.
+#[test]
+fn a_piece_on_its_own_part_stays_where_it_is() {
+    let mut t = Town::new(8, 32);
+    let (man, hat) = (t.make([1.0, 0.0, 0.0], 2), t.make([0.0; 3], 2));
+    t.wear(hat, man, 1);
+    t.skinned(man, true);
+    t.skinned(hat, true);
+    t.frame(FRAME);
+    let (at, own) = (t.x.at(hat), t.x.part(hat, 1));
+    t.x.set(t.x.w.obj_attach_part, index(hat), own as i32);
+    // larger than the piece is, so that it would be of another size whenever it was put there
+    t.x.set(t.x.w.part_scale, own, 2.0);
+    t.x.goes(man, [5.0, 0.0, 0.0]);
+    t.x.moved(hat, 1);
+    for _ in 0..3 {
+        t.frame(FRAME);
+    }
+    assert_eq!((t.x.at(hat), t.s.skins_owed()), (at, 0));
+    assert!(t.x.x.head.no_part > 0 && t.x.x.head.rings == 0);
+}
+
+/// The same by way of another piece.
+#[test]
+fn pieces_that_hang_on_each_other_stay_where_they_are() {
+    let mut t = Town::new(8, 32);
+    let (man, a, b) = (t.make([1.0, 0.0, 0.0], 2), t.make([0.0; 3], 2), t.make([0.0; 3], 2));
+    for id in [a, b] {
+        t.wear(id, man, 1);
+        t.skinned(id, true);
+        t.x.set(t.x.w.part_scale, t.x.part(id, 1), 2.0);
+    }
+    t.skinned(man, true);
+    t.frame(FRAME);
+    let at = [t.x.at(a), t.x.at(b)];
+    for (id, on) in [(a, b), (b, a)] {
+        t.x.set(t.x.w.obj_attach_part, index(id), t.x.part(on, 1) as i32);
+        t.x.moved(id, 1);
+    }
+    t.frame(FRAME);
+    assert_eq!([t.x.at(a), t.x.at(b)], at);
+}
+
+/// Who rides one of those has nothing to do with that: he is on his part, wherever it stays.
+#[test]
+fn who_rides_a_piece_in_a_ring_has_his_place() {
+    let mut t = Town::new(8, 32);
+    let (man, a, b) = (t.make([1.0, 0.0, 0.0], 2), t.make([0.0; 3], 2), t.make([0.0; 3], 2));
+    let c = t.make([0.0; 3], 2);
+    t.wear(a, man, 1);
+    t.wear(b, man, 1);
+    t.frame(FRAME);
+    for (id, on) in [(a, b), (b, a)] {
+        t.x.set(t.x.w.obj_attach_part, index(id), t.x.part(on, 1) as i32);
+        t.x.moved(id, 1);
+    }
+    t.wear(c, man, 1);
+    t.x.set(t.x.w.obj_attach_part, index(c), t.x.part(a, 1) as i32);
+    t.frame(FRAME);
+    let on = crate::alloy::db::transforms::math::place_of(&t.x.w.part_world(t.x.part(a, 1)));
+    assert!(on != [0.0; 3] && t.x.at(c) == on, "{:?} on {on:?}", t.x.at(c));
+}
+
+/// A piece that is put on what it wears itself is of another size, and elsewhere, whenever it was composed: it is left for the next frame at some time.
+#[test]
+fn a_ring_of_wearers_ends_the_frame() {
+    let mut t = Town::new(8, 32);
+    let of = [0.0, 1.0, 2.0].map(|x| t.make([x, 0.0, 0.0], 2));
+    for id in of {
+        t.skinned(id, true);
+        t.x.set(t.x.w.part_scale, t.x.part(id, 1), 1.1);
+    }
+    t.wear(of[1], of[0], 1);
+    t.wear(of[2], of[1], 1);
+    t.frame(FRAME);
+    t.x.rides(of[1], of[2], 1, 0);
+    t.x.moved(of[1], 1);
+    t.frame(FRAME);
+    assert!(t.x.x.head.rings > 0 && t.s.skins_owed() > 0);
+    // and out of it again
+    t.x.rides(of[1], of[0], 1, 0);
+    t.frame(FRAME);
+    assert_eq!(t.s.skins_owed(), 0);
 }

@@ -69,6 +69,8 @@ pub mod stage;
 #[cfg(not(verus_keep_ghost))]
 pub mod stand_in;
 #[cfg(not(verus_keep_ghost))]
+pub mod skins;
+#[cfg(not(verus_keep_ghost))]
 pub mod steps;
 #[cfg(not(verus_keep_ghost))]
 pub mod transforms;

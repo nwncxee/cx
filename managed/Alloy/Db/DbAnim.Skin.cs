@@ -1,76 +1,205 @@
-using CX.Engine;
 using System;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using CX.Alloy.Mdl;
 using CX.Framework;
 
 namespace CX.Alloy.Db;
 
-/// <summary>The skin palettes: <c>SkinDef</c>'s bind arrays plus the DB pose columns into 64-bone matrices,
-/// written straight into the renderer's bone stage. Transcribed from <c>RenderSkinned</c> @0x482c70,
-/// <c>GatherBones</c> @0x482b10 and the matrix half of <c>ExecuteSkinGPU</c> @0x482800, with the part-tree
-/// walk replaced by a column walk. Buffer layout: <c>Db/DbPose.LAYOUT.md</c>.</summary>
+/// <summary>Which bone moves which vertex, whose half in Rust is <c>cx_core::alloy::db::skins</c>: the 64-bone matrices a skinned part is drawn with,
+/// where its bones were found, and what a creature wears sewn together. What the engine does instead is <c>RenderSkinned</c> @0x482c70,
+/// <c>GatherBones</c> @0x482b10 and the matrix half of <c>ExecuteSkinGPU</c> @0x482800. Buffer layout: <c>Db/DbPose.LAYOUT.md</c>.</summary>
 public static unsafe partial class DbAnim
 {
     /// <summary>Bone slots a palette addresses: the renderer's own stride, not a second copy of it.</summary>
     private const int BoneCount = AlloyRenderer.BoneCount;
-    private static int _skinned, _skinNoBind, _skinNoSlot;
-    private static bool _skinNoSlotSaid;
 
-    /// <summary>Solve every skinned part of <paramref name="obj"/> into the renderer's bone stage and name the
-    /// slot in <see cref="SceneDb.PartBoneBase"/>. Called at the end of the object's step, after the pose and
-    /// the compose, because a palette is composed world matrices read back.</summary>
-    private static void SkinObject(DbId obj)
+    /// <summary>A bone's name: another number for another spelling, and the one all have in common who differ in case alone. Both 0 for none.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SkinName { public uint Spelt, Same; }
+
+    /// <summary>So many of something, where they lie.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SkinMany
     {
-        int i = obj.Index;
-        // Same tree fact: a rigid object has no palette to solve, and finding that out used to cost a walk of
-        // its whole part range on every step it moved.
-        if (!_hasSkin[i]) return;
-        int first = SceneDb.ObjPartFirst[i], n = SceneDb.ObjPartCount[i];
-        for (int k = 0; k < n; k++)
+        public void* At;
+        public int N;
+
+        public readonly ReadOnlySpan<T> Of<T>() where T : unmanaged => new(At, N);
+
+        /// <summary>Values that do not move; whoever is handed this knows how long they are kept.</summary>
+        public static SkinMany In<T>(ReadOnlySpan<T> v) where T : unmanaged => new() { At = Unsafe.AsPointer(ref MemoryMarshal.GetReference(v)), N = v.Length };
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SkinNode { public int Parent; public SkinName Name; public float Scale; public Quaternion Turn; public Vector3 Place; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SkinFound { public uint Same; public int Node; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SkinMesh { public SkinMany Places, Normals, Tangents, Weights, Bones; }
+
+    /// <summary>A bind that a file may leave out.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SkinStated { public int There; public Matrix4x4 Bind; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SkinIn { public int Node, ByNode; public SkinMany Nodes, Names, Turns, Places, Binds; public int Drawn; public SkinMesh Mesh; }
+
+    /// <summary>A model whose bones are to be stated: that of <see cref="Part"/>, or of <see cref="Obj"/> when that is below 0.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SkinNeed { public uint Model; public int Part, Obj; }
+
+    private enum SkinSays { Nothing, Unsewn, Lost, NoSlot, Sewn, ManyParts, ManyVertices, Unread }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SkinTold { public SkinSays What; public int Part, Obj; public uint Name; public int Healed, Pairs, Gaps, Lines, Edges; public float Angle; }
+
+    /// <summary>A piece that came of sewing, whose numbers are good until it is answered; those it has none of are the model's.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SkinPiece { public int Part, Held; public SkinMany Normals, Tangents, Weights, Bones, Names, Binds; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SkinView
+    {
+        /// <summary>By object, how often its tree was made anew.</summary>
+        public int* Trees;
+        /// <summary>By part, <see cref="DanglyBoneState.Cell"/>.</summary>
+        public int* Cells;
+        public SkinTold* Told;
+        public SkinPiece* Sewn;
+        public int ToldN, SewnN;
+        /// <summary>How long a frame may sew once it has sewn somebody.</summary>
+        public long BudgetNs;
+        public int Palettes, NoBind, NoSlot, LostSaid, SewnSaid, NoSlotSaid;
+        public long Named, Lost, Creatures, Vertices, Refused, Deferred;
+        /// <summary>No stage worker may be reading the palettes.</summary>
+        public bool Quiet;
+        public byte Pad0, Pad1, Pad2, Pad3, Pad4, Pad5, Pad6;
+    }
+
+    [DllImport("cxrs")] private static extern IntPtr cxrs_skins_new(SkinView** view, int* layout, int n);
+    [DllImport("cxrs")] private static extern void cxrs_skins_state(IntPtr s, uint model, SkinMany nodes, SkinMany found, SkinMany skins);
+    [DllImport("cxrs")] private static extern void cxrs_skins_forget(IntPtr s, uint model);
+    [DllImport("cxrs")] private static extern int cxrs_skins_ask(IntPtr t, int part, BonePalette* to, SkinNeed* need);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_skins_heard(IntPtr s);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_skins_tree(IntPtr s, int i);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_skins_unsew(IntPtr s, int part);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_skins_bare(IntPtr t, int part);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_skins_bone_at(IntPtr s, int part, int slot, Matrix4x4* bind);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_steps_sew_due(IntPtr t, DbId obj);
+
+    private static IntPtr OpenSkins(out SkinView* view)
+    {
+        SkinName a; SkinNode n; SkinFound f; SkinMany m; SkinMesh h; SkinStated d; SkinIn i; SkinNeed e; SkinTold t; SkinPiece p; SkinView v;
+        ReadOnlySpan<int> layout =
+        [
+            sizeof(SkinName), Lies(&a, &a.Spelt), Lies(&a, &a.Same),
+            sizeof(SkinNode), Lies(&n, &n.Parent), Lies(&n, &n.Name), Lies(&n, &n.Scale), Lies(&n, &n.Turn), Lies(&n, &n.Place),
+            sizeof(SkinFound), Lies(&f, &f.Same), Lies(&f, &f.Node),
+            sizeof(SkinMany), Lies(&m, &m.At), Lies(&m, &m.N),
+            sizeof(SkinMesh), Lies(&h, &h.Places), Lies(&h, &h.Normals), Lies(&h, &h.Tangents), Lies(&h, &h.Weights), Lies(&h, &h.Bones),
+            sizeof(SkinStated), Lies(&d, &d.There), Lies(&d, &d.Bind),
+            sizeof(SkinIn), Lies(&i, &i.Node), Lies(&i, &i.ByNode), Lies(&i, &i.Nodes), Lies(&i, &i.Names), Lies(&i, &i.Turns), Lies(&i, &i.Places), Lies(&i, &i.Binds), Lies(&i, &i.Drawn),
+            Lies(&i, &i.Mesh),
+            sizeof(SkinNeed), Lies(&e, &e.Model), Lies(&e, &e.Part), Lies(&e, &e.Obj),
+            sizeof(SkinTold), Lies(&t, &t.What), Lies(&t, &t.Part), Lies(&t, &t.Obj), Lies(&t, &t.Name), Lies(&t, &t.Healed), Lies(&t, &t.Pairs), Lies(&t, &t.Gaps), Lies(&t, &t.Lines),
+            Lies(&t, &t.Edges), Lies(&t, &t.Angle),
+            sizeof(SkinPiece), Lies(&p, &p.Part), Lies(&p, &p.Held), Lies(&p, &p.Normals), Lies(&p, &p.Tangents), Lies(&p, &p.Weights), Lies(&p, &p.Bones), Lies(&p, &p.Names), Lies(&p, &p.Binds),
+            sizeof(SkinView), Lies(&v, &v.Trees), Lies(&v, &v.Cells), Lies(&v, &v.Told), Lies(&v, &v.Sewn), Lies(&v, &v.ToldN), Lies(&v, &v.SewnN), Lies(&v, &v.BudgetNs), Lies(&v, &v.Palettes), Lies(&v, &v.NoBind),
+            Lies(&v, &v.NoSlot), Lies(&v, &v.LostSaid), Lies(&v, &v.SewnSaid), Lies(&v, &v.NoSlotSaid), Lies(&v, &v.Named), Lies(&v, &v.Lost), Lies(&v, &v.Creatures), Lies(&v, &v.Vertices),
+            Lies(&v, &v.Refused), Lies(&v, &v.Deferred), Lies(&v, &v.Quiet), Lies(&v, &v.Pad0),
+            sizeof(BonePalette),
+        ];
+        static int Lies(void* whole, void* field) => StructPlace.At(whole, field);
+        SkinView* at = null;
+        IntPtr made;
+        fixed (int* l = layout) made = cxrs_skins_new(&at, l, layout.Length);
+        if (made == IntPtr.Zero) throw new InvalidOperationException("the skins' structs are not Rust's");
+        view = at;
+        return made;
+    }
+
+    // counted there, and said and begun anew by the period's line
+    private static ref int _skinned => ref _skinView->Palettes;
+    private static ref int _skinNoBind => ref _skinView->NoBind;
+    private static ref int _skinNoSlot => ref _skinView->NoSlot;
+
+    // ---- what a model says of its bones ----
+
+    /// <summary>States the bones of the model that is asked for, once for as long as it has its row.</summary>
+    private static void StateBones(SkinNeed need)
+    {
+        ModelDef? m = need.Part >= 0 ? SceneDb.PartModel[need.Part] : SceneDb.ObjModel[need.Obj];
+        if (m == null || m.EmitterRow != need.Model) return;
+        var nodes = new SkinNode[m.Nodes.Length];
+        int skinned = 0, names = 0, binds = 0;
+        for (int k = 0; k < nodes.Length; k++)
         {
-            int p = first + k;
-            ModelDef? m = SceneDb.PartModel[p];
-            if (m == null) continue;
-            int node = SceneDb.PartNode[p];
-            if ((uint)node >= (uint)m.Nodes.Length) continue;
-            // The STITCHED table when the boundary heal gave this part one: its bone names are the
-            // composition's and its weights were unified with its neighbour's, so a palette solved against
-            // the model's own table would address the wrong slots.
-            SkinDef? skin = StitchSkin(p) ?? m.Nodes[node].Skin;
-            if (skin == null) continue;
-            if (!SceneDb.PartEnabled[p] || SceneDb.PartMerged[p]) { Unskin(p); continue; }
-            // PartBoneBase is an ABSOLUTE bone index: a whole skin owns a slot, so its base is slot * 64.
-            int at = SceneDb.PartBoneBase[p];
-            int slot = at < 0 ? -1 : at / BoneCount;
-            bool freshSlot = slot < 0;
-            if (freshSlot)
-            {
-                slot = AlloyRenderer.DbAllocBone();
-                if (slot < 0)
-                {
-                    _skinNoSlot++;
-                    if (!_skinNoSlotSaid)
-                    {
-                        _skinNoSlotSaid = true;
-                        _log?.Always("DbAnim: the renderer's bone stage refused a slot -- this skinmesh draws "
-                                   + "RIGID (its bind pose). Counted on [dbanim] as skin-noslot.");
-                    }
-                    continue;
-                }
-            }
-            if (!Palette(p, skin, ref AlloyRenderer.DbBoneStage(slot), slot, freshSlot))
-            {
-                AlloyRenderer.DbFreeBone(slot);
-                SceneDb.PartBoneBase[p] = -1;
-                _skinNoBind++;
-                continue;
-            }
-            SceneDb.PartBoneBase[p] = slot * BoneCount;
-            _skinned++;
-            SceneDb.TouchPart(p, Dirty.Deform);
+            NodeDef n = m.Nodes[k];
+            nodes[k] = new SkinNode { Parent = n.Parent, Name = BoneNameOf(n.Name), Scale = n.Scale, Turn = n.Orientation, Place = n.Position };
+            if (n.Skin is not { } s) continue;
+            (skinned, names, binds) = (skinned + 1, names + s.BoneNames.Length, binds + s.SlotBind.Length);
         }
+        var found = new SkinFound[m.NodeByName.Count];
+        int at = 0;
+        foreach ((string name, int node) in m.NodeByName) found[at++] = new SkinFound { Same = BoneNameOf(name).Same, Node = node };
+        var skins = new SkinIn[skinned];
+        var named = new SkinName[names];
+        var stated = new SkinStated[binds];
+        // these three are read before the call comes back; what the skins themselves name is the model's own, which does not move
+        fixed (SkinNode* nodesAt = nodes) fixed (SkinFound* foundAt = found) fixed (SkinIn* skinsAt = skins) fixed (SkinName* namedAt = named) fixed (SkinStated* statedAt = stated)
+        {
+            (skinned, names, binds) = (0, 0, 0);
+            for (int k = 0; k < nodes.Length; k++)
+            {
+                if (m.Nodes[k].Skin is not { } s) continue;
+                ref SkinIn to = ref skins[skinned++];
+                (to.Node, to.ByNode) = (k, s.BoneNodesAreMap ? 1 : 0);
+                (to.Nodes, to.Turns, to.Places) = (SkinMany.In(s.BoneNodes.Span), SkinMany.In(s.BindRotation.Span), SkinMany.In(s.BindTranslation.Span));
+                (to.Names, to.Binds) = (new SkinMany { At = namedAt + names, N = s.BoneNames.Length }, new SkinMany { At = statedAt + binds, N = s.SlotBind.Length });
+                foreach (string name in s.BoneNames) named[names++] = BoneNameOf(name);
+                foreach (Matrix4x4? bind in s.SlotBind) stated[binds++] = new SkinStated { There = bind.HasValue ? 1 : 0, Bind = bind.GetValueOrDefault() };
+                if (m.Nodes[k].Mesh is not { } mesh) continue;
+                to.Drawn = 1;
+                to.Mesh = new SkinMesh
+                {
+                    Places = SkinMany.In(mesh.Positions.Span), Normals = SkinMany.In(mesh.Normals.Span), Tangents = SkinMany.In(mesh.Tangents.Span),
+                    Weights = SkinMany.In(s.Weights.Span), Bones = SkinMany.In(s.BoneIndices.Span),
+                };
+            }
+            cxrs_skins_state(_skins, need.Model, new SkinMany { At = nodesAt, N = nodes.Length }, new SkinMany { At = foundAt, N = found.Length }, new SkinMany { At = skinsAt, N = skins.Length });
+        }
+    }
+
+    /// <summary>What a model says of its bones is not what it said before: a model never changes once it was read, but for those that a check makes.</summary>
+    internal static void BonesForgotten(uint model) => cxrs_skins_forget(_skins, model);
+
+    // ---- what comes of it ----
+
+    /// <summary>Works off what there is to be said and given back.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void HearSkins()
+    {
+        for (int k = 0; k < _skinView->ToldN; k++)
+        {
+            SkinTold t = _skinView->Told[k];
+            switch (t.What)
+            {
+                case SkinSays.Unsewn: StitchGive(t.Part); break;
+                case SkinSays.Lost: SayLost(t.Part, t.Name); break;
+                case SkinSays.NoSlot:
+                    _log?.Always("DbAnim: the renderer's bone stage refused a slot -- this skinmesh draws RIGID (its bind pose). Counted on [dbanim] as skin-noslot.");
+                    break;
+                case SkinSays.Sewn: SaySewn(in t); break;
+                case SkinSays.ManyParts: SayUnsewn($"more than {MaxStitchParts} skinned parts"); break;
+                case SkinSays.ManyVertices: SayUnsewn($"more than {MaxStitchVerts} skinned vertices"); break;
+                case SkinSays.Unread: SayUnsewn($"part {t.Part} (\"{PartTree.NameOf(t.Part)}\") cannot be read in the rest pose"); break;
+            }
+        }
+        cxrs_skins_heard(_skins);
     }
 
     /// <summary>Release a part's bone slot when its part record is re-tenanted (<see cref="DbFeed.InitPart"/>).</summary>
@@ -78,249 +207,31 @@ public static unsafe partial class DbAnim
 
     /// <summary>Release a part's bone slot (disabled, merged away, or its object retiring), and with it the
     /// bone table solved for the tree it was seated in -- which a re-tenanted part index no longer has.</summary>
-    private static void Unskin(int p)
-    {
-        _named.Bind[p] = null;
-        int at = SceneDb.PartBoneBase[p];
-        if (at < 0) return;
-        // A rigged dangly part's base names a CELL inside a slot other parts share; DanglyBonesForget owns it.
-        if (_danglyBones.Cell[p] != 0) return;
-        AlloyRenderer.DbFreeBone(at / BoneCount);
-        SceneDb.PartBoneBase[p] = -1;
-    }
-
-    /// <summary>
-    /// <c>ExecuteSkinGPU</c>'s loop over the bone map, over columns. For each slot the mesh addresses: take the
-    /// bone node's part, express it in the SKINMESH's space, apply the slot's inverse bind pose, and write the
-    /// 16 floats the vertex stage reads. An unused slot gets the identity rather than the previous part's
-    /// matrices.
-    /// </summary>
-    private static bool Palette(int part, SkinDef skin, ref BonePalette dst, int slot = -1, bool freshSlot = true)
-    {
-        ReadOnlySpan<int> bones = skin.BoneNodes;
-        // A compiled binary states a BONE MAP in BoneNodes -- one entry per model node, holding that node's slot
-        // or -1 -- where the ASCII form states slot -> node outright (SkinDef says so). Its bind arrays are per
-        // NODE, not per slot: ExecuteSkinGPU @0x582800 maps slot -> part through MdlNodeSkin+0x320 and indexes
-        // qbone (+0x2f0) and tbone (+0x300) with the PART. Read by slot, a custom cloak took the root's +1.6 m.
-        bool isMap = skin.BoneNodesAreMap;
-        bool derived = skin.BindRotation.Length == 0;
-        int slots = isMap ? SlotCount(bones) : bones.Length;
-        // A file that carries no inverse bind pose at all -- every ASCII skin, and a compiled binary with
-        // empty qbone/tbone arrays -- is what the engine derives one for in PartSkin::PostProcess, against
-        // the instantiated part tree it has just Gob::Reset to its REST pose. Derive the same thing from the
-        // model's rest pose. The slot count then comes from BoneNodes, read in the form its own reader states
-        // (SkinDef.BoneNodesAreMap): a MAP addresses its largest entry plus one, a slot LIST addresses one
-        // slot per entry. Taking max+1 of the ASCII slot list instead read a node index as a slot count, the
-        // length test below then called the list a map, and MapNode handed every bone the wrong node -- a
-        // cloak deforming by another bone's matrix, which is the stretching.
-        if (bones.Length == 0 || slots == 0) return false;
-        // An ASCII file states bone NAMES, and a name is the only thing that survives a graft: the piece's own
-        // Find answered -1 for every bone that lives in the skeleton it hangs off, and those slots took the
-        // identity -- the piece stayed in its bind pose while the client posed it.
-        if (!isMap && skin.BoneNames.Length > 0) return NamedPalette(part, skin, slots, ref dst, slot, freshSlot);
-        if (!derived && skin.BindTranslation.Length < skin.BindRotation.Length) return false;
-        DbId obj = SceneDb.PartObj[part];
-        if (!SceneDb.Objects.Valid(obj)) return false;
-        ModelDef? model = SceneDb.PartModel[part];
-        if (model == null) return false;
-        DbId root = isMap ? TreeRoot(obj) : obj;
-        int first = SceneDb.ObjPartFirst[root.Index], n = SceneDb.ObjPartCount[root.Index];
-        ModelDef? boneModel = !isMap ? model : n > 0 ? SceneDb.PartModel[first] : null;
-        if (boneModel == null) return false;
-
-        // RenderSkinned's first act: the inverse of the skinmesh's own world transform, which is what puts the
-        // gathered bones in the mesh's space. Composed, so it already carries the object's placement -- and
-        // that cancels on both sides, exactly as the engine's root-relative chain did.
-        Matrix4x4 meshW = SceneDb.PartWorld[part];
-        if (!Matrix4x4.Invert(meshW, out Matrix4x4 meshInv)) return false;
-
-        int gen = _named.TreeGen[root.Index];
-        SkinBindState? st = _named.Bind[part];
-        if (st == null || !ReferenceEquals(st.Def, skin) || st.Bone.Length != slots
-            || st.RootId != root || st.RootGen != gen
-            || !ReferenceEquals(st.BoneModel, boneModel) || st.Anchor != first || st.Count != n)
-        {
-            Matrix4x4[]? rest = derived
-                              ? DerivedBind(model, SceneDb.PartNode[part], skin, bones, slots, isMap) : null;
-            if (derived && rest == null) return false;
-            st ??= new SkinBindState();
-            if (st.Bone.Length != slots) { st.Bone = new int[slots]; st.Bind = new Matrix4x4[slots]; }
-            st.Def = skin;
-            st.BoneModel = boneModel;
-            st.RootId = root;
-            st.Root = root.Index;
-            st.RootGen = gen;
-            st.Anchor = first;
-            st.Count = n;
-            int[]? slotNode = isMap ? SlotNodes(skin, bones, slots) : null;
-            for (int b = 0; b < slots; b++)
-            {
-                int node = slotNode != null ? slotNode[b] : (b < bones.Length ? bones[b] : -1);
-                int bp = node < 0 ? -1 : FindPart(first, n, boneModel, node);
-                if (bp < 0 || (rest == null && (uint)node >= (uint)skin.BindRotation.Length))
-                {
-                    st.Bone[b] = -1;
-                    st.Bind[b] = Matrix4x4.Identity;
-                    continue;
-                }
-                st.Bone[b] = bp;
-                st.Bind[b] = rest != null
-                    ? rest[b]
-                    : Matrix4x4.CreateFromQuaternion(skin.BindRotation[node])
-                      * Matrix4x4.CreateTranslation(skin.BindTranslation[node]);
-            }
-            _named.Bind[part] = st;
-        }
-
-        int limit = Math.Min(slots, BoneCount);
-        FillBonePalette(ref dst, st, limit, in meshInv, slot, freshSlot);
-        return true;
-    }
-
-    /// <summary>Write active slots <c>[0..limit)</c> into <paramref name="dst"/>, initializing the unused tail
-    /// <c>[limit..BoneCount)</c> to <see cref="Matrix4x4.Identity"/> only when the slot is unowned/fresh or
-    /// its active count shrank.</summary>
-    private static void FillBonePalette(ref BonePalette dst, SkinBindState st, int limit, in Matrix4x4 meshInv,
-                                        int slot, bool freshSlot)
-    {
-        RustP18SkinTailPlan plan = RustHost.P18DbAnimSkinTailPlan(limit, slot, freshSlot, st.TailSlot, st.TailLimit);
-        if (plan.FillTail != 0 && plan.FillCount > 0)
-            ((Span<Matrix4x4>)dst).Slice((int)plan.FillStart, (int)plan.FillCount).Fill(Matrix4x4.Identity);
-        st.TailSlot = plan.NextTailSlot;
-        st.TailLimit = (int)plan.NextTailLimit;
-        for (int b = 0; b < limit; b++)
-        {
-            ref Matrix4x4 m = ref dst[b];
-            int bp = st.Bone[b];
-            if (bp < 0 || !SceneDb.Parts.LiveAt(bp)) { m = Matrix4x4.Identity; continue; }
-            m = Store(st.Bind[b] * SceneDb.PartWorld[bp] * meshInv);
-        }
-    }
-
-    /// <summary>The record whose model a compiled bone map indexes. <c>RenderSkinned</c> climbs Part+0x48 to
-    /// the TOPMOST part of the one part tree and <c>GatherBones</c> walks that root's own model, so a slot
-    /// names a node of the body skeleton for anything <c>Gob::Append</c> grafted
-    /// (<see cref="SeamFlag.Composed"/>) and of the record itself for a separately attached gob.</summary>
-    private static DbId TreeRoot(DbId obj)
-    {
-        DbId root = obj;
-        for (int hop = 0; hop < 8 && (SceneDb.ObjSeamFlags[root.Index] & (uint)SeamFlag.Composed) != 0
-                          && SceneDb.Objects.Valid(SceneDb.ObjAttachTo[root.Index]); hop++)
-            root = SceneDb.ObjAttachTo[root.Index];
-        return root;
-    }
-
-    /// <summary>How many slots a bone MAP addresses: its largest entry plus one. Meaningless for the ASCII
-    /// slot LIST, whose entries are node indices -- <see cref="SkinDef.BoneNodesAreMap"/> is the gate.</summary>
-    private static int SlotCount(ReadOnlySpan<int> map) => RustHost.P18DbAnimSkinSlotCount(map);
-
-    /// <summary>
-    /// The inverse bind pose a compiled binary does not carry, derived once per <see cref="SkinDef"/> from the
-    /// model's REST pose: the matrix that takes a bone's rest world back into the skinmesh's rest space, so a
-    /// creature in its rest pose gets the identity for every slot and deforms from there.
-    /// </summary>
-    private static Matrix4x4[]? DerivedBind(ModelDef model, int meshNode, SkinDef skin, ReadOnlySpan<int> map, int slots,
-                                            bool isMap)
-    {
-        if (_derivedBind.TryGetValue(skin, out Matrix4x4[]? have)) return have;
-        if ((uint)meshNode >= (uint)model.Nodes.Length) return null;
-        var r = new Matrix4x4[slots];
-        Matrix4x4 meshRest = RestWorld(model, meshNode);
-        int[]? slotNode = isMap ? SlotNodes(skin, map, slots) : null;
-        for (int b = 0; b < slots; b++)
-        {
-            int node = slotNode != null ? slotNode[b] : (b < map.Length ? map[b] : -1);
-            if ((uint)node >= (uint)model.Nodes.Length
-                || !Matrix4x4.Invert(RestWorld(model, node), out Matrix4x4 inv))
-            {
-                r[b] = Matrix4x4.Identity;
-                continue;
-            }
-            r[b] = meshRest * inv;
-        }
-        _derivedBind.Add(skin, r);
-        return r;
-    }
-
-    private static readonly ConditionalWeakTable<SkinDef, Matrix4x4[]> _derivedBind = new();
-
-    /// <summary>A node's REST world inside its model: its own local transform, then every parent's, in the
-    /// order <c>DbXform</c> composes a live part in.</summary>
-    private static Matrix4x4 RestWorld(ModelDef model, int node)
-    {
-        Matrix4x4 w = Matrix4x4.Identity;
-        for (int at = node, hop = 0; at >= 0 && hop < 64; at = model.Nodes[at].Parent, hop++)
-        {
-            NodeDef nd = model.Nodes[at];
-            w *= Matrix4x4.CreateScale(nd.Scale) * Matrix4x4.CreateFromQuaternion(nd.Orientation)
-               * Matrix4x4.CreateTranslation(nd.Position);
-        }
-        return w;
-    }
-
-    /// <summary>Every slot's <see cref="MapNode"/> answer at once (the FIRST node naming it, or -1), built in one
-    /// pass and kept per <see cref="SkinDef"/>. Asking <see cref="MapNode"/> slot by slot is slots x nodes, and a
-    /// hostile skin can state 32768 slots over a 65536-entry map.</summary>
-    private static int[] SlotNodes(SkinDef skin, ReadOnlySpan<int> map, int slots)
-    {
-        if (_slotNodes.TryGetValue(skin, out int[]? have) && have.Length == slots) return have;
-        var r = new int[slots];
-        RustHost.P18DbAnimSkinBuildSlotNodes(map, r);
-        _slotNodes.AddOrUpdate(skin, r);
-        return r;
-    }
-
-    private static readonly ConditionalWeakTable<SkinDef, int[]> _slotNodes = new();
-
-    /// <summary>The model node whose bone-map entry is slot <paramref name="b"/>, or -1. Linear over the
-    /// map, which is the model's node count; a skinmesh addresses a few dozen slots and only on the frames its
-    /// bones move.</summary>
-    private static int MapNode(ReadOnlySpan<int> map, int b) => RustHost.P18DbAnimSkinMapNode(map, b);
-
-    /// <summary>The part of this object instancing <paramref name="node"/> of <paramref name="model"/>. Linear
-    /// over the range, which is the whole creature: a humanoid is a few dozen parts, and a map per object would
-    /// be a table to invalidate on every tree change.</summary>
-    private static int FindPart(int first, int n, ModelDef model, int node)
-    {
-        for (int k = 0; k < n; k++)
-        {
-            int p = first + k;
-            if (SceneDb.PartNode[p] == node && ReferenceEquals(SceneDb.PartModel[p], model)) return p;
-        }
-        return -1;
-    }
-
-    /// <summary>The sixteen floats that land in <c>GLRender::m_bones</c>: a COLUMN-major affine, which is what
-    /// GLSL reads a 64-byte run as. <c>Alloy/Scene/SkinPose.cs</c>'s <c>Compose</c> has the pair of transposes
-    /// this is derived from, and its self-check pins the layout -- the one thing here a sign slip would
-    /// silently invert.</summary>
-    private static Matrix4x4 Store(in Matrix4x4 w) => RustHost.P18DbAnimSkinStoreAffine(in w);
+    private static void Unskin(int p) => cxrs_skins_bare(_stepper, p);
 
     /// <summary>The API's body: one part's palette into a caller's buffer (<c>64 * 16</c> floats). Used by the
-    /// self-checks and by any consumer that wants the matrices without the stage.</summary>
+    /// self-checks and by any consumer that wants the matrices without the stage. A model is asked for once a call, whether it is stated or not.</summary>
     private static bool SkinSolve(int part, BonePalette* dst)
     {
-        if ((uint)part >= (uint)SceneDb.MaxParts || !SceneDb.Parts.LiveAt(part)) return false;
-        ModelDef? m = SceneDb.PartModel[part];
-        if (m == null) return false;
-        int node = SceneDb.PartNode[part];
-        if ((uint)node >= (uint)m.Nodes.Length) return false;
-        SkinDef? skin = StitchSkin(part) ?? m.Nodes[node].Skin;
-        return skin != null && Palette(part, skin, ref *dst);
+        SkinNeed need;
+        int has;
+        while ((has = cxrs_skins_ask(_stepper, part, dst, &need)) < 0) StateBones(need);
+        if (_skinView->ToldN != 0) HearSkins();
+        return has != 0;
     }
 
     /// <summary>The session's skin line starts from no palettes, refusals, lost bones or stitches.</summary>
     internal static void SessionBegins()
     {
-        _skinned = 0; _skinNoBind = 0; _skinNoSlot = 0; _skinNoSlotSaid = false;
-        _named.Palettes = 0; _named.Lost = 0; _named.Said = 0;
-        _stitch.Creatures = 0; _stitch.Vertices = 0; _stitch.Refused = 0; _stitch.Said = 0;
+        SkinView* v = _skinView;
+        (v->Palettes, v->NoBind, v->NoSlot, v->NoSlotSaid, v->Named, v->Lost, v->LostSaid) = (0, 0, 0, 0, 0, 0, 0);
+        (v->Creatures, v->Vertices, v->Refused, v->SewnSaid) = (0, 0, 0, 0);
     }
 
     /// <summary>True when every count <see cref="SessionBegins"/> zeroes is zero, the ones the skin line leaves out too.</summary>
     internal static bool SessionCountsClear =>
-        _skinned == 0 && _skinNoBind == 0 && _skinNoSlot == 0 && !_skinNoSlotSaid && _named.Palettes == 0 && _named.Lost == 0
-        && _named.Said == 0 && _stitch.Creatures == 0 && _stitch.Vertices == 0 && _stitch.Refused == 0 && _stitch.Said == 0;
+        (_skinned | _skinNoBind | _skinNoSlot | _skinView->NoSlotSaid | _skinView->LostSaid | _skinView->SewnSaid) == 0
+        && (_skinView->Named | _skinView->Lost | _skinView->Creatures | _skinView->Vertices | _skinView->Refused) == 0;
 
     /// <summary>The skin layer's period numbers.</summary>
     internal static string SkinPeriod()

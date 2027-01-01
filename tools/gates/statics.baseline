@@ -19,7 +19,6 @@
 5 managed/Alloy/Db/DbAnim.Pose.cs
 2 managed/Alloy/Db/DbAnim.PoseLayer.cs
 6 managed/Alloy/Db/DbAnim.SelfCheck.cs
-4 managed/Alloy/Db/DbAnim.Skin.cs
 5 managed/Alloy/Db/DbCamera.cs
 4 managed/Alloy/Db/DbEmitterChannels.cs
 8 managed/Alloy/Db/DbFeed.cs

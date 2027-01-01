@@ -133,6 +133,28 @@ fn a_chain_that_is_too_long_is_said_and_one_that_is_not_is_placed() {
     assert!(near(s.at(of[N - short]), [(N - 1) as f32, 0.0, (short - 1) as f32]));
 }
 
+/// However many pieces there are in a ring: whoever is in it is found, and who only rides on it is not.
+#[test]
+fn a_ring_of_any_length_is_gone_round() {
+    const N: usize = super::MAX_CHAIN as usize + 8;
+    let mut s = Stage::new(N + 8, 2 * N + 16);
+    let (man, rider) = (s.make([1.0, 0.0, 0.0], 2, false), s.make([0.0; 3], 2, false));
+    let of: Vec<u32> = (0..N).map(|_| s.make([0.0; 3], 2, false)).collect();
+    for n in [1, 2, 3, 7, N] {
+        for k in 0..n {
+            s.rides(of[k], of[(k + 1) % n], 1, 0);
+        }
+        s.rides(rider, of[0], 1, 0);
+        for &id in &of[..n] {
+            assert!(Xforms::hangs_on(&s.w, of[0], index(id), man), "{n}");
+        }
+        assert!(!Xforms::hangs_on(&s.w, of[0], index(rider), man) && !Xforms::hangs_on(&s.w, rider, index(man), man));
+        // and opened
+        s.rides(of[n - 1], man, 1, 0);
+        assert!(Xforms::hangs_on(&s.w, of[0], index(of[n - 1]), man) && !Xforms::hangs_on(&s.w, of[0], index(rider), man));
+    }
+}
+
 #[test]
 fn the_engine_is_asked_for_what_it_alone_knows() {
     let mut s = Stage::new(16, 64);

@@ -50,7 +50,9 @@ enum At {
     Cloth,
     Tail,
     Composed,
+    Sews,
     Sewn,
+    Laid,
     Skins,
     Heard,
     Skinned,
@@ -304,29 +306,38 @@ impl Steps {
                         continue;
                     }
                     w.unflag(i, flag::SKIN_DUE);
-                    j.at = At::Sewn;
-                    self.head.ask.yes = 0;
-                    if j.sewn {
-                        return self.asks(j.id, ask::STITCH);
-                    }
+                    j.at = if j.sewn { At::Sews } else { At::Laid };
+                    j.sewn = false;
                 }
+                At::Sews => match self.sew(w, j.id) {
+                    Ok(done) => (j.sewn, j.at) = (done, At::Laid),
+                    Err(what) => {
+                        if what == ask::SEWN {
+                            j.at = At::Sewn;
+                        }
+                        return Flow::Asks(what);
+                    }
+                },
                 At::Sewn => {
-                    if j.flags & (flag::MOVED | flag::SKIN_DUE) == 0 && self.head.ask.yes == 0 {
+                    self.sewn(w, j.id);
+                    (j.sewn, j.at) = (true, At::Laid);
+                }
+                At::Laid => {
+                    if j.flags & (flag::MOVED | flag::SKIN_DUE) == 0 && !j.sewn {
                         j.at = At::Heard;
                         continue;
                     }
-                    self.skin_tree(w, i);
+                    self.skin_tree(i, w);
                     j.at = At::Skins;
                 }
                 At::Skins => {
                     on!(self.skin_pieces(w));
                     j.at = At::Heard;
-                    self.urgent |= self.told.iter().any(|t| t.what == told::SKIN);
                 }
                 At::Heard => {
                     j.at = At::Skinned;
                     if self.urgent {
-                        return self.asks(j.id, ask::SKINS);
+                        return self.asks(j.id, ask::TOLD);
                     }
                 }
                 At::Skinned => return Flow::Done(1),

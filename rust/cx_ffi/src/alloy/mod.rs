@@ -95,6 +95,7 @@ pub mod shader;
 pub mod simplify;
 pub mod sims;
 pub mod spills;
+pub mod skins;
 pub mod sky_engine;
 pub mod stage;
 pub mod stage_set;

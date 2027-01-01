@@ -259,9 +259,9 @@ impl Steps {
     }
 
     /// Makes room on object `i`, which has as many as it can have: the oldest that only adds to the others goes, or the oldest of all when each
-    /// stands for itself. Which one it was, what it plays, which is held, and what waited for it and begins now, or -1: that would wait forever.
+    /// stands for itself. Which one it was, as it was; what it plays is held; and what waited for it and begins now, or -1: that would wait forever.
     #[cold]
-    fn make_room(&mut self, i: usize) -> (usize, i32, i32) {
+    fn make_room(&mut self, i: usize) -> (usize, Run, i32) {
         let n = usize::from(self.rows[i].run_n);
         let k = (0..n).rev().find(|&k| self.runs[self.slot(i, k)].flags & run_flag::ADD_IN != 0).unwrap_or(n - 1);
         let gone = self.runs[self.slot(i, k)];
@@ -270,7 +270,7 @@ impl Steps {
         let next = k.checked_sub(1).filter(|_| gone.flags & run_flag::QUEUED == 0).and_then(|k| self.unqueue(i, k));
         self.drop_run(i, k);
         self.head.queue_full += 1;
-        (k, gone.clip, next.unwrap_or(-1))
+        (k, gone, next.unwrap_or(-1))
     }
 
     /// Whether the `k`th of object `id` is still the one that was `clip`: the game may have played, stopped or destroyed something meanwhile, and a
@@ -395,9 +395,15 @@ impl Steps {
                         self.clips.hold(ends);
                         self.drop_run(i, k);
                     } else if n == MAX_RUNS {
-                        let gone;
-                        (gone, ends, next) = self.make_room(i);
-                        k -= usize::from(gone < k);
+                        let (at, gone);
+                        (at, gone, next) = self.make_room(i);
+                        ends = gone.clip;
+                        if at == k && run.flags & run_flag::QUEUED != 0 && gone.flags & run_flag::QUEUED == 0 {
+                            // the one that comes would have waited for it, so it begins as well
+                            run.flags &= !run_flag::QUEUED;
+                            next = clip;
+                        }
+                        k -= usize::from(at < k);
                     }
                     j.old = ends;
                     let Some(k) = self.put_in(w, i, k, run) else { return Ok(0) };

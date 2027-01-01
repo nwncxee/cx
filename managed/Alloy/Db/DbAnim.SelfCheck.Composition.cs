@@ -35,6 +35,7 @@ public static unsafe partial class DbAnim
         SceneDb.Scenes.Free(scene);
         CompositionDepth(check);
         Reanchored(check);
+        PassedOver(check);
         LetGoByBehaviour(check);
         SeenFromAfar(check);
         SaidAnew(check);
@@ -223,6 +224,52 @@ public static unsafe partial class DbAnim
         Drop(body);
         SceneDb.Scenes.Free(scene);
         // The tree change and the composes leave marks and a cursor the next check's compose would read.
+        SceneDb.Objects.TakeDirty();
+        SceneDb.Parts.TakeDirty();
+        _dirtyUpTo = 0;
+    }
+
+    /// <summary>Who rides a creature is not put on a node of its own when the creature's tree changes, nor on one of what hangs on it, though these
+    /// are the newest pieces of that name. Oracle: the parts as they were laid out, each of the three pieces having all the names.</summary>
+    private static void PassedOver(Checker check)
+    {
+        DbId scene = SceneDb.Scenes.Alloc();
+        DbId body = Subject(Chain(), scene, out int first);
+        Span<int> at = stackalloc int[3];
+        Span<DbId> worn = stackalloc DbId[3];
+        for (int k = 0; k < 3; k++)
+        {
+            worn[k] = Subject(Graft(), scene, out at[k]);
+            check.Expect(SceneDb.PieceLink(body, worn[k]), "a piece would not link onto the body");
+            SceneDb.ObjAttachTo[worn[k].Index] = body;
+            SceneDb.ObjSeamFlags[worn[k].Index] |= (uint)SeamFlag.Composed;
+            SceneDb.SetAttachPart(worn[k].Index, k == 0 ? first + 1 : k == 1 ? at[0] + 1 : at[1] + 2);
+        }
+        TreeChanged(body);
+        check.Expect(SceneDb.ObjAttachPart[worn[1].Index] == at[0] + 1,
+                     $"a piece is on part {SceneDb.ObjAttachPart[worn[1].Index]} after its creature's tree changed, and not on the older piece's {at[0] + 1}");
+        check.Expect(SceneDb.ObjAttachPart[worn[2].Index] == at[1] + 2, "...and one that hangs on that piece is still on it");
+        fixed (byte* gmid = "gmid\0"u8)
+            check.Expect(CX.Alloy.Seam.ObjectSlots.PartByName(body, gmid, worn[1]) == at[0] + 1 && CX.Alloy.Seam.ObjectSlots.PartByName(body, gmid) == at[2] + 1,
+                         "...and the engine's bytes find the same, and for nobody in particular the newest");
+        AllocMark before = AllocMark.Start();
+        Reanchor(body);
+        check.Expect(before.Delta() == 0, "...and the search makes no garbage");
+
+        check.Expect(SceneDb.PieceUnlink(body, worn[0]), "the oldest piece would not come off");
+        TreeChanged(body);
+        check.Expect(SceneDb.ObjAttachPart[worn[1].Index] == -1, "...and with the older piece gone it is on no part, and not on its own");
+
+        SceneDb.PieceDropAll(body);
+        for (int k = 2; k >= 0; k--)
+        {
+            SceneDb.ObjSeamFlags[worn[k].Index] &= ~(uint)SeamFlag.Composed;
+            SceneDb.ObjAttachTo[worn[k].Index] = default;
+            SceneDb.SetAttachPart(worn[k].Index, -1);
+            Drop(worn[k]);
+        }
+        Drop(body);
+        SceneDb.Scenes.Free(scene);
         SceneDb.Objects.TakeDirty();
         SceneDb.Parts.TakeDirty();
         _dirtyUpTo = 0;

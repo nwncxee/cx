@@ -129,7 +129,7 @@ public static unsafe partial class DbAnim
     private static readonly SettleFoldState _foldStamp = new();
 
     /// <summary>The named-bone layer's per-object tree generation, bumped when the object's part range rebuilds.</summary>
-    internal static int TreeGenOf(DbId obj) => SceneDb.Objects.Valid(obj) ? _named.TreeGen[obj.Index] : -1;
+    internal static int TreeGenOf(DbId obj) => SceneDb.Objects.Valid(obj) ? _skinView->Trees[obj.Index] : -1;
 
     /// <summary>Advance every animated object of <paramref name="scene"/> by <paramref name="dt"/> seconds
     /// (the CAurScene <c>Animate</c> slot), then compose the world matrices of what moved.</summary>
@@ -140,9 +140,7 @@ public static unsafe partial class DbAnim
         bool world = SceneDb.SceneIsWorld[scene.Index];
         _danglyDt = dt;
         _periodDt += dt; _periodCalls++;
-        StitchBeginFrame(world);
-        try { Walk(scene, world, dt); }
-        finally { StitchEndFrame(); }
+        Walk(scene, world, dt);
         DanglyDrain();
         // After the world matrices and before anything consumes the dirty list: the hit test's bounds and its
         // index are folded from the same change set (CONTRACTS, the hit stream). Non-world GUI panel scenes
@@ -179,6 +177,7 @@ public static unsafe partial class DbAnim
         // not re-appended, so a tail walk would miss it. Skip reset + re-walk when neither objects nor part
         // pose/tree clocks moved since the last completed compose.
         int depth = _steps.Head->Depth;
+        _skinView->Quiet = StagePool.Quiet;
         Heard(cxrs_steps_settle(_stepper, GuiScaleNow()), depth);
         DbTable objs = SceneDb.Objects;
         long objMark = objs.DirtyMark, objClock = objs.MarkClock, composes = TotalComposes;
@@ -429,7 +428,8 @@ public static unsafe partial class DbAnim
             if (SceneDb.ObjAttachTo[c].Value != parent.Value) continue;
             string? name = SceneDb.ObjAttachNode[c];
             if (name == null) continue;   // attached to the root, or to a part whose node had no name
-            int now = CX.Alloy.Seam.ObjectSlots.PartByName(parent, name);
+            // (its own nodes and those of what hangs on it were not there when it was first attached)
+            int now = CX.Alloy.Seam.ObjectSlots.PartByName(parent, name, SceneDb.Objects.IdAt(c));
             if (now == SceneDb.ObjAttachPart[c]) continue;
             SceneDb.ObjAttachPart[c] = now;
             _rows[c].SnapTo = 0;
@@ -437,6 +437,10 @@ public static unsafe partial class DbAnim
             SceneDb.Objects.Mark(c, Dirty.Xform);
         }
     }
+
+    /// <summary>Whether <paramref name="piece"/> of what <paramref name="on"/> wears is <paramref name="who"/>, or is put on a part of that, by however
+    /// many others.</summary>
+    internal static bool HangsOn(DbId piece, DbId who, DbId on) => cxrs_xforms_hangs_on(_xforms, piece.Value, who.Index, on.Value) != 0;
 
     private static int _reanchored;
 

@@ -31,6 +31,7 @@ pub use look::{Look, looks};
 pub use rate::Rate;
 pub use runs::{BLOCK, MAX_RUNS, Play, Run, run_flag};
 pub use world::World;
+pub(super) use world::index;
 
 /// What the step reads of an object before anything else, in one cache line.
 #[derive(Clone, Copy, Debug, Default)]
@@ -101,12 +102,14 @@ pub mod ask {
     pub const CLOTH: i32 = 5;
     /// Where the head of `id` is to be turned to so that it looks at `which`. Whether anywhere; `yaw` and `pitch`.
     pub const AIM: i32 = 6;
-    /// The skins of `id` are sewn together. Whether that was done.
-    pub const STITCH: i32 = 7;
+    /// The pieces that `id` wears were sewn together: each is drawn as it is now ([`super::super::skins::View::sewn`]).
+    pub const SEWN: i32 = 7;
     /// The walk is over: what stands in no scene and is drawn with this one is stepped.
     pub const LINES: i32 = 8;
-    /// Nothing but what it is told: the skins of `id` and of its pieces before the next one's animations go on, or a box beyond all measure.
-    pub const SKINS: i32 = 9;
+    /// Nothing but what it is told: a box beyond all measure.
+    pub const TOLD: i32 = 9;
+    /// What model `id` says of its bones: that of part `clip`, or of object `which` when `clip` is below 0.
+    pub const BONES: i32 = 10;
     pub const POSE: i32 = 16;
     pub const XFORM: i32 = 32;
 }
@@ -145,8 +148,6 @@ pub mod told {
     /// The object went from `was` to `now` in the wind; through the mist.
     pub const GUST: i32 = 101;
     pub const MIST: i32 = 102;
-    /// The skins of its own parts are to be laid over their bones.
-    pub const SKIN: i32 = 103;
     // and `transforms::event`, but for those that end here
 }
 
@@ -254,8 +255,13 @@ pub struct Steps {
     pieces: Vec<Pieces>,
     /// The one of them that is being composed.
     piece: Option<usize>,
+    /// Whose skins are being laid over their bones, and from which of its parts on.
+    laying: Option<(usize, usize)>,
+    sewing: Sewing,
     told: Vec<Told>,
     jobs: Vec<job::Job>,
+    /// The time in nanoseconds.
+    clock: fn() -> i64,
     wait: Wait,
     /// The marks that the animations passed whose jobs are under way, one behind the other.
     hits: Vec<u32>,
@@ -264,12 +270,21 @@ pub struct Steps {
     audit: audit::Audit,
 }
 
+/// How long a walk over the world has sewn. Whoever's turn comes after the time is up waits for the next one, but the first never does.
+#[derive(Clone, Copy, Debug, Default)]
+struct Sewing {
+    counts: bool,
+    n: i32,
+    took: i64,
+    since: i64,
+}
+
 // SAFETY: the pointers in its head are to its own memory, and nothing in it is shared.
 unsafe impl Send for Steps {}
 
 impl Steps {
     /// For `objects` objects in `scenes` scenes.
-    pub fn new(objects: usize, scenes: usize) -> Self {
+    pub fn new(objects: usize, scenes: usize, clock: fn() -> i64) -> Self {
         let runs = runs::Runs::new(objects);
         let head = Head {
             told: core::ptr::null(), runs: runs.lent(), told_n: 0, runs_n: runs.len() as i32, out: 0, depth: 0, frame: 1, settling: 0, layer: 0, curved: 0, eased: 0, driven: 0, pad: [0; 3],
@@ -291,8 +306,11 @@ impl Steps {
             skins: Vec::with_capacity(256),
             pieces: Vec::with_capacity(4),
             piece: None,
+            laying: None,
+            sewing: Sewing::default(),
             told: Vec::with_capacity(256),
             jobs: Vec::with_capacity(32),
+            clock,
             wait: Wait::Own,
             hits: Vec::with_capacity(64),
             urgent: false,
@@ -421,6 +439,15 @@ impl Steps {
 
     // ---- skins ----
 
+    /// Object `id` or a piece of its tree is another: whoever it belongs to has its seams sewn anew.
+    pub fn sew_due(&mut self, w: &World, id: u32) {
+        if w.x.lives(id) {
+            let root = w.tree_root(index(id));
+            self.rows[root].stitch = 1;
+            self.active_add(root);
+        }
+    }
+
     fn has_skin_work(&self, w: &World, i: usize) -> bool {
         let r = &self.rows[i];
         r.skin | r.stitch != 0 || w.p.piece_head(i) != 0
@@ -453,4 +480,4 @@ type Lent<T> = Kept<[T]>;
 #[cfg(test)]
 mod churn_tests;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
