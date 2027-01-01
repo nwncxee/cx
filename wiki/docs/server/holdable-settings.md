@@ -87,6 +87,19 @@ See [Fluid Simulation](../assets/fluid-simulation.md) for `cx_water.2da` per-bod
 
 Servers can also ship a static `cx_lut.2da` table (`Area`, `Lut`, optional `Strength`, optional `Fade`, `*` for module default) in a hak or NWSync so per-area LUTs work with no scripting at all. See [Color Grading (3D LUTs)](../assets/color-grading-luts.md) for supported formats, creation workflows, precedence, and scripting examples.
 
+## Snow on the ground (`snow.*`)
+
+These are the server's own keys, not player settings: nothing in `/settings` changes them, and the player's **Snow cover** slider still scales the result.
+
+| Key | Type & range | Default | What it sets |
+| --- | --- | --- | --- |
+| `snow.ground` | JSON | — | The snow wherever the player is (interiors only while it snows in them) |
+| `snow.area.<area_resref>` | JSON | — | The snow in one area (up to 256 areas); comes before `snow.ground` |
+
+The JSON object may hold any of `cover` (`0`–`1`), `seed` (whole number), `wind` (degrees it blew from, clockwise from north), `roads` (`0` buried – `1` clear), `condition` (`0` powder – `1` crust) and `melt` (`10`–`86400` seconds), as in `snow.area.ar_pass={"cover":0.95,"roads":0}`. What you leave out is automatic. An empty value releases the key.
+
+Servers can also ship a `cx_snow.2da` table (`Area`, `Cover`, `Seed`, `Wind`, `Roads`, `Condition`, `Melt`) with no scripting at all. See [Snow Cover](../assets/snow-cover.md) for the table, the order the two are read in, and snow that lies where none is falling.
+
 ## UI & tooltips (`ui.*`)
 
 | Key | Type & range | Default | What it sets |
@@ -103,6 +116,7 @@ In single-player or locally hosted modules, an area's `.git` `VarTable` can hold
 
 - **Types:** switches are `int` (`0` / `1`), dials are `float` (or `int`), and choices are `string`.
 - **Common examples:** `cx.fog.enabled`, `cx.fog.extintensity` / `intintensity`, `cx.fog.extdensity` / `intdensity` (`0`–`3`), `cx.vfog.*`, `cx.air.*`, `cx.lut.name`, `cx.lut.strength`, and `cx.lut.fade`.
+- **Snow:** `cx.snow.ground` is a `string` with the JSON of [`snow.ground`](#snow-on-the-ground-snow).
 - **Whole-group rule:** naming any key of a group holds the whole group while the player is in that area — the master switch is held on unless named, and unnamed dials are held at their defaults. Quality presets (`vfog.quality`, `air.quality`) stay unlocked unless named.
 - **Load-time snapshot:** CX reads variables from the `.git` when the area loads; script calls like `SetLocalFloat` at runtime do not reach the client. Invalid or unholdable variables appear under `refused:` in `/policy`.
 - **Single-player only:** remote multiplayer clients never receive area local variables. On multiplayer servers, send holds via `cx_policy` or `PolicySet` on area entry instead.
