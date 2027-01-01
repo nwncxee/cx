@@ -21,6 +21,8 @@ pub mod casters;
 #[cfg(not(verus_keep_ghost))]
 pub mod chains;
 #[cfg(not(verus_keep_ghost))]
+pub mod cloths;
+#[cfg(not(verus_keep_ghost))]
 pub mod colours;
 #[cfg(not(verus_keep_ghost))]
 pub mod content_rows;

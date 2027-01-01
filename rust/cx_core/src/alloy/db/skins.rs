@@ -24,6 +24,7 @@ mod weave;
 pub use facts::{Found, Many, Mesh, Name, NodeIn, SkinIn, Stated};
 pub use weave::Sewn;
 
+pub(in crate::alloy::db) use math::{least, most, placed};
 use palette::{Table, View64};
 use weave::{Cloth, Weave};
 
