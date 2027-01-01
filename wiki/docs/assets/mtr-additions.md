@@ -437,7 +437,7 @@ With chat commands enabled (`general.commands`), these commands help verify `.mt
 - `/light brdf 0` / `/light brdf 1` — toggle modern PBR shading off (exact stock shading, ignoring `Cx*` lines) vs on.
 - `/light ambientdir` — control how strongly ambient light takes direction from the scene.
 - `/light ambientwrap` — darken ambient light on surfaces turned away from the sun or moon (`0` keeps vanilla's even ambient).
-- `/light bounce` — light from the sun and from lamps that the ground sends back up onto creatures and objects that are not in the baked lightmap (`0`, as shipped, is off).
+- `/light bounce` — light from the sun and from lamps that the ground sends back up onto creatures and objects that are not in the baked lightmap (`0.15` as shipped; `0` is off, as in vanilla).
 - `/light specaa` — toggle specular highlight smoothing.
 - `/ao map 0` / `/alloy viz 54` — disable or visualize the `texture11` AO channel directly.
 

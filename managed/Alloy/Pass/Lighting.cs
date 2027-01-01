@@ -43,8 +43,8 @@ internal static class Lighting
                               help: "Shades ambient light softly from sky above and ground below for deeper depth. 0 restores flat classic shading.").AllowServer();
         AmbientWrap = G.Slider("ambientwrap", "Shaded-side darkening", 0f, 1f, 0.05f, 0f, tier: Tier.Advanced,
                                help: "Darkens ambient light on surfaces turned away from the sun or moon, for a moodier look. 0 keeps the classic look, where the shaded side of a character still gets the area's full ambient light.").AllowServer();
-        Bounce = G.Slider("bounce", "Bounce light", 0f, 1f, 0.05f, 0f, tier: Tier.Advanced,
-                          help: "Lets sunlight, torches and lamps reflect off the ground onto creatures and movable objects, so the side turned away from a light keeps some color. About 0.35 is what bare ground reflects. 0 turns it off, as in the classic game.").AllowServer();
+        Bounce = G.Slider("bounce", "Bounce light", 0f, 1f, 0.05f, 0.15f, tier: Tier.Advanced,
+                          help: "Lets sunlight, torches and lamps reflect off the ground onto creatures and movable objects, so the side turned away from a light keeps some color. Higher is stronger; about 0.35 is what bare ground really reflects. 0 turns it off, as in the classic game.").AllowServer();
         FarDist = G.Slider("fardist", "Point-light distance", 0f, 400f, 10f, 120f, "m", Tier.Advanced,
                            help: "Distance from the camera past which distant point lights smoothly fade out and stop costing GPU time. Wide area fill lights whose radius reaches closer stay lit. 0 disables distance fading.")
                    .Ladder(Quality.Lighting, 70f, 95f, 120f, 200f).AllowServer();
