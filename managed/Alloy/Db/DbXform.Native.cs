@@ -179,6 +179,7 @@ public static unsafe partial class DbAnim
     [DllImport("cxrs")] private static extern byte cxrs_xforms_settled(IntPtr t, float gui);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_xforms_seat(IntPtr t, int i);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_xforms_let_go(IntPtr t, int i);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_xforms_hangs_on(IntPtr t, uint piece, int i, uint up);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_xforms_new_tree(IntPtr t, int i, int first, int n);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_xforms_set_levels(IntPtr t, int i, int levels);
     [DllImport("cxrs")] private static extern void cxrs_xforms_look(IntPtr t, XformLooks* looks, XformLit* lit);

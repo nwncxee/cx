@@ -428,7 +428,8 @@ public static unsafe partial class DbAnim
             if (SceneDb.ObjAttachTo[c].Value != parent.Value) continue;
             string? name = SceneDb.ObjAttachNode[c];
             if (name == null) continue;   // attached to the root, or to a part whose node had no name
-            int now = CX.Alloy.Seam.ObjectSlots.PartByName(parent, name);
+            // (its own nodes and those of what hangs on it were not there when it was first attached)
+            int now = CX.Alloy.Seam.ObjectSlots.PartByName(parent, name, SceneDb.Objects.IdAt(c));
             if (now == SceneDb.ObjAttachPart[c]) continue;
             SceneDb.ObjAttachPart[c] = now;
             _rows[c].SnapTo = 0;
@@ -436,6 +437,10 @@ public static unsafe partial class DbAnim
             SceneDb.Objects.Mark(c, Dirty.Xform);
         }
     }
+
+    /// <summary>Whether <paramref name="piece"/> of what <paramref name="on"/> wears is <paramref name="who"/>, or is put on a part of that, by however
+    /// many others.</summary>
+    internal static bool HangsOn(DbId piece, DbId who, DbId on) => cxrs_xforms_hangs_on(_xforms, piece.Value, who.Index, on.Value) != 0;
 
     private static int _reanchored;
 
