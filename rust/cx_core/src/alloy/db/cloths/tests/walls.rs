@@ -18,7 +18,7 @@ impl Quad {
     fn new() -> Self {
         let places = vec![[-1.0, 0.0, -1.0], [1.0, 0.0, -1.0], [1.0, 0.0, 1.0], [-1.0, 0.0, 1.0]];
         let faces = vec![Face { v: [0, 2, 1], rest: [0; 9] }, Face { v: [0, 3, 2], rest: [0; 9] }];
-        let shape = Lasting::new(Box::new(Shape { faces: many(&faces), places: many(&places), lo: places[0], hi: places[2], drawn: 1 }));
+        let shape = Lasting::new(Box::new(Shape { faces: many(&faces), places: many(&places), lo: places[0], hi: places[2], drawn: 1, stamp: 0 }));
         Self { _places: places, _faces: faces, shape }
     }
 }
@@ -211,5 +211,33 @@ fn a_mesh_of_very_many_faces_is_cut_short() {
         y.wall([0.0; 3]);
         y.hangs(0);
         assert_eq!((y.hangs(1), y.t.view().wall_truncated), (Some(0), cut));
+    }
+}
+
+/// A wall of very many faces is the same to the cloth whether each is looked at or its boxes were kept, and one that is another mesh by now is found anew.
+#[test]
+fn a_mesh_that_is_known_again_is_the_same_wall() {
+    let n = if cfg!(miri) { 12 } else { 60 };
+    let fine = |y: f32| {
+        let places: Vec<V3> = (0..=n).flat_map(|r| (0..=n).map(move |c| [c as f32 * 2.0 / n as f32 - 1.0, y, r as f32 * 2.0 / n as f32 - 1.0])).collect();
+        let at = |r: i32, c: i32| r * (n + 1) + c;
+        let faces: Vec<Face> = (0..n).flat_map(|r| (0..n).flat_map(move |c| [[at(r, c), at(r + 1, c + 1), at(r, c + 1)], [at(r, c), at(r + 1, c), at(r + 1, c + 1)]])).map(|v| Face { v, rest: [0; 9] }).collect();
+        (places, faces)
+    };
+    let (near, far) = (fine(0.0), fine(-0.01));
+    let mut y = Yard::new();
+    y.wall([0.0; 3]);
+    let mut looks = |(places, faces): &(Vec<V3>, Vec<Face>), stamp: u64| {
+        *y.quad.shape = Shape { faces: many(faces), places: many(places), lo: [-1.0, -0.01, -1.0], hi: [1.0, 0.0, 1.0], drawn: 1, stamp };
+        y.hangs(11);
+        let f = &y.t.air.cloths.part(y.p).unwrap().walls.as_ref().unwrap().faces;
+        let planes: Vec<[u32; 4]> = f.plane[..f.faces as usize].iter().map(|p| [p.x, p.y, p.z, p.w].map(f32::to_bits)).collect();
+        (planes, f.pair_face[..f.pairs as usize].to_vec(), f.pair_clear[..f.pairs as usize].iter().map(|c| c.to_bits()).collect::<Vec<_>>())
+    };
+    looks(&near, 0);
+    let (one, other) = (looks(&near, 0), looks(&far, 0));
+    assert!(one != other && !one.0.is_empty());
+    for (mesh, stamp, want) in [(&near, 1, &one), (&near, 1, &one), (&far, 2, &other), (&near, 1, &one), (&near, 3, &one)] {
+        assert!(looks(mesh, stamp) == *want, "number {stamp}");
     }
 }

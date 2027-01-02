@@ -172,7 +172,8 @@ another dangly mesh: those move, and a snapshot of them would be a ghost.
   that arrives or goes later is seen; no gather starts once 0.5 ms of gathering has been spent in the current
   1/60 s of wall clock. The frame its pose changes it drops them and waits again, so a cloak on a creature
   never collides and a banner on a tile or a placeable always does. A gather walks the faces of each mesh whose
-  box it reaches, in the order the mesh has them.
+  box it reaches, in the order the mesh has them. Of a large mesh it keeps the box of each face in six bytes and
+  looks at the faces whose boxes it reaches only; that changes the cost and no face.
 - **Gather.** A moving joint's reach is a sphere about its column's pinned root, as wide as the chain to it.
   A face (front counter-clockwise) is kept for the joint when it is in that reach and the joint rests in front
   of it -- so a face the cloth hangs behind, the back of the wall it hangs on included, is never a wall for it.

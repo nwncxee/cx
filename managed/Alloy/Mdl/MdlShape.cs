@@ -2,6 +2,7 @@ using System;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Threading;
 using CX.Framework;
 
 namespace CX.Alloy.Mdl;
@@ -18,6 +19,11 @@ public unsafe struct MeshShape
     private readonly int _pad;
     public Vector3 Lo, Hi;
     public int Drawn;
+    /// <summary>A number that nothing else written here ever had or gets, so that Rust knows a mesh again and never takes one for another.</summary>
+    public long Stamp;
+
+    private sealed class MeshShapeState { public long Stamps; }
+    private static readonly MeshShapeState _written = new();
 
     internal static Kept<MeshShape> Of(MeshDef m)
     {
@@ -34,5 +40,6 @@ public unsafe struct MeshShape
         Places = (Vector3*)Unsafe.AsPointer(ref MemoryMarshal.GetReference(places));
         (FacesN, PlacesN) = (faces.Length, places.Length);
         (Lo, Hi, Drawn) = (m.BMin, m.BMax, m.Render ? 1 : 0);
+        Stamp = Interlocked.Increment(ref _written.Stamps);
     }
 }

@@ -26,12 +26,12 @@ pub struct Around {
 }
 
 /// Every struct of this ABI, as `DbAnim.OpenCloths` measures it.
-const LAYOUT: [usize; 202] = layout! {
+const LAYOUT: [usize; 203] = layout! {
     Around { grid wind impulses }
     Wind { fields gusts first gusts_n t max_yaw max_pitch base added dropped }
     WindSourceRec { pos radius life strength duration }
     WorldImpulsesCore { any_waves any_wakes center }
-    Shape { faces places lo hi drawn }
+    Shape { faces places lo hi drawn stamp }
     Face { v rest }
     NodeIn { turn place swings drawn places uv }
     HangIn { node displacement tightness period constraints rigged rig }

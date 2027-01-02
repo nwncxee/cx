@@ -148,7 +148,7 @@ public static unsafe partial class DbAnim
             Lies(&w, &w.Added), Lies(&w, &w.Dropped),
             sizeof(RustP18WindSourceRec), Lies(&g, &g.Pos), Lies(&g, &g.Radius), Lies(&g, &g.Life), Lies(&g, &g.Strength), Lies(&g, &g.Duration),
             sizeof(RustP17AcImpCore), Lies(&i, &i.AnyWaves), Lies(&i, &i.AnyWakes), Lies(&i, i.Center),
-            sizeof(MeshShape), Lies(&s, &s.Faces), Lies(&s, &s.Places), Lies(&s, &s.Lo), Lies(&s, &s.Hi), Lies(&s, &s.Drawn),
+            sizeof(MeshShape), Lies(&s, &s.Faces), Lies(&s, &s.Places), Lies(&s, &s.Lo), Lies(&s, &s.Hi), Lies(&s, &s.Drawn), Lies(&s, &s.Stamp),
             sizeof(FaceDef), Lies(&f, &f.V0), Lies(&f, &f.SmoothGroup),
             sizeof(ClothNode), Lies(&n, &n.Turn), Lies(&n, &n.Place), Lies(&n, &n.Swings), Lies(&n, &n.Drawn), Lies(&n, &n.Places), Lies(&n, &n.Uv),
             sizeof(ClothHang), Lies(&h, &h.Node), Lies(&h, &h.Displacement), Lies(&h, &h.Tightness), Lies(&h, &h.Period), Lies(&h, &h.Constraints), Lies(&h, &h.Rigged), Lies(&h, &h.Rig),

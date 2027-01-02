@@ -8,10 +8,11 @@ use alloc::boxed::Box;
 
 use super::facts::{Hang, Rig, vecs};
 use super::near::{Faces, Hangs, box_under, touch};
+use super::sieve::{box_of, corners};
 use super::{Hung, Place, Work};
 use crate::alloy::db::anim::{dangly_part_box_touches, dangly_sphere_touches_aabb, dangly_wall_budget_check, dangly_wall_pose_held, dangly_wall_source_ok};
 use crate::alloy::db::box_grid::Plane;
-use crate::alloy::db::skins::{Many, inverse, least, most, placed};
+use crate::alloy::db::skins::{Many, inverse, placed};
 use crate::alloy::db::steps::{World, index};
 use crate::alloy::db::transforms::{CREATURE, Mat, V3};
 use crate::alloy::sims::{DANGLY_CLASS_SWING, Mat4F, Vec4F};
@@ -47,6 +48,8 @@ pub struct Shape {
     pub hi: V3,
     /// It is there to be seen.
     pub drawn: i32,
+    /// No other mesh ever has this number, nor this one once any of these is another; 0 is none.
+    pub stamp: u64,
 }
 
 pub struct Wall {
@@ -211,26 +214,27 @@ impl Work {
             return;
         }
         let mirrored = determinant(&world) < 0.0;
-        let corner = |f: &Face, k: usize| usize::try_from(f.v[k]).ok().and_then(|v| places.get(v)).copied();
         let mut offered = 0;
-        for f in faces {
-            let (Some(a), Some(b), Some(c)) = (corner(f, 0), corner(f, 1), corner(f, 2)) else { continue };
-            if !touch(least(a, least(b, c)), most(a, most(b, c)), lo, hi) {
-                continue;
+        self.sieves.through(shape.stamp, faces, places, (shape.lo, shape.hi), (lo, hi), |f| {
+            let Some(at) = faces.get(f).and_then(|f| corners(f, places)) else { return true };
+            let (from, to) = box_of(at);
+            if !touch(from, to, lo, hi) {
+                return true;
             }
             if offered == MESH_FACES {
                 self.view.wall_truncated += 1;
-                return;
+                return false;
             }
             offered += 1;
             if near.full() {
                 // (those left are counted)
                 near.dropped += 1;
-                continue;
+                return true;
             }
-            let [a, b, c] = [a, b, c].map(|v| placed(v, &world));
+            let [a, b, c] = at.map(|v| placed(v, &world));
             if mirrored { near.offer(a, c, b) } else { near.offer(a, b, c) }
-        }
+            true
+        });
     }
 }
 

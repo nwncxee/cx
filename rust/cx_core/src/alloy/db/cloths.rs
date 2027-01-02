@@ -24,6 +24,7 @@ mod facts;
 mod forms;
 mod near;
 mod seen;
+mod sieve;
 mod sorted;
 mod swing;
 mod walls;
@@ -273,6 +274,7 @@ struct Work {
     spare: Vec<Box<Hung>>,
     cells: cells::Cells,
     near: Box<Near>,
+    sieves: sieve::Sieves,
     found: Vec<i32>,
     hoisted: air::Hoisted,
     pass: i32,
@@ -333,6 +335,7 @@ impl Cloths {
             spare: Vec::new(),
             cells,
             near: Box::default(),
+            sieves: sieve::Sieves::default(),
             found: alloc::vec![0; FOUND],
             hoisted: air::Hoisted::default(),
             pass: 0,

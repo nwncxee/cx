@@ -27,7 +27,7 @@ impl Worn {
         t.wear(braid, who, 0);
         t.frame(FRAME);
         let p = t.x.part(braid, 1);
-        let shape = Box::new(Shape { faces: many(&[]), places: many(&[]), lo: [0.0; 3], hi: [0.0; 3], drawn: 1 });
+        let shape = Box::new(Shape { faces: many(&[]), places: many(&[]), lo: [0.0; 3], hi: [0.0; 3], drawn: 1, stamp: 0 });
         Self { t, who, braid, p, shape }
     }
 
