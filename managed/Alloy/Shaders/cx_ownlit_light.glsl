@@ -18,6 +18,9 @@
     cxCoat = 0.0; cxCoatRough = 0.0;
 #ifdef CX_GLASS
     cxSheen = vec3(0.0); cxSheenRough = 0.0;   // glass has neither layer: their words of the record are its own
+#elif defined(CX_CONTENT_SHEEN)
+    vec4 ownSheen = clamp(vec4(cxSheenColor, cxSheenRoughness), 0.0, 1.0);
+    CxSheenOf(ownSheen, cxSheen, cxSheenRough);
 #else
     CxSheenOf(d.ext1, cxSheen, cxSheenRough);
 #endif
@@ -26,12 +29,14 @@
     {
         msc = CxMultiScatter(F0, NoV, sqrt(rough));
 #ifndef CX_GLASS
+#ifdef CX_CONTENT_COAT
+        cxCoat = clamp(cxClearcoat, 0.0, 1.0);
+        float cp = clamp(cxClearcoatRoughness, 0.0, 1.0);
+#else
         cxCoat = CxPaneCoat(d.ext0.z, cxPaneTexel, slots, uv, tapDx, tapDy);
-        if (cxCoat > 0.0)
-        {
-            float cp = d.ext0.w >= 0.0 ? d.ext0.w : CX_COAT_ROUGH_DEFAULT;
-            cxCoatRough = max(cp * cp, CX_ALPHA_MIN);
-        }
+        float cp = d.ext0.w >= 0.0 ? d.ext0.w : CX_COAT_ROUGH_DEFAULT;
+#endif
+        if (cxCoat > 0.0) cxCoatRough = max(cp * cp, CX_ALPHA_MIN);
 #endif
     }
     // R3: standing water is a clear coat on ANY material, the engine model included -- the one layer the

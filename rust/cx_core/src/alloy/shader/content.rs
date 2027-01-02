@@ -926,7 +926,7 @@ fn surface_wrapper(o: &mut Out, half: &Half, init: &str) {
     if half.reads_lights {
         o.add(&["    CxConFillLights();\n"]);
     }
-    half.used().for_each(|c| o.add(&["    ", c.seed, "\n"]));
+    half.used().filter(|c| !c.seed.is_empty()).for_each(|c| o.add(&["    ", c.seed, "\n"]));
     o.add(&["    fEnvMapLevel = CxHostMat.z;\n    fOcclusion = 1.0;\n", TO_VIEW, "    ", PRE_FN, "();\n", FROM_VIEW]);
     o.add(&[
         "    fSpecularity = MATERIAL_SPECULARITY_VALUE;\n    fRoughness = MATERIAL_ROUGHNESS_VALUE;\n",

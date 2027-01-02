@@ -72,6 +72,7 @@ fn facts(h: &Half) -> u32 {
         h.no_keyhole,
         h.caps & CX_DEF_AO != 0,
         h.writes_layer(),
+        h.caps != 0,
     ];
     bits.iter().enumerate().fold(0, |all, (at, &on)| all | u32::from(on) << at)
 }

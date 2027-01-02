@@ -98,6 +98,20 @@ CX reads glTF-style physically based parameters alongside stock `.mtr` fields:
 | `parameter float CxEmissiveStrength 8` | `0`–`100` | `1` | HDR multiplier on the self-illumination map (`texture5`). |
 | `parameter int NWN_ALPHA_MODE 2` | `2` | — | Draws cut-out textures with alpha-to-coverage instead of a hard `0.2` alpha cutoff (ideal for hair cards, fur, foliage, and chains). |
 
+### Sheen and clear coat on part of a material
+
+The four sheen and clear coat parameters cover the whole material. A custom fragment shader can set them for each pixel instead, for example from a mask texture: velvet on the trim, lacquer on the buttons, one material for both. The names are `cxSheenColor`, `cxSheenRoughness`, `cxClearcoat` and `cxClearcoatRoughness`. They start at the values in your `.mtr`, and you change them before `ApplyStandardShader()`:
+
+```glsl
+#ifdef CX_LAYERS
+    cxSheenColor *= mask.r;
+    cxClearcoat *= mask.g;
+#endif
+    ApplyStandardShader();
+```
+
+Keep the `#ifdef`: the stock client and older CX versions do not know these names. The full rules are in [`docs/shader-overrides.md`](https://github.com/nwncxee/cx/blob/main/docs/shader-overrides.md).
+
 ### Combining `Cx*` factors with `CxOrm`
 
 Declaring `CxMetallic`, `CxRoughness`, or `CxOrm 1` marks a material as **physical PBR**, so its `Cx*` values win over stock ones under Alloy (keep stock parameters alongside them for vanilla players). Factors multiply the corresponding channel of `texture11` (R occlusion, G roughness, B metalness); a factor with no map or a map with no factor works on its own.

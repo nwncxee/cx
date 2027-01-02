@@ -324,7 +324,7 @@ internal static unsafe class ContentPrograms
         s.ReadsPlt = (f?.ReadsPlt ?? false) || (v?.ReadsPlt ?? false);
         s.ForwardOnly = f?.ForwardOnly ?? false;
         s.NoKeyhole = f?.NoKeyhole ?? false;
-        s.SurfaceOnly = f == null || (!f.Post || f.AlphaPost) && !f.SelfIllum && !f.ReadsLights && !f.WritesLayer;
+        s.SurfaceOnly = f == null || (!f.Post || f.AlphaPost) && !f.PastSurface && !f.ReadsLights;
         s.WritesLayer = f?.WritesLayer ?? false;
         _reg.AnyWritesLayer |= s.WritesLayer;
         s.Params = f?.Params ?? v!.Params;

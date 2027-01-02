@@ -254,6 +254,10 @@
         g.specT *= ownLook; g.diffT *= ownLook; g.ambT *= ownLook; g.lmShare *= ownLook;
         g.surfFade = cxSurfFade;
         g.water = cxWxStand;
+#if defined(CX_CONTENT_SHEEN) && !defined(CX_GLASS)
+        // a sheen the stage left alone stays the draw record's, which holds it whole
+        if (ownSheen != sheenWas) cxGbLayer = CxGbClothPack(ownSheen.rgb, ownSheen.a);
+#endif
         CxGbufWrite(g);
     }
 #endif

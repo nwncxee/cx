@@ -232,6 +232,14 @@ vec3 cxSelfIllum = vec3(0.0);
 // /ao map 0; screen-space GTAO and direct light stay separate (ADR 0061).
 float cxAo = 1.0;
 #define CX_AO 1
+// ...and the layers over the surface, which a stage may set for each pixel under #ifdef CX_LAYERS ahead of the same call:
+// a LINEAR sheen colour, the strength of a clear coat, and how rough each is, as the .mtr's parameters have it. The lit
+// stage has them start as its material's own. A GUI part has neither layer.
+vec3 cxSheenColor = vec3(0.0);
+float cxSheenRoughness = 0.5;
+float cxClearcoat = 0.0;
+float cxClearcoatRoughness = 0.15;
+#define CX_LAYERS 1
 
 // ---- helpers the macros above use
 int CxConBound(int bit) { return (int(uDraw[vDraw].pbr.w) & bit) != 0 ? 1 : 0; }

@@ -93,13 +93,15 @@ fn every_capability_is_found_by_its_macro_and_its_globals() {
     assert_eq!(ac_used_cx_mask(b"cxSelfIllumX = cxSelf;", b"vec3 cxSelfIllum;"), 0);
     for (i, c) in CX_CAPS.iter().enumerate() {
         let (bit, name) = (1u32 << i, c.name);
-        assert_eq!(ac_defined_cx_mask(format!("float a;\n  # define {name} 1\n").as_bytes()), bit, "{name}");
+        let all = CX_CAPS.iter().enumerate().filter(|r| r.1.name == name).fold(0, |m, r| m | 1u32 << r.0);
+        assert_eq!(ac_defined_cx_mask(format!("float a;\n  # define {name} 1\n").as_bytes()), all, "{name}");
         assert_eq!(ac_defined_cx_mask(format!("#define {name}X 1\n#ifdef {name}\n#endif\n").as_bytes()), 0, "{name}");
         // a stage takes the capability's branch under an environment that has it, and its stock one under one that predates it
         let stage = format!("#ifdef {name}\nnew\n#else\nold\n#endif\n#if !defined({name})\nolder\n#endif\n");
-        assert_eq!(ac_alloy_branch(&stage, bit), "\nnew\n\n\n\n\n\n\n", "{name}");
-        assert_eq!(ac_alloy_branch(&stage, !bit), stage, "{name}: left to the GLSL compiler, which has no such macro");
-        assert_eq!(c.globals.is_empty(), c.define.is_empty() && c.seed.is_empty(), "{name}");
+        assert_eq!(ac_alloy_branch(&stage, all), "\nnew\n\n\n\n\n\n\n", "{name}");
+        assert_eq!(ac_alloy_branch(&stage, !all), stage, "{name}: left to the GLSL compiler, which has no such macro");
+        assert_eq!(c.globals.is_empty(), c.define.is_empty(), "{name}");
+        assert!(c.seed.is_empty() || c.globals.iter().any(|g| c.seed.starts_with(g)), "{name}");
         for g in c.globals {
             let (names, has) = (format!("{g} = x;"), format!("float {g};"));
             assert_eq!(ac_used_cx_mask(names.as_bytes(), has.as_bytes()), bit, "{g}");

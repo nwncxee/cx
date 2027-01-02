@@ -525,6 +525,16 @@ void main()
 #ifdef CX_CONTENT_AO
     CxHostAo = orm.r;
 #endif
+    // the layers a hosted stage may set (cx_content_f) start as its material has them
+#if defined(CX_CONTENT_SHEEN) && !defined(CX_GLASS)
+    cxSheenColor = d.ext1.rgb;
+    cxSheenRoughness = d.ext1.w >= 0.0 ? d.ext1.w : CX_SHEEN_ROUGH_DEFAULT;
+    vec4 sheenWas = vec4(cxSheenColor, cxSheenRoughness);
+#endif
+#if defined(CX_CONTENT_COAT) && !defined(CX_GLASS)
+    cxClearcoat = CxPaneCoat(d.ext0.z, cxPaneTexel, slots, uv, tapDx, tapDy);
+    cxClearcoatRoughness = d.ext0.w >= 0.0 ? d.ext0.w : CX_COAT_ROUGH_DEFAULT;
+#endif
 #if defined(CX_CONTENT_UNLIT_POST) && defined(CX_DEFERRED)
     vec4 cxUnlitPost = vec4(0.0);
     bool cxHasUnlitPost = false;

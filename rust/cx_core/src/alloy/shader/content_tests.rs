@@ -9,14 +9,19 @@ type Lines = Vec<(bool, String)>;
 
 /// A fragment half with `body` after its lighting call.
 fn half(body: &str) -> Half {
+    half_in("", "", body)
+}
+
+/// ...and `ahead` in front of it, in the environment `env`.
+fn half_in(env: &str, ahead: &str, body: &str) -> Half {
     let stage = format!(
         "#include \"inc_standard\"\nuniform sampler2D texUnit3;\nuniform sampler2D texUnit7;\nvoid main()\n{{\n    \
-         FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n    ApplyStandardShader();\n{body}\n}}\n"
+         FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n{ahead}    ApplyStandardShader();\n{body}\n}}\n"
     );
     let s = Stage {
         resref: "cut",
         fragment: true,
-        env: "",
+        env,
         defs: "",
         ahead: "",
         build: BuildVersion::default(),
@@ -42,6 +47,23 @@ fn a_map_a_stage_cuts_on_reads_white_where_none_is_bound() {
     assert!(h.host.contains("texture3Bound == 0 && textureSize(texUnit3, 0) == ivec2(1)"), "an unlit part has no flags");
     assert!(!h.host.contains("CxCutMap1"), "a unit the stage never reads has no function");
     assert!(h.cuts && h.post && h.alpha_post && h.sets_alpha && !h.forward_only(), "{}", h.route());
+}
+
+/// The G-buffer keeps its last target for a sheen a pixel has of its own, and not for a coat, which G0 holds already.
+#[test]
+fn a_stage_says_which_layers_it_sets() {
+    const ENV: &str = "vec3 cxSheenColor;\nfloat cxClearcoat;\n#define CX_LAYERS 1\n";
+    const SET: &str = "#ifdef CX_LAYERS\n    cxSheenColor = vec3(1.0);\n#else\n    FragmentColor.r = 0.5;\n#endif\n";
+    let sheen = half_in(ENV, SET, "");
+    assert!(sheen.host.contains("#define CX_CONTENT_SHEEN 1\n") && !sheen.host.contains("CX_CONTENT_COAT"), "{}", sheen.host);
+    assert!(sheen.writes_layer() && !sheen.forward_only() && !sheen.host.contains("FragmentColor.r = 0.5;"), "{}", sheen.host);
+    let coat = half_in(ENV, "    cxClearcoat = 1.0;\n", "");
+    assert!(coat.host.contains("#define CX_CONTENT_COAT 1\n") && coat.caps != 0 && !coat.writes_layer(), "{}", coat.host);
+    for (env, ahead) in [("", SET), (ENV, "")] {
+        let h = half_in(env, ahead, "");
+        assert!(h.caps == 0 && !h.writes_layer() && !h.host.contains("CX_CONTENT_SHEEN"), "{}", h.host);
+    }
+    assert!(half_in("", SET, "").host.contains("FragmentColor.r = 0.5;"), "an older environment takes the stock branch");
 }
 
 #[test]

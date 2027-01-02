@@ -251,7 +251,9 @@ carries what the record then cannot say. A pixel is **one kind**, which is why t
 | 1 cloth | the sheen: linear colour, 5 sqrt-coded bits a channel, then perceptual roughness in 7 (`CxGbClothPack`, `CxGbClothOf`) |
 | 2 skin, 3 strand | reserved |
 
-The clear coat needs no kind: G0 carries `coat` and `coatRough` per pixel already.
+The clear coat needs no kind: G0 carries `coat` and `coatRough` per pixel already. A content stage sets either layer under
+`CX_LAYERS` (`docs/shader-overrides.md`); its program is then built with `CX_CONTENT_SHEEN` or `CX_CONTENT_COAT`, and the
+twin writes kind 1 only where the stage changed the sheen its material has.
 
 The walk, the film pass and the sun fetch the word only while `uLayers.x` (`CxDeferred`) is 1, which a frame sets when the
 G-buffer pass draws a content pair whose fragment half sets a layer (`ContentPrograms.WritesLayer`). G3 is attached on such

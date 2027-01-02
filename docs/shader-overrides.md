@@ -434,7 +434,7 @@ works out its own colour calls it after it has both. Where the engine would ligh
 A pair whose statements after the call change the colour, or one that reads the engine's per-light arrays, draws forward only:
 the deferred path has no lit colour to give it. Statements that only set the alpha and discard on it do not count, and
 neither does the hand-off `gl_FragColor = FragmentColor;`, so such a pair stays deferred. These facts are read off the
-branch Alloy compiles: a conditional on `CX_ALLOY` or a capability macro such as `CX_SELFILLUM` alone (`#ifdef`,
+branch Alloy compiles: a conditional on `CX_ALLOY` or a capability macro (`CX_SELFILLUM`, `CX_LAYERS`) alone (`#ifdef`,
 `#ifndef`, `#if defined(...)`, `#if !defined(...)`, with their `#else`, `#elif` and nesting) counts only its CX side,
 so an edit after the call under `#ifndef CX_ALLOY` keeps the deferred twin. Any other conditional counts both ways,
 which is how an older build reads a capability it does not have. The alpha you leave in
@@ -504,6 +504,35 @@ nor emits `cxAo` wiring, so guarded stages keep their stock branch.
 #endif
     ApplyStandardShader();
 ```
+
+**Sheen and clear coat.** A fragment half may set both layers for each pixel, so one material can be velvet on its trim and
+lacquer on its buttons. Write them under `#ifdef CX_LAYERS`, ahead of `ApplyStandardShader()`:
+
+| Global | Range | What it is |
+| --- | --- | --- |
+| `vec3 cxSheenColor` | 0..1 each, **linear** | the cloth rim's colour; black is no sheen |
+| `float cxSheenRoughness` | 0..1, perceptual | how wide the rim spreads |
+| `float cxClearcoat` | 0..1 | the clear coat's strength; 0 is none |
+| `float cxClearcoatRoughness` | 0..1, perceptual | the coat's own roughness |
+
+Each starts as the material's own `CxSheenColor`, `CxSheenRoughness`, `CxClearcoat` or `CxClearcoatRoughness`, or that
+parameter's default, so a stage changes the pixels it means to and leaves the rest:
+
+```glsl
+#ifdef CX_LAYERS
+    vec4 mask = texture(texUnit7, vTexCoords);   // the .mtr's texture7: r = velvet, g = lacquer
+    cxSheenColor *= mask.r;
+    cxClearcoat *= mask.g;
+#endif
+    ApplyStandardShader();
+```
+
+- Values outside the range are clamped. A write after the call comes too late, and is itself an edit after the call.
+- Standing water is a coat too: in the rain the thicker of the two shows.
+- The layers need the modern lighting model (`light.brdf`), as the parameters do. Glass and GUI parts have neither.
+- Deferred, a sheen the stage changed keeps 5 bits a channel and 7 bits of roughness in the G-buffer. One it left alone is
+  read off the material whole.
+- A stage that names none of the four compiles to the program it had before.
 
 "View space" is world space with the eye at the origin, so `normalize(vPosView)` is the view direction and
 `m_view_inv * vPosView` is the world position, as they are in the engine. The full map is `cx_content_f.glsl`,

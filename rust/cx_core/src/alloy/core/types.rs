@@ -60,21 +60,24 @@ pub struct CxCap {
     pub globals: &'static [&'static str],
     /// `CX_CONTENT_<define>` tells the host of a half that uses it.
     pub define: &'static str,
-    /// What sets those globals ahead of the half's body, a statement in the environment's own names.
+    /// What sets those globals ahead of the half's body, a statement in the environment's own names; empty where its host does.
     pub seed: &'static str,
     /// A half that uses it writes the pixel's own layer into the G-buffer (`cx_gbuf`'s kinds).
     pub layer: bool,
 }
 
-/// The capabilities, a row each: `tools/content_stage.py`'s `CX_CAPS` holds the same rows in the same order.
+/// The capabilities, a row each, or a row for every group of globals a host is told of apart under one macro.
+/// `tools/content_stage.py`'s `CX_CAPS` holds the same rows in the same order.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub const CX_CAPS: &[CxCap] = &[
     CxCap { name: "CX_ALLOY", globals: &[], define: "", seed: "", layer: false },
     CxCap { name: "CX_SELFILLUM", globals: &["cxSelfIllum"], define: "SELFILLUM", seed: "cxSelfIllum = vec3(0.0);", layer: false },
     CxCap { name: "CX_AO", globals: &["cxAo"], define: "AO", seed: "cxAo = CxHostAo;", layer: false },
+    CxCap { name: "CX_LAYERS", globals: &["cxSheenColor", "cxSheenRoughness"], define: "SHEEN", seed: "", layer: true },
+    CxCap { name: "CX_LAYERS", globals: &["cxClearcoat", "cxClearcoatRoughness"], define: "COAT", seed: "", layer: false },
 ];
 
-/// The bits of [`CX_CAPS`]' rows.
+/// The bits of [`CX_CAPS`]' first rows, which code names.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const CX_DEF_ALLOY: u32 = 1;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
