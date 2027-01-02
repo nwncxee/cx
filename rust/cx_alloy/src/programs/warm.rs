@@ -33,6 +33,7 @@ use cx_core::alloy::shader::dispatch::{self, At, Dispatch, From, Made, Text, WAV
 use cx_core::alloy::shader::overrides::Source;
 use cx_core::alloy::shader::program::{self, DeviceOpts, IDS, Id, Key, Opts, ResolvedText, Variant};
 use cx_core::alloy::shader::slots::{self as texts, Rung, Slot};
+use cx_core::alloy::shader::surfaces::Surfaces;
 use cx_core::alloy::shader::tokens::Sizes;
 use cx_core::graphics::infra::content_hash;
 use cx_host::platform::clock::monotonic_secs_f64;
@@ -88,6 +89,16 @@ enum Entry {
     Slot(Slot),
 }
 
+impl Entry {
+    fn name(&self) -> String {
+        match self {
+            Self::Program(id) => alloc::format!("{id:?}"),
+            Self::Dispatch(d, _) => d.label.into(),
+            Self::Slot(s) => s.name(),
+        }
+    }
+}
+
 /// Every program `caps`'s device can be asked for, the world's first.
 fn list(caps: &Caps) -> Vec<Entry> {
     let drawn = |id: Id| match id {
@@ -111,26 +122,35 @@ fn list(caps: &Caps) -> Vec<Entry> {
 
 /// The text of a program, as plain text.
 enum Piece {
-    Program(Id, ResolvedText),
+    Program(Key, ResolvedText),
     Dispatch(Dispatch, Text),
     Slot(Slot, Rung),
 }
+
+/// Why an entry whose stage breaks its own contract has no text.
+const NO_TEXT: &str = "its stage breaks a contract of its own";
 
 const fn key(id: Id) -> Key {
     Key { id, variant: Variant::PLAIN }
 }
 
-/// The first text `e`'s load would try; `None` where it has none. `embedded`: as it ships.
-fn read(e: Entry, embedded: bool, sizes: &Sizes, chain: &mut dyn Source, log: &mut dyn Log) -> Option<Piece> {
-    Some(match e {
+/// The first text `e`'s load would try, or why it has none. `embedded`: as it ships.
+fn read(
+    e: Entry,
+    embedded: bool,
+    sizes: &Sizes,
+    chain: &mut dyn Source,
+    log: &mut dyn Log,
+) -> Result<Piece, &'static str> {
+    Ok(match e {
         Entry::Program(id) => {
-            Piece::Program(id, program::resolve(key(id), Opts { embedded, quiet: false, sizes }, chain, log).ok()?)
+            Piece::Program(key(id), program::resolve(key(id), Opts { embedded, quiet: false, sizes }, chain, log)?)
         }
         Entry::Dispatch(d, at) => {
             let from = if embedded { From::Embedded } else { From::Chain };
-            Piece::Dispatch(d, dispatch::resolve(&d, at, from, sizes, chain, log).text?)
+            Piece::Dispatch(d, dispatch::resolve(&d, at, from, sizes, chain, log).text.ok_or(NO_TEXT)?)
         }
-        Entry::Slot(s) => Piece::Slot(s, texts::resolve(&s, None, sizes, chain, log).rungs.into_iter().next()?),
+        Entry::Slot(s) => Piece::Slot(s, texts::resolve(&s, None, sizes, chain, log).rungs.into_iter().next().ok_or(NO_TEXT)?),
     })
 }
 
@@ -175,21 +195,67 @@ impl Piece {
     fn stages(&self, sizes: &Sizes, device: DeviceOpts) -> Vec<Stage> {
         let asked = Asked::default();
         // a text with no Vulkan form asks for none, and its load says so
-        match self {
-            Self::Program(id, t) => {
-                let _ = graphics::build(key(*id), t.clone(), device, &asked);
-            }
-            Self::Dispatch(d, text) => {
-                let _ = dispatches::build(d, text, &dispatch::translate(d, text, device), &asked, &mut Mute);
-            }
-            Self::Slot(s, rung) => {
-                if let Ok(t) = texts::translate(s, rung, &[], sizes, device, &mut Mute) {
-                    let _ = build::build(&t, &s.name(), &asked);
-                }
-            }
-        }
+        let _ = self.build(sizes, device, &asked, &mut Mute);
         asked.0.into_inner()
     }
+
+    /// Builds it through `with` as its load would, its modules dropped; `Err` says why it does not build. Any thread.
+    fn build(&self, sizes: &Sizes, device: DeviceOpts, with: &dyn Compiler, log: &mut dyn Log) -> Result<(), String> {
+        match self {
+            Self::Program(key, t) => {
+                graphics::build(*key, t.clone(), device, with).map(drop).map_err(|e| e.said())
+            }
+            Self::Dispatch(d, text) => {
+                dispatches::build(d, text, &dispatch::translate(d, text, device), with, log).map(drop)
+            }
+            Self::Slot(s, rung) => {
+                let t = texts::translate(s, rung, &[], sizes, device, log)?;
+                build::build(&t, &s.name(), with).map(drop).map_err(|e| e.said())
+            }
+        }
+    }
+}
+
+/// A program as it ships, for a check that builds them all with no game and no device (`cx_shader_check`).
+pub struct Shipped {
+    pub name: String,
+    text: Result<Piece, &'static str>,
+    /// What was said while its text was read.
+    said: Vec<(bool, String)>,
+    sizes: Sizes,
+    device: DeviceOpts,
+}
+
+impl Shipped {
+    /// Builds it through `with` as its load would. `Err` says why it does not build, after what was said as its text was
+    /// read (a file it names and nobody has), or what a player's log would always say of it. Any thread.
+    pub fn build(&self, with: &dyn Compiler) -> Result<(), String> {
+        let mut said = self.said.clone();
+        let text = self.text.as_ref().map_err(|why| String::from(*why));
+        if let Err(why) = text.and_then(|t| t.build(&self.sizes, self.device, with, &mut said)) {
+            return Err(said.into_iter().map(|line| line.1 + "\n").collect::<String>() + &why);
+        }
+        said.into_iter().find(|line| line.0).map_or(Ok(()), |line| Err(line.1))
+    }
+}
+
+/// Every program `caps`'s device can be asked for, as it ships, and the cuts of each that has them.
+pub fn shipped(caps: &Caps, sizes: &Sizes) -> Vec<Shipped> {
+    let keep = |name, read: &dyn Fn(&mut Vec<(bool, String)>) -> Result<Piece, &'static str>| {
+        let mut said = Vec::new();
+        let text = read(&mut said);
+        Shipped { name, text, said, sizes: *sizes, device: caps.device }
+    };
+    let mut all: Vec<Shipped> =
+        list(caps).into_iter().map(|e| keep(e.name(), &|log| read(e, true, sizes, &mut Empty, log))).collect();
+    for (id, on) in IDS.iter().flat_map(|id| Surfaces::CUTS.map(|on| (*id, on))).filter(|(id, on)| id.takes(*on)) {
+        let key = Key { id, variant: Variant { on, ..Variant::PLAIN } };
+        all.push(keep(alloc::format!("{id:?}, {on:?}"), &|log| {
+            let opts = Opts { embedded: true, quiet: false, sizes };
+            Ok(Piece::Program(key, program::resolve(key, opts, &mut Empty, log)?))
+        }));
+    }
+    all
 }
 
 /// Where modules are kept.
@@ -377,7 +443,7 @@ fn over_chain(on: usize, caps: &Caps, cpus: usize, modules: &dyn Modules, tell: 
     worker::end_warm();
     let sizes = chain::sizes();
     let pieces: Vec<Piece> =
-        chain::ahead(|c| list(caps).into_iter().filter_map(|e| read(e, false, &sizes, c, &mut Mute)).collect());
+        chain::ahead(|c| list(caps).into_iter().filter_map(|e| read(e, false, &sizes, c, &mut Mute).ok()).collect());
     let run = Run { cpus, device: caps.device, sizes, modules, going: &|| true };
     let (stages, mut fresh) = run.compile(&pieces, tell);
     let early = core::mem::take(&mut WARM.lock().fresh);
@@ -398,7 +464,7 @@ impl World {
         let sizes = chain::sizes();
         let ids = &IDS[..=Id::Glass as usize];
         let of = |c: &mut dyn Source, id: &Id| read(Entry::Program(*id), false, &sizes, c, &mut Mute);
-        let pieces = chain::ahead(|c| ids.iter().filter_map(|id| of(c, id)).collect());
+        let pieces = chain::ahead(|c| ids.iter().filter_map(|id| of(c, id).ok()).collect());
         WARM.lock().worlds += 1;
         Self { pieces, device, cpus, sizes }
     }

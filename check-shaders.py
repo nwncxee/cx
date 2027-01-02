@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile the owned pipeline's embedded GLSL to SPIR-V with glslangValidator, offline.
+"""Compile the owned pipeline's embedded GLSL to SPIR-V, offline.
 
     ./check-shaders.py      # exit 0 = every owned program compiles and every module validates
 
@@ -28,9 +28,12 @@ The audit at the end is the other half of that: every `ShaderSource.Get("x.glsl"
 file that exists, and every file is reached by something in C# or Rust. A typo'd name is otherwise a stage that
 composes to nothing, on a machine that reaches that feature.
 
-Needs glslangValidator (Arch: `glslang`); the module validation and the material pass also need
-spirv-val and spirv-opt/spirv-dis (Arch: `spirv-tools`), and skip themselves with a notice where
-they are absent.
+The programs as they ship are built by `rust/cx_shader_check`: the extender's own text path and the shaderc it loads.
+What is compiled here with glslangValidator is what that command does not build yet: content, sky and native stages,
+any program a content checkout changes, and the few in LEFT_HERE.
+
+Needs cargo, shaderc, spirv-val and glslangValidator, which the dev shell has. The module validation here and the
+material pass also need spirv-opt/spirv-dis (Arch: `spirv-tools`), and skip themselves with a notice where they are absent.
 """
 import atexit
 import collections
@@ -745,6 +748,15 @@ def cut(src, on):
     for d in reversed(CUTS[on]):
         src = define(src, f"{d} 1")
     return src
+
+
+# The programs of the table below that rust/cx_shader_check does not build: the hosted post chain's stage, whose text the
+# shim makes, the read-backs and the halo fade, which no table of the renderer's holds, the two wrappers at their stubs,
+# and what ships in another form alone: the plain casters (layered) and the lit program without the soft sun (blended and
+# deferred). A program added below needs its name here unless the renderer's own tables hold it.
+LEFT_HERE = {"caster depth", "caster depth (alpha-tested)",
+             "post stack fbpost (hosted content chain)", "read-back (float x1)", "read-back (float x2)", "read-back (uint x1)",
+             "read-back (uint x4)", "halo occlusion fade", "sky (stub)", "pass wrapper (stub)", "clustered lit (no soft sun)"}
 
 
 def programs(g):
@@ -2010,14 +2022,20 @@ def main():
     strict, bad_target = target_fixtures(raw)
     progs.update(strict)
 
-    bad = 0
+    shipped = programs(raw)
+    if LEFT_HERE - shipped.keys():
+        sys.exit("LEFT_HERE names no program: " + ", ".join(sorted(LEFT_HERE - shipped.keys())))
+    here = {n: st for n, st in progs.items() if n in LEFT_HERE or st != shipped.get(n)}
+
+    sys.stdout.flush()
+    bad = int(subprocess.run([os.path.join(ROOT, "tools/shader-check.sh")]).returncode != 0)
     validate = shutil.which("spirv-val") is not None
     if not validate:
         print("spirv-val: SKIPPED -- not installed (Arch: spirv-tools); modules are compiled, not validated")
     with tempfile.TemporaryDirectory() as tmp, concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         # each check waits on a glslang process, so threads are enough; the report keeps the table's order
-        errs = pool.map(lambda p: check_program(*p, tmp, validate), progs.items())
-        for (name, stages), err in zip(progs.items(), errs):
+        errs = pool.map(lambda p: check_program(*p, tmp, validate), here.items())
+        for (name, stages), err in zip(here.items(), errs):
             stub = with_override_stubs(stages) if err is not None and name not in strict else stages
             if stub != stages and check_program(name, stub, tmp, validate) is None:
                 print(f"{name}: ok (fallback: the content inc_target.shd does not compile here, so Alloy's shape draws, "
@@ -2027,7 +2045,7 @@ def main():
             if err is not None:
                 bad = 1
                 print(err)
-    print(f"{len(progs)} programs from {len(g)} embedded .glsl: "
+    print(f"{len(here)} programs more from {len(g)} embedded .glsl: "
           + ("FAILED" if bad else f"every stage compiles to a {VK_ENV} module"
              + (" and validates" if validate else ", unvalidated")))
     bad |= bad_content

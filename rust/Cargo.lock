@@ -73,6 +73,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cx_shader_check"
+version = "0.1.0"
+dependencies = [
+ "cx_alloy",
+ "cx_core",
+ "cx_vk",
+]
+
+[[package]]
 name = "cx_vk"
 version = "0.1.0"
 dependencies = [

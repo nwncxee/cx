@@ -245,11 +245,7 @@ impl Made {
 
 /// What the log says of a text that did not build.
 fn refusal(by: &str, label: &str, e: &BuildError) -> String {
-    let (what, why) = match e {
-        BuildError::Text(w) => ("translate", w),
-        BuildError::Compile(w) => ("compile", w),
-    };
-    format!("{by}: the Vulkan {label} program did not {what} -- {why}")
+    format!("{by}: the Vulkan {label} program {}", e.said())
 }
 
 /// Builds `t` and offers it; the program, when `take` took it. A text that does not build is said.

@@ -12,15 +12,6 @@ use crate::{PASS_CULL, PASS_GUI, PASS_POST_AUX, as_game, cull, post_aux};
 const ALL: Caps = Caps { wave: true, mesh: true, invocations: 256, packed: true, device: DeviceOpts { scalar_blocks: false } };
 const NONE: Caps = Caps { wave: false, mesh: false, invocations: 128, packed: false, device: DeviceOpts { scalar_blocks: false } };
 
-#[cfg(not(miri))]
-fn name(e: &Entry) -> String {
-    match e {
-        Entry::Program(id) => alloc::format!("{id:?}"),
-        Entry::Dispatch(d, _) => d.label.into(),
-        Entry::Slot(s) => s.name(),
-    }
-}
-
 /// Oracle: the tables counted by hand (a program that is none and the hosted stage left out), and what each device lacks.
 /// Not under Miri, which takes minutes over the tables' places; nothing here is unsafe.
 #[cfg(not(miri))]
@@ -32,8 +23,8 @@ fn the_list_is_the_tables() {
         (of(|e| matches!(e, Entry::Program(_))), of(|e| matches!(e, Entry::Dispatch(..))), of(|e| matches!(e, Entry::Slot(_))))
     };
     assert_eq!(count(&all), (56, 71, 42));
-    let names: Vec<String> = none.iter().map(name).collect();
-    let left: Vec<String> = all.iter().map(name).filter(|n| !names.contains(n)).collect();
+    let names: Vec<String> = none.iter().map(Entry::name).collect();
+    let left: Vec<String> = all.iter().map(Entry::name).filter(|n| !names.contains(n)).collect();
     assert_eq!(left, [
         "RainMesh",
         "SnowMesh",
@@ -43,6 +34,26 @@ fn the_list_is_the_tables() {
     ]);
     assert!(!all.contains(&Entry::Program(Id::ContentLit)));
     assert!(all.iter().all(|e| !matches!(e, Entry::Slot(s) if s.label == "fbpost")));
+}
+
+/// A shipped program is at fault for a line every player's log would carry, though its stages compile; any other line only
+/// comes ahead of why a build failed.
+#[cfg(not(miri))]
+#[test]
+fn a_shipped_program_answers_for_what_it_says() {
+    struct Refusing;
+    impl Compiler for Refusing {
+        fn compile(&self, _: &str, _: &str, _: ShaderKind) -> Result<Vec<u8>, String> {
+            Err("no".into())
+        }
+    }
+    let mut all = shipped(&ALL, &Sizes::new());
+    let depth = all.iter_mut().find(|p| p.name == "Depth").expect("a program of the table");
+    depth.said.push((false, "no such file".into()));
+    assert_eq!(depth.build(&Asked::default()), Ok(()));
+    assert_eq!(depth.build(&Refusing), Err("no such file\ndid not compile -- no".into()));
+    depth.said.push((true, "over budget".into()));
+    assert_eq!(depth.build(&Asked::default()), Err("over budget".into()));
 }
 
 /// Not under Miri, as [`the_list_is_the_tables`].
@@ -146,7 +157,7 @@ fn few() -> Vec<Entry> {
 }
 
 fn pieces(of: &[Entry]) -> Vec<Piece> {
-    of.iter().filter_map(|e| read(*e, true, &Sizes::new(), &mut Empty, &mut Mute)).collect()
+    of.iter().filter_map(|e| read(*e, true, &Sizes::new(), &mut Empty, &mut Mute).ok()).collect()
 }
 
 fn run<'a>(modules: &'a dyn Modules, going: &'a (dyn Fn() -> bool + Sync)) -> Run<'a> {
@@ -340,16 +351,16 @@ fn the_stages_are_those_the_loads_compile() {
     for caps in [ALL, NONE] {
         let (sizes, all) = (chain::sizes(), list(&caps));
         let of = |e| {
-            let p = read(e, false, &sizes, &mut Empty, &mut Mute).unwrap_or_else(|| panic!("{} has no text", name(&e)));
+            let p = read(e, false, &sizes, &mut Empty, &mut Mute).unwrap_or_else(|why| panic!("{} has no text: {why}", e.name()));
             let s = p.stages(&sizes, caps.device);
-            assert!(!s.is_empty(), "{} has no stage", name(&e));
+            assert!(!s.is_empty(), "{} has no stage", e.name());
             s.into_iter().map(|s| (s.text, s.kind)).collect::<Vec<_>>()
         };
         let (dev, mut seen) = (crate::fake::FakeDevice::new(1), 0);
         let mut same = |e, load: &dyn Fn(&Kept)| {
             let kept = Kept(RefCell::default());
             load(&kept);
-            assert_eq!(kept.0.into_inner(), of(e), "{}", name(&e));
+            assert_eq!(kept.0.into_inner(), of(e), "{}", e.name());
             seen += 1;
         };
         // a program's text is the same on every device

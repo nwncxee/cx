@@ -80,6 +80,17 @@ pub enum BuildError {
     Compile(String),
 }
 
+impl BuildError {
+    /// What a log line ends in.
+    pub(super) fn said(&self) -> String {
+        let (what, why) = match self {
+            Self::Text(w) => ("translate", w),
+            Self::Compile(w) => ("compile", w),
+        };
+        alloc::format!("did not {what} -- {why}")
+    }
+}
+
 /// The two modules with what the translator says they declare.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Built {

@@ -265,7 +265,14 @@ assert pinned;
   shell = defaultShell;
   default = defaultShell;
 
-  gates = pkgs.mkShellNoCC { packages = gatesPackages; };
+  # check-shaders.py builds rust/cx_shader_check, which loads shaderc from CX_VK_NATIVE.
+  gates = pkgs.mkShell {
+    packages = gatesPackages ++ [
+      pkgs.rustc
+      pkgs.cargo
+    ];
+    inherit (shellEnv) CX_CARGO_VENDOR CX_VK_NATIVE;
+  };
 
   ci = pkgs.mkShell (
     shellEnv
