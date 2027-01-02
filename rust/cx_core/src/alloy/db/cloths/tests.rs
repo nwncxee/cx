@@ -185,6 +185,7 @@ mod forms;
 mod hangs;
 mod session;
 mod stays;
+mod strands;
 mod walls;
 
 use crate::alloy::db::posing::Shapes;
@@ -276,7 +277,7 @@ impl Town {
         loop {
             match self.air.cloths.walk(&w, index(id), 0, Far::default()) {
                 Ok(did) => break did,
-                Err(need) => self.air.state(need.model),
+                Err(need) => self.states(need.model),
             }
         }
     }

@@ -15,9 +15,9 @@ const PARTS: usize = 14;
 const HEM: usize = 9;
 
 /// A node: what it is under, its name, and where.
-type Node = (i32, u32, V3);
+pub(in crate::alloy::db) type Node = (i32, u32, V3);
 
-fn body() -> Vec<Node> {
+pub(in crate::alloy::db) fn body() -> Vec<Node> {
     let mut all = vec![(-1, 50, [0.0; 3]), (0, bone::PELVIS, [0.0, 0.02, 1.0]), (0, bone::NECK, [0.0, 0.02, 1.5])];
     for (side, arm, fore, thigh, shin, foot, hand) in [
         (-1.0, bone::LBICEP, bone::LFOREARM, bone::LTHIGH, bone::LSHIN, bone::LFOOT, bone::LHAND),
@@ -41,7 +41,7 @@ fn cloak() -> Vec<Node> {
     all
 }
 
-fn object(t: &mut Town, nodes: &[Node], skinned: bool) -> u32 {
+pub(in crate::alloy::db) fn object(t: &mut Town, nodes: &[Node], skinned: bool) -> u32 {
     let mut m = Worn { nodes: nodes.iter().map(|&(up, n, at)| (up, n, at[2])).collect(), ..Worn::default() };
     if skinned {
         m = m.with(Skinned { node: 0, nodes: vec![-1; nodes.len() - 2], names: nodes[2..].iter().map(|n| name(n.1)).collect(), ..Skinned::default() });

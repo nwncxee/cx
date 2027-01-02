@@ -3,7 +3,7 @@
 
 use super::World;
 use crate::alloy::db::skins::{Need, bone};
-use crate::alloy::db::transforms::math;
+use crate::alloy::db::transforms::{V3, math};
 use crate::alloy::sims::cloak::{CAPSULES, Capsule};
 use crate::math::{v3_add, v3_len, v3_scale, v3_sub};
 
@@ -17,6 +17,16 @@ const LIMBS: [(usize, usize, f32, f32, bool); 10] = [
     (LTHIGH, RTHIGH, 0.8, 0.0, false),
 ];
 const _: () = assert!(LIMBS.len() <= CAPSULES);
+
+/// By limb, the bone that the mesh of a body of rigid parts hangs on there: whoever has that one needs no limb of the skeleton in its place.
+pub(in crate::alloy::db) const MESHES: [u32; LIMBS.len()] = [
+    bone::LTHIGH, bone::LSHIN, bone::RTHIGH, bone::RSHIN, bone::TORSO, bone::LBICEP, bone::RBICEP, bone::LFOREARM, bone::RFOREARM, bone::PELVIS,
+];
+
+/// What hangs on that bone is a leg, or what a leg wears.
+pub(in crate::alloy::db) fn leg(name: u32) -> bool {
+    (bone::LTHIGH..=bone::RFOOT).contains(&name)
+}
 
 const NAMES: [u32; 14] = [
     bone::LTHIGH, bone::LSHIN, bone::LFOOT, bone::RTHIGH, bone::RSHIN, bone::RFOOT, bone::PELVIS, bone::NECK, bone::LBICEP, bone::LFOREARM, bone::RBICEP, bone::RFOREARM,
@@ -40,7 +50,7 @@ const RHAND: usize = 13;
 
 /// The parts that are somebody's bones, below 0 for one they have not.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Skeleton([i32; NAMES.len()]);
+pub(in crate::alloy::db) struct Skeleton([i32; NAMES.len()]);
 
 impl Default for Skeleton {
     fn default() -> Self {
@@ -49,7 +59,7 @@ impl Default for Skeleton {
 }
 
 impl Skeleton {
-    pub(super) fn of(w: &World, id: u32) -> Result<Self, Need> {
+    pub(in crate::alloy::db) fn of(w: &World, id: u32) -> Result<Self, Need> {
         let mut found = Self::default();
         w.skin().parts_named(w, id, &NAMES, &mut found.0)?;
         Ok(found)
@@ -60,17 +70,29 @@ impl Skeleton {
         self.0[..LHAND].iter().all(|&p| p >= 0)
     }
 
-    /// Its limbs as it is posed now, and how many there are.
+    /// Limb `k` as it is posed now, if both its bones are there.
+    pub(in crate::alloy::db) fn limb(&self, w: &World, k: usize) -> Option<Capsule> {
+        let (a, b, thick, past, firm) = LIMBS[k];
+        let (a, b) = (self.place(w, a)?, self.place(w, b)?);
+        let goes = v3_sub(b, a);
+        Some(Capsule { a, b: v3_add(b, v3_scale(goes, past)), r: thick * v3_len(goes), firm })
+    }
+
+    /// All of them, and how many there are.
     pub(super) fn limbs(&self, w: &World) -> ([Capsule; CAPSULES], usize) {
-        let place = |k: usize| usize::try_from(self.0[k]).ok().map(|p| math::place_of(&w.x.part_world(p)));
         let (mut limbs, mut n) = ([Capsule::default(); CAPSULES], 0);
-        for &(a, b, thick, past, firm) in &LIMBS {
-            if let (Some(a), Some(b)) = (place(a), place(b)) {
-                let goes = v3_sub(b, a);
-                limbs[n] = Capsule { a, b: v3_add(b, v3_scale(goes, past)), r: thick * v3_len(goes), firm };
-                n += 1;
-            }
+        for l in (0..LIMBS.len()).filter_map(|k| self.limb(w, k)) {
+            limbs[n] = l;
+            n += 1;
         }
         (limbs, n)
+    }
+
+    pub(in crate::alloy::db) fn pelvis(&self, w: &World) -> Option<V3> {
+        self.place(w, PELVIS)
+    }
+
+    fn place(&self, w: &World, k: usize) -> Option<V3> {
+        usize::try_from(self.0[k]).ok().map(|p| math::place_of(&w.x.part_world(p)))
     }
 }

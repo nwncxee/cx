@@ -16,6 +16,7 @@ use super::poses::Palette;
 use super::steps::World;
 use super::transforms::{Mat, One, Rows};
 
+mod boxes;
 mod facts;
 mod math;
 mod palette;
@@ -50,6 +51,8 @@ pub mod bone {
     pub const RFOOT: u32 = 26;
     pub const LHAND: u32 = 27;
     pub const RHAND: u32 = 28;
+    pub const TORSO: u32 = 29;
+    pub const HEAD: u32 = 30;
 }
 /// Whose a slot is that a part of the scene has.
 pub const OWNER: i32 = -2;

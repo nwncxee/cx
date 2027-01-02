@@ -5,6 +5,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::math::{ONE, bind, inverse, local};
+use super::boxes::{self, BoneBox};
 use super::ROOT;
 use crate::alloy::db::anim::{skin_build_slot_nodes, skin_slot_count};
 use crate::alloy::db::transforms::{Mat, Quat, V3, times};
@@ -147,6 +148,8 @@ pub(super) struct Skin {
     pub names: Box<[Name]>,
     pub binds: Box<[Option<Mat>]>,
     pub mesh: Option<Mesh>,
+    /// What its vertices take up, by bone.
+    pub boxes: Box<[BoneBox]>,
 }
 
 pub(super) struct Model {
@@ -235,6 +238,7 @@ impl Skin {
             names: names.into(),
             binds: binds.iter().map(|b| (b.there != 0).then_some(b.bind)).collect(),
             mesh: (s.drawn != 0).then_some(s.mesh),
+            boxes: Box::default(),
         };
         if by_node || names.is_empty() {
             let mut by_slot = vec![-1; if by_node { slots } else { 0 }];
@@ -246,6 +250,10 @@ impl Skin {
                 let derived = || if at < nodes.len() { inverse(&rest(nodes, node)).map_or(ONE, |i| times(&mesh, &i)) } else { ONE };
                 Bone { node, dead: !turns.is_empty() && at >= turns.len(), bind: if turns.is_empty() { derived() } else { turns.get(at).map_or(ONE, of) } }
             }).collect();
+        }
+        if let Some(mesh) = &skin.mesh {
+            // SAFETY: the caller's.
+            skin.boxes = unsafe { boxes::of(mesh, slots) };
         }
         skin
     }

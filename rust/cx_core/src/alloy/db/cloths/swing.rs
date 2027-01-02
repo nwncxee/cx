@@ -89,7 +89,7 @@ fn place([.., x, y, z, _]: Mat) -> V3 {
 }
 
 /// Who wears part `p`: the creature that it is of, or that whoever it is of hangs on.
-fn wearer(w: &World, p: usize) -> Option<u32> {
+pub(super) fn wearer(w: &World, p: usize) -> Option<u32> {
     let mut o = w.x.part_obj(p);
     for _ in 0..WORN_DEEP {
         if !w.x.lives(o) {
@@ -120,19 +120,23 @@ fn is_posed(w: &World, models: &Models, mut p: usize) -> bool {
 }
 
 impl Work {
-    /// Part `p`, which `hang` tells of, goes on by [`super::View::dt`]. `near` says that walls may hold it, and `windy` that there is any wind where it is.
-    pub(super) fn swing(&mut self, w: &World, models: &Models, p: usize, h: &mut Hung, hang: &Hang, near: &mut dyn FnMut() -> bool, windy: bool) {
-        let (view, class) = (&*self.view, hang.class());
-        let auto = view.auto != 0;
+    /// Which way cloth of that class goes, `rigged` when it has joints and `posed` when an animation has it.
+    pub(super) fn path(&self, class: u8, rigged: bool, posed: bool) -> u8 {
+        let view = &*self.view;
         let kind_on = match class {
             DANGLY_CLASS_SWAY => view.sway != 0,
             DANGLY_CLASS_JIGGLE => view.jiggle != 0,
             DANGLY_CLASS_SWING => view.swing != 0,
             _ => true,
         };
-        let skinning = view.skinning != 0;
-        let posed = auto && hang.rig.is_some() && class != DANGLY_CLASS_STATIC && self.is_held(w, models, p, h, hang);
-        let path = dangly_choose_path(class, hang.rig.is_some(), auto, kind_on, skinning, posed);
+        dangly_choose_path(class, rigged, view.auto != 0, kind_on, view.skinning != 0, posed)
+    }
+
+    /// Part `p`, which `hang` tells of, goes on by [`super::View::dt`]. `near` says that walls may hold it, and `windy` that there is any wind where it is.
+    pub(super) fn swing(&mut self, w: &World, models: &Models, p: usize, h: &mut Hung, hang: &Hang, near: &mut dyn FnMut() -> bool, windy: bool) {
+        let (rigged, class) = (hang.rig.is_some(), hang.class());
+        let posed = self.view.auto != 0 && rigged && class != DANGLY_CLASS_STATIC && self.is_held(w, models, p, h, hang);
+        let path = self.path(class, rigged, posed);
         if path == DANGLY_PATH_REST {
             self.drop_stock(w, p, h);
             self.drop_rig(w, p, h);
@@ -200,7 +204,7 @@ impl Work {
         let collide = self.view.collide != 0 && near();
         let walled = self.walls(w, p, h, hang, rig, &world, collide);
         match wearer.filter(|_| rig.strand && self.view.strand > 0.0) {
-            Some(o) => self.body(w, p, h, o),
+            Some(_) => self.meets(h),
             None => h.body = None,
         }
         let view = &*self.view;
@@ -219,7 +223,7 @@ impl Work {
             &params, vecs(&rig.rest), &rig.parent, &rig.cap, vecs(&rig.drag_diag), vecs(&rig.drag_off), &rig.bone_joint, &mut j.head, &mut j.x, &mut j.v, &mut j.published, &mut j.target,
             walls.map_or(&[], |f| &f.plane), walls.map_or(&[], |f| &f.edges[0]), walls.map_or(&[], |f| &f.edges[1]), walls.map_or(&[], |f| &f.edges[2]), n, walls.map_or(&[], |f| &f.first),
             walls.map_or(&[], |f| &f.count), walls.map_or(&[], |f| &f.pair_face), walls.map_or(&[], |f| &f.pair_clear), walls.map_or(0, |f| f.pairs as usize), body.map_or(&[], |b| &b.a),
-            body.map_or(&[], |b| &b.b), body.map_or(&[], |b| &b.r), body.map_or(0, |b| b.n), None, to,
+            body.map_or(&[], |b| &b.b), body.map_or(&[], |b| &b.r), body.map_or(0, |b| b.n), body.and_then(|b| b.sheet(rig)).as_ref(), to,
         );
         let far = j.head.moved;
         let view = &mut *self.view;

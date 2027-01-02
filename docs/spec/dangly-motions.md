@@ -67,6 +67,7 @@ graded against.
   authors a few centimetres of give, and a free pendulum on a walking body throws it half a metre. The exception
   is a **strand**: a Swing authored with displacement 0.1 or more (worn clothing ships 0.02-0.05; long hair,
   braids and tails 0.1-0.5). Worn, a strand swings as section 5c says; placed, it is any other Swing.
+  One that is 0.5 m wide or more keeps how its cloth lies about its joints as well, for section 5c's sheets.
 - **Air response** `K` per metre: cloth 1 (times `min(1, W / 0.5)`: a narrower strip is cord, heavy for its
   area), foliage 0.4, a body part 0.1.
 
@@ -198,12 +199,48 @@ like clothing.
 - **Body.** Every frame, each visible Mesh or Dangly part of the wearer and of the pieces grafted onto it (three
   levels), the strand's own object excepted, offers its own-space box: the capsule along the box's longest
   axis, its radius the thinnest half-width, is the limb. A part under 4 cm radius (fingers, eyes, buckles) or
-  over 1.5 long (a weapon, an effect) is none. At most 32 capsules, the rest counted.
+  over 1.5 long (a weapon, an effect) is none. At most 32 capsules, the rest counted. A wearer of rigid parts
+  alone has these and no others.
+- **A skin** (`cx_core::alloy::db::cloths::strands`) has no such box: its parts are where the bones are. So a wearer
+  with a skinned part has two things besides, under the same limits. For each limb of the skeleton that no
+  rigid part of his own stands for, that limb as the cloak of section 5d has it (`db::steps::limbs`, one table for both).
+  And for each bone of the skin, the box of the vertices that it moves more than any other bone does, worked
+  out once when the model is read (`db::skins::boxes`) and carried by the bone from then on, which is how a
+  robe's skirt is as wide as it is. A skin that mostly hangs on cloak bones, which the game's own cloaks are, and the
+  cape of a robe are in nobody's way.
 - **Solve.** After each substep's constraints, a moving joint inside a capsule's radius plus 3 cm is put back on
   that surface, along the line from the axis. A capsule the joint's own rest place is inside -- the scalp the
   hair grows from -- does not hold it. Joints only: a segment can still cut a limb between two joints.
-  ponytail: segment-capsule tests if hair is seen slicing through a shoulder.
-- **Period line.** `| strands: N part(s)/frame, C body capsule(s) each`, and any parts past the cap.
+- **A sheet** (`cx_core::alloy::sims::sheet`) is a strand at least 0.5 m wide whose nearest named bone is the neck, the
+  trunk or a cloak's: a danglymesh cloak. Width alone does not tell it from hair: of the 4229 strands in 30
+  haks, cloaks are 0.53 m (a halfling's) to 1.7 m wide, and some hair (0.65 m), hat feathers (0.9 m) and tails
+  (0.85 m) are as wide, but those hang on the head and the pelvis, and go by their joints as before. A metre of cloth
+  has one chain of joints, and a leg comes through half a metre beside it. So for a sheet the joints are not
+  tested. Each limb is tested against the line down the cloth that lies over its middle, where the cloth
+  hangs now and as far before or behind the joints as it was modelled there (a 7 by 7 table of depths,
+  built with the rig). What is in the way moves the two joints of that segment by their shares, the legs to
+  the back and anything else to the side the cloth is on at rest; what was inside already comes out at 0.6 m/s.
+  The chains are then made as long as they were within the same push: left to the next substep, that was speed,
+  and a cloak on somebody who stood still shook at 4 m/s. The segment under the collar is held by legs only.
+- **Measured** outside the game, with four danglymesh cloaks (two of them with the pinned hem corners freed) on the game's own
+  man and woman as skins, in wind from four sides; share of frames with the cloth more than 1 cm in the limb, and the deepest:
+
+  | | nothing in the way (before) | joints only | sheet |
+  | --- | --- | --- | --- |
+  | calm: standing, walking, running | 0 | 0 | 0 |
+  | 4 m/s, pelvis | 0.2%, 51 mm | 0 | 0 |
+  | 4 m/s, thighs | 0.7%, 182 mm | 0.2%, 164 mm | 0 |
+  | 4 m/s, shins | 3.6%, 55 mm | 3.1%, 55 mm | 0.1%, 43 mm |
+  | 7 m/s, pelvis | 4.7%, 80 mm | 1.6%, 64 mm | 0, 14 mm |
+  | 7 m/s, thighs | 8.3%, 201 mm | 4.0%, 199 mm | 0.1%, 74 mm |
+  | 7 m/s, shins | 12.4%, 55 mm | 11.8%, 56 mm | 5.1%, 55 mm |
+
+- **Cost**, in release on one core of a desktop, for 1, 20 and 60 wearers of a skin and a danglymesh cloak whose bodies move
+  in every frame: what is in the way, 1.3, 27 and 84 µs; the solver with the sheet, 9, 180 and 530 µs a frame (joints
+  only 6, 110 and 340; with nothing in the way 4, 74 and 220). The walk over the wearer's parts, which is as it
+  was, is not in these. A wearer who did not move costs the solver alone.
+- **Period line.** `| strands: N part(s)/frame, C body capsule(s) each`, where a skin's limbs and boxes count as any other
+  capsule does, `(K cached)` of those whose wearer did not move, and any parts past the cap.
 
 ## 5d. Cloaks that swing (`cx_core::alloy::sims::cloak`, `db::steps::cloaks`)
 

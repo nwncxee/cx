@@ -17,7 +17,7 @@ use crate::alloy::db::skins::Skins;
 use crate::alloy::db::skins::tests::Worn;
 
 mod audit;
-mod cloaks;
+pub(in crate::alloy::db) mod cloaks;
 mod gate;
 mod look;
 mod runs;
@@ -365,6 +365,15 @@ impl Town {
         }
     }
 
+    /// C# states what model `id` says of its cloth and of its bones.
+    pub(in crate::alloy::db) fn states(&mut self, id: u32) {
+        self.air.state(id);
+        match self.bones.get(&id) {
+            Some(m) => m.state(&mut self.skins, id),
+            None => Worn::default().state(&mut self.skins, id),
+        }
+    }
+
     fn answers(&mut self, what: i32) {
         let a = self.s.head.ask;
         let is = match what {
@@ -384,11 +393,8 @@ impl Town {
             }
             // nobody here has any, but for those a check gave some
             ask::BONES => {
-                self.air.state(a.id);
-                return match self.bones.get(&a.id) {
-                    Some(m) => m.state(&mut self.skins, a.id),
-                    None => Worn::default().state(&mut self.skins, a.id),
-                };
+                self.states(a.id);
+                return;
             }
             ask::SEWN if self.full => return,
             ask::SEWN => return self.sewn.extend(self.skins.holds_all().into_iter().map(|(p, bones, shares)| (p, (bones, shares)))),
