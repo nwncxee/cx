@@ -151,3 +151,44 @@ fn nothing_leaps() {
     // (every segment it goes along moves the joint that two of them share, and one of its ends by both shares)
     assert!(most > 0.0 && most < 4.0 * PARTS * h, "{most}");
 }
+
+/// A cloth of two chains, 0.6 apart, with both legs between them and as high as what it hangs on, for there is no body over them.
+#[test]
+fn legs_between_two_chains_hold_the_cloth() {
+    const ASIDE: f32 = 0.12;
+    const LEG: Capsule = Capsule { a: [0.0, 0.13, 0.0], b: [0.0, 0.13, -1.72], r: 0.08, firm: true };
+    let past = |segments: usize, as_sheet: bool| {
+        let (row, n) = (segments + 1, 2 * (segments + 1));
+        let cloth: Vec<Vec3F> = (0..20).map(|k| v([(k % 5) as f32 * 0.3 - 0.6, 0.0, (k / 5) as f32 * -0.5])).collect();
+        let shape = shape(&cloth, &Grid { anchor: [0.0; 3], hang: [0.0, 0.0, -1.0], lateral: [1.0, 0.0, 0.0], length: 1.5, width: 1.2, from: -0.6, segments: segments as u32 });
+        let rest: Vec<Vec3F> = (0..n).map(|k| v([if k < row { -0.3 } else { 0.3 }, 0.0, -1.5 * (k % row) as f32 / segments as f32])).collect();
+        let (parent, bone): (Vec<i32>, Vec<i32>) = (0..n as i32).map(|k| if k % row as i32 == 0 { (-1, -1) } else { (k - 1, k) }).unzip();
+        let (across, zero) = (vec![v([0.0, 1.0, 0.0]); n], vec![Vec3F::default(); n]);
+        let params = DanglyStepParams {
+            part_world: ONE, mean: v([0.0, 4.0, 0.0]), field: 1.0, dt: 1.0 / 60.0, wind_gain: 1.0, tilt: 1.0, cage: 1.5, strand_knob: 1.0, omega: 7.0, zeta: 0.05, air_gain: 1.0, cone: 1.396,
+            rest_down: v([0.0, 0.0, -1.0]), hang: v([0.0, 0.0, -1.0]), class_id: DANGLY_CLASS_SWING, rig_strand: 1, worn: 1, columns: 2, segments: segments as u32, ..Default::default()
+        };
+        let (mut head, mut x, mut speed, mut shown, mut aim) = (DanglyStateHeader { prev_scale: 1.0, ..Default::default() }, zero.clone(), zero.clone(), zero.clone(), zero.clone());
+        let [a, b] = [LEG.a, LEG.b].map(|[_, y, z]| [v([-ASIDE, y, z]), v([ASIDE, y, z])]);
+        let (mut bones, mut most) = (vec![ONE; n], f32::NEG_INFINITY);
+        let sheet = Sheet { shape: &shape, firm: 3, back: [0.0, -1.0, 0.0], was: Some((&a, &b)) };
+        for k in 0..600 {
+            let p = DanglyStepParams { time: k as f32 / 60.0, ..params };
+            dangly_joints_step(
+                &p, &rest, &parent, &vec![0.1; n], &across, &zero, &bone, &mut head, &mut x, &mut speed, &mut shown, &mut aim, &[], &[], &[], &[], 0, &[], &[], &[], &[], 0, &a, &b, &[LEG.r; 2],
+                2, as_sheet.then_some(&sheet), &mut bones,
+            );
+            for j in 1..row {
+                let (p, q) = (arr(x[j]), arr(x[row + j]));
+                for side in [-ASIDE, ASIDE] {
+                    most = max_f32(most, lerp(p, q, (side - p[0]) / (q[0] - p[0]))[1] - (LEG.a[1] - LEG.r));
+                }
+            }
+        }
+        most
+    };
+    for segments in 3..=6 {
+        assert!(past(segments, false) > 2.0 * LEG.r, "{segments}: the joints alone hold it: {}", past(segments, false));
+        assert!(past(segments, true) < 0.02, "{segments}: {} through", past(segments, true));
+    }
+}

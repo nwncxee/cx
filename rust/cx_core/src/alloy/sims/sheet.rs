@@ -159,30 +159,29 @@ pub(super) fn keeps_out(s: &Sheet, g: &Hangs, (a, b, r): (&[Vec3F], &[Vec3F], &[
         let (a0, b0) = s.was.and_then(|(p, q)| Some((arr(*p.get(i)?), arr(*q.get(i)?)))).unwrap_or((a1, b1));
         let limb = Capsule { a: lerp(a0, a1, to), b: lerp(b0, b1, to), r: r[i], firm: s.firm >> i & 1 != 0 };
         let before = (lerp(a0, a1, from), lerp(b0, b1, from));
-        let slack = limb.r / sqrt(wide);
+        let (goes, slack) = (v3_sub(limb.b, limb.a), limb.r / sqrt(wide));
+        let long = max_f32(v3_dot(goes, goes), 1e-12);
         for j in 1..=segments {
             // (by the collar it lies on the shoulders and arms as it was made to, and only a lever would lift it off them)
             if j == 1 && !limb.firm {
                 continue;
             }
-            // How far across each end of it is, as the nearest chain has it. (Two that hang differently do not agree on whose it is, so nobody but the
-            // nearest is asked.)
-            let (mut c, mut ends, mut off) = (0, [0.0; 2], f32::INFINITY);
+            // How far across it is beside this piece of the cloth, as the nearest chain has it. (Two that hang differently do not agree on whose it is, so
+            // nobody but the nearest is asked. And a leg is long: cloth that swings to the side is over another part of it at the hem than at its middle.)
+            let (mut c, mut u, mut off) = (0, 0.0, f32::INFINITY);
             for k in 0..columns {
-                let (root, middle) = (arr(x[joint(k, j - 1)]), (k as f32 + 0.5) / columns as f32);
-                let side = |p: V3| v3_dot(v3_sub(p, root), ways[k][j - 1].0) / wide;
-                let is = [side(limb.a), side(limb.b)];
-                let far = (is[0] + is[1]) * (is[0] + is[1]);
-                if far < off {
-                    (c, ends, off) = (k, [middle + is[0], middle + is[1]], far);
+                let (root, end) = (arr(x[joint(k, j - 1)]), arr(x[joint(k, j)]));
+                let beside = lerp(limb.a, limb.b, clamp_f32(v3_dot(v3_sub(lerp(root, end, 0.5), limb.a), goes) / long, 0.0, 1.0));
+                let side = v3_dot(v3_sub(beside, root), ways[k][j - 1].0) / wide;
+                if side * side < off {
+                    (c, u, off) = (k, (k as f32 + 0.5) / columns as f32 + side, side * side);
                 }
             }
-            if !(max_f32(ends[0], ends[1]) > -slack && min_f32(ends[0], ends[1]) < 1.0 + slack) {
+            if !(u > -slack && u < 1.0 + slack) {
                 continue;
             }
             let (wide_way, out) = ways[c][j - 1];
-            // (the line that lies over its middle)
-            let u = clamp_f32((ends[0] + ends[1]) * 0.5, 0.0, 1.0);
+            let u = clamp_f32(u, 0.0, 1.0);
             let l = Line::at(u, columns);
             let on = |x: &[Vec3F], j: usize| lerp(arr(x[joint(l.c, j)]), arr(x[joint(l.d, j)]), l.t);
             let off = |(across, out): (V3, V3), j: usize| v3_add(v3_scale(across, l.aside), v3_scale(out, l.deep(s.shape, j)));
