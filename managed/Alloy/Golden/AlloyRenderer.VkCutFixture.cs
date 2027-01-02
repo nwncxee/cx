@@ -31,6 +31,8 @@ internal sealed record WorldFixtureShot(bool Indirect = false)
     /// where a material declares neither. Past 2 the sheen's last number marks them as skin and past 3 as strands.</summary>
     public Vector2 Coat { get; init; } = new(0f, -1f);
     public Vector4 Sheen { get; init; } = new(0f, 0f, 0f, -1f);
+    /// <summary>The way to a white sun, zero for a frame without one.</summary>
+    public Vector3 Sun { get; init; }
 }
 
 public sealed unsafe partial class AlloyRenderer
@@ -73,6 +75,9 @@ public sealed unsafe partial class AlloyRenderer
         p.Hold(_vkSpill.LiveAt, v => _vkSpill.LiveAt = v, -1);
         p.Hold(_vkWxs, v => _vkWxs = v, new VkWxSurfState { Dev = vk, NoiseTex = checker, SnowClump = checker, Tile = s.Raw });
         Weather.WorldFixturePins(p, shot.Weather);
+        if (shot.Sun != Vector3.Zero)
+            p.Hold((FrameInputs.HasAreaDiffuse, FrameInputs.AreaDiffuse, FrameInputs.AreaDiffuseDir),
+                   v => (FrameInputs.HasAreaDiffuse, FrameInputs.AreaDiffuse, FrameInputs.AreaDiffuseDir) = v, (true, Vector3.One, Vector3.Normalize(shot.Sun)));
         SurfaceKind marked = shot.Sheen.W switch { >= 3f => SurfaceKind.Strand, >= 2f => SurfaceKind.Skin, _ => SurfaceKind.None };
         for (int g = 0; g < WorldFixtureGroups; g++) (_batch[g].Feat, _batch[g].Stained, _batch[g].Kinds) = (shot.Feat, shot.Stained, marked);
         for (int i = WorldFixtureSlot; i < WorldFixtureSlot + WorldFixtureDrawN; i++)

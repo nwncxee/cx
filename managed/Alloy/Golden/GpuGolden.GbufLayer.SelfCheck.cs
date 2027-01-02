@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 using CX.Framework;
 using CX.Graphics.Rhi;
 using CX.Rhi;
@@ -78,6 +79,66 @@ internal static partial class GpuGolden
         float[]? got = RunCases(vk, log, pipe, n, flat, n * LayerOut, "golden gbuf layer", []);
         check.Expect(got != null, "the G-buffer layer golden dispatches and reads back");
         for (int k = 0; got != null && k < n; k++) LayerJudge(check, $"gbuf layer {k}", LayerCases[k], got.AsSpan(k * LayerOut, LayerOut));
+        vk.Destroy(pipe);
+        GbufStrandSelfCheck(vk, check, log, chart);
+    }
+
+    /// <summary>Normals the strands' axes are hard on: both poles, walls, whose height is a rounding error, and either side of them, then a few more.</summary>
+    private static readonly Vector3[] StrandNormals =
+    [
+        new(0f, 0f, 1f), new(0f, 0f, -1f), new(1f, 0f, 0f), new(0f, -1f, 0f), new(0.6f, 0.8f, 0f), new(-0.6f, 0.8f, 1e-6f), new(-0.28f, -0.96f, -1e-6f),
+        new(0.6f, -0.8f, 1e-3f), new(0.6f, -0.8f, -1e-3f), new(1e-5f, -1e-5f, -1f), new(0.3f, 0.5f, 0.8f), new(-0.7f, 0.2f, -0.4f),
+    ];
+
+    /// <summary>Strands all the way round each of <see cref="StrandNormals"/>, packed beside the normal and read back. Oracle: the direction itself, which is square to the
+    /// normal and turned by hand, and the spec's steps: half of 360 / 512 degrees, and what the normal's own rounding tips it by.</summary>
+    private static void GbufStrandSelfCheck(VkBackend vk, Checker check, ExtenderLog log, string chart)
+    {
+        const int Turns = 48, In = 10, Out = 8;
+        string src = Version + "layout(local_size_x = 1) in;\n" + chart + ShaderSource.Get("cx_gbuf.glsl") + CaseBlocks(In, Out) + """
+                     void main()
+                     {
+                         int b = int(gl_WorkGroupID.x) * CX_GOLD_IN, o = int(gl_WorkGroupID.x) * CX_GOLD_OUT;
+                         uint n = CxGbNormalPack(vec3(uIn[b], uIn[b + 1], uIn[b + 2]));
+                         uint w = CxGbStrandPack(n, CxGbStrand(vec3(uIn[b + 3], uIn[b + 4], uIn[b + 5]), uIn[b + 6], uIn[b + 7], uIn[b + 8])) | CxGbWaterPack(uIn[b + 9]);
+                         // the walk packs the normal it read again, and the axes have to come out the same
+                         CxGbStrand s = CxGbStrandOf(w, CxGbNormalPack(CxGbNormalOf(n)));
+                         uOut[o] = s.dir.x; uOut[o + 1] = s.dir.y; uOut[o + 2] = s.dir.z; uOut[o + 3] = s.strength; uOut[o + 4] = s.rough; uOut[o + 5] = s.second;
+                         uOut[o + 6] = CxGbWater(w);
+                         uOut[o + 7] = CxGbStrandOf(CxGbClothPack(vec3(1.0), 1.0), n).strength + CxGbStrandOf(0u, n).strength + CxGbClothOf(w, vec4(0.0, 0.0, 0.0, -1.0)).a;
+                     }
+                     """;
+        PipelineId pipe = vk.CreateCompute(src, "golden gbuf strand");
+        check.Expect(!pipe.IsNull, "the G-buffer strand golden's stage builds for the device");
+        if (pipe.IsNull) return;
+        int cases = StrandNormals.Length * Turns;
+        var flat = new float[cases * In];
+        var dirs = new Vector3[cases];
+        for (int k = 0; k < cases; k++)
+        {
+            Vector3 n = Vector3.Normalize(StrandNormals[k / Turns]), side = Vector3.Normalize(Vector3.Cross(MathF.Abs(n.Y) < 0.9f ? Vector3.UnitY : Vector3.UnitX, n));
+            float a = k % Turns * MathF.Tau / Turns, share = k % Turns / (Turns - 1f);
+            dirs[k] = MathF.Cos(a) * side + MathF.Sin(a) * Vector3.Cross(n, side);
+            ReadOnlySpan<float> row = [n.X, n.Y, n.Z, dirs[k].X, dirs[k].Y, dirs[k].Z, share, share * share, 1f - share, share];
+            row.CopyTo(flat.AsSpan(k * In));
+        }
+        float[]? got = RunCases(vk, log, pipe, cases, flat, cases * Out, "golden gbuf strand", []);
+        check.Expect(got != null, "the G-buffer strand golden dispatches and reads back");
+        double worst = 0;
+        for (int k = 0; got != null && k < cases; k++)
+        {
+            ReadOnlySpan<float> r = got.AsSpan(k * Out, Out);
+            double off = Angle(r[..3], dirs[k]), share = k % Turns / (Turns - 1.0);
+            worst = Math.Max(worst, off);
+            string tag = $"gbuf strand {k % Turns} around {StrandNormals[k / Turns]}";
+            check.Expect(off <= 180.0 / 512 + NormalDeg, $"{tag}: it runs {off:F3} degrees off");
+            Near(check, $"{tag}: the strength", r[3], share, 0.5 / 15 + 1e-6);
+            Near(check, $"{tag}: the roughness", Math.Sqrt(r[4]), Math.Max(share, 0.25), 0.75 * 0.5 / 63 + 1e-5);
+            Near(check, $"{tag}: the second band", r[5], 1 - share, 0.5 / 7 + 1e-6);
+            Near(check, $"{tag}: the water", r[6], share, 0.5 / 255 + 1e-6);
+            check.Expect(r[7] == -1f, $"{tag}: a word of another kind has no strands, and strands no sheen (got {r[7]})");
+        }
+        log.Info($"GpuGolden: gbuf strands, {cases} cases, direction within {worst:F3} degrees");
         vk.Destroy(pipe);
     }
 

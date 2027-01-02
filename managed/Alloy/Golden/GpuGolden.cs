@@ -215,6 +215,7 @@ internal static partial class GpuGolden
         ContentSelfIllumSelfCheck(vk, check, log);
         ContentAoSelfCheck(vk, check, log);
         ContentLayersSelfCheck(vk, check, log);
+        StrandsSelfCheck(vk, check, log);
         ContentInlineSelfCheck(vk, check, log);
         RainRingSelfCheck(vk, check, log);
         WeatherImpulseSelfCheck(vk, check, log);

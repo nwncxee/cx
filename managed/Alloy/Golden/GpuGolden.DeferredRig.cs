@@ -26,12 +26,15 @@ internal sealed class DeferredRigScene
     /// <summary>One <c>ext1</c> per ownership slot: rgb the sheen colour, w its roughness.</summary>
     internal Vector4[] Sheen = [];
     /// <summary>The sheen one ownership slot's pixels hold of their own on the frame's left half, each as <see cref="Sheen"/> has it;
-    /// a roughness below 0 is none, one past 2 a mark as skin and past 3 as a strand, whose numbers the rest then is. Empty = a frame
-    /// that keeps no such target.</summary>
+    /// a roughness below 0 is none, one past 2 a mark as skin, whose numbers the rest then is, and one past 3 a mark as strands:
+    /// their strength, perceptual roughness, turn from +x as a share of a whole one, and past the 3 the second band's strength. Empty = a
+    /// frame that keeps no such target.</summary>
     internal Vector4[] Cloth = [];
     /// <summary>The walk is the one that lights skin and strands, whether or not the scene has any. With a mark it always is.</summary>
     internal bool KindWalk;
     internal bool Marked(float from) => Array.Exists(Cloth, c => c.W >= from && c.W < from + 1f);
+    /// <summary>The walk reads each pixel's own froxel, through the forward stages' loop, rather than its tile's list.</summary>
+    internal bool NoTiles;
     /// <summary>Shadow-casting cube slots in use, each at its light's position.</summary>
     internal CubeCaster[] Cubes = [];
     /// <summary>A content author's <c>cx_deferred_cs</c> text standing in for the shipped walk; null = the shipped one.</summary>
@@ -149,8 +152,13 @@ public sealed unsafe partial class AlloyRenderer
                imageStore(uG1, p, w1);
                imageStore(uG2, p, uvec4(w2, 0u, 0u));
                vec4 cloth = g.slot < uCloth.length() && p.x < uW / 2 ? uCloth[g.slot] : vec4(-1.0);
-               imageStore(uG3, p, uvec4(CxGbWaterPack(0.4) | (CxGbMark(cloth) != 0u ? CxGbMarkPack(CxGbMark(cloth), cloth.xyz)
-                                                               : cloth.w >= 0.0 ? CxGbClothPack(cloth.rgb, cloth.w) : CX_GB_LAYER_NONE)));
+               vec3 along = normalize(vec3(1.0, 0.0, 0.0) - g.N * g.N.x);
+               float turn = cloth.z * 6.2831853;
+               uint own = cloth.w >= 3.0 ? CxGbStrandPack(CxGbNormalPack(g.N), CxGbStrand(cos(turn) * along + sin(turn) * cross(g.N, along),
+                                                                                          cloth.x, cloth.y * cloth.y, cloth.w - 3.0))
+                        : cloth.w >= 2.0 ? CxGbMarkPack(CX_GB_LAYER_SKIN, cloth.xyz)
+                        : cloth.w >= 0.0 ? CxGbClothPack(cloth.rgb, cloth.w) : CX_GB_LAYER_NONE;
+               imageStore(uG3, p, uvec4(CxGbWaterPack(0.4) | own));
                float d = g.viewDepth > 0.0 ? uPzw / (g.viewDepth * (1.0 + r.skew)) - uPzz : 0.0;
                imageStore(uDepthOut, p, vec4(d));
                if ((p.x & 1) == 0 && (p.y & 1) == 0)
@@ -427,7 +435,7 @@ public sealed unsafe partial class AlloyRenderer
 
         var b = new DeferredBlock
         {
-            InvVp = invVp, Proj = sc.Proj, View = sc.View, EyePos = sc.Eye, Tiles = VkDefTiles(true, true, lights),
+            InvVp = invVp, Proj = sc.Proj, View = sc.View, EyePos = sc.Eye, Tiles = VkDefTiles(!sc.NoTiles, true, lights),
             Rect = new Int4(0, 0, w, h), ShSize = new Int2((w + 1) / 2, (h + 1) / 2), LightCount = lights, ShRes = 2,
             Layers = new Int4(sc.Cloth.Length > 0 ? 1 : 0, sc.Marked(2f) ? 1 : 0, sc.Marked(3f) ? 1 : 0, 0),
         };
