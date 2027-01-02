@@ -227,6 +227,11 @@ float fOcclusion;
 vec3 cxSelfIllum = vec3(0.0);
 // the capability content tests for the term: an older build defines CX_ALLOY without it
 #define CX_SELFILLUM 1
+// CX's own, no stock name: ambient-only occlusion a stage reads or sets under #ifdef CX_AO ahead of its
+// ApplyStandardShader(). Seeded from texture11 R (1.0 when unbound) and applied after the body runs, disabled by
+// /ao map 0; screen-space GTAO and direct light stay separate (ADR 0061).
+float cxAo = 1.0;
+#define CX_AO 1
 
 // ---- helpers the macros above use
 int CxConBound(int bit) { return (int(uDraw[vDraw].pbr.w) & bit) != 0 ? 1 : 0; }

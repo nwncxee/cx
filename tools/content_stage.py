@@ -185,7 +185,7 @@ class Result:
     def __init__(self):
         self.host, self.params, self.notes, self.refused = "", [], [], None
         self.cuts = self.reads_plt = self.reads_lights = self.post = self.alpha_post = self.unlit_post = self.sets_alpha = self.no_keyhole = False
-        self.self_illum = self.writes_depth = False
+        self.self_illum = self.ao = self.writes_depth = False
         self.outputs = set()
 
     def forward_only(self):
@@ -226,7 +226,7 @@ def resolve(text, chain, std_text, stack, depth, count, optional=False):
 # Mirrors ContentStage.AlloyBranch: a conditional on one CX_NAMES name alone settled the way the fragment environment defines it.
 COND_LINE = re.compile(r"^\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b(.*)$")
 # Mirrors ContentStage.CxNames: CX_ALLOY and each capability macro the fragment environment defines.
-CX_NAMES = ("CX_ALLOY", "CX_SELFILLUM")
+CX_NAMES = ("CX_ALLOY", "CX_SELFILLUM", "CX_AO")
 CX_NAME_ALT = "(" + "|".join(CX_NAMES) + ")"
 ALLOY_NAME = re.compile(r"^\s+" + CX_NAME_ALT + r"\s*(?://.*|/\*.*)?$")
 ALLOY_IF = re.compile(r"^\s+(!\s*)?defined\s*(?:\(\s*" + CX_NAME_ALT + r"\s*\)|\s+" + CX_NAME_ALT + r")\s*(?://.*|/\*.*)?$")
@@ -238,6 +238,8 @@ def defined_cx(defs):
 ELIF_WORD = re.compile(r"#(\s*)elif\b")
 SELF_ILLUM = "cxSelfIllum"
 SELF_ILLUM_USE = re.compile(r"\b" + SELF_ILLUM + r"\b")
+AO_NAME = "cxAo"
+AO_USE = re.compile(r"\b" + AO_NAME + r"\b")
 
 
 def _eval_stage_type(rest, fragment):
@@ -1325,6 +1327,7 @@ def fragment_wrapper(r, has_params):
          + ("    cxContentFragDepth = -1.0;\n" if r.writes_depth else "")
          + ("    CxConFillLights();\n" if r.reads_lights else "")
          + (f"    {SELF_ILLUM} = vec3(0.0);\n" if r.self_illum else "")
+         + (f"    {AO_NAME} = CxHostAo;\n" if r.ao else "")
          + "    fEnvMapLevel = CxHostMat.z;\n    fOcclusion = 1.0;\n"
          + "    mat3 cxConViewR = mat3(m_view);\n"
          + "    vFragmentNormal = cxConViewR * vFragmentNormal;\n"
@@ -1430,6 +1433,7 @@ def translate(resref, fragment, chain, env, vanilla_defs, vanilla_env_fs, std_te
         kh = KEYHOLE_DEFINE.findall(flat)
         r.no_keyhole = bool(kh) and int(kh[-1]) == 0
         r.self_illum = bool(SELF_ILLUM_USE.search(flat))
+        r.ao = ("CX_AO" in cx) and bool(AO_USE.search(flat))
         r.writes_depth = not sky and bool(FRAG_DEPTH_USE.search(flat))
     supplied = supplied_names(env, vanilla_defs, vanilla_env_fs, ahead)
     undef = []
@@ -1501,6 +1505,7 @@ def translate(resref, fragment, chain, env, vanilla_defs, vanilla_env_fs, std_te
                  + ("#define CX_CONTENT_UNLIT_POST 1\n" if r.unlit_post else "")
                  + ("#define CX_CONTENT_ENVMAP 1\n" if ENV_STAGE.search(flat) else "")
                  + ("#define CX_CONTENT_SELFILLUM 1\n" if r.self_illum else "")
+                 + ("#define CX_CONTENT_AO 1\n" if r.ao else "")
                  + ("#define CX_CONTENT_FRAGDEPTH 1\n" if r.writes_depth else "")
                  + "bool CxHostSurface(int feat)\n{\n    if (feat < CX_FEAT_CONTENT0) return false;\n"
                  + "    CxContentBody();\n    return true;\n}\n")
@@ -1627,6 +1632,10 @@ FIXTURE = {
                         "    ApplyStandardShader();\n    FragmentColor.a = 1.0;\n    if (slotM.z > 0.0)\n        FragmentColor.a = 1.0 - slotM.z;\n"
                         "#ifndef CX_SELFILLUM\n    FragmentColor.rgb += display * max(slotM.w, 0.0);\n#endif\n"
                         "    gl_FragColor = FragmentColor;\n}\n"),
+    "cx_fixao": ('#define SHADER_TYPE 2\n#define LIGHTING 1\n#include "inc_standard"\nuniform float aoBlend;\nvoid main()\n{\n'
+                 "    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n"
+                 "#ifdef CX_AO\n    cxAo = mix(cxAo, 0.25, aoBlend);\n#endif\n"
+                 "    ApplyStandardShader();\n    gl_FragColor = FragmentColor;\n}\n"),
     "cx_fixglowpost": ('#include "inc_standard"\nuniform vec4 slotM;\nvoid main()\n{\n    FragmentColor = vec4(1.0);\n'
                        "    SetupStandardShaderInputs();\n    vec3 display = RevertColorSpace(FragmentColor.rgb);\n    ApplyStandardShader();\n"
                        "    FragmentColor.a = 1.0;\n    FragmentColor.rgb += display * max(slotM.w, 0.0);\n    gl_FragColor = FragmentColor;\n}\n"),
@@ -1931,6 +1940,17 @@ def selfcheck(env_fs, env_vs, defs, vanfs, std_fs, std_vs, lit_vs, env_sky_fs=No
     stale = translate("cx_fixselfillum", True, FIXTURE.get, stale_env, defs, vanfs, std_fs, "")
     if len(stale_env) >= len(env_fs) or stale.refused or not stale.forward_only() or "#ifndef CX_SELFILLUM" not in stale.host:
         bad.append("under an environment override with no CX_SELFILLUM, a stage guarded on it loses its stock branch or gets a twin")
+    ao = translate("cx_fixao", True, FIXTURE.get, env_fs, defs, vanfs, std_fs, "")
+    if ao.refused or ao.forward_only() or not ao.ao or "#define CX_CONTENT_AO 1" not in ao.host \
+       or "    cxAo = CxHostAo;\n    fEnvMapLevel" not in ao.host or "cxAo = mix(cxAo, 0.25, aoBlend);" not in ao.host:
+        bad.append(f"a stage writing cxAo under CX_AO must stay deferred and seed cxAo from CxHostAo: {ao.refused or 'wrong output'}")
+    if unguarded.ao or "CX_CONTENT_AO" in unguarded.host or "cxAo = CxHostAo;" in unguarded.host:
+        bad.append("a stage that never names cxAo gets CX_CONTENT_AO wiring")
+    stale_ao_env = env_fs.replace("#define CX_AO 1\n", "")
+    stale_ao = translate("cx_fixao", True, FIXTURE.get, stale_ao_env, defs, vanfs, std_fs, "")
+    if len(stale_ao_env) >= len(env_fs) or stale_ao.refused or stale_ao.ao or "CX_CONTENT_AO" in stale_ao.host \
+       or "cxAo = CxHostAo;" in stale_ao.host or "#ifdef CX_AO" not in stale_ao.host:
+        bad.append("under an environment override with no CX_AO, a stage guarded on it must not emit cxAo wiring or strip the guard")
     unknown = translate("cx_fixglowunknown", True, FIXTURE.get, env_fs, defs, vanfs, std_fs, "")
     if unknown.refused or not unknown.forward_only() or unknown.self_illum or "#ifndef CX_FUTURECAP" not in unknown.host \
        or "#ifdef CX_FUTURECAP" not in unknown.host:

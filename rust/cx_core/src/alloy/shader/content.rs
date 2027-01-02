@@ -22,7 +22,7 @@ use crate::alloy::core::content_stage::{
     ac_own_copies, ac_split_main, ac_stage_branch, ac_stage_facts, ac_strip_comments_to_space, ac_strip_directives,
     ac_strip_line_comments, ac_to_working_colour, parse_cond_line,
 };
-use crate::alloy::core::types::{AC_MAX_LANES, BuildVersion, MAIN_OUT, StageFacts};
+use crate::alloy::core::types::{AC_MAX_LANES, AO_NAME, BuildVersion, CX_DEF_AO, MAIN_OUT, StageFacts};
 use crate::alloy::core::vanilla_shader::{ac_gl_depth, ac_has_main_out, ac_parse_include_line};
 
 /// How the engine's upload feeds a content uniform from a `.mtr` `parameter` line, numbered as the shim's
@@ -95,6 +95,9 @@ pub struct Half {
     /// The fragment half names [`SELF_ILLUM`] or adds light after its own lighting call. Only then does its program zero and
     /// add it, so an environment override that predates the term compiles every stage that never sets it.
     pub self_illum: bool,
+    /// The fragment half names [`AO_NAME`] and the environment defines `CX_AO`. Only then does its program seed and apply it,
+    /// so an environment override that predates the term compiles every stage cleanly.
+    pub ao: bool,
     /// The fragment half switches keyholing off: its parts never dissolve.
     pub no_keyhole: bool,
     /// The varyings a vertex half declares of its own, which the fragment half reads as written.
@@ -715,6 +718,7 @@ pub fn translate(s: &Stage, chain: &mut Chain, log: &mut dyn Log) -> Half {
         cuts: facts.cuts != 0,
         no_keyhole: facts.no_keyhole != 0,
         self_illum: facts.self_illum != 0,
+        ao: (cx & CX_DEF_AO) != 0 && facts.ao != 0,
         writes_depth: facts.writes_depth != 0,
         ..Half::default()
     };
@@ -883,6 +887,7 @@ fn assemble(s: &Stage, half: &Half, text: &str, d: &Declared, taken: &[&String],
             (half.unlit_post, "UNLIT_POST"),
             (facts.env_stage != 0, "ENVMAP"),
             (half.self_illum, "SELFILLUM"),
+            (half.ao, "AO"),
             (half.writes_depth, "FRAGDEPTH"),
         ] {
             if on {
@@ -921,6 +926,9 @@ fn surface_wrapper(o: &mut Out, half: &Half, init: &str) {
     }
     if half.self_illum {
         o.add(&["    ", SELF_ILLUM, " = vec3(0.0);\n"]);
+    }
+    if half.ao {
+        o.add(&["    ", AO_NAME, " = CxHostAo;\n"]);
     }
     o.add(&["    fEnvMapLevel = CxHostMat.z;\n    fOcclusion = 1.0;\n", TO_VIEW, "    ", PRE_FN, "();\n", FROM_VIEW]);
     o.add(&[
