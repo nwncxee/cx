@@ -5,8 +5,9 @@ use crate::alloy::db::cloths::tests::strip;
 use crate::alloy::db::skins::bone;
 use crate::alloy::db::skins::tests::{Skinned, make, name, palette, wear};
 use crate::alloy::db::steps::cloaks::{NONE, UNKNOWN};
-use crate::alloy::db::transforms::Quat;
+use crate::alloy::db::transforms::{Quat, math};
 use crate::alloy::sims::cloak::tests::{COLLAR, MAN};
+use crate::math::{v3_add, v3_scale, v3_sub};
 
 const STILL: Quat = [0.0, 0.0, 0.0, 1.0];
 /// Its parts: the topmost, the collar, and the three chains one behind the other.
@@ -54,8 +55,12 @@ fn object(t: &mut Town, nodes: &[Node], skinned: bool) -> u32 {
 
 /// A man in a cloak, who was there for a frame.
 fn town(nodes: &[Node]) -> (Town, u32, u32) {
+    town_of(&body(), nodes)
+}
+
+fn town_of(body: &[Node], nodes: &[Node]) -> (Town, u32, u32) {
     let mut t = Town::new(16, 128);
-    let (man, worn) = (object(&mut t, &body(), false), object(&mut t, nodes, true));
+    let (man, worn) = (object(&mut t, body, false), object(&mut t, nodes, true));
     puts_on(&mut t, worn, man);
     t.frame(FRAME);
     (t, man, worn)
@@ -148,6 +153,53 @@ fn one_without_all_its_chains_is_left_alone() {
     t.s.head.cloaks = 1;
     goes(&mut t, man, 4.5, 30);
     assert_eq!((t.s.head.cloaks_swung, turns(&t, worn)), (0, vec![STILL; PARTS]));
+}
+
+/// The bones of the game's own man as he stands.
+const MAN_BONES: [(u32, V3); 14] = [
+    (bone::PELVIS, [0.0, 0.031, 1.207]), (bone::NECK, [0.0, -0.05, 1.676]),
+    (bone::LBICEP, [-0.201, -0.049, 1.557]), (bone::LFOREARM, [-0.24, -0.027, 1.255]), (bone::LHAND, [-0.273, -0.005, 0.964]),
+    (bone::RBICEP, [0.201, -0.049, 1.557]), (bone::RFOREARM, [0.24, -0.027, 1.255]), (bone::RHAND, [0.273, -0.005, 0.964]),
+    (bone::LTHIGH, [-0.108, 0.007, 1.025]), (bone::LSHIN, [-0.077, -0.009, 0.564]), (bone::LFOOT, [-0.057, -0.076, 0.137]),
+    (bone::RTHIGH, [0.108, 0.007, 1.025]), (bone::RSHIN, [0.077, -0.009, 0.564]), (bone::RFOOT, [0.057, -0.076, 0.137]),
+];
+
+/// Where his pelvis goes back the furthest.
+const SEAT: [V3; 2] = [[-0.118, -0.138, 1.03], [0.118, -0.138, 1.03]];
+
+/// How far `at` comes out through the cloth, on somebody who faces along y; below 0 while it is under it.
+fn out_by(t: &Town, worn: u32, at: V3) -> f32 {
+    // where each chain is as high up as that
+    let chains: [V3; 3] = core::array::from_fn(|c| {
+        let joint = |b: usize| math::place_of(&t.x.w.part_world(t.x.part(worn, 2 + c * 4 + b)));
+        let b = (1..3).rev().find(|&b| joint(b)[2] > at[2]).unwrap_or(0);
+        let (from, to) = (joint(b), joint(b + 1));
+        v3_add(from, v3_scale(v3_sub(to, from), (at[2] - from[2]) / (to[2] - from[2])))
+    });
+    let side = usize::from(at[0] > chains[1][0]);
+    let (a, b) = (chains[side], chains[side + 1]);
+    a[1] + (b[1] - a[1]) * (at[0] - a[0]) / (b[0] - a[0]) - at[1]
+}
+
+/// (Hips were once no thicker than the one capsule from the pelvis to the neck, which those of the game's own bodies are, and wind laid the cloak into
+/// them.)
+#[test]
+fn wind_does_not_lay_it_into_the_hips() {
+    let mut man = vec![(-1, 50, [0.0; 3])];
+    man.extend(MAN_BONES.map(|(name, at)| (0, name, at)));
+    let (mut t, _, worn) = town_of(&man, &cloak());
+    let mut worst = SEAT.map(|at| out_by(&t, worn, at));
+    assert!(worst.iter().all(|&d| d < 0.0), "the animation has it over them: {worst:?}");
+    t.s.head.cloaks = 1;
+    t.air.wind.base = [0.0, 2.0, 0.0];
+    for k in 1..=600 {
+        t.view().pinned = k as f32 * FRAME;
+        t.frame(FRAME);
+        for (w, at) in worst.iter_mut().zip(SEAT) {
+            *w = w.max(out_by(&t, worn, at));
+        }
+    }
+    assert!(worst.iter().all(|&d| d < 0.01), "the hips come out of the cloak by {worst:?} m");
 }
 
 #[test]

@@ -227,10 +227,11 @@ of four bones (`cl1_g`..`cl4_g`, `cm`, `cr`) under `cloak_g`. With `dangly.cloak
   25 m/s, and heavy cloth does not follow that.
 - **Limits.** Cones of 30, 45, 55 and 60 degrees about the animated bones; neighbouring chains stay between 0.55 and 1.12 of their animated
   distance; the hem stays over the plane of the wearer's feet; substeps of 1/90 s.
-- **Body.** Capsules from bone to bone of the wearer's **skeleton**, as a robe hides the meshes: thighs and shins, torso, upper arms, each as thick
-  as its length says, and the forearms with the hands on whoever has hands. The tests are segment against capsule, for the three chains, for the lines
-  midway between them and for the cloth's two edges, which go on past the outer chains. Legs always win, and push to the back; torso and arms give way
-  to where the animation itself puts the cloth.
+- **Body.** Capsules from bone to bone of the wearer's **skeleton**, as a robe hides the meshes (`db::steps::limbs`): thighs 0.22 of their length thick
+  to each side, shins, upper arms and forearms 0.16, the torso from pelvis to neck 0.28, and the hips from one thigh's root to the other's 0.8, as the
+  game's own bodies are at the back. Forearms go on past the wrist for the hands, on whoever has hands. The tests are segment against capsule, for the
+  three chains, for the lines midway between them and for the cloth's two edges, which go on past the outer chains. Legs always win, and push to the
+  back; torso, hips and arms give way to where the animation itself puts the cloth.
 - **No leaps.** What came into a limb in this step is taken out at once. What was in it before comes out at 0.6 m/s, and a limb hands on no more than
   its own speed. Without these two, cloth that slid around the front of a leg was thrown behind it at over 10 m/s, in a steady wind of 4 m/s.
 - **Bones.** Each turns by the way the cloth goes and by what lies across it, from the chain on its left to that on its right.

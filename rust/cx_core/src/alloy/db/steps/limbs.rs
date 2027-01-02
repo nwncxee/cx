@@ -8,12 +8,13 @@ use crate::alloy::sims::cloak::{CAPSULES, Capsule};
 use crate::math::{v3_add, v3_len, v3_scale, v3_sub};
 
 /// The limbs of a body from bone to bone, how thick each is by how long it is, how much longer it goes on, and whether the cloth is out of it
-/// whatever the animation does. (From the bones of the game's own man: a thigh of 0.45 m is 0.18 m thick, and so are all of them on whoever is smaller
-/// or larger.)
-const LIMBS: [(usize, usize, f32, f32, bool); 9] = [
-    (LTHIGH, LSHIN, 0.2, 0.0, true), (LSHIN, LFOOT, 0.16, 0.0, true), (RTHIGH, RSHIN, 0.2, 0.0, true), (RSHIN, RFOOT, 0.16, 0.0, true),
-    (PELVIS, NECK, 0.2, 0.0, false), (LARM, LFOREARM, 0.16, 0.0, false), (RARM, RFOREARM, 0.16, 0.0, false),
+/// whatever the animation does. (Measured on the game's own bodies of both sexes, all six races and both builds: a man's thigh of 0.46 m is 0.2 m
+/// thick, and his hips, whose bones are 0.22 m apart, go back 0.17 m.)
+const LIMBS: [(usize, usize, f32, f32, bool); 10] = [
+    (LTHIGH, LSHIN, 0.22, 0.0, true), (LSHIN, LFOOT, 0.16, 0.0, true), (RTHIGH, RSHIN, 0.22, 0.0, true), (RSHIN, RFOOT, 0.16, 0.0, true),
+    (PELVIS, NECK, 0.28, 0.0, false), (LARM, LFOREARM, 0.16, 0.0, false), (RARM, RFOREARM, 0.16, 0.0, false),
     (LFOREARM, LHAND, 0.16, 0.45, false), (RFOREARM, RHAND, 0.16, 0.45, false),
+    (LTHIGH, RTHIGH, 0.8, 0.0, false),
 ];
 const _: () = assert!(LIMBS.len() <= CAPSULES);
 
