@@ -38,7 +38,7 @@ internal static class Lighting
         Daylight = G.Slider("daylight", "Daylight lamp dimming", 1f, 10f, 0.25f, 3f, tier: Tier.Advanced,
                             help: "Dims outdoor torches and lamps during bright daylight so they naturally stand out again at dusk. 1 keeps lamps equally bright all day.").AllowServer();
         Sss = G.Slider("sss", "Soft character lighting", 0f, 1f, 0.05f, 0.25f, tier: Tier.Advanced,
-                       help: "Lets light gently wrap around character skin and faces for softer shading. 0 gives sharper shadow edges.").AllowServer();
+                       help: "Lets light reach a little past the edge of a surface's shaded side, for softer shading. It acts on everything Alloy lights, not on characters alone. 0 gives sharper shadow edges and turns off the light of skin that a material asks for.").AllowServer();
         AmbientDir = G.Slider("ambientdir", "Directional ambient", 0f, 1f, 0.05f, 0.5f, tier: Tier.Advanced,
                               help: "Shades ambient light softly from sky above and ground below for deeper depth. 0 restores flat classic shading.").AllowServer();
         AmbientWrap = G.Slider("ambientwrap", "Shaded-side darkening", 0f, 1f, 0.05f, 0f, tier: Tier.Advanced,
