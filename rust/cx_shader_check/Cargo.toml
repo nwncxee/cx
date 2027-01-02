@@ -1,0 +1,11 @@
+[package]
+name = "cx_shader_check"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+cx_alloy = { path = "../cx_alloy" }
+cx_core = { path = "../cx_core" }
+cx_vk = { path = "../cx_vk" }

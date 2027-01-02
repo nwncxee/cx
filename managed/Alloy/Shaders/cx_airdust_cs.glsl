@@ -32,6 +32,13 @@ uniform ivec3 uAirTiles;    // xy = interior tile grid size (0 = mask off), z = 
 
 /// Steps along the part of the ray the air lies across, and the farthest the march looks, metres.
 const int CX_AIR_STEPS = 16;
+// What the first walk leaves the second of a step. A struct, not two arrays of vec4: shaderc gives a local vec4[16] the
+// layout of a uniform block's, which no valid module may hold.
+struct CxAirStep
+{
+    vec4 data;  // .xy = tau, .z = midT, .w = floorAt
+    vec4 span;  // .x = stepT0, .y = stepT1, .z = tallAt
+};
 const float CX_AIR_FAR = 64.0;
 /// The finest step the march takes, metres, and the fewest it makes. A step lays the exact mean of the layer over its height
 /// whatever its length (CxAirDustSpan), and the noise is no finer than this: a short way through thin air takes fewer steps, not shorter ones.
@@ -722,9 +729,7 @@ vec4 CxAirMarch(ivec2 q)
     bool pitDown = d > 0.0 && dir.z < -0.85;
     int nearSub = clamp(int(ceil(dl)), 1, CX_AIR_NEAR_SUB_MAX);
     int farSub = clamp(int(ceil(dl)), 1, CX_AIR_SUB_MAX);
-    // stepData: .xy = tau, .z = midT, .w = floorAt; stepSpan: .x = stepT0, .y = stepT1, .z = tallAt
-    vec4 stepData[CX_AIR_STEPS];
-    vec4 stepSpan[CX_AIR_STEPS];
+    CxAirStep stepAt[CX_AIR_STEPS];
     int first = -1, last = -1;
     for (int k = 0; k < steps; k++)
     {
@@ -781,12 +786,10 @@ vec4 CxAirMarch(ivec2 q)
         }
         if (stepW <= 0.0)
         {
-            stepData[k] = vec4(stepTau, 0.0, 0.0);
-            stepSpan[k] = vec4(0.0);
+            stepAt[k] = CxAirStep(vec4(stepTau, 0.0, 0.0), vec4(0.0));
             continue;
         }
-        stepData[k] = vec4(stepTau, stepT / stepW, stepFloor / stepW);
-        stepSpan[k] = vec4(tLo, tHi, stepTall / stepW, 0.0);
+        stepAt[k] = CxAirStep(vec4(stepTau, stepT / stepW, stepFloor / stepW), vec4(tLo, tHi, stepTall / stepW, 0.0));
         if (first < 0) first = k;
         last = k;
     }
@@ -816,14 +819,14 @@ vec4 CxAirMarch(ivec2 q)
         bool prevLampCanReuse = false;
         for (int k = first; k <= last; k++)
         {
-            vec4 sd = stepData[k];
+            vec4 sd = stepAt[k].data;
             float all = sd.x + sd.y;
             if (all <= 0.0) continue;
             float prevTau = CxAirTauCap(tauSum);
             tauSum += all;
             float stepTau = CxAirTauCap(tauSum) - prevTau;
             if (stepTau <= 0.0) continue;
-            vec4 ss = stepSpan[k];
+            vec4 ss = stepAt[k].span;
             float span = max(ss.y - ss.x, 0.0);
             vec3 p = uEyePos + dir * sd.z;
             vec3 p0 = uEyePos + dir * ss.x;

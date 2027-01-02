@@ -143,6 +143,8 @@ The Rust workspace enforces inward dependency direction at the crate boundary (`
   `PassDevice` trait, so its tests run on a fake device) and records into the shared stream encoder
   (`cx_vk::execute::encode`), whose bytes the C# frame splices into its command list in place. Its pure decisions
   live in `cx_core::alloy::pass`. The how-to is the crate's own documentation (`src/lib.rs`).
+- **`rust/cx_shader_check/`** is a command, never shipped: `tools/shader-check.sh` runs it to build every program of
+  `cx_alloy::programs::warm::shipped` offline.
 - **One lifetime owner per Rust host service, per `cx_vk` module and per `cx_alloy` pass (`tools/gates/rust-statics.sh`).** Put a service's mutable state in a
   `...State` struct (`LazyGlobal<SpinMutex<FooState>>`, `SpinMutex<FooState>`, or `AreaSlot<T>` / `AreaOwned<T>` for
   area-scoped state) and trampolines in `AtomicPtr` / `...Hooks`, rather than loose top-level `Atomic*` or `static mut`

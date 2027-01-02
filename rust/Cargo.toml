@@ -1,5 +1,5 @@
 [workspace]
-members = ["cx_core", "cx_host", "cx_vk", "cx_alloy", "cx_ffi"]
+members = ["cx_core", "cx_host", "cx_vk", "cx_alloy", "cx_ffi", "cx_shader_check"]
 resolver = "2"
 
 # Backtraces keep their lines; a debugger loses the variables. Full debug info, with cx_core optimised as below, takes one
