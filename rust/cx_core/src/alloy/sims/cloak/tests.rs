@@ -32,10 +32,10 @@ fn stands(at: V3, yaw: f32, kick: f32) -> Hung {
         let (hip, goes) = ([0.1 * side, 0.02, 0.95], kick * side);
         let knee = v3_add(hip, [0.0, goes * 0.45, -0.45 * sqrt_f32(1.0 - goes * goes)]);
         let foot = v3_add(knee, [0.0, goes.min(0.0) * 0.4, -0.42]);
-        limbs[k * 2] = Capsule { a: put(hip), b: put(knee), r: 0.085, firm: true };
-        limbs[k * 2 + 1] = Capsule { a: put(knee), b: put(foot), r: 0.06, firm: true };
+        limbs[k * 2] = Capsule { a: put(hip), b: put(knee), r: 0.085, firm: true, solid: false };
+        limbs[k * 2 + 1] = Capsule { a: put(knee), b: put(foot), r: 0.06, firm: true, solid: false };
     }
-    limbs[4] = Capsule { a: put([0.0, 0.02, 1.0]), b: put([0.0, 0.02, 1.5]), r: 0.13, firm: false };
+    limbs[4] = Capsule { a: put([0.0, 0.02, 1.0]), b: put([0.0, 0.02, 1.5]), r: 0.13, firm: false, solid: false };
     Hung { joints, back: quat_transform(turn, [0.0, -1.0, 0.0]), up: [0.0, 0.0, 1.0], ground: at[2], limbs, limbs_n: 5 }
 }
 
@@ -196,7 +196,7 @@ fn no_gust_makes_it_leap() {
         let way = from as f32 * core::f32::consts::FRAC_PI_4;
         let mut on = stands([0.0; 3], 0.0, 0.35);
         for (k, side) in [-1.0, 1.0].into_iter().enumerate() {
-            on.limbs[5 + k] = Capsule { a: [0.25 * side, 0.0, 1.2], b: [0.28 * side, 0.03, 0.82], r: 0.04, firm: false };
+            on.limbs[5 + k] = Capsule { a: [0.25 * side, 0.0, 1.2], b: [0.28 * side, 0.03, 0.82], r: 0.04, firm: false, solid: false };
         }
         on.limbs_n = 7;
         let (mut c, mut was, mut went) = (Cloak::default(), on.joints, [[[0.0; 3]; JOINTS]; CHAINS]);

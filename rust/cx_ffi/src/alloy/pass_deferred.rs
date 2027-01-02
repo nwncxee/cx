@@ -66,7 +66,7 @@ fn failed<T>(out: *mut T, v: T) -> u8 {
 /// # Safety
 /// `dev` as [`dev_in`]; `out` writable and aligned.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_alloy_deferred_ensure(dev: *const Device, want: u8, wave_ops: u8, last_try: u8, out: *mut DeferredOut) -> u8 {
+pub unsafe extern "C" fn cxrs_alloy_deferred_ensure(dev: *const Device, want: u16, wave_ops: u8, last_try: u8, out: *mut DeferredOut) -> u8 {
     let Some(d) = (unsafe { dev_in(dev) }) else { return failed(out, bad()) };
     if !out_ok(out) {
         return cx_alloy::status::FAILED;
@@ -324,6 +324,7 @@ pub extern "C" fn cxrs_alloy_deferred_abi(which: u8) -> usize {
         38 => offset_of!(DeferredBlock, sh_size),
         39 => offset_of!(DeferredBlock, light_count),
         40 => offset_of!(DeferredBlock, sh_res),
+        41 => offset_of!(DeferredBlock, layers),
         _ => usize::MAX,
     }
 }
@@ -399,7 +400,7 @@ mod tests {
     #[test]
     fn the_abi_holds() {
         let sizes: std::vec::Vec<usize> = (0..8u8).map(|w| cxrs_alloy_deferred_abi(w)).collect();
-        assert_eq!(sizes, [48, 308, 20, 32, 80, 224, 32, 240]);
+        assert_eq!(sizes, [52, 312, 20, 32, 84, 224, 32, 256]);
         assert_eq!((cxrs_alloy_deferred_abi(8), cxrs_alloy_deferred_abi(9), cxrs_alloy_deferred_abi(10)), (48, 12, 8));
         assert_eq!(cxrs_alloy_deferred_abi(40), 236);
         assert_eq!(cxrs_alloy_deferred_abi(12), usize::MAX);

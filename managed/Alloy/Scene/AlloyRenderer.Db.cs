@@ -348,7 +348,7 @@ public sealed unsafe partial class AlloyRenderer
            && ((slots | p.SlotFlags) & FoliageDisallowBits) == 0
            && p.Specularity <= 0f && p.Roughness <= 0f && p.Metallicness <= 0f && p.CustomDeclared <= 0f
            && p.Ext.Ext0.X < 0f && p.Ext.Ext0.Y < 0f && p.Ext.Ext0.Z <= 0f
-           && p.Ext.Ext1.X <= 0f && p.Ext.Ext1.Y <= 0f && p.Ext.Ext1.Z <= 0f
+           && p.Ext.Ext1.X <= 0f && p.Ext.Ext1.Y <= 0f && p.Ext.Ext1.Z <= 0f && p.Ext.Ext1.W <= 1f
            && !p.Orm
            && emi == Vector3.Zero
            && Vector3.DistanceSquared(amb, dif) <= 1e-4f;

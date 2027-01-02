@@ -185,8 +185,17 @@ class Result:
     def __init__(self):
         self.host, self.params, self.notes, self.refused = "", [], [], None
         self.cuts = self.reads_plt = self.reads_lights = self.post = self.alpha_post = self.unlit_post = self.sets_alpha = self.no_keyhole = False
-        self.self_illum = self.ao = self.writes_depth = False
+        self.writes_depth = False
+        self.caps = set()      # the CX_CAPS it uses, by what its host is told
         self.outputs = set()
+
+    @property
+    def self_illum(self):
+        return "SELFILLUM" in self.caps
+
+    @property
+    def ao(self):
+        return "AO" in self.caps
 
     def forward_only(self):
         """Mirrors ContentStage.Result.ForwardOnly."""
@@ -225,8 +234,16 @@ def resolve(text, chain, std_text, stack, depth, count, optional=False):
 
 # Mirrors ContentStage.AlloyBranch: a conditional on one CX_NAMES name alone settled the way the fragment environment defines it.
 COND_LINE = re.compile(r"^\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b(.*)$")
-# Mirrors ContentStage.CxNames: CX_ALLOY and each capability macro the fragment environment defines.
-CX_NAMES = ("CX_ALLOY", "CX_SELFILLUM", "CX_AO")
+# Mirrors cx_core's CX_CAPS, row for row: the macro an environment defines where it has the capability, the globals behind it,
+# the CX_CONTENT_* its host is told of a half that uses it, and what sets those globals ahead of the half's body, unless the host does.
+CX_CAPS = (("CX_ALLOY", (), "", ""),
+           ("CX_SELFILLUM", ("cxSelfIllum",), "SELFILLUM", "cxSelfIllum = vec3(0.0);"),
+           ("CX_AO", ("cxAo",), "AO", "cxAo = CxHostAo;"),
+           ("CX_LAYERS", ("cxSheenColor", "cxSheenRoughness"), "SHEEN", ""),
+           ("CX_LAYERS", ("cxClearcoat", "cxClearcoatRoughness"), "COAT", ""),
+           ("CX_STRANDS", ("cxStrandStrength", "cxStrandRoughness", "cxStrandAngle", "cxStrandSecond"), "STRAND", ""),
+           ("CX_SKIN", ("cxSkin", "cxSkinSoftness", "cxThinness"), "SKIN", ""))
+CX_NAMES = tuple(dict.fromkeys(c[0] for c in CX_CAPS))
 CX_NAME_ALT = "(" + "|".join(CX_NAMES) + ")"
 ALLOY_NAME = re.compile(r"^\s+" + CX_NAME_ALT + r"\s*(?://.*|/\*.*)?$")
 ALLOY_IF = re.compile(r"^\s+(!\s*)?defined\s*(?:\(\s*" + CX_NAME_ALT + r"\s*\)|\s+" + CX_NAME_ALT + r")\s*(?://.*|/\*.*)?$")
@@ -235,11 +252,16 @@ ALLOY_IF = re.compile(r"^\s+(!\s*)?defined\s*(?:\(\s*" + CX_NAME_ALT + r"\s*\)|\
 def defined_cx(defs):
     """Mirrors ContentStage.DefinedCx: the CX_NAMES an environment's text #defines."""
     return tuple(n for n in CX_NAMES if re.search(r"(?m)^[ \t]*#[ \t]*define[ \t]+" + n + r"\b", defs))
+
+
+def used_cx(flat, env, cx):
+    """Mirrors ac_used_cx_mask: the CX_CAPS of those macros a fragment half names a global of that its environment declares."""
+    def names(text, g):
+        return re.search(r"\b" + g + r"\b", text)
+    return {define for name, globs, define, _ in CX_CAPS if name in cx and any(names(flat, g) and names(env, g) for g in globs)}
+
+
 ELIF_WORD = re.compile(r"#(\s*)elif\b")
-SELF_ILLUM = "cxSelfIllum"
-SELF_ILLUM_USE = re.compile(r"\b" + SELF_ILLUM + r"\b")
-AO_NAME = "cxAo"
-AO_USE = re.compile(r"\b" + AO_NAME + r"\b")
 
 
 def _eval_stage_type(rest, fragment):
@@ -1243,7 +1265,8 @@ def split_main(text, r):
     if apply < 0 and lights_inline(text, b):
         adds = only_adds_after_lighting(b)
         r.alpha_post = adds
-        r.self_illum = r.self_illum or adds
+        if adds:
+            r.caps.add("SELFILLUM")
         r.sets_alpha = adds or writes_alpha(b[b0:close])
         r.notes.append("calls ComputeLighting() itself: Alloy lights it at that call, and "
                        + ("what it adds after it is its self-illumination" if adds
@@ -1326,8 +1349,7 @@ def fragment_wrapper(r, has_params):
          + ("    CxConInitParams();\n" if has_params else "")
          + ("    cxContentFragDepth = -1.0;\n" if r.writes_depth else "")
          + ("    CxConFillLights();\n" if r.reads_lights else "")
-         + (f"    {SELF_ILLUM} = vec3(0.0);\n" if r.self_illum else "")
-         + (f"    {AO_NAME} = CxHostAo;\n" if r.ao else "")
+         + "".join(f"    {seed}\n" for _, _, define, seed in CX_CAPS if seed and define in r.caps)
          + "    fEnvMapLevel = CxHostMat.z;\n    fOcclusion = 1.0;\n"
          + "    mat3 cxConViewR = mat3(m_view);\n"
          + "    vFragmentNormal = cxConViewR * vFragmentNormal;\n"
@@ -1432,8 +1454,7 @@ def translate(resref, fragment, chain, env, vanilla_defs, vanilla_env_fs, std_te
         r.cuts = bool(re.search(r"\bdiscard\b|\bAlphaDiscard\s*\(", flat)) or writes_alpha(flat) or bool(OWN_COVERAGE.search(flat))
         kh = KEYHOLE_DEFINE.findall(flat)
         r.no_keyhole = bool(kh) and int(kh[-1]) == 0
-        r.self_illum = bool(SELF_ILLUM_USE.search(flat))
-        r.ao = ("CX_AO" in cx) and bool(AO_USE.search(flat))
+        r.caps = used_cx(flat, env, cx)
         r.writes_depth = not sky and bool(FRAG_DEPTH_USE.search(flat))
     supplied = supplied_names(env, vanilla_defs, vanilla_env_fs, ahead)
     undef = []
@@ -1504,8 +1525,7 @@ def translate(resref, fragment, chain, env, vanilla_defs, vanilla_env_fs, std_te
                  + ("#define CX_CONTENT_ALPHA_POST 1\n" if r.alpha_post else "")
                  + ("#define CX_CONTENT_UNLIT_POST 1\n" if r.unlit_post else "")
                  + ("#define CX_CONTENT_ENVMAP 1\n" if ENV_STAGE.search(flat) else "")
-                 + ("#define CX_CONTENT_SELFILLUM 1\n" if r.self_illum else "")
-                 + ("#define CX_CONTENT_AO 1\n" if r.ao else "")
+                 + "".join(f"#define CX_CONTENT_{define} 1\n" for _, _, define, _ in CX_CAPS if define in r.caps)
                  + ("#define CX_CONTENT_FRAGDEPTH 1\n" if r.writes_depth else "")
                  + "bool CxHostSurface(int feat)\n{\n    if (feat < CX_FEAT_CONTENT0) return false;\n"
                  + "    CxContentBody();\n    return true;\n}\n")
@@ -1636,6 +1656,23 @@ FIXTURE = {
                  "    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n"
                  "#ifdef CX_AO\n    cxAo = mix(cxAo, 0.25, aoBlend);\n#endif\n"
                  "    ApplyStandardShader();\n    gl_FragColor = FragmentColor;\n}\n"),
+    # a sheen and a clear coat on one half of the surface, and the colour stock has where a build has neither
+    "cx_fixlayers": ('#define SHADER_TYPE 2\n#define LIGHTING 1\n#include "inc_standard"\nvoid main()\n{\n    FragmentColor = vec4(1.0);\n'
+                     "    SetupStandardShaderInputs();\n#ifdef CX_LAYERS\n    if (vTexCoords.x < 0.5)\n    {\n"
+                     "        cxSheenColor = vec3(1.0, 0.25, 0.0);\n        cxSheenRoughness = 0.5;\n"
+                     "        cxClearcoat = 0.8;\n        cxClearcoatRoughness = 0.2;\n    }\n#else\n    FragmentColor.rgb *= 0.5;\n#endif\n"
+                     "    ApplyStandardShader();\n    gl_FragColor = FragmentColor;\n}\n"),
+    # hair on one half of the surface, and the colour stock has where a build has no strands
+    "cx_fixstrands": ('#define SHADER_TYPE 2\n#define LIGHTING 1\n#include "inc_standard"\nvoid main()\n{\n    FragmentColor = vec4(1.0);\n'
+                      "    SetupStandardShaderInputs();\n#ifdef CX_STRANDS\n    if (vTexCoords.x < 0.5)\n    {\n"
+                      "        cxStrandStrength = 1.0;\n        cxStrandRoughness = 0.4;\n"
+                      "        cxStrandAngle = 90.0;\n        cxStrandSecond = 0.5;\n    }\n#else\n    FragmentColor.rgb *= 0.5;\n#endif\n"
+                      "    ApplyStandardShader();\n    gl_FragColor = FragmentColor;\n}\n"),
+    # skin where the texture says so, thinnest at one edge, and the colour stock has where a build knows no skin
+    "cx_fixskin": ('#define SHADER_TYPE 2\n#define LIGHTING 1\n#include "inc_standard"\nvoid main()\n{\n    FragmentColor = vec4(1.0);\n'
+                   "    SetupStandardShaderInputs();\n#ifdef CX_SKIN\n    cxSkin = FragmentColor.a;\n    cxSkinSoftness = 0.6;\n"
+                   "    cxThinness = 1.0 - vTexCoords.x;\n#else\n    FragmentColor.rgb *= 0.5;\n#endif\n"
+                   "    ApplyStandardShader();\n    gl_FragColor = FragmentColor;\n}\n"),
     "cx_fixglowpost": ('#include "inc_standard"\nuniform vec4 slotM;\nvoid main()\n{\n    FragmentColor = vec4(1.0);\n'
                        "    SetupStandardShaderInputs();\n    vec3 display = RevertColorSpace(FragmentColor.rgb);\n    ApplyStandardShader();\n"
                        "    FragmentColor.a = 1.0;\n    FragmentColor.rgb += display * max(slotM.w, 0.0);\n    gl_FragColor = FragmentColor;\n}\n"),
@@ -1932,6 +1969,17 @@ def selfcheck(env_fs, env_vs, defs, vanfs, std_fs, std_vs, lit_vs, env_sky_fs=No
        or "cxSelfIllum = ApplyColorSpace(display * slotM.w);" not in glow.host or "+= display" in glow.host \
        or "cxHoist_display" in glow.host:
         bad.append(f"a glow under CX_ALLOY ahead of the call, its stock add guarded out after it: {glow.refused or 'not deferred with its term'}")
+    for name, macro, first, tells in (("cx_fixlayers", "CX_LAYERS", "vec3 cxSheenColor", {"SHEEN", "COAT"}),
+                                      ("cx_fixstrands", "CX_STRANDS", "float cxStrandStrength", {"STRAND"}),
+                                      ("cx_fixskin", "CX_SKIN", "float cxSkin", {"SKIN"})):
+        own = translate(name, True, FIXTURE.get, env_fs, defs, vanfs, std_fs, "")
+        if own.refused or own.forward_only() or own.caps != tells or "FragmentColor.rgb *= 0.5;" in own.host \
+           or any(f"#define CX_CONTENT_{t} 1" not in own.host for t in tells):
+            bad.append(f"what {name} sets under {macro}: {own.refused or 'the wrong branch, or a program that is not told'}")
+        old_env = re.sub(first + r".*?#define " + macro + r" 1\n", "", env_fs, flags=re.S)
+        old = translate(name, True, FIXTURE.get, old_env, defs, vanfs, std_fs, "")
+        if len(old_env) >= len(env_fs) or old.refused or old.caps or "FragmentColor.rgb *= 0.5;" not in old.host:
+            bad.append(f"under an environment override with no {macro}, {name} loses its stock branch or is asked for a layer")
     unguarded = translate("cx_fixglowpost", True, FIXTURE.get, env_fs, defs, vanfs, std_fs, "")
     if unguarded.refused or not unguarded.forward_only() or unguarded.self_illum or "CX_CONTENT_SELFILLUM" in unguarded.host \
        or "    cxSelfIllum = vec3(0.0);\n    fEnvMapLevel" in unguarded.host:

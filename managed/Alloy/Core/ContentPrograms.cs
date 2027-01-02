@@ -59,6 +59,9 @@ internal static unsafe class ContentPrograms
         /// <summary>The fragment half hands back a surface and an alpha alone: nothing it does after its lighting call
         /// lights, adds to or replaces the colour, so <see cref="DecalLayer"/> can take what it made.</summary>
         public bool SurfaceOnly;
+        /// <summary>The kinds of layer the fragment half may set for the pixel's own, which the G-buffer then carries (<c>cx_gbuf</c>'s
+        /// G3).</summary>
+        public SurfaceKind Kinds;
         /// <summary>Is the vertex half known to add nothing to stock -- off the feed's text at registration, then the
         /// chain's at the build? A pair not known so may move its vertices, so its parts never frustum-cull.</summary>
         public bool VsStock;
@@ -79,6 +82,8 @@ internal static unsafe class ContentPrograms
         public int Count;
         public int SettledSerial;
         public long Spilled, StockPairs;
+        /// <summary>A pair read this session sets layers per pixel: what a frame asks before it looks at its batches.</summary>
+        public bool AnyKinds;
         public ExtenderLog? Log;
     }
 
@@ -320,7 +325,9 @@ internal static unsafe class ContentPrograms
         s.ReadsPlt = (f?.ReadsPlt ?? false) || (v?.ReadsPlt ?? false);
         s.ForwardOnly = f?.ForwardOnly ?? false;
         s.NoKeyhole = f?.NoKeyhole ?? false;
-        s.SurfaceOnly = f == null || (!f.Post || f.AlphaPost) && !f.SelfIllum && !f.ReadsLights;
+        s.SurfaceOnly = f == null || (!f.Post || f.AlphaPost) && !f.PastSurface && !f.ReadsLights;
+        s.Kinds = f?.Kinds ?? SurfaceKind.None;
+        _reg.AnyKinds |= s.Kinds != 0;
         s.Params = f?.Params ?? v!.Params;
         s.FactsRead = true;
         return true;
@@ -468,6 +475,12 @@ internal static unsafe class ContentPrograms
     /// <summary>Does the pair's fragment half switch keyholing off? Its parts then never dissolve, as in the engine.</summary>
     internal static bool NoKeyhole(int feat) => Of(feat) is { P.Fwd: not 0, NoKeyhole: true };
 
+    /// <summary>The kinds of layer the pair's fragment half sets for the pixel's own, for which the frame keeps the target that holds
+    /// them.</summary>
+    internal static SurfaceKind Kinds(int feat) => Of(feat) is { P.Def: not 0 } s ? s.Kinds : SurfaceKind.None;
+    /// <summary>Has a pair that does been read this session?</summary>
+    internal static bool AnyKinds => _reg.AnyKinds;
+
     /// <summary>Has this pair a deferred twin to draw its opaque and cutout batches through?</summary>
     internal static bool HasDeferred(int feat) => VerdictOf(feat).HasDeferred != 0;
 
@@ -589,7 +602,7 @@ internal static unsafe class ContentPrograms
         bool hadSetsAlpha = s.SetsAlpha;
         s.P = new ProgramSet();
         s.Failed = false; s.Plain = false; s.Cuts = false; s.Moves = false; s.WritesDepth = false; s.Wanted = false; s.WaterWanted = false; s.BlendWanted = false; s.CoverWanted = false; s.FactsRead = false;
-        s.ReadsPlt = false; s.SetsAlpha = false; s.NoKeyhole = false; s.ForwardOnly = false; s.SurfaceOnly = false;
+        s.ReadsPlt = false; s.SetsAlpha = false; s.NoKeyhole = false; s.ForwardOnly = false; s.SurfaceOnly = false; s.Kinds = SurfaceKind.None;
         DropPair(s);
         s.VsStock = Stock(MtrFeed.ShaderText(s.Vs), false);
         s.HostVs = ""; s.HostFs = "";

@@ -125,6 +125,7 @@ internal static partial class GpuGolden
         }
         vk.Destroy(pipe);
         GbufSanitizeSelfCheck(vk, check, log, chart);
+        GbufLayerSelfCheck(vk, check, log, chart);
     }
 
     /// <summary>Regression golden for NaN and zero normals fed into <c>CxGbufPack</c> and <c>CxShPackKey</c>:

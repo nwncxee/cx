@@ -115,6 +115,23 @@ internal static partial class ContentStage
                             + "    ApplyStandardShader();\n    FragmentColor.a = 1.0;\n    if (slotM.z > 0.0)\n        FragmentColor.a = 1.0 - slotM.z;\n"
                             + "#ifndef CX_SELFILLUM\n    FragmentColor.rgb += display * max(slotM.w, 0.0);\n#endif\n"
                             + "    gl_FragColor = FragmentColor;\n}\n",
+        // a sheen and a clear coat on one half of the surface, and the colour stock has where a build has neither
+        ["cx_fixlayers"] = "#define SHADER_TYPE 2\n#define LIGHTING 1\n#include \"inc_standard\"\nvoid main()\n{\n    FragmentColor = vec4(1.0);\n"
+                         + "    SetupStandardShaderInputs();\n#ifdef CX_LAYERS\n    if (vTexCoords.x < 0.5)\n    {\n"
+                         + "        cxSheenColor = vec3(1.0, 0.25, 0.0);\n        cxSheenRoughness = 0.5;\n"
+                         + "        cxClearcoat = 0.8;\n        cxClearcoatRoughness = 0.2;\n    }\n#else\n    FragmentColor.rgb *= 0.5;\n#endif\n"
+                         + "    ApplyStandardShader();\n    gl_FragColor = FragmentColor;\n}\n",
+        // hair on one half of the surface, and the colour stock has where a build has no strands
+        ["cx_fixstrands"] = "#define SHADER_TYPE 2\n#define LIGHTING 1\n#include \"inc_standard\"\nvoid main()\n{\n    FragmentColor = vec4(1.0);\n"
+                          + "    SetupStandardShaderInputs();\n#ifdef CX_STRANDS\n    if (vTexCoords.x < 0.5)\n    {\n"
+                          + "        cxStrandStrength = 1.0;\n        cxStrandRoughness = 0.4;\n"
+                          + "        cxStrandAngle = 90.0;\n        cxStrandSecond = 0.5;\n    }\n#else\n    FragmentColor.rgb *= 0.5;\n#endif\n"
+                          + "    ApplyStandardShader();\n    gl_FragColor = FragmentColor;\n}\n",
+        // skin where the texture says so, thinnest at one edge, and the colour stock has where a build knows no skin
+        ["cx_fixskin"] = "#define SHADER_TYPE 2\n#define LIGHTING 1\n#include \"inc_standard\"\nvoid main()\n{\n    FragmentColor = vec4(1.0);\n"
+                       + "    SetupStandardShaderInputs();\n#ifdef CX_SKIN\n    cxSkin = FragmentColor.a;\n    cxSkinSoftness = 0.6;\n"
+                       + "    cxThinness = 1.0 - vTexCoords.x;\n#else\n    FragmentColor.rgb *= 0.5;\n#endif\n"
+                       + "    ApplyStandardShader();\n    gl_FragColor = FragmentColor;\n}\n",
         ["cx_fixglowpost"] = "#include \"inc_standard\"\nuniform vec4 slotM;\nvoid main()\n{\n    FragmentColor = vec4(1.0);\n"
                            + "    SetupStandardShaderInputs();\n    vec3 display = RevertColorSpace(FragmentColor.rgb);\n    ApplyStandardShader();\n"
                            + "    FragmentColor.a = 1.0;\n    FragmentColor.rgb += display * max(slotM.w, 0.0);\n    gl_FragColor = FragmentColor;\n}\n",
@@ -376,6 +393,8 @@ internal static partial class ContentStage
                      && glow.Host.Contains("cxSelfIllum = ApplyColorSpace(display * slotM.w);")
                      && !glow.Host.Contains("+= display") && !glow.Host.Contains("cxHoist_display"),
                      "the CX branch's term is not set ahead of the lights and zeroed first, or the stock glow after the call survived");
+        LayersCheck(check, glow);
+        StrandsCheck(check, glow);
         Result unguarded = Plain("cx_fixglowpost");
         check.Expect(unguarded.Refused == null && unguarded.ForwardOnly && !unguarded.SelfIllum
                      && !unguarded.Host.Contains("CX_CONTENT_SELFILLUM") && !unguarded.Host.Contains("    cxSelfIllum = vec3(0.0);\n    fEnvMapLevel"),

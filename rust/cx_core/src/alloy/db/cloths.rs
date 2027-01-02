@@ -2,7 +2,7 @@
 //!
 //! What is known of a part is in one place ([`Hung`]), from the frame in which it first swings until its object goes, has another tree, or is too far off
 //! to be seen swinging. It goes on in the step of its object ([`Cloths::walk`]), by its joints or vertex by vertex ([`swing`]). Around it are the air
-//! ([`air`]), the walls ([`walls`]) and the body it is worn on ([`body`]).
+//! ([`air`]), the walls ([`walls`]) and the body it is worn on ([`body`], [`strands`]).
 //!
 //! C# states a model's cloth when it is asked for the model, takes and gives back what a moved mesh is drawn from ([`forms`]), and says by [`View`] what
 //! the player has set.
@@ -26,6 +26,7 @@ mod near;
 mod seen;
 mod sieve;
 mod sorted;
+mod strands;
 mod swing;
 mod walls;
 
@@ -274,6 +275,9 @@ struct Work {
     spare: Vec<Box<Hung>>,
     cells: cells::Cells,
     near: Box<Near>,
+    /// What is made here takes the place of what a part had, which is the next one's. And what its wearer is made of.
+    next: Box<Body>,
+    offers: Vec<strands::Offer>,
     sieves: sieve::Sieves,
     found: Vec<i32>,
     hoisted: air::Hoisted,
@@ -335,6 +339,8 @@ impl Cloths {
             spare: Vec::new(),
             cells,
             near: Box::default(),
+            next: Box::new(Body::NONE),
+            offers: Vec::new(),
             sieves: sieve::Sieves::default(),
             found: alloc::vec![0; FOUND],
             hoisted: air::Hoisted::default(),
@@ -524,14 +530,23 @@ impl Cloths {
         if let Some(p) = parts.clone().find(|&p| models.lacks(w.p.part_model(p))) {
             return Err(Need { model: w.p.part_model(p), part: p as i32, obj: i as i32 });
         }
+        work.pass = pass;
+        let (view, rests) = (&*work.view, far.rests);
+        let (on, stands) = (view.enabled != 0 && !rests, view.dt <= 0.0);
+        if on
+            && !stands
+            && let Err(need) = work.bodies(w, models, parts.clone())
+        {
+            // (the skins asked for it, and who is of one that C# does not state has none)
+            w.skin().wants(need);
+            return Err(need);
+        }
+        w.skin().asks_anew();
         models.asked.clear();
         #[cfg(test)]
         self.done.push((i, w.xf().composed_of(i)));
-        work.pass = pass;
         let mut out = Walked::default();
-        let (view, rests) = (&*work.view, far.rests);
-        let on = view.enabled != 0 && !rests;
-        if on && view.dt <= 0.0 {
+        if on && stands {
             return Ok(out);
         }
         let scene = w.x.obj_scene(i);

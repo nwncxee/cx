@@ -30,6 +30,8 @@ internal enum ParamName : byte
     None, Specularity, Roughness, Metallicness, CustomSpecularColor,
     CxMetallic, CxRoughness, CxClearcoat, CxClearcoatRoughness, CxSheenColor, CxSheenRoughness, CxEmissiveStrength, CxOrm,
     CxSnowCover, CxRainWetness, CxFootprints,
+    /// <summary>The words that mark a surface as skin or strands, in the order of <c>cx_core::alloy::db::kind::WORDS</c>.</summary>
+    CxSkin, CxSkinSoftness, CxThinness, CxStrand, CxStrandRoughness, CxStrandAngle, CxStrandSecond,
 }
 
 /// <summary>The material terms a recipe stages verbatim into its draw record: the two stock PBR vec4s, then
@@ -50,7 +52,8 @@ internal struct ParamRow
     /// <summary><c>CustomSpecularColor</c>, then whether it was declared (black is the engine's "none").</summary>
     public float CustomR, CustomG, CustomB, CustomDeclared;
     /// <summary>(CxMetallic, CxRoughness, CxClearcoat, CxClearcoatRoughness), (CxSheenColor.rgb, CxSheenRoughness),
-    /// (CxEmissiveStrength, packed CxOrm|CxFootprints flags, _, _).</summary>
+    /// (CxEmissiveStrength, packed CxOrm|CxFootprints flags, _, _). A material marked as skin or strands has its mark and that
+    /// kind's numbers in place of the sheen (<c>cx_core::alloy::db::kind</c>).</summary>
     public MaterialExt Ext;
     /// <summary><c>DisplacementOffset</c> and <c>DisplacementMultiplier</c>: the height map's march, 0 = not declared.</summary>
     public float DisplacementOffset, DisplacementMultiplier;

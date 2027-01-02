@@ -280,6 +280,18 @@ fn param_row_bit_packing_and_parse_edge_cases() {
     assert_eq!(param_parse_footprint_value(f32::NEG_INFINITY), FOOTPRINT_OFF);
     assert_eq!(param_parse_footprint_value(f32::NAN), FOOTPRINT_OFF);
 
+    // The sheen's words and the marks share a vector, and no value of one is taken for the other.
+    let mut row = ParamRowPod { ext1: [0.0, 0.0, 0.0, -1.0], ..Default::default() };
+    param_row_set(&mut row, PARAM_CX_SHEEN_ROUGHNESS, 2.5);
+    param_row_set(&mut row, PARAM_CX_SHEEN_COLOR, 0.5);
+    assert_eq!(row.ext1, [0.5, 0.0, 0.0, 1.0]);
+    param_row_set(&mut row, PARAM_KIND_FIRST, 0.75);
+    param_row_set(&mut row, PARAM_CX_SHEEN_ROUGHNESS, 0.5);
+    param_row_set(&mut row, PARAM_CX_SHEEN_COLOR, 0.25);
+    assert_eq!(row.ext1, [0.75, 0.5, 0.0, 2.0]);
+    param_row_set(&mut row, 255, 1.0);
+    assert_eq!(row.ext1, [0.75, 0.5, 0.0, 2.0], "no word");
+
     // A material's share of the snow rides beside the opt-outs, and reaches a record without touching what FeatW says already.
     let snow = |v: f32| {
         let mut row = ParamRowPod { slot_flags: NO_WET_BIT | (3 << SNOW_LESS_SHIFT) | NO_SNOW_BIT, ..Default::default() };

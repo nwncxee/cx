@@ -22,6 +22,10 @@ public sealed partial class DanglyRig
     /// 0.05 and long hair, braids and tails 0.1 to 0.5, so the line sits between the two.</summary>
     private const float StrandGive = 0.1f;
 
+    /// <summary>How wide a strand is (node units) that may be a cloak. Those that players made are 0.53 and wider, a halfling's included, and hair
+    /// seldom is half a metre; which of the two it is, its place on the body says (<c>db::cloths::strands</c>).</summary>
+    private const float SheetWidth = 0.5f;
+
     private const float Tiny = 1e-6f;
 
     /// <summary>The rig for one dangly node, or null when it has nothing the joints can move.</summary>
@@ -95,6 +99,8 @@ public sealed partial class DanglyRig
         rig.Hang = hang;
         rig.Shear = rig.Class == DanglyClass.Jiggle || rig.Class == DanglyClass.Sway && hangLen < MinBendLength;
         rig.Strand = rig.Class == DanglyClass.Swing && disp >= StrandGive;
+        if (rig.Strand && grid.Width >= SheetWidth)
+            rig.Sheet = RustHost.SheetShape(pos, anchorAt, hang, grid.Lateral, grid.Length, grid.Width, grid.LateralMin, grid.Segments);
         rig.Cone = rig.Shear ? 0f : rig.Class == DanglyClass.Swing ? MaxSwing : MaxBend;
         rig.Air = rig.Class switch
         {

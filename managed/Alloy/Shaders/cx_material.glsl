@@ -70,11 +70,12 @@ vec3 CxSpecScaleOf(vec3 c, float NoV, float rough, float coat)
 }
 
 /// The sheen layer a draw record's ext1 declares (linear colour, perceptual roughness, -1 = the default) under
-/// the modern model; none under the engine's, and none where the colour is black. Alpha 0 = no sheen.
+/// the modern model; none under the engine's, none where the colour is black, and none where the record is that of skin or
+/// strands, whose numbers ext1 then holds (cx_gbuf's CxGbMark). Alpha 0 = no sheen.
 void CxSheenOf(vec4 ext1, out vec3 sheen, out float sheenRough)
 {
     sheen = vec3(0.0); sheenRough = 0.0;
-    if (uMaterial.x <= 0.5 || max(ext1.r, max(ext1.g, ext1.b)) <= 0.0) return;
+    if (uMaterial.x <= 0.5 || ext1.w > 1.0 || max(ext1.r, max(ext1.g, ext1.b)) <= 0.0) return;
     sheen = ext1.rgb;
     float sp = ext1.w >= 0.0 ? ext1.w : CX_SHEEN_ROUGH_DEFAULT;
     sheenRough = max(sp * sp, CX_ALPHA_MIN);
@@ -108,6 +109,9 @@ vec3 cxSpecScale;               // specColor (engine model only) x view-side nor
 vec3 cxF0; float cxSpec;        // modern model: per-channel F0 and the scalar CxSpecLobe's Fresnel was built on
 float cxCoat, cxCoatRough;      // clear-coat weight and alpha; 0 weight = no coat
 vec3 cxSheen; float cxSheenRough;   // sheen colour (linear) and alpha; 0 alpha = no sheen
+#ifdef CX_STRANDS_LIT
+#include "cx_strand.glsl"
+#endif
 
 /// The clear coat's lobe per unit irradiance: GGX, Kelemen's visibility, a fixed 0.04 dielectric
 /// (KHR_materials_clearcoat). Pi-less, like every lobe in the lit stage. <paramref name="spread"/> is the
@@ -184,7 +188,7 @@ vec3 CxFilmStatics(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float coat, f
 /// The lobe without the coat's: what the lightmap's dominant direction owes a film, whose coat already took
 /// each baked light's own image in CxFilmStatics -- a near-mirror coat lobe on a BLENDED direction points at
 /// no lamp, and drew the reflection as an arc that ended wherever the baked light did.
-vec3 CxLoopSpecBase(float lobe, vec3 N, vec3 V, vec3 L)
+vec3 CxLoopSpecBase(float lobe, vec3 N, vec3 V, vec3 L, float spread)
 {
     vec3 s = lobe * cxSpecScale;
     // Schlick per channel, F0 + (1 - F0) Fc, so coloured specular whitens at grazing. The lobe carries the
@@ -192,7 +196,16 @@ vec3 CxLoopSpecBase(float lobe, vec3 N, vec3 V, vec3 L)
     if (uMaterial.x > 0.5)
     {
         float fc = cxModern > 0.5 ? CxFresnel(clamp(dot(normalize(V + L), V), 0.0, 1.0)) * cxFresnel : 0.0;
-        s *= mix(cxF0, vec3(1.0), fc) / max(mix(cxSpec, 1.0, fc), 1e-4);
+        vec3 hue = mix(cxF0, vec3(1.0), fc) / max(mix(cxSpec, 1.0, fc), 1e-4);
+        s *= hue;
+#ifdef CX_STRANDS_LIT
+        if (cxStrandScale > 0.0)
+        {
+            vec3 H = normalize(V + L);
+            s += CxStrandLobe(dot(cxStrandDir, H), clamp(dot(N, H), 0.0, 1.0), clamp(dot(N, L), 0.0, 1.0),
+                              hue * mix(cxSpec, 1.0, CxFresnel(clamp(dot(H, V), 0.0, 1.0)) * cxFresnel), spread);
+        }
+#endif
     }
     // the sheen is a broad retro-reflective rim by construction: a source's size cannot widen it usefully
     if (cxSheenRough > 0.0) s += cxSheen * CxSheenLobe(N, V, L, cxSheenRough);
@@ -201,7 +214,7 @@ vec3 CxLoopSpecBase(float lobe, vec3 N, vec3 V, vec3 L)
 
 vec3 CxLoopSpec(float lobe, vec3 N, vec3 V, vec3 L, float spread)
 {
-    vec3 s = CxLoopSpecBase(lobe, N, V, L);
+    vec3 s = CxLoopSpecBase(lobe, N, V, L, spread);
     if (cxCoat > 0.0) s += vec3(cxCoat * CxCoatLobe(N, V, L, cxCoatRough, spread));
     return s;
 }
@@ -224,22 +237,27 @@ float CxSheenLobeH(float NoH, float NoL, float NoV, float a)
 }
 
 /// Precomputed-H variant of <see cref="CxLoopSpecBase"/> sharing `fv = CxFresnel(VoH)` across lobes.
-vec3 CxLoopSpecBaseH(float lobe, float NoH, float NoL, float NoV, float fv)
+vec3 CxLoopSpecBaseH(float lobe, vec3 H, float NoH, float NoL, float NoV, float fv, float spread)
 {
     vec3 s = lobe * cxSpecScale;
     if (uMaterial.x > 0.5)
     {
         float fc = cxModern > 0.5 ? fv * cxFresnel : 0.0;
-        s *= mix(cxF0, vec3(1.0), fc) / max(mix(cxSpec, 1.0, fc), 1e-4);
+        vec3 hue = mix(cxF0, vec3(1.0), fc) / max(mix(cxSpec, 1.0, fc), 1e-4);
+        s *= hue;
+#ifdef CX_STRANDS_LIT
+        if (cxStrandScale > 0.0)
+            s += CxStrandLobe(dot(cxStrandDir, H), NoH, NoL, hue * mix(cxSpec, 1.0, fv * cxFresnel), spread);
+#endif
     }
     if (cxSheenRough > 0.0) s += cxSheen * CxSheenLobeH(NoH, NoL, NoV, cxSheenRough);
     return s;
 }
 
 /// Precomputed-H variant of <see cref="CxLoopSpec"/> avoiding duplicate `normalize(V + L)` and `CxFresnel`.
-vec3 CxLoopSpecH(float lobe, float NoH, float NoL, float NoV, float VoH, float fv, float spread)
+vec3 CxLoopSpecH(float lobe, vec3 H, float NoH, float NoL, float NoV, float VoH, float fv, float spread)
 {
-    vec3 s = CxLoopSpecBaseH(lobe, NoH, NoL, NoV, fv);
+    vec3 s = CxLoopSpecBaseH(lobe, H, NoH, NoL, NoV, fv, spread);
     if (cxCoat > 0.0) s += vec3(cxCoat * CxCoatLobeH(NoH, VoH, fv, cxCoatRough, spread));
     return s;
 }

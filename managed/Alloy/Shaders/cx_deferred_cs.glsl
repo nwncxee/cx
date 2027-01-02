@@ -32,6 +32,13 @@ layout(local_size_x = 16, local_size_y = 16) in;
 // CX-188 step 3: ...and its shadows from the per-pixel visibility record cx_defshadow_cs wrote, not from the
 // walk's own per-fragment cap. CxShadowFetch below is what the walk calls.
 #define CX_SHADOW_SOURCE 1
+// The light of skin and strands (cx_lightfrag's CX_KIND_LIGHT) is a program of its own, CX_KIND_WALK, which a frame that may
+// hold either takes in place of the ordinary walk: its registers too would be charged to every pixel. The escape that taps
+// every light in the loop is a slow one already, and has it always.
+#if defined(CX_KIND_WALK) || defined(CX_SH_INLOOP)
+#define CX_KIND_LIGHT 1
+#define CX_STRANDS_LIT 1
+#endif
 
 /// This invocation's pixel CENTRE in window pixels -- the gl_FragCoord.xy of the fragment that wrote the record,
 /// which is what the froxel lookup and the shadow dither are both defined in terms of. Set first in main.
@@ -55,6 +62,7 @@ vec2 cxPixel;
 layout(binding = 3) uniform usampler2D uGb0;
 layout(binding = 4) uniform usampler2D uGb1;
 layout(binding = 5) uniform usampler2D uGb2;
+layout(binding = 23) uniform usampler2D uGb3;
 /// The frame depth AFTER the cutout pass -- the prepass plus any colour-pass write -- which is both the surface
 /// this pass reconstructs and the record's ownership test (cx_gbuf's CX_GB_RECORD).
 layout(binding = 7) uniform sampler2D uGbDepth;
@@ -789,7 +797,7 @@ vec3 CxClusteredLightLmCached(vec3 worldPos, vec3 N, vec3 V, float viewDepth, fl
             float fv = CxFresnel(VoH);
             float NoL = clamp(ndlRaw, 0.0, 1.0);
             float lobe = CxSpecLobeH(NoH, NoL, fv, rough, specularity, spread);
-            spc = dif * CX_LOOP_SPEC_H(lobe, NoH, NoL, NoV, VoH, fv, spread);
+            spc = dif * CX_LOOP_SPEC_H(lobe, H, NoH, NoL, NoV, VoH, fv, spread);
             if (!glossy && uFullModel > 0.0) spc *= cxLod;
             if (mirror) spc *= glossW;
             if (glossy && slot >= 0 && !farSh)
@@ -1146,10 +1154,30 @@ void main()
             // g.rough is a unorm8 round-trip, so a fragment whose roughness sits within 1/255 of the light.hidden
             // ceiling can land on the other side of CxGlossy/CxGlossW here than it did forward. A lane's precision,
             // stated in the spec; not for this stage to paper over.
+            vec4 sheen = uDraw[g.slot].ext1;
+            uint g3 = CX_GB_LAYER_NONE;
+            vec3 tint = vec3(0.0);
+            if (uLayers.x != 0)
+            {
+                g3 = texelFetch(uGb3, p, 0).r;
+                sheen = CxGbClothOf(g3, sheen);
+                tint = CxGbStrandTint(g3, g.spec, g.specC);   // before g.specC is read as the pixel's F0
+#ifdef CX_KIND_LIGHT
+                cxKind = CxGbMarkOf(g3, cxKindOwn);
+                if (CxSkinOn()) cxLeak = 1.0 - cxKindOwn.x;
+#endif
+            }
             cxSpecScale = CxSpecScaleOf(g.specC, max(dot(g.N, V), 0.0), g.rough, g.coat);
             cxF0 = g.specC; cxSpec = g.spec;
             cxCoat = g.coat; cxCoatRough = g.coatRough;
-            CxSheenOf(uDraw[g.slot].ext1, cxSheen, cxSheenRough);
+            CxSheenOf(sheen, cxSheen, cxSheenRough);
+#ifdef CX_KIND_LIGHT
+            if (uLayers.z != 0)
+            {
+                CxGbStrand strand = CxGbStrandOf(g3, CxGbNormalPack(g.N));
+                CxStrandSet(strand.dir, strand.strength, strand.rough, tint, max(dot(g.N, V), 0.0));
+            }
+#endif
             cxFresnel = g.fresnel;
             cxModern = (g.flags & CX_GB_STOCKLOBE) != 0u ? 0.0 : 1.0;
             cxRecvShadow = (g.flags & CX_GB_NOSHADOW) != 0u ? 0.0 : 1.0;
@@ -1198,6 +1226,9 @@ void main()
                 ? CxClusteredLightLmCached(worldPos, g.N, V, viewDepth, onMover, g.rough, g.spec, baked, spec, lmSub)
                 : CxClusteredLightLm(worldPos, g.N, V, viewDepth, onMover, g.rough, g.spec, baked,
                                      g.lmTexel, g.lmMover, g.lmPick, spec, lmSub);
+#ifdef CX_KIND_LIGHT
+            if (CxSkinOn()) acc += CxSkinLamps(worldPos, g.N, viewDepth, onMover, baked);
+#endif
             walking = true;
             walked = cxWalkN;
             vec3 vol = CxLightVolume(worldPos);

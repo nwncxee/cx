@@ -11,7 +11,7 @@ use super::{dangly_air_at_part, dangly_air_sample_part};
 use crate::alloy::db::arena::layout::sqrt;
 use crate::math::{abs_f32, atan2_f32, clamp_f32, cos_f32, exp_f32, max_f32, min_f32, quat_mul, quat_transform, sin_f32, v3_add, v3_cross, v3_dot, v3_scale, v3_sub};
 
-type V3 = [f32; 3];
+pub(super) type V3 = [f32; 3];
 /// `x`, `y`, `z`, `w`.
 type Quat = [f32; 4];
 
@@ -70,10 +70,10 @@ const HANGS: f32 = 0.906_307_8;
 const FLIES: f32 = 0.707_106_8;
 /// Between the cloth and a limb.
 const CLEARANCE: f32 = 0.025;
-/// What the animation itself has in the cloth, an arm under it or the shoulders, gives way down to this much of its girth; a leg does not.
+/// What the animation itself has in the cloth, an arm under it or the shoulders, gives way down to this much of its girth; legs and hips do not.
 const GIRTH: f32 = 0.5;
 /// How fast a limb that is in the cloth gets out of it, over its own speed, in metres a second: at once would be a leap.
-const PARTS: f32 = 0.6;
+pub(super) const PARTS: f32 = 0.6;
 /// The cloth goes on past the outer chains: by this much of the way from the middle one to the side, and to the front.
 const EDGE: f32 = 0.2;
 const EDGE_FRONT: f32 = 0.35;
@@ -91,6 +91,8 @@ pub struct Capsule {
     pub r: f32,
     /// The cloth is out of it even where the animation has it in there.
     pub firm: bool,
+    /// So it is out of this, but for the room there is between cloth and limb: that, it gives way by.
+    pub solid: bool,
 }
 
 /// What the cloak hangs on in this step.
@@ -151,7 +153,7 @@ fn ramp(v: f32, from: f32, to: f32) -> f32 {
     clamp_f32((v - from) / (to - from), 0.0, 1.0)
 }
 
-fn lerp(a: V3, b: V3, t: f32) -> V3 {
+pub(super) fn lerp(a: V3, b: V3, t: f32) -> V3 {
     v3_add(a, v3_scale(v3_sub(b, a), t))
 }
 
@@ -203,7 +205,7 @@ fn within(cur: V3, rest: V3, cos: f32) -> V3 {
 }
 
 /// How far along `p` to `q` and along `a` to `b` the two lines are nearest.
-fn nearest(p: V3, q: V3, a: V3, b: V3) -> (f32, f32) {
+pub(super) fn nearest(p: V3, q: V3, a: V3, b: V3) -> (f32, f32) {
     let (d, e, r) = (v3_sub(q, p), v3_sub(b, a), v3_sub(p, a));
     let (dd, ee, f) = (v3_dot(d, d), v3_dot(e, e), v3_dot(e, r));
     if dd <= TINY {
@@ -227,13 +229,13 @@ fn nearest(p: V3, q: V3, a: V3, b: V3) -> (f32, f32) {
 }
 
 /// How far `p`, a point of the cloth, is to be moved so that it is out of `l`, on the side where the animation has it, at `rest`.
-fn out_of(l: &Capsule, on: V3, p: V3, rest: V3, back: V3) -> Option<V3> {
+pub(super) fn out_of(l: &Capsule, on: V3, p: V3, rest: V3, back: V3) -> Option<V3> {
     let line = v3_sub(l.b, l.a);
     let t = clamp_f32(v3_dot(v3_sub(rest, l.a), line) / max_f32(v3_dot(line, line), TINY), 0.0, 1.0);
     let side = v3_sub(rest, v3_add(l.a, v3_scale(line, t)));
     let off = len_of(side);
     let all = l.r + CLEARANCE;
-    let r = if l.firm { all } else { max_f32(min_f32(all, off), l.r * GIRTH) };
+    let r = if l.firm { all } else { max_f32(min_f32(all, off), if l.solid { l.r } else { l.r * GIRTH }) };
     let d = v3_sub(p, on);
     let far = len_of(d);
     if !(far < r) {
@@ -552,7 +554,8 @@ fn limbs(x: &mut Joints, old: &Joints, was: &Hung, on: &Hung, h: f32, hit: &mut 
                 let way = v3_scale(by, 1.0 / deep);
                 let went = v3_dot(v3_sub(spot, lerp(before.a, before.b, t)), way);
                 let came = v3_dot(v3_sub(lerp(line(old, of, j - 1, edge), line(old, of, j, edge), s), at), way);
-                let by = v3_scale(way, min_f32(deep, max_f32(went + came, 0.0) + PARTS * h));
+                // (`came` is less than nothing where another line has taken it some of the way: all of them together are no faster)
+                let by = v3_scale(way, min_f32(deep, max_f32(went + came + PARTS * h, 0.0)));
                 let share = if of.2 < 0.0 { 1.0 / (1.0 + EDGE) } else { 1.0 };
                 for c in [Some(of.0), (of.2 > 0.0).then_some(of.1)].into_iter().flatten() {
                     for (j, part) in [(j - 1, above), (j, s)] {

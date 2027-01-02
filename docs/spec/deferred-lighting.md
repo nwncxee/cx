@@ -169,9 +169,10 @@ resolve:
 the light walk (`DeferredLights`, `cx_deferred_cs`), each with its own GPU term.
 
 - The frame clears G0 to zero before the opaque batches. G1 and G2 are never cleared: G0's flag byte
-  gates every read. G3, the standing water, is cleared to zero too: a pixel no twin covered reads as bare ground.
-- G3 (R8, COLOR7) is not the walk's. The twin records `cxWxStand` there, the water standing over the surface, and the
-  rain splash reads it at each landing point after the walk, so a crown thins where a puddle has formed. It has
+  gates every read. G3 is cleared to zero too: a pixel no twin covered reads as bare ground with no layer of its own.
+- G3 (R32UI, COLOR7) is attached only on a frame something reads it. Bits 0..7 are `cxWxStand`, the water standing over
+  the surface: the rain splash reads it at each landing point after the walk, so a crown thins where a puddle has formed.
+  Bits 8..31 are the pixel's own layer, which the walk and the sun read (see The pixel's own layer). It has
   memory of its own and no alias lane, because the splash may draw after the frame's resolve.
 - `OpaqueOwned` and `CutoutOwned` attach G0..G2 at COLOR4..6, and on Vulkan G3 at COLOR7 (draw buffers `{0, NONE, 2, 3, 4, 5, 6}`
   while Ssr's records are attached, `{0, NONE, NONE, NONE, 4, 5, 6}` otherwise) and detach after
@@ -225,8 +226,8 @@ Known deviations), so the twin writes the derivatives:
 | `N` | the shading normal handed to `CxClusteredLightLm` |
 | `rough`, `spec`, `fresnel` | the loop's `rough`, `specularity`, and `cxFresnel` at the call |
 | `coat`, `coatRough` | `cxCoat`, `cxCoatRough` |
-| `specC` | `cxF0` under the modern model, the specular colour under the engine's: the one colour each model's lobe reads. The reader rebuilds `cxSpecScale` from it with the lit stage's own `CxSpecScaleOf(specC, N.V, rough, coat)` instead of storing the product |
-| `slot` | the draw's ownership slot. The reader fetches what is per draw rather than per pixel by it: `cxSheen`/`cxSheenRough` (`CxSheenOf(uDraw[slot].ext1)`), `lmTexel` and `lmPick` (`uChart[slot]`) |
+| `specC` | `cxF0` under the modern model, the specular colour under the engine's: the one colour each model's lobe reads. The reader rebuilds `cxSpecScale` from it with the lit stage's own `CxSpecScaleOf(specC, N.V, rough, coat)` instead of storing the product. On a pixel of strands with a second band it is that band's colour, and the surface's F0 is `spec` in every channel |
+| `slot` | the draw's ownership slot. The reader fetches what is per draw rather than per pixel by it: `cxSheen`/`cxSheenRough` (`CxSheenOf(uDraw[slot].ext1)`, where the pixel has no layer of its own), `lmTexel` and `lmPick` (`uChart[slot]`) |
 | `flags` | `CX_GB_DEFERRED`; `CX_GB_BAKED` (the loop's `baked`); `CX_GB_ONMOVER` (`onMover`); `CX_GB_FILM` (the `CxFilmStatics` gate: `wxFilm > 0 && baked && cxCoat > 0 && !CxGlossy(rough)`, a glossy base's mirror pass taking every static itself); `CX_GB_NOSHADOW` (`cxRecvShadow == 0`); `CX_GB_STOCKLOBE` (`cxModern == 0`: the engine's grazing forms); `CX_GB_NORMALMAP` (`cxFragNormal`: a normal-mapped fragment, where the softened N.L stops at the terminator) |
 | `diffT` (Wd) | d(final pixel) / d(`point`): albedo x matDiffuse x kd x coatT x wxTransmit x dirOcc, plus the couplings through `diffuse` (the legacy env pattern's `(ambient + diffuse) * pat`, the coat probe's `(ambient + diffuse) * cenv`), x keyhole x fog transmittance (`1 - CxFogRevealFactor`, the ramp the pixel took) |
 | `specT` (P) | d(final pixel) / d(`pointSpec`) = d/d(film): dirOcc x the ghost divide (`1/partA`, the part's own alpha `rot.w`, never the texture's coverage) x keyhole x fog transmittance (`1 - CxFogRevealFactor`, the ramp the pixel took) |
@@ -236,7 +237,79 @@ Known deviations), so the twin writes the derivatives:
 | `viewDepth` | the twin's linear view depth, `1 / gl_FragCoord.w` -- the record's ownership test |
 | `ambT` (Wa, G2.y) | d(final pixel) / d(`cxAmbWalk`), the walk's ambient-class lights: they join `ambient` before matAmbient and the occlusion, so Wa is albedo x matAmbient x occl x kd x coatT x wxTransmit, plus the same couplings as Wd, x keyhole x fog transmittance. No dirOcc and no matDiffuse |
 | `surfFade` (G2.x) | `cxSurfFade`: the geometric normal and stock's per-light surface fade (`fSurfaceFadeModifier`, `inc_lighting.shd:341`), which `CxPointLight` multiplies into each light's wrapped N.L; 0 on a surface with no normal or height map. The reader sets `cxSurfFade` from it before the walk and the mover debt |
-| `water` (G3) | `cxWxStand`: the water standing over the surface, 0 none to 1 the puddle-depth setting. Read by the rain splash, not the walk |
+| `water` (G3, bits 0..7) | `cxWxStand`: the water standing over the surface, 0 none to 1 the puddle-depth setting. Read by the rain splash, not the walk |
+| `cxGbLayer` (G3, bits 8..31) | the pixel's own layer: its kind in two bits, then 22 bits of that kind's (below) |
+
+### The pixel's own layer
+
+A material's layers are its draw's: one record for the whole surface. A content stage may set them for each pixel, and G3
+carries what the record then cannot say. It also carries what a material is marked as, skin or strands of hair, whether its
+words say so or its stage does. A pixel is **one kind**, which is why the kinds share the word:
+
+| kind | bits 10..31 |
+|---|---|
+| 0 none | the draw record's layers, as ever. A stage that sets none writes this, and a cleared pixel reads as it |
+| 1 cloth | the sheen: linear colour, 5 sqrt-coded bits a channel, then perceptual roughness in 7 (`CxGbClothPack`, `CxGbClothOf`) |
+| 2 skin | its strength, softness and thinness, 7 bits each (`CxGbMarkPack`, `CxGbMarkOf`). It has no sheen, whatever its record says |
+| 3 strand | bits 10..18 the way the strands run, 512 steps of a whole turn; 19..22 their strength, 15ths; 23..28 the bands' perceptual roughness, 63 steps from 0.25 to 1; 29..31 the second band's strength, 7ths (`CxGbStrandPack`, `CxGbStrandOf`). No sheen either |
+
+The clear coat needs no kind: G0 carries `coat` and `coatRough` per pixel already. A content stage sets either layer under
+`CX_LAYERS` (`docs/shader-overrides.md`); its program is then built with `CX_CONTENT_SHEEN` or `CX_CONTENT_COAT`, and the
+twin writes kind 1 only where the stage changed the sheen its material has. Under `CX_SKIN` it sets skin, its program is built
+with `CX_CONTENT_SKIN`, and the twin writes kind 2 wherever `cxSkin` is over 0.
+
+A material's own mark is in its draw record, in the four numbers that are the sheen's for cloth (`ext1`): the whole part of the
+last is the kind, 2 or 3, which no sheen's roughness reaches, and the rest is the kind's numbers
+(`cx_core::alloy::db::kind`, `CxGbMark`). `CxSheenOf` answers none for such a record. A material with the words of two kinds is
+strands before skin and skin before cloth, and `cx.log` says so once. Strands keep strength, perceptual roughness and the angle as
+a share of a turn in the first three and the second band past the 3. A stage that sets strands goes before the mark, and a pixel
+whose strands have no strength, or no texture coordinates to run along, is kind 0.
+
+Strands (`CX_STRANDS`, `CX_CONTENT_STRAND`) are lit by `cx_strand`: two bands across them, which take the round lobe's place by
+their strength. The direction is an angle in the plane of `N`, on two axes worked out from G0's own normal word
+(`CxGbStrandAxes`). The writer and the reader both start from that word, and which of the two forms the axes take is told from
+its whole numbers, so they cannot fall on different sides of a seam; where the axes turn over, the angle turns with them. It
+takes a whole turn and not half a one because the second band lies to one side of the first. A strand pixel has no sheen. Its
+`rough` rises toward `light.hidden`'s ceiling with the strength, so no lamp's mirror image is looked for in it, and the walk's
+cone around the mirror direction does not cut the bands short. Under a second band `specC` is the surface's colour: hair is no
+metal, so its F0 is the one number `spec`, and the other colour reader, the twin's own reflection, runs before the word is written.
+A blended surface with strands does not take the light record of the surface under it, whose highlight is that surface's.
+
+The walk, the film pass and the sun fetch the word only while `uLayers.x` (`CxDeferred`) is 1, which a frame sets when the
+G-buffer pass draws a marked material (`Batch.Kinds`) or a content pair whose fragment half sets a layer
+(`ContentPrograms.Kinds`). `uLayers.y` is 1 when one of them may be skin and `uLayers.z` when one may be a strand. G3 is
+attached on such a frame in any weather; on a dry frame without one it stays out of the pass, and `uGb3` binds a zero stand-in.
+
+The light of skin and strands is not in the ordinary walk, whose registers every pixel of a frame pays for. `cx_deferred_cs`
+compiled with `CX_KIND_WALK` has it, and a frame with `uLayers.y` or `.z` runs that program in the walk's place
+(`cx_core::alloy::pass::deferred::pick`). It is asked for on the first such frame. Should it not build, the surfaces keep the
+light they have without a mark. The in-loop escape (`CX_SH_INLOOP`) is slow already and always has both. The sun pass and the
+forward stages have no such program: they carry both behind branches in every frame. What the branches cost a frame without skin or
+strands, and what either costs one with it, is not measured.
+
+**Skin** (`cx_skin.glsl`, `cx_skinsun.glsl`). Every surface has a grey soft term round its terminator, `uSss`. On a pixel of skin
+its strength's share of that term is left out (`cxLeak`) and `CxSkinLamps` adds the same light with a reach for each colour, in a
+second walk over the pixel's light list that no other pixel takes. Each colour is normalised over the sphere, so the three send
+back what the grey one does. It weighs a faint light as the walk does (`light.relevance`, `light.fullmodel`).
+
+The shadow is asked in two ways, by which side of the surface faces the lamp:
+
+- the side that faces it takes the visibility the walk took;
+- the side turned from it lies in the surface's own shadow in every map. It is asked again at a point nearer the lamp, by 3 cm
+  and as much as 30 cm more the further the surface has turned (`CxSkinDepth`): past the part itself, and short of a wall behind it.
+  It is moved across the light's way as well (`CxSkinAside`), a texel of the coarser cube map or two of the cascade. A tap is as
+  wide as the map's texels, and by the part's outline it would take in the lit side and draw a dark band along the shade's edge.
+
+Light through a thin part is asked 3 cm nearer the lamp, whatever the angle, and only where the lamp's maps hold the part
+(`CxSkinHeld`): a creature with no page in the movers' map would glow through its whole head. The two strongest lamps on the turned
+side have these taps. Any other with a cube counts as behind a wall, and a lamp with no cube lets nothing through.
+
+The sun is lit by `CxSkinSun`, in `cx_defsun_cs` or inline, by the same rule over the cascades. `CxSunShadowGate` keeps its
+width: what skin adds past it has a lookup of its own.
+
+The forward stage and the blended one have the same functions (`CX_KIND_LIGHT`), with the mark off the record or the stage and not
+off G3. Glass, glow, foliage in the transparency layer and GUI parts have none of it. What skin costs on the GPU, and what the
+longer forward program costs a frame without any, is not measured.
 
 The compute pass then adds, per pixel:
 

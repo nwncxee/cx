@@ -151,6 +151,19 @@ pub fn blocks_safe(embedded: &str, src: &str, log: &mut dyn Log) -> bool {
     pass_safe(src, log) && BLOCKS.iter().all(|(block, lib)| ac_block_safe(embedded, src, block, &get(lib, log)))
 }
 
+/// The G-buffer's last target as it was declared before the pixel's own layer joined the water in it. A float written to
+/// an integer target, or sampled from one, has no defined value, and the program builds all the same.
+const OLD_LANES: [&str; 2] = ["out float oGb3", " sampler2D uWxStand"];
+
+/// Why `src` may not stand in for `embedded`: a uniform block of its own ([`blocks_safe`]), or a G-buffer target of an
+/// older type. `None` when it may.
+pub fn stale(embedded: &str, src: &str, log: &mut dyn Log) -> Option<&'static str> {
+    if !blocks_safe(embedded, src, log) {
+        return Some("reads a uniform block's terms outside the block");
+    }
+    OLD_LANES.iter().any(|l| src.contains(l)).then_some("declares the G-buffer's water as a float")
+}
+
 /// One stage of an overridable pair: its resref and its embedded text.
 #[derive(Clone, Copy)]
 pub struct Stage<'a> {
@@ -183,32 +196,24 @@ pub fn read_pair(vs: Stage, fs: Stage, chain: &mut dyn Source, log: &mut dyn Log
     Pair { vs: built(ovs, vs.embedded), fs: built(ofs, fs.embedded), staged }
 }
 
-/// [`read_pair`], back to the embedded pair, said unless `quiet`, when either text reads a uniform block's terms outside
-/// the block ([`blocks_safe`]).
+/// [`read_pair`], back to the embedded pair, said unless `quiet`, when either text is [`stale`].
 pub fn pair(vs: Stage, fs: Stage, chain: &mut dyn Source, what: &str, quiet: bool, log: &mut dyn Log) -> Pair {
     let p = read_pair(vs, fs, chain, log);
-    if [(vs, &p.vs), (fs, &p.fs)].iter().all(|(s, t)| blocks_safe(s.embedded, t.as_deref().unwrap_or(s.embedded), log)) {
-        return p;
-    }
+    let mut why = |s: Stage, t: &Option<String>| stale(s.embedded, t.as_deref().unwrap_or(s.embedded), log);
+    let Some(why) = why(vs, &p.vs).or_else(|| why(fs, &p.fs)) else { return p };
     if !quiet {
-        log.info(&format!(
-            "{what}: an override .shd reads a uniform block's terms outside the block -- building the embedded default"
-        ));
+        log.info(&format!("{what}: an override .shd {why} -- building the embedded default"));
     }
     Pair::default()
 }
 
-/// [`swap`], refused, said unless `quiet`, when it leaves the stage reading a block's terms as loose uniforms. `None`
+/// [`swap`], refused, said unless `quiet`, when it leaves the stage [`stale`]. `None`
 /// when `src` stands: a lit pair has already had its swaps, and a second one gives the same text again.
 pub fn lib(src: &str, chain: &mut dyn Source, what: &str, quiet: bool, log: &mut dyn Log) -> Option<String> {
     let swapped = swap(src, chain, log).filter(|t| t != src)?;
-    if blocks_safe(src, &swapped, log) {
-        return Some(swapped);
-    }
+    let Some(why) = stale(src, &swapped, log) else { return Some(swapped) };
     if !quiet {
-        log.info(&format!(
-            "{what}: a library override .shd reads a uniform block's terms outside the block -- using the embedded libraries"
-        ));
+        log.info(&format!("{what}: a library override .shd {why} -- using the embedded libraries"));
     }
     None
 }

@@ -57,6 +57,7 @@ public sealed unsafe partial class AlloyRenderer
             yield return OracleSlot(DeferredShadows.ShdCs + on, RustHost.PassDeferred, RustHost.DefSlotShadow, new ProgAt(Wave: w));
             yield return OracleSlot(DeferredLights.ShdCs + on, RustHost.PassDeferred, w ? RustHost.DefSlotWave : RustHost.DefSlotWalk);
             yield return OracleSlot($"{DeferredLights.ShdCs} [CX_FILM_PASS 1{(w ? ", CX_WALK_WAVE 1" : "")}]", RustHost.PassDeferred, w ? RustHost.DefSlotWaveFilm : RustHost.DefSlotFilm);
+            yield return OracleSlot($"{DeferredLights.ShdCs} [CX_KIND_WALK 1{(w ? ", CX_WALK_WAVE 1" : "")}]", RustHost.PassDeferred, w ? RustHost.DefSlotKindWave : RustHost.DefSlotKind);
             yield return OracleSlot(MoverDebt.ShdCs + on, RustHost.PassDeferred, RustHost.DefSlotDebt, new ProgAt(Wave: w));
             yield return OracleSlot(ShdOitFolCs + on, RustHost.PassOit, w ? RustHost.OitSlotFoliageWave : RustHost.OitSlotFoliage);
             yield return OracleSlot($"{Weather.ShdWeatherCull} [CX_WX_REC_CAP {VkWxRecCap}u{(w ? ", CX_WX_WAVE 1" : "")}]", RustHost.PassWeather, 0, new ProgAt(Wave: w));

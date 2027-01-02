@@ -17,6 +17,7 @@ use core::sync::atomic::Ordering::Relaxed;
 use super::arena::shared::{Head, Runs};
 use super::cut::{self, Stretch, opens};
 use super::kept::Kept;
+use super::kind;
 use super::order::CONTENT;
 use super::recipe_class as cls;
 use super::route::{self, Routed, Scene, flags as asks, traits};
@@ -62,6 +63,8 @@ pub struct Batch {
     pub decal: u8,
     /// One of its draws is wet from a swim or bloody ([`stained`]), and a program without that code may not draw it.
     pub stained: u8,
+    /// What its draws are marked as, a [bit](super::kind::bit) for each kind among them.
+    pub kinds: u8,
 }
 
 /// A draw that moved since the last frame, for the pass that writes how far.
@@ -554,6 +557,7 @@ impl Batches {
                 coverage: coverage.into(),
                 decal: r.decal,
                 stained: 0,
+                kinds: 0,
             };
             cur.groups += 1;
         }
@@ -568,6 +572,7 @@ impl Batches {
         }
         let batch = &mut self.batch[g];
         batch.len += 1;
+        batch.kinds |= kind::bit(r.kind & 3);
         // the word is the material's own in every record while nobody is wet or bloody
         // SAFETY: as above.
         if at.stage.any_wet != 0 && r.lit != 0 && stained(unsafe { (&raw const (*at.stage.record.add(i)).ext[2][1]).read() }) {

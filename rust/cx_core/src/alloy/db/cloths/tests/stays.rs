@@ -108,7 +108,7 @@ fn blows(rig: &Rig, walls: Option<&Faces>, wind: V3, mut seen: impl FnMut(usize,
         };
         dangly_joints_step(
             &p, &rest, rig.parent, &cap, &diag, &off, rig.bone_joint, &mut head, &mut x, &mut v, &mut published, &mut target, &w.plane, &w.edges[0], &w.edges[1], &w.edges[2], w.faces as usize, &w.first,
-            &w.count, &w.pair_face, &w.pair_clear, w.pairs as usize, &[], &[], &[], 0, &mut bones,
+            &w.count, &w.pair_face, &w.pair_clear, w.pairs as usize, &[], &[], &[], 0, None, &mut bones,
         );
         seen(f, &x, &bones);
     }

@@ -774,15 +774,12 @@ pub fn ac_map_slot_bits(flat: &[u8]) -> u32 {
     bits
 }
 
-/// Bitmask of `CX_ALLOY` (bit 0), `CX_SELFILLUM` (bit 1), and `CX_AO` (bit 2) `#define`d in `defs`.
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(mask =>
-    ensures mask <= 7u32,
+/// Does a line of `defs` `#define` `name`?
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ok =>
+    ensures name.len() == 0 ==> !ok,
 ))]
-pub fn ac_defined_cx_mask(defs: &[u8]) -> u32 {
+fn defines_macro(defs: &[u8], name: &[u8]) -> bool {
     let n = defs.len();
-    let mut has_alloy = false;
-    let mut has_selfillum = false;
-    let mut has_ao = false;
     let mut i: usize = 0;
     while i < n {
         #[cfg(verus_keep_ghost)]
@@ -799,30 +796,39 @@ pub fn ac_defined_cx_mask(defs: &[u8]) -> u32 {
             });
             i += 1;
         }
-        if range_defines_macro(defs, start, i, b"CX_ALLOY") {
-            has_alloy = true;
-        }
-        if range_defines_macro(defs, start, i, b"CX_SELFILLUM") {
-            has_selfillum = true;
-        }
-        if range_defines_macro(defs, start, i, b"CX_AO") {
-            has_ao = true;
+        if range_defines_macro(defs, start, i, name) {
+            return true;
         }
         if i < n {
             i += 1;
         }
     }
-    let mut mask: u32 = 0;
-    if has_alloy {
-        mask += CX_DEF_ALLOY;
-    }
-    if has_selfillum {
-        mask += CX_DEF_SELFILLUM;
-    }
-    if has_ao {
-        mask += CX_DEF_AO;
-    }
-    mask
+    false
+}
+
+/// The mask of the [`CX_CAPS`] rows `on` holds for.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn cx_rows(on: impl Fn(&CxCap) -> bool) -> u32 {
+    CX_CAPS.iter().enumerate().fold(0, |all, (i, c)| all | u32::from(on(c)) << i)
+}
+
+/// The capabilities `defs` `#define`s the macro of.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn ac_defined_cx_mask(defs: &[u8]) -> u32 {
+    cx_rows(|c| defines_macro(defs, c.name.as_bytes()))
+}
+
+/// The capabilities the fragment half `flat` uses: it names a global of theirs that `env` declares. An environment
+/// override that predates a capability is never asked for it.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn ac_used_cx_mask(flat: &[u8], env: &[u8]) -> u32 {
+    cx_rows(|c| c.globals.iter().any(|g| ac_has_ident(flat, g.as_bytes()) && ac_has_ident(env, g.as_bytes())))
+}
+
+/// Is `name` the macro of a capability in `cx_mask`?
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn cx_defined(name: &str, cx_mask: u32) -> bool {
+    cx_mask & cx_rows(|c| c.name == name) != 0
 }
 
 /// True iff `buf[start..end]` (trimmed of ASCII whitespace) is `FragmentColor.a`, `FragmentColor.w`,
@@ -1755,7 +1761,7 @@ pub fn ac_has_live_frag_depth(text: &[u8], flat: &[u8]) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         r.map_slot_bits <= 31u32,
-        !fragment ==> (r.reads_lights == 0 && r.cuts == 0 && r.no_keyhole == 0 && r.self_illum == 0 && r.ao == 0 && r.writes_depth == 0),
+        !fragment ==> (r.reads_lights == 0 && r.cuts == 0 && r.no_keyhole == 0 && r.writes_depth == 0),
         sky ==> r.writes_depth == 0,
 ))]
 pub fn ac_stage_facts(text: &[u8], flat: &[u8], fragment: bool, sky: bool) -> StageFacts {
@@ -1799,16 +1805,6 @@ pub fn ac_stage_facts(text: &[u8], flat: &[u8], fragment: bool, sky: bool) -> St
     } else {
         0u8
     };
-    let self_illum = if fragment && ac_has_ident(flat, b"cxSelfIllum") {
-        1u8
-    } else {
-        0u8
-    };
-    let ao = if fragment && ac_has_ident(flat, b"cxAo") {
-        1u8
-    } else {
-        0u8
-    };
     let writes_depth = if fragment && !sky && ac_has_live_frag_depth(text, flat) {
         1u8
     } else {
@@ -1827,12 +1823,8 @@ pub fn ac_stage_facts(text: &[u8], flat: &[u8], fragment: bool, sky: bool) -> St
         reads_lights,
         cuts,
         no_keyhole,
-        self_illum,
         writes_depth,
         env_stage,
-        ao,
-        _pad1: 0,
-        _pad2: 0,
         map_slot_bits,
     }
 }
@@ -2338,45 +2330,21 @@ fn eval_alloy_if(rest: &str, cx_mask: u32) -> Option<bool> {
         }
         after_def.trim()
     };
-    let known = match name {
-        "CX_ALLOY" => (cx_mask & CX_DEF_ALLOY) != 0,
-        "CX_SELFILLUM" => (cx_mask & CX_DEF_SELFILLUM) != 0,
-        "CX_AO" => (cx_mask & CX_DEF_AO) != 0,
-        _ => false,
-    };
-    if known {
-        Some(!neg)
-    } else {
-        None
-    }
+    cx_defined(name, cx_mask).then_some(!neg)
 }
 
 /// Evaluate `#ifdef NAME` / `#ifndef NAME` against `cx_mask`.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 fn eval_alloy_ifdef(word: &str, rest: &str, cx_mask: u32) -> Option<bool> {
-    let cleaned = strip_cond_comments(rest)?;
-    let name = cleaned.as_str();
-    let known = match name {
-        "CX_ALLOY" => (cx_mask & CX_DEF_ALLOY) != 0,
-        "CX_SELFILLUM" => (cx_mask & CX_DEF_SELFILLUM) != 0,
-        "CX_AO" => (cx_mask & CX_DEF_AO) != 0,
-        _ => false,
-    };
-    if known {
-        Some(word == "ifdef")
-    } else {
-        None
-    }
+    let name = strip_cond_comments(rest)?;
+    cx_defined(&name, cx_mask).then_some(word == "ifdef")
 }
 
-/// Settle conditionals on `CX_ALLOY` / `CX_SELFILLUM` / `CX_AO` (`cx_mask`) as defined.
+/// Settle conditionals on the macros of the capabilities in `cx_mask` as defined.
 /// Also settles `#elif [!]defined(CX_*)` when a preceding CX branch was skipped (fixing a C# omission).
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn ac_alloy_branch(text: &str, cx_mask: u32) -> String {
-    let has_any = ((cx_mask & CX_DEF_ALLOY) != 0 && text.contains("CX_ALLOY"))
-        || ((cx_mask & CX_DEF_SELFILLUM) != 0 && text.contains("CX_SELFILLUM"))
-        || ((cx_mask & CX_DEF_AO) != 0 && text.contains("CX_AO"));
-    if !has_any {
+    if cx_mask & cx_rows(|c| text.contains(c.name)) == 0 {
         return text.to_string();
     }
     let mut lines: Vec<String> = text.split('\n').map(|s| s.to_string()).collect();

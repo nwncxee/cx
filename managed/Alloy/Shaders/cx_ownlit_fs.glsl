@@ -6,6 +6,9 @@
 #include "cx_lightfrag.glsl"
 #ifndef CX_GLOW_WRITE
 #include "cx_sunshadow.glsl"
+#if defined(CX_KIND_LIGHT) && !defined(CX_DEFERRED_SUN)
+#include "cx_skinsun.glsl"
+#endif
 #include "cx_wx_lib.glsl"
 #include "cx_material.glsl"
 #include "cx_pane.glsl"

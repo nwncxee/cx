@@ -232,6 +232,28 @@ vec3 cxSelfIllum = vec3(0.0);
 // /ao map 0; screen-space GTAO and direct light stay separate (ADR 0061).
 float cxAo = 1.0;
 #define CX_AO 1
+// ...and the layers over the surface, which a stage may set for each pixel under #ifdef CX_LAYERS ahead of the same call:
+// a LINEAR sheen colour, the strength of a clear coat, and how rough each is, as the .mtr's parameters have it. The lit
+// stage has them start as its material's own. A GUI part has neither layer.
+vec3 cxSheenColor = vec3(0.0);
+float cxSheenRoughness = 0.5;
+float cxClearcoat = 0.0;
+float cxClearcoatRoughness = 0.15;
+#define CX_LAYERS 1
+// ...and strands, hair or thread, which a stage may set likewise under #ifdef CX_STRANDS: how far bands across them take the
+// round highlight's place, how rough the bands are, which way the strands run, in degrees from the texture's u axis toward
+// its v axis, and the strength of the second band, which takes the surface's colour. A surface with strands has no sheen.
+float cxStrandStrength = 0.0;
+float cxStrandRoughness = 0.35;
+float cxStrandAngle = 0.0;
+float cxStrandSecond = 0.0;
+#define CX_STRANDS 1
+// ...and how much of a pixel is skin, under #ifdef CX_SKIN ahead of the same call: 0 none of it to 1, how far light spreads in
+// it, and how thin the part is there, which lets a light behind it through. They start as the .mtr's too, and a GUI part has none.
+float cxSkin = 0.0;
+float cxSkinSoftness = 0.5;
+float cxThinness = 0.0;
+#define CX_SKIN 1
 
 // ---- helpers the macros above use
 int CxConBound(int bit) { return (int(uDraw[vDraw].pbr.w) & bit) != 0 ? 1 : 0; }

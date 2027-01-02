@@ -5,7 +5,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use cx_alloy::programs::source::{HostLog, Reply};
-use cx_core::alloy::core::types::BuildVersion;
+use cx_core::alloy::core::types::{BuildVersion, CX_DEF_AO, CX_DEF_SELFILLUM};
 use cx_core::alloy::shader::content::{Half, Kind, Param, Stage, translate};
 
 use super::pass::{bytes_in, out_ok};
@@ -68,9 +68,14 @@ fn facts(h: &Half) -> u32 {
         h.unlit_post,
         h.sets_alpha,
         h.writes_depth,
-        h.self_illum,
+        h.caps & CX_DEF_SELFILLUM != 0,
         h.no_keyhole,
-        h.ao,
+        h.caps & CX_DEF_AO != 0,
+        h.kinds() & 1 != 0,
+        // (not its ambient occlusion: the decal layer has no room for one, and the surface under the decal has its own)
+        h.caps & !CX_DEF_AO != 0,
+        h.kinds() & 2 != 0,
+        h.kinds() & 4 != 0,
     ];
     bits.iter().enumerate().fold(0, |all, (at, &on)| all | u32::from(on) << at)
 }

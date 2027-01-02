@@ -181,6 +181,7 @@ internal static partial class GpuGolden
         ReflShadeSelfCheck(vk, check, log);
         ShadowPlaneSelfCheck(vk, check, log);
         NearMoverSelfCheck(vk, check, log);
+        SkinLightSelfCheck(vk, check, log);
         MoverDebtSelfCheck(vk, check, log);
         AmbientClassApprovedSelfCheck(vk, check, log);
         SofteningApprovedSelfCheck(vk, check, log);
@@ -214,6 +215,8 @@ internal static partial class GpuGolden
         ContentTintApprovedSelfCheck(vk, check, log);
         ContentSelfIllumSelfCheck(vk, check, log);
         ContentAoSelfCheck(vk, check, log);
+        ContentLayersSelfCheck(vk, check, log);
+        StrandsSelfCheck(vk, check, log);
         ContentInlineSelfCheck(vk, check, log);
         RainRingSelfCheck(vk, check, log);
         WeatherImpulseSelfCheck(vk, check, log);

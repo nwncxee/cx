@@ -19,7 +19,7 @@ fn targets(lights: i32) -> DeferredTargets {
     DeferredTargets { w: 100, h: 50, div: 2, lights, shadow_lights: 0, tiles_knob: 1, budget: 1, last_try: 1, ..DeferredTargets::default() }
 }
 
-fn load(s: &mut DeferredState, dev: &FakeDevice, need: u8) {
+fn load(s: &mut DeferredState, dev: &FakeDevice, need: u16) {
     for slot in 0..SLOTS as u8 {
         if need & (1 << slot) != 0 {
             assert_eq!(s.load_program(dev, slot, &[1; 8], &[], true), 0);
@@ -204,7 +204,7 @@ fn the_point_lights_frame_makes_its_targets_and_dispatches_in_order() {
     s.head(&DeferredView { rect: [0, 0, 100, 50], ..DeferredView::default() }, None, &mut o);
     assert_eq!(o.status, status::RECORDED);
     let c = seen(o.bytes);
-    assert_eq!(c, vec![Seen::Update(o.ids.block.0, 0, 240)], "the block alone: no sun, no sample");
+    assert_eq!(c, vec![Seen::Update(o.ids.block.0, 0, 256)], "the block alone: no sun, no sample");
     let b = bind();
     s.tail(Some(&b), Some(&b), Some(&b), Some(&b), &mut o);
     assert_eq!((o.status, o.binds, o.wrote, o.stats_gen), (status::RECORDED, 4, 1, 0));
@@ -376,6 +376,38 @@ fn the_wave_pair_walks_when_both_built() {
     assert_eq!((b.walk, b.film), (SLOT_WAVE, SLOT_WAVE_FILM));
 }
 
+/// A frame with skin or strands asks for the walk that lights them and for no other; cloth, which every walk lights, for none. What
+/// the G-buffer may hold is in the block, and a walk that did not build leaves the frame the one it had.
+#[test]
+fn a_frame_with_skin_or_strands_takes_the_walk_that_lights_them() {
+    let _serial = TEST_SERIAL.lock();
+    let [cloth, skin, strand] = [kind::CLOTH, kind::SKIN, kind::STRAND].map(kind::bit);
+    for (kinds, wave, walk) in [
+        (0, 1, SLOT_WAVE),
+        (cloth, 0, SLOT_WALK),
+        (skin, 0, SLOT_KIND),
+        (strand | cloth, 1, SLOT_KIND_WAVE),
+    ] {
+        let dev = FakeDevice::new(1);
+        let mut s = DeferredState::fresh(0);
+        let f = DeferredFrame { kinds, wave_ops: wave, wave_knob: 1, ..frame() };
+        let (b, _) = begin(&mut s, &dev, &f, &[], &[]);
+        assert_eq!(b.walk, walk, "{kinds}");
+        let built = b.out.ready & (1 << SLOT_KIND | 1 << SLOT_KIND_WAVE);
+        assert_eq!(built, (1 << walk) & (1 << SLOT_KIND | 1 << SLOT_KIND_WAVE), "{kinds}");
+    }
+    let dev = FakeDevice::new(1);
+    dev.refuse("vk deferred walk for skin and strands", Refusal::Driver);
+    let mut s = DeferredState::fresh(0);
+    let (f, mut b) = (DeferredFrame { kinds: skin, ..frame() }, DeferredBegin::default());
+    s.begin(&dev, &f, &[], &[], &mut b);
+    assert_eq!(b.out.need, BASE | 1 << SLOT_KIND);
+    load(&mut s, &dev, BASE);
+    assert_ne!(s.load_program(&dev, SLOT_KIND, &[1; 8], &[], true), 0);
+    s.begin(&dev, &f, &[], &[], &mut b);
+    assert_eq!((b.out.status, b.walk), (status::READY, SLOT_WALK), "the surface keeps the light it has without a mark");
+}
+
 #[test]
 fn a_target_without_room_asks_for_it_and_a_refused_one_stands_down() {
     let _serial = TEST_SERIAL.lock();
@@ -421,11 +453,12 @@ fn a_new_device_starts_over_and_forget_lets_go() {
 
 #[test]
 fn the_block_is_std140() {
-    assert_eq!(size_of::<DeferredBlock>(), 240);
+    assert_eq!(size_of::<DeferredBlock>(), 256);
     assert_eq!(core::mem::offset_of!(DeferredBlock, eye), 192);
     assert_eq!(core::mem::offset_of!(DeferredBlock, tiles), 204);
     assert_eq!(core::mem::offset_of!(DeferredBlock, rect), 208);
     assert_eq!(core::mem::offset_of!(DeferredBlock, sh_size), 224);
     assert_eq!(core::mem::offset_of!(DeferredBlock, light_count), 232);
     assert_eq!(core::mem::offset_of!(DeferredBlock, sh_res), 236);
+    assert_eq!(core::mem::offset_of!(DeferredBlock, layers), 240);
 }

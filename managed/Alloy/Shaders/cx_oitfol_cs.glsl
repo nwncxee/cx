@@ -265,7 +265,7 @@ vec3 CxFolWalkTile(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float rough, 
             float fv = CxFresnel(VoH);
             float NoL = clamp(ndlRaw, 0.0, 1.0);
             float lobe = CxSpecLobeH(NoH, NoL, fv, rough, specularity, spread);
-            spc = dif * CX_LOOP_SPEC_H(lobe, NoH, NoL, NoV, VoH, fv, spread);
+            spc = dif * CX_LOOP_SPEC_H(lobe, H, NoH, NoL, NoV, VoH, fv, spread);
         }
         if (slot < 0 || capN <= 0) { acc += unsh; spec += spc; continue; }
         float lum = dot(abs(cLin), vec3(0.2126, 0.7152, 0.0722));

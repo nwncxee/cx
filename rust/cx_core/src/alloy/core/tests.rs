@@ -1,5 +1,6 @@
 extern crate alloc;
 
+use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -86,6 +87,31 @@ fn writes_alpha_and_keeps_alpha_survive_hostile_inputs() {
 }
 
 #[test]
+fn every_capability_is_found_by_its_macro_and_its_globals() {
+    assert_eq!((CX_CAPS[0].name, CX_DEF_ALLOY), ("CX_ALLOY", 1));
+    assert_eq!((CX_CAPS[1].name, CX_DEF_SELFILLUM), ("CX_SELFILLUM", 2));
+    assert_eq!(ac_used_cx_mask(b"cxSelfIllumX = cxSelf;", b"vec3 cxSelfIllum;"), 0);
+    for (i, c) in CX_CAPS.iter().enumerate() {
+        let (bit, name) = (1u32 << i, c.name);
+        let all = CX_CAPS.iter().enumerate().filter(|r| r.1.name == name).fold(0, |m, r| m | 1u32 << r.0);
+        assert_eq!(ac_defined_cx_mask(format!("float a;\n  # define {name} 1\n").as_bytes()), all, "{name}");
+        assert_eq!(ac_defined_cx_mask(format!("#define {name}X 1\n#ifdef {name}\n#endif\n").as_bytes()), 0, "{name}");
+        // a stage takes the capability's branch under an environment that has it, and its stock one under one that predates it
+        let stage = format!("#ifdef {name}\nnew\n#else\nold\n#endif\n#if !defined({name})\nolder\n#endif\n");
+        assert_eq!(ac_alloy_branch(&stage, all), "\nnew\n\n\n\n\n\n\n", "{name}");
+        assert_eq!(ac_alloy_branch(&stage, !all), stage, "{name}: left to the GLSL compiler, which has no such macro");
+        assert_eq!(c.globals.is_empty(), c.define.is_empty(), "{name}");
+        assert!(c.seed.is_empty() || c.globals.iter().any(|g| c.seed.starts_with(g)), "{name}");
+        for g in c.globals {
+            let (names, has) = (format!("{g} = x;"), format!("float {g};"));
+            assert_eq!(ac_used_cx_mask(names.as_bytes(), has.as_bytes()), bit, "{g}");
+            assert_eq!(ac_used_cx_mask(names.as_bytes(), b"float other;"), 0, "{g}: the environment predates it");
+            assert_eq!(ac_used_cx_mask(b"x = y;", has.as_bytes()), 0, "{g}: the stage never names it");
+        }
+    }
+}
+
+#[test]
 fn alloy_branch_and_stage_branch_match_selfcheck_fixtures() {
     let nest = "a\n#ifndef CX_ALLOY\n#ifdef CX_ALLOY\nb\n#else\nc\n#endif\n#if X\nd\n#endif\n#else\ne\n#ifndef CX_ALLOY\nf\n#elif Y\ng\n#else\nh\n#endif\n#endif\ni";
     let kept = "a\n\n\n\n\n\n\n\n\n\n\ne\n\n\n#if Y\ng\n#else\nh\n#endif\n\ni";
@@ -99,9 +125,6 @@ fn alloy_branch_and_stage_branch_match_selfcheck_fixtures() {
         ac_alloy_branch("#ifdef CX_AO\ncxAo = 0.5;\n#endif\n", CX_DEF_ALLOY),
         "#ifdef CX_AO\ncxAo = 0.5;\n#endif\n"
     );
-    let ao_src = b"void main() { cxAo = 0.4; }";
-    assert_eq!(ac_stage_facts(ao_src, ao_src, true, false).ao, 1);
-    assert_eq!(ac_stage_facts(ao_src, ao_src, false, false).ao, 0);
     assert_eq!(
         ac_alloy_branch("#if defined(CX_ALLOY) && FOO\nx\n#endif\n", CX_DEF_ALLOY),
         "#if defined(CX_ALLOY) && FOO\nx\n#endif\n"

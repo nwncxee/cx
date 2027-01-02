@@ -19,5 +19,8 @@ layout(std140, binding = 3) uniform CxDeferred
     ivec2 uShSize;   // the visibility record's size in texels
     int uLightCount;
     int uShRes;      // shadow.deferredres: the record's divisor (1 full, 2 half); 0 = no record this frame
+    // What a pixel of this frame may be of its own, in uGb3 (cx_gbuf's CX_GB_LAYER_*): x 1 = something, y 1 = skin, z 1 = a
+    // strand. w unused.
+    ivec4 uLayers;
 };
 #endif

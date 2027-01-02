@@ -2,6 +2,7 @@
 //! `PassBlock` (`CxPass`, 6000 bytes std140), `ParamRow` (`Ext2.Y` bit packing),
 //! `RecordUploads` telemetry state machine, and dirty-record upload span planning.
 
+use crate::alloy::db::kind;
 use crate::math::{abs_f32, round_ties_even_f32};
 
 #[cfg(verus_keep_ghost)]
@@ -17,7 +18,7 @@ use super::types::{
     PARAM_CUSTOM_SPECULAR_COLOR, PARAM_CX_CLEARCOAT, PARAM_CX_CLEARCOAT_ROUGHNESS,
     PARAM_CX_EMISSIVE_STRENGTH, PARAM_CX_FOOTPRINTS, PARAM_CX_METALLIC, PARAM_CX_ORM,
     PARAM_CX_RAIN_WETNESS, PARAM_CX_ROUGHNESS, PARAM_CX_SHEEN_COLOR, PARAM_CX_SHEEN_ROUGHNESS,
-    PARAM_CX_SNOW_COVER, PARAM_METALLICNESS, PARAM_ROUGHNESS, PARAM_SPECULARITY, PASS_BYTES,
+    PARAM_CX_SNOW_COVER, PARAM_KIND_FIRST, PARAM_METALLICNESS, PARAM_ROUGHNESS, PARAM_SPECULARITY, PASS_BYTES,
     PASS_MAX_CASCADES, PASS_MAX_CUBES, PB_AMB_WRAP, PB_AMBIENT, PB_ATTEN, PB_BORDER_BOX, PB_BORDER_COLOR,
     PB_BOUNCE, PB_BOUNDS, PB_DAY_DIM, PB_DIFFUSE, PB_DIR, PB_DYN_NEAR, PB_DYN_PAGE, PB_FADE, PB_FALLOFF, PB_FULL_MODEL,
     PB_GRID, PB_HOT, PB_LIGHT, PB_LIGHT_FLOOR, PB_LOCAL_FLOOR, PB_LOCAL_PCSS, PB_LOCAL_PLANE,
@@ -852,8 +853,9 @@ pub fn param_row_set(row: &mut ParamRowPod, name: u8, v: f32) {
         PARAM_CX_ROUGHNESS => row.ext0[1] = v,
         PARAM_CX_CLEARCOAT => row.ext0[2] = v,
         PARAM_CX_CLEARCOAT_ROUGHNESS => row.ext0[3] = v,
-        PARAM_CX_SHEEN_COLOR => row.ext1[0] = v,
-        PARAM_CX_SHEEN_ROUGHNESS => row.ext1[3] = v,
+        // the last number of these four also tells a surface that is no cloth, which neither word may make of it or take back
+        PARAM_CX_SHEEN_COLOR if kind::of(&row.ext1) == kind::NONE => row.ext1[0] = v,
+        PARAM_CX_SHEEN_ROUGHNESS if kind::of(&row.ext1) == kind::NONE => row.ext1[3] = if v > 1.0 { 1.0 } else { v },
         PARAM_CX_EMISSIVE_STRENGTH => row.ext2[0] = v,
         PARAM_CX_ORM => row.ext2[1] = param_ext2_set_orm(row.ext2[1], v.is_finite() && v > 0.5),
         PARAM_CX_SNOW_COVER => row.slot_flags = param_snow_cover_flags(row.slot_flags, v),
@@ -867,6 +869,11 @@ pub fn param_row_set(row: &mut ParamRowPod, name: u8, v: f32) {
         PARAM_CX_FOOTPRINTS => {
             let mode = param_parse_footprint_value(v);
             row.ext2[1] = param_ext2_set_footprints(row.ext2[1], mode);
+        }
+        PARAM_KIND_FIRST.. => {
+            if let Some(w) = kind::WORDS.get((name - PARAM_KIND_FIRST) as usize) {
+                kind::state(&mut row.ext1, w, v);
+            }
         }
         _ => {}
     }

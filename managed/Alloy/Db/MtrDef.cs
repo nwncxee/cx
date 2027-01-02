@@ -58,6 +58,8 @@ public sealed class MtrDef
     public bool Transparency, TwoSided, Volumetric;
     /// <summary>The file has more <c>parameter</c> lines than are kept, which no honest one comes near.</summary>
     public bool CutShort;
+    /// <summary>It states words of more than one of a sheen, skin and strands of hair, and a surface is one kind.</summary>
+    public bool TwoKinds;
     /// <summary><c>sample_framebuffer</c>: the engine parses it as an INT, not a flag.</summary>
     public int SampleFramebuffer;
     /// <summary>Opt-in Alloy river/fluid flow parameters (<c>cx_fluid_*</c> and optional <c>texture12</c> flowmap),
@@ -251,6 +253,7 @@ public sealed class MtrDef
     {
         Transparency = 1, TwoSided = 1 << 1, Volumetric = 1 << 2, Fluid = 1 << 3, Flow = 1 << 4, FlowSpeed = 1 << 5, Turbulence = 1 << 6,
         Foam = 1 << 7, Viscosity = 1 << 8, Thickness = 1 << 9, Clarity = 1 << 10, Texture = 1 << 11, Surface = 1 << 12, Enable = 1 << 13,
+        TwoKinds = 1 << 14,
     }
 
     /// <summary>Where a material Rust parsed lies.</summary>
@@ -343,7 +346,7 @@ public sealed class MtrDef
         (FluidFlowX, FluidFlowY, FluidFlowSpeed, FluidTurbulence, FluidFoam) = (f.FlowX, f.FlowY, f.FlowSpeed, f.Turbulence, f.Foam);
         (FluidViscosity, FluidThickness, FluidClarity, FluidTexture) = (f.Viscosity, f.Thickness, f.Clarity, f.Texture);
         Emissive = f.Emissive;
-        CutShort = view.CutShort != 0;
+        (CutShort, TwoKinds) = (view.CutShort != 0, Has(Said.TwoKinds));
     }
 
     /// <summary>A copy of the <c>parameter float|int &lt;name&gt; &lt;value&gt;...</c> lines, in file order. <c>Int</c> is the <c>int</c>

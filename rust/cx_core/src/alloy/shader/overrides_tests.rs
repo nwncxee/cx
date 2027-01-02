@@ -2,7 +2,7 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::overrides::{Cache, Lookup, MAX_BYTES, Pair, Source, Stage, blocks_safe, decode, lib, pair, pass_safe, read_pair, swap};
+use super::overrides::{Cache, Lookup, MAX_BYTES, Pair, Source, Stage, blocks_safe, decode, lib, pair, pass_safe, read_pair, stale, swap};
 use super::source::{LIB_MARK, get};
 
 type Lines = Vec<(bool, String)>;
@@ -146,6 +146,21 @@ fn the_block_guard_refuses_a_loose_or_stale_member() {
     assert!(blocks_safe(&deferred, &deferred, &mut log));
     assert!(pass_safe("uniform ivec3 uGrid;\nvoid main() { }", &mut log) && !pass_safe(LOOSE, &mut log));
     assert!(log.is_empty(), "every block's library is embedded: {log:?}");
+}
+
+/// A copy of the lit stage's G-buffer library from before its last target was an integer builds, and writes nothing defined.
+#[test]
+fn a_copy_that_still_writes_the_water_as_a_float_is_refused() {
+    let mut log = Lines::new();
+    let (now, splash) = (embedded("cx_ownlit_fs"), embedded("cx_wx_sv"));
+    for (own, new, old) in [(&now, "out uint oGb3", "out float oGb3"), (&splash, " usampler2D uWxStand", " sampler2D uWxStand")] {
+        assert!(own.contains(new), "the embedded stage declares {new}");
+        assert_eq!(stale(own, own, &mut log), None);
+        assert_eq!(stale(own, &own.replace(new, old), &mut log), Some("declares the G-buffer's water as a float"));
+    }
+    let old = embedded("cx_gbuf").replace("out uint oGb3", "out float oGb3");
+    assert_eq!(lib(&now, &mut Fake::of(&[("cx_gbuf", &old)]), "test", false, &mut log), None);
+    assert_eq!(log, [(false, "test: a library override .shd declares the G-buffer's water as a float -- using the embedded libraries".into())]);
 }
 
 #[test]

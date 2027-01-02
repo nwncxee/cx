@@ -50,7 +50,8 @@ internal struct RustAlloyDispatchFrame
     public BufferId Deferred, Stats;
     public ImageId G0, G1, G2;
     public SamplerId Raw, Linear;
-    private uint _pad;
+    /// <summary>The G-buffer's last target, null on a frame whose surfaces all keep their draw's layers.</summary>
+    public ImageId G3;
 }
 
 /// <summary>What one dispatch reads and writes of its own, matching <c>cx_alloy::deferred::plan::DispatchImages</c> (40

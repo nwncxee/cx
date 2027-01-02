@@ -189,7 +189,7 @@ fn every_dispatch_translates_and_names_its_pass() {
 }
 
 /// The dispatches the table holds.
-const COUNT: usize = 17 + 14 + 16 + 24;
+const COUNT: usize = 17 + 16 + 16 + 24;
 
 /// A pass on a device: what it holds of a load, what it asks for again, and what a caller that owns the pipeline gets.
 #[test]

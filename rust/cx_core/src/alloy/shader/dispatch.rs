@@ -8,7 +8,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::edits::define;
-use super::overrides::{self, Lookup, Source, Stage, blocks_safe};
+use super::overrides::{self, Lookup, Source, Stage};
 use super::program::DeviceOpts;
 use super::source::get;
 use super::splice::{self, Ask};
@@ -327,14 +327,8 @@ fn held(d: &Dispatch, at: At, from: From, sizes: &Sizes, chain: &mut dyn Source,
     let mut src = libs(over.as_deref().unwrap_or(&own), log);
     let mut stood_down = false;
     if over.is_some() {
-        let why = if !blocks_safe(&own, &src, log) {
-            Some("reads a uniform block's terms outside the block")
-        } else if !records_hold(&src) {
-            Some("declares a CxDraw or CxChart record older than the extender's")
-        } else {
-            None
-        };
-        if let Some(why) = why {
+        let old = || (!records_hold(&src)).then_some("declares a CxDraw or CxChart record older than the extender's");
+        if let Some(why) = overrides::stale(&own, &src, log).or_else(old) {
             log.always(&format!("AlloyRenderer: {label}'s override {why} -- building the embedded stage"));
             src = libs(&own, log);
             (over, stood_down) = (None, true);

@@ -525,6 +525,27 @@ void main()
 #ifdef CX_CONTENT_AO
     CxHostAo = orm.r;
 #endif
+    // the layers a hosted stage may set (cx_content_f) start as its material has them
+#if defined(CX_CONTENT_SHEEN) && !defined(CX_GLASS)
+    // a material marked as skin or strands has none, and its numbers where the others have theirs
+    cxSheenColor = d.ext1.w > 1.0 ? vec3(0.0) : d.ext1.rgb;
+    cxSheenRoughness = d.ext1.w > 1.0 || d.ext1.w < 0.0 ? CX_SHEEN_ROUGH_DEFAULT : d.ext1.w;
+    vec4 sheenWas = vec4(cxSheenColor, cxSheenRoughness);
+#endif
+#if defined(CX_CONTENT_STRAND) && !defined(CX_GLASS)
+    if (CxGbMark(d.ext1) == CX_GB_LAYER_STRAND)
+    {
+        cxStrandStrength = d.ext1.x; cxStrandRoughness = d.ext1.y; cxStrandAngle = d.ext1.z * 360.0; cxStrandSecond = d.ext1.w - 3.0;
+    }
+#endif
+#if defined(CX_CONTENT_SKIN) && !defined(CX_GLASS)
+    bool skinWas = CxGbMark(d.ext1) == CX_GB_LAYER_SKIN;
+    cxSkin = skinWas ? d.ext1.x : 0.0; cxSkinSoftness = skinWas ? d.ext1.y : 0.5; cxThinness = skinWas ? d.ext1.z : 0.0;
+#endif
+#if defined(CX_CONTENT_COAT) && !defined(CX_GLASS)
+    cxClearcoat = CxPaneCoat(d.ext0.z, cxPaneTexel, slots, uv, tapDx, tapDy);
+    cxClearcoatRoughness = d.ext0.w >= 0.0 ? d.ext0.w : CX_COAT_ROUGH_DEFAULT;
+#endif
 #if defined(CX_CONTENT_UNLIT_POST) && defined(CX_DEFERRED)
     vec4 cxUnlitPost = vec4(0.0);
     bool cxHasUnlitPost = false;

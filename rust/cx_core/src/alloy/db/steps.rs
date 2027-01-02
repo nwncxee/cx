@@ -20,6 +20,7 @@ mod audit;
 mod cloaks;
 mod clips;
 mod job;
+pub(in crate::alloy::db) mod limbs;
 mod look;
 mod rate;
 mod runs;

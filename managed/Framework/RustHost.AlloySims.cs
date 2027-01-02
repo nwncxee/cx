@@ -42,6 +42,15 @@ internal struct RustP17DanglyStepParams
     public uint Columns, Segments;
 }
 
+/// <summary><c>cx_core::alloy::sims::sheet::Grid</c>.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustSheetGrid
+{
+    public Vector3 Anchor, Hang, Lateral;
+    public float Length, Width, From;
+    public uint Segments;
+}
+
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustP17DanglyStateHeader
 {
@@ -314,6 +323,21 @@ public static unsafe partial class RustHost
         Vector3* bodyA, Vector3* bodyB, float* bodyR, nuint bodyCount,
         Matrix4x4* bonesOut, nuint bonesCap,
         byte* outPublished);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_as_sheet_shape(Vector3* places, nuint n, RustSheetGrid* of, float* to, nuint room);
+
+    /// <summary>How many numbers a <c>Shape</c> is: two directions, and a depth at 7 places by 7.</summary>
+    private const int SheetFloats = 6 + 7 * 7;
+
+    /// <summary>How the cloth of a strand as wide as a cloak lies about its joints: <c>cx_core::alloy::sims::sheet::Shape</c>.</summary>
+    internal static float[] SheetShape(ReadOnlySpan<Vector3> places, Vector3 anchor, Vector3 hang, Vector3 lateral, float length, float width, float from, int segments)
+    {
+        var to = new float[SheetFloats];
+        var of = new RustSheetGrid { Anchor = anchor, Hang = hang, Lateral = lateral, Length = length, Width = width, From = from, Segments = (uint)Math.Max(segments, 1) };
+        fixed (Vector3* p = places) fixed (float* t = to)
+            return cxrs_as_sheet_shape(p, (nuint)places.Length, &of, t, SheetFloats) != 0 ? to : [];
+    }
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_as_vanilla_dangly_run(

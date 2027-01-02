@@ -12,7 +12,7 @@ namespace CX.Alloy;
 /// <summary>
 /// The deferred path on Vulkan (ADR 0029): the shim over the Rust pass (<c>rust/cx_alloy/src/deferred</c>), which owns
 /// the light records and their upload, the counters and their readback, the block, the light record, the visibility
-/// record and the mover occlusion, the eight stages' pipelines, and the six dispatches -- the sun, the visibility record,
+/// record and the mover occlusion, the ten stages' pipelines, and the six dispatches -- the sun, the visibility record,
 /// the mover debt, the walk (or its in-loop-tap or wave variant) and the film. This file loads the stages Rust
 /// asks for, keeps their reflection, gathers what their dispatches read (<see cref="VkDispatch"/> has Rust fill and bind
 /// them) and splices the recorded commands in place.
@@ -30,7 +30,7 @@ public sealed unsafe partial class AlloyRenderer
         /// whose pipeline Rust holds.</summary>
         public readonly VkDefStage?[] Stages = new VkDefStage?[RustHost.DefSlots];
         /// <summary>The slots whose pipeline Rust holds, as its last answer said.</summary>
-        public byte Ready;
+        public ushort Ready;
         /// <summary>The dry/rain G-buffer program compiled without inline sun shadows (<see cref="ProgId.LitDeferredNoSun"/>)
         /// and the <c>CX_SUN_SOFT</c>-stripped G-buffer program (<see cref="ProgId.LitDeferredNoSoft"/>), each paired
         /// with the base <see cref="ProgId.LitDeferred"/> instance it was derived from so shader/content reloads invalidate it.</summary>
@@ -117,7 +117,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The stages Rust asked for, loaded, with their reflection kept here: each slot ends loaded or refused (Rust says
     /// which refusals stand the path down), so the next ask does not repeat. Cold: once per device and shader reload.</summary>
-    private static void VkDefLoad(VkBackend vk, VkDeferredState d, byte need)
+    private static void VkDefLoad(VkBackend vk, VkDeferredState d, ushort need)
     {
         for (byte slot = 0; slot < RustHost.DefSlots; slot++)
         {
@@ -144,7 +144,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Every slot Rust holds a pipeline for has its reflection here. False when one lost it (a device change
     /// the shim saw first): Rust drops its pipelines too, and the next ask builds both again together.</summary>
-    private static bool VkDefHeld(VkBackend vk, VkDeferredState d, byte ready)
+    private static bool VkDefHeld(VkBackend vk, VkDeferredState d, ushort ready)
     {
         for (int i = 0; i < RustHost.DefSlots; i++)
         {
@@ -159,7 +159,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The device's base stages (and the optional ones of <paramref name="want"/>), its counters and block.
     /// False when Rust stood the path down (said there): a deferred frame with no walk would leave every twin-drawn
     /// surface unlit by its point lights.</summary>
-    private static bool VkDefEnsure(VkBackend vk, VkDeferredState d, byte want)
+    private static bool VkDefEnsure(VkBackend vk, VkDeferredState d, ushort want)
     {
         RustAlloyDeferredOut o;
         int evictions = 0;
@@ -199,6 +199,7 @@ public sealed unsafe partial class AlloyRenderer
             UploadGen = AlloyLights.UploadGen, CubeCount = CasterPass.CubeCount, MoverMode = LightmapBake.MoverMode,
             WaveOps = vk.WaveOps ? (byte)1 : (byte)0, WaveKnob = Lighting.DeferredWave.V ? (byte)1 : (byte)0,
             Escape = budget ? (byte)0 : (byte)1, CubesFresh = CasterPass.CubesFresh ? (byte)1 : (byte)0,
+            Kinds = (byte)_vkc.KindsWritten,
         };
         ReadOnlySpan<float> rig = AlloyLights.Staged;
         ReadOnlySpan<float> dynPage = CasterPass.CubeDynPage.AsSpan();
@@ -291,7 +292,7 @@ public sealed unsafe partial class AlloyRenderer
         var dv = new RustAlloyDeferredView
         {
             InvVp = invVp, Proj = proj, View = view, Eye = camToWorld.Translation,
-            X = viewport[0], Y = viewport[1], W = w, H = h,
+            X = viewport[0], Y = viewport[1], W = w, H = h, Kinds = (int)_vkc.KindsWritten,
         };
         RustAlloyDeferredOut o;
         if (RustHost.cxrs_alloy_deferred_head(&dv, sun ? &sunSet : null, &o) != RustHost.PassRecorded) return;
@@ -347,7 +348,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         VkDeferredState d = _vkdef;
         VkColourState s = _vkc;
-        bool walk = slot is RustHost.DefSlotWalk or RustHost.DefSlotInLoop or RustHost.DefSlotWave;
+        bool walk = slot is RustHost.DefSlotWalk or RustHost.DefSlotInLoop or RustHost.DefSlotWave or RustHost.DefSlotKind or RustHost.DefSlotKindWave;
         bool film = slot is RustHost.DefSlotFilm or RustHost.DefSlotWaveFilm;
         ref RustAlloyDispatchTerms t = ref g.S.Terms;
         t.Kind = slot == RustHost.DefSlotShadow ? RustHost.DispatchRecord : RustHost.DispatchShade;

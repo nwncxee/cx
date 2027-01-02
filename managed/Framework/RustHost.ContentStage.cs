@@ -101,7 +101,9 @@ public static unsafe partial class RustHost
         string refused = ReadPackStr(from, ref pos);
         r.Refused = Is(0) ? refused : null;
         (r.Cuts, r.ReadsPlt, r.ReadsLights, r.Post, r.AlphaPost) = (Is(1), Is(2), Is(3), Is(4), Is(5));
-        (r.UnlitPost, r.SetsAlpha, r.WritesDepth, r.SelfIllum, r.NoKeyhole, r.Ao) = (Is(6), Is(7), Is(8), Is(9), Is(10), Is(11));
+        (r.UnlitPost, r.SetsAlpha, r.WritesDepth, r.SelfIllum, r.NoKeyhole) = (Is(6), Is(7), Is(8), Is(9), Is(10));
+        (r.Ao, r.PastSurface) = (Is(11), Is(13));
+        r.Kinds = (Is(12) ? SurfaceKind.Cloth : 0) | (Is(14) ? SurfaceKind.Skin : 0) | (Is(15) ? SurfaceKind.Strand : 0);
         r.Host = ReadPackStr(from, ref pos);
         for (uint n = ReadPackU32(from, ref pos); n > 0; n--) r.Notes.Add(ReadPackStr(from, ref pos));
         return r;

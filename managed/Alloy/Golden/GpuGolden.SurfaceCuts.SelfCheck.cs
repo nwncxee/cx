@@ -117,6 +117,6 @@ internal static partial class GpuGolden
                 check.Expect(rs[cut]!.Decided == (shots[cut].Pool ? Surfaces.Any : Surfaces.Dry), $"surface cuts: the frame took its surfaces for {rs[cut]!.Decided}");
         (_, int own, int _, int _) = WorldPassDiffer(rs[asks[0].Whole]!, rs[asks[7].Whole]!);
         check.Expect(asks[7].Name.StartsWith("a server's pair", StringComparison.Ordinal) && own > 0, "surface cuts: the server's stage drew");
-        check.Expect(asks[1].Name.EndsWith("Rain", StringComparison.Ordinal) && Array.Exists(rs[asks[1].Whole]!.Lanes, t => t.Water != 0), "surface cuts: water stands in the rain");
+        check.Expect(asks[1].Name.EndsWith("Rain", StringComparison.Ordinal) && Array.Exists(rs[asks[1].Whole]!.Lanes, t => (t.G3 & 255u) != 0), "surface cuts: water stands in the rain");
     }
 }

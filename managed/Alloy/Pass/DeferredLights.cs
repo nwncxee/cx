@@ -19,6 +19,8 @@ internal struct DeferredBlock
     public Int4 Rect;
     public Int2 ShSize;
     public int LightCount, ShRes;
+    /// <summary>What a pixel of this frame may be of its own: X 1 for anything, Y 1 for skin, Z 1 for a strand of hair. W is unused.</summary>
+    public Int4 Layers;
 
     /// <summary>The GLSL against this struct. A member moved in either file stages every term after it into
     /// its neighbour, and a wrong viewport rect reconstructs every pixel's world position somewhere else.</summary>
@@ -31,7 +33,7 @@ internal struct DeferredBlock
             ("uView", Std140.At(ref b, ref b.View)), ("uEyePos", Std140.At(ref b, ref b.EyePos)),
             ("uTiles", Std140.At(ref b, ref b.Tiles)), ("uRect", Std140.At(ref b, ref b.Rect)),
             ("uShSize", Std140.At(ref b, ref b.ShSize)), ("uLightCount", Std140.At(ref b, ref b.LightCount)),
-            ("uShRes", Std140.At(ref b, ref b.ShRes)),
+            ("uShRes", Std140.At(ref b, ref b.ShRes)), ("uLayers", Std140.At(ref b, ref b.Layers)),
         ];
         Std140.Pin(check, ShaderSource.Get("cx_defblk.glsl"), "CxDeferred", UboSlots.Deferred, Unsafe.SizeOf<DeferredBlock>(), at);
         // ...and Rust's copy, which is the one that fills the block, against this one member by member

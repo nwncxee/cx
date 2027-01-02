@@ -31,6 +31,7 @@ use cx_core::alloy::sims::{
     mist_next_stamp, mist_raise_floor, mist_try_slope, mist_vis_chunk_addr, mist_vis_tri_span_ok,
     vanilla_dangly_run,
 };
+use cx_core::alloy::sims::sheet::{self, Grid, Shape};
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
 use cx_host::services::alloy::sims::{
@@ -473,6 +474,23 @@ pub unsafe extern "C" fn cxrs_p17_as_dangly_colliders_push(
     1
 }
 
+/// See [`sheet::shape`]: 1 when it is at `to`, where there has to be room for exactly the numbers it is.
+///
+/// # Safety
+/// `places` are `n`, `of` is one, and at `to` is as much room as it says.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_as_sheet_shape(places: *const Vec3F, n: usize, of: *const Grid, to: *mut Shape, room: usize) -> u8 {
+    if !ptr_ok(of) || !mut_ptr_ok(to) || room * size_of::<f32>() != size_of::<Shape>() {
+        return 0;
+    }
+    // SAFETY: the caller's.
+    unsafe {
+        let Some(places) = slice_from_raw(places, n) else { return 0 };
+        to.write(sheet::shape(places, &*of));
+    }
+    1
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p17_as_dangly_joints_step(
     params: *const DanglyStepParams,
@@ -628,6 +646,7 @@ pub unsafe extern "C" fn cxrs_p17_as_dangly_joints_step(
         bb,
         br,
         body_count,
+        None,
         bo,
     );
     unsafe { *out_published = u8::from(did) };
@@ -1454,6 +1473,23 @@ mod tests {
     use cx_core::alloy::sims::{AIR_PLACE_CITY, AIR_PLACE_FOREST, AIR_PLACE_SWAMP};
 
     use crate::test_util::MisalignedBuf;
+
+    #[test]
+    fn a_shape_is_written_where_there_is_room_for_exactly_that() {
+        let places = [Vec3F { x: 0.0, y: 0.0, z: 0.0 }, Vec3F { x: 0.0, y: 0.0, z: -1.0 }];
+        let grid = Grid { anchor: [0.0; 3], hang: [0.0, 0.0, -1.0], lateral: [1.0, 0.0, 0.0], length: 1.0, width: 0.6, from: -0.3, segments: 1 };
+        let mut to = [f32::NAN; 55];
+        let at = to.as_mut_ptr().cast::<Shape>();
+        // SAFETY: as many places as there are, and room for the one.
+        unsafe {
+            assert_eq!(cxrs_as_sheet_shape(places.as_ptr(), 2, &grid, ptr::null_mut(), 55), 0);
+            assert_eq!(cxrs_as_sheet_shape(places.as_ptr(), 2, &grid, at, 54), 0);
+            assert!(to.iter().all(|f| f.is_nan()));
+            assert_eq!(cxrs_as_sheet_shape(places.as_ptr(), 2, &grid, to.as_mut_ptr().cast(), 55), 1);
+        }
+        assert_eq!(Shape::of(&to), Some(sheet::shape(&places, &grid)));
+        assert!(Shape::of(&to[1..]).is_none() && Shape::of(&[to, to].concat()).is_none());
+    }
 
     #[test]
     fn ffi_alloy_sims_end_to_end_and_null_safe() {

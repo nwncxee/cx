@@ -22,7 +22,7 @@ use cx_host::services::alloy::seats::SeatDesk;
 use crate::{laid_out, layout};
 
 /// Every struct of this ABI, as `BatchTable.Open` measures it, and the depth tests by their numbers.
-const LAYOUT: [usize; 185] = layout! {
+const LAYOUT: [usize; 186] = layout! {
     Pass { route stage maps fluid dissolved area keys clocks flags kept fluid_words }
     Keys { handles world_textures scene switches epoch still falls fluid order textures charts levels ghost mirror area view }
     AreaKeys { seats order }
@@ -30,7 +30,7 @@ const LAYOUT: [usize; 185] = layout! {
     Clocks { dissolve shown wet bobs }
     Built { batches draws cutouts blended water glows glass coverage free_from free_to movers moved task_count tasks kept taken posed dangly
         spreads spread triangles charted two_sided gobs cull_cuts fading by by_blended }
-    Batch { start len vao texture feat mode cls src dst wash lit dissolves no_cull coverage decal stained }
+    Batch { start len vao texture feat mode cls src dst wash lit dissolves no_cull coverage decal stained kinds }
     CullSrcRecPod { index_count first_index base_vertex slot batch out_base index_count1 first_index1 index_count2 first_index2 }
     Mover { draw test }
     Chart { sig range known }

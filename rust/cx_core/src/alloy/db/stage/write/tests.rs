@@ -149,6 +149,7 @@ fn a_new_part_has_every_word_written() {
         has_gob: 1,
         moved: 1,
         precomputed: 1,
+        kind: 3,
         ..Row::default()
     };
     // the sphere's middle is 3.3 off the eye, 600 pixels wide: the first level
@@ -711,6 +712,10 @@ fn what_the_cut_is_told() {
         assert_eq!(baked(flags, of, |_| (), 0), 0, "{flags} of {of}");
     }
     assert_eq!((baked(1, STATIC, |w| w.lit[2] = 0, 0), baked(1, STATIC, |_| (), facts::PROXY)), (0, 0));
+    // what its material marks it as; glass has other numbers there, and an unlit part no light for it
+    let kind = |f: fn(&mut World)| of(f, |_| ()).kind;
+    assert_eq!([kind(|_| ()), kind(|w| w.params[2].ext[1][3] = 2.5), kind(|w| w.params[2].ext[1][3] = 1.0)], [3, 2, 0]);
+    assert_eq!([kind(|w| w.full.cls[2] = GLASS), kind(|w| w.lit[2] = 0)], [0, 0]);
     // who moves
     let joins = |t: &mut Todo| t.facts = facts::JOINS | facts::CUTS;
     let told = |r: Row| (r.moved, r.posed, r.dangly, r.joins, r.cuts);

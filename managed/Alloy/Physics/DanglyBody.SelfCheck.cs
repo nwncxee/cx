@@ -56,6 +56,8 @@ internal static class DanglyBodyCheck
         DanglyRig? r = DanglySelfCheck.Rig(DanglySelfCheck.Rope());
         if (r == null) { check.Expect(false, "the rope rigs for the strand check"); return; }
         check.Expect(r.Strand, "a Swing authored with 0.1 of give is a strand");
+        check.Expect(r.Sheet.Length == 0 && DanglySelfCheck.Rig(DanglySelfCheck.Banner()) is { Strand: true, Columns: 2, Sheet.Length: > 0 },
+                     "one as wide as a cloak keeps the shape of its cloth, and a rope has none");
         Swung held = Jerk(r, withBody: true), free = Jerk(r, withBody: false);
         check.Expect(held.Reach > 2f * 0.0841176f, $"a worn strand swings well past the clothing cage ({held.Reach})");
         check.Expect(held.Angle <= 60.5f, $"a worn strand stays inside its 60 degree cone ({held.Angle})");

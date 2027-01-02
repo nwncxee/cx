@@ -596,7 +596,7 @@ fn mat4_transpose(a: &Mat4F) -> Mat4F {
 
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 #[inline]
-fn mat4_transform_point(v: Vec3F, m: &Mat4F) -> Vec3F {
+pub(in crate::alloy) fn mat4_transform_point(v: Vec3F, m: &Mat4F) -> Vec3F {
     Vec3F {
         x: v.x * m.m[0] + v.y * m.m[4] + v.z * m.m[8] + m.m[12],
         y: v.x * m.m[1] + v.y * m.m[5] + v.z * m.m[9] + m.m[13],
@@ -606,7 +606,7 @@ fn mat4_transform_point(v: Vec3F, m: &Mat4F) -> Vec3F {
 
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 #[inline]
-fn mat4_transform_normal(v: Vec3F, m: &Mat4F) -> Vec3F {
+pub(super) fn mat4_transform_normal(v: Vec3F, m: &Mat4F) -> Vec3F {
     Vec3F {
         x: v.x * m.m[0] + v.y * m.m[4] + v.z * m.m[8],
         y: v.x * m.m[1] + v.y * m.m[5] + v.z * m.m[9],
@@ -1382,6 +1382,8 @@ pub fn dangly_joints_step(
     body_b: &[Vec3F],
     body_r: &[f32],
     body_count: usize,
+    // What is known besides of a strand as wide as a cloak, which is kept out of the capsules between its joints too
+    #[cfg(not(verus_keep_ghost))] sheet: Option<&super::sheet::Sheet>,
     bones_out: &mut [Mat4F],
 ) -> bool {
     let nj = joint_rest.len();
@@ -1698,7 +1700,18 @@ pub fn dangly_joints_step(
             shove[j] = v3_zero();
         }
         if strand {
-            if body_count > 0 {
+            #[cfg(not(verus_keep_ghost))]
+            let joints_only = if let Some(s) = sheet {
+                let hangs = super::sheet::Hangs { columns: p.columns as usize, segments: p.segments as usize, turned: &rot, scale, old: &was[..nj], rest: &now[..nj] };
+                let n = body_count.min(DANGLY_MAX_CAPSULES).min(body_a.len()).min(body_b.len()).min(body_r.len());
+                super::sheet::keeps_out(s, &hangs, (&body_a[..n], &body_b[..n], &body_r[..n]), [step as f32 / steps as f32, frac], h, sx, &mut shove[..nj]);
+                false
+            } else {
+                true
+            };
+            #[cfg(verus_keep_ghost)]
+            let joints_only = true;
+            if joints_only && body_count > 0 {
                 dangly_body_push(body_a, body_b, body_r, body_count, sx, &now[..nj], joint_parent, nj, &mut shove[..nj]);
             }
         } else if p.shear != 0 || p.worn != 0 {

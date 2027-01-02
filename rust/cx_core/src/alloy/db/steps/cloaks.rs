@@ -6,12 +6,13 @@
 
 use alloc::vec::Vec;
 
+use super::limbs::Skeleton;
 use super::world::index;
 use super::{Steps, World};
 use crate::alloy::db::skins::{Need, bone};
 use crate::alloy::db::transforms::{Mat, Quat, V3, math};
-use crate::alloy::sims::cloak::{Air, BONES, CAPSULES, CHAINS, Capsule, Cloak, Hung, JOINTS, swings};
-use crate::math::{v3_add, v3_dot, v3_len, v3_norm, v3_scale, v3_sub};
+use crate::alloy::sims::cloak::{Air, BONES, CHAINS, Cloak, Hung, JOINTS, swings};
+use crate::math::{v3_dot, v3_len, v3_norm, v3_scale, v3_sub};
 
 /// [`super::Row::cloak`]: nobody looked yet; it is none, or one of a kind that is not known; from [`FIRST`] on, which of them it is.
 pub const UNKNOWN: u16 = 0;
@@ -22,36 +23,6 @@ const FIRST: usize = 2;
 const FAR: u8 = 2;
 /// How long the hem is under the last bone, which has no end of its own, by how long that one is.
 const HEM: f32 = 0.92;
-
-/// The limbs of a body from bone to bone, how thick each is by how long it is, how much longer it goes on, and whether the cloth is out of it
-/// whatever the animation does. (From the bones of the game's own man: a thigh of 0.45 m is 0.18 m thick, and so are all of them on whoever is smaller
-/// or larger.)
-const LIMBS: [(usize, usize, f32, f32, bool); 9] = [
-    (LTHIGH, LSHIN, 0.2, 0.0, true), (LSHIN, LFOOT, 0.16, 0.0, true), (RTHIGH, RSHIN, 0.2, 0.0, true), (RSHIN, RFOOT, 0.16, 0.0, true),
-    (PELVIS, NECK, 0.2, 0.0, false), (LARM, LFOREARM, 0.16, 0.0, false), (RARM, RFOREARM, 0.16, 0.0, false),
-    (LFOREARM, LHAND, 0.16, 0.45, false), (RFOREARM, RHAND, 0.16, 0.45, false),
-];
-const _: () = assert!(LIMBS.len() <= CAPSULES);
-
-const BODY: [u32; 14] = [
-    bone::LTHIGH, bone::LSHIN, bone::LFOOT, bone::RTHIGH, bone::RSHIN, bone::RFOOT, bone::PELVIS, bone::NECK, bone::LBICEP, bone::LFOREARM, bone::RBICEP, bone::RFOREARM,
-    bone::LHAND, bone::RHAND,
-];
-const LTHIGH: usize = 0;
-const LSHIN: usize = 1;
-const LFOOT: usize = 2;
-const RTHIGH: usize = 3;
-const RSHIN: usize = 4;
-const RFOOT: usize = 5;
-const PELVIS: usize = 6;
-const NECK: usize = 7;
-const LARM: usize = 8;
-const LFOREARM: usize = 9;
-const RARM: usize = 10;
-const RFOREARM: usize = 11;
-/// (From here on they may be missing.)
-const LHAND: usize = 12;
-const RHAND: usize = 13;
 
 /// An object as it was when its parts were looked for: while it is that one, they are where they were.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -76,9 +47,9 @@ struct Worn {
     /// What its chains hang on, and their bones.
     collar: usize,
     bones: [[usize; BONES]; CHAINS],
-    /// Who wears it and where his bones are, below 0 for one he has not.
+    /// Who wears it, and his bones.
     body: Tree,
-    limbs: [i32; BODY.len()],
+    skeleton: Skeleton,
     /// The turns that the animation gave its bones, while others are written over them.
     kept: [[Quat; BONES]; CHAINS],
     over: bool,
@@ -184,10 +155,9 @@ impl Steps {
             let Some(c) = self.cloak(i) else { return Ok(false) };
             *c = Worn { tree, collar: found[0] as usize, bones: core::array::from_fn(|c| core::array::from_fn(|b| found[1 + c * BONES + b] as usize)), ..Worn::default() };
         }
-        let mut limbs = [-1; BODY.len()];
-        skins.parts_named(w, on, &BODY, &mut limbs)?;
+        let skeleton = Skeleton::of(w, on)?;
         let Some(c) = self.cloak(i) else { return Ok(false) };
-        (c.body, c.limbs) = (body, limbs);
+        (c.body, c.skeleton) = (body, skeleton);
         c.sim.rests();
         Ok(true)
     }
@@ -200,7 +170,7 @@ impl Steps {
         let collar = w.x.part_world(c.collar);
         let on = c.hung(w, &collar);
         // (somebody without legs is nobody that the game's own cloaks are made for)
-        let share = if near && c.limbs[..LHAND].iter().all(|&p| p >= 0) { c.share(&on, &collar) } else { 0.0 };
+        let share = if near && c.skeleton.whole() { c.share(&on, &collar) } else { 0.0 };
         if c.sim.step(&on, air.as_ref(), share, dt) <= 0.0 {
             return;
         }
@@ -233,16 +203,8 @@ impl Worn {
         }
         let stands = w.x.obj_world(index(self.body.id));
         let up = v3_norm(row(&stands, 2));
-        let place = |k: usize| usize::try_from(self.limbs[k]).ok().map(|p| math::place_of(&w.x.part_world(p)));
-        let (mut limbs, mut n) = ([Capsule::default(); CAPSULES], 0);
-        for &(a, b, thick, past, firm) in &LIMBS {
-            if let (Some(a), Some(b)) = (place(a), place(b)) {
-                let goes = v3_sub(b, a);
-                limbs[n] = Capsule { a, b: v3_add(b, v3_scale(goes, past)), r: thick * v3_len(goes), firm };
-                n += 1;
-            }
-        }
-        Hung { joints, back: v3_scale(v3_norm(row(collar, 1)), -1.0), up, ground: v3_dot(math::place_of(&stands), up), limbs, limbs_n: n }
+        let (limbs, limbs_n) = self.skeleton.limbs(w);
+        Hung { joints, back: v3_scale(v3_norm(row(collar, 1)), -1.0), up, ground: v3_dot(math::place_of(&stands), up), limbs, limbs_n }
     }
 
     /// How much of it swings, by how high its wearer holds it.

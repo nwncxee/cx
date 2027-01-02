@@ -15,7 +15,7 @@ float CxSplashStanding(vec3 p)
     if (uStandOn == 0) return 0.0;
     vec4 c = uProj * (uView * vec4(p, 1.0));
     if (c.w <= 0.0 || any(greaterThan(abs(c.xy), vec2(c.w)))) return 0.0;
-    return textureLod(uWxStand, c.xy / c.w * 0.5 + 0.5, 0.0).r;
+    return float(textureLod(uWxStand, c.xy / c.w * 0.5 + 0.5, 0.0).r & 255u) / 255.0;   // CxGbWater
 }
 
 void main()

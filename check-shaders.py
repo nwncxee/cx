@@ -877,6 +877,8 @@ def programs(g):
         "deferred lights (in-loop taps)": (g["cx_deferred_cs"].replace("#version 460 core\n", "#version 460 core\n#define CX_SH_INLOOP 1\n", 1),),
         "deferred lights (wave lockstep)": (g["cx_deferred_cs"].replace("#version 460 core\n", "#version 460 core\n#define CX_WALK_WAVE 1\n", 1),),
         "deferred lights (film pass, wave lockstep)": (g["cx_deferred_cs"].replace("#version 460 core\n", "#version 460 core\n#define CX_FILM_PASS 1\n#define CX_WALK_WAVE 1\n", 1),),
+        "deferred lights (skin and strands)": (define(g["cx_deferred_cs"], "CX_KIND_WALK 1"),),
+        "deferred lights (skin and strands, wave lockstep)": (define(define(g["cx_deferred_cs"], "CX_KIND_WALK 1"), "CX_WALK_WAVE 1"),),
         "deferred shadow record": (g["cx_defshadow_cs"],),
         "deferred shadow record (wave lockstep)": (define(g["cx_defshadow_cs"], "CX_WALK_WAVE 1"),),
         "light volume fill": (g["cx_lightvol_c"],),
@@ -1282,7 +1284,7 @@ def content_programs(g):
     vt, ft, vr, fr = content_pair(g, "cx_fixppbrace", "cx_fixshadow", fix)
     progs.update(pair_programs("content pair cx_fixppbrace/cx_fixshadow", vt, ft, fr, vr))
     for f in ("cx_fixpost", "cx_fixwhole", "cx_fixinline", "cx_fixinlinegrade", "cx_fixcutpre", "cx_fixselfillum", "cx_fixglowelse",
-              "cx_fixunlit", "cx_fixunlitdir", "cx_fixunlitcut"):
+              "cx_fixunlit", "cx_fixunlitdir", "cx_fixunlitcut", "cx_fixlayers", "cx_fixstrands", "cx_fixskin"):
         vt, ft, vr, fr = content_pair(g, None, f, fix)
         progs.update(pair_programs(f"content pair stock/{f}", vt, ft, fr, vr))
     for svs, sfs, label in (("cx_fixskyv", "cx_fixskyf", "sky pair cx_fixskyv/cx_fixskyf"),

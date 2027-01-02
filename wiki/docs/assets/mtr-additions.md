@@ -95,8 +95,85 @@ CX reads glTF-style physically based parameters alongside stock `.mtr` fields:
 | `parameter float CxClearcoatRoughness 0.15` | `0`–`1` | `0.15` | Perceptual roughness of the clear coat layer. |
 | `parameter float CxSheenColor 0.6 0.5 0.7` | `0`–`1` each | black (off) | Grazing-angle cloth rim colour (linear RGB). |
 | `parameter float CxSheenRoughness 0.5` | `0`–`1` | `0.5` | Spread of the sheen rim. |
+| `parameter float CxStrand 1` | `0`–`1` | `0` | Hair or satin: how far bands across the strands take the round highlight's place ([below](#hair-and-satin)). |
+| `parameter float CxStrandRoughness 0.45` | `0.25`–`1` | `0.35` | How wide the bands are. |
+| `parameter float CxStrandAngle 90` | degrees | `0` | Which way the strands run in the texture: `0` along u, `90` along v. |
+| `parameter float CxStrandSecond 1` | `0`–`1` | `0` | A second band in the surface's own colour: `1` for hair, `0` for satin. |
+| `parameter float CxSkin 1` | `0`–`1` | `0` (off) | Lights the surface as skin: the edge of the shade turns red, as it does on a face. |
+| `parameter float CxSkinSoftness 0.5` | `0`–`1` | `0.5` | How far that soft edge reaches. |
+| `parameter float CxThinness 0.5` | `0`–`1` | `0` | How much light comes through from behind, for ears and other thin parts. |
 | `parameter float CxEmissiveStrength 8` | `0`–`100` | `1` | HDR multiplier on the self-illumination map (`texture5`). |
 | `parameter int NWN_ALPHA_MODE 2` | `2` | — | Draws cut-out textures with alpha-to-coverage instead of a hard `0.2` alpha cutoff (ideal for hair cards, fur, foliage, and chains). |
+
+### Sheen and clear coat on part of a material
+
+The four sheen and clear coat parameters cover the whole material. A custom fragment shader can set them for each pixel instead, for example from a mask texture: velvet on the trim, lacquer on the buttons, one material for both. The names are `cxSheenColor`, `cxSheenRoughness`, `cxClearcoat` and `cxClearcoatRoughness`. They start at the values in your `.mtr`, and you change them before `ApplyStandardShader()`:
+
+```glsl
+#ifdef CX_LAYERS
+    cxSheenColor *= mask.r;
+    cxClearcoat *= mask.g;
+#endif
+    ApplyStandardShader();
+```
+
+Keep the `#ifdef`: the stock client and older CX versions do not know these names. The full rules are in [`docs/shader-overrides.md`](https://github.com/nwncxee/cx/blob/main/docs/shader-overrides.md).
+
+### Hair and satin
+
+Hair and satin shine in bands that run across their strands, not in a round spot. The bands move as the head, the light or the camera turns. Four lines in the `.mtr` give a whole material that highlight, with no shader.
+
+Hair, with its roots at the top of the texture:
+
+```text
+parameter float CxStrand 1
+parameter float CxStrandAngle 270
+parameter float CxStrandSecond 1
+```
+
+Satin, whose shiny threads run up the texture:
+
+```text
+parameter float CxStrand 1
+parameter float CxStrandRoughness 0.45
+parameter float CxStrandAngle 90
+```
+
+- The angle follows the texture, so it bends with the mesh. Hair runs from root to tip: `270` is down the texture, `0` is toward its right edge. Half a turn more moves the second band to the other side of the first.
+- The bands are as bright as the material's `Specularity`, so raise that if they look dull. The second one also takes the colour of the texture: it is strong on blond hair and hardly there on black.
+- A material is cloth, skin or strands, never two. One with `CxStrand` has no sheen, and `cx.log` says so if its `.mtr` asks for both.
+- They work with `NWN_ALPHA_MODE 2` and on two-sided cards. The inventory figure keeps the round highlight.
+
+A custom fragment shader can give only part of a material the highlight. Its four names start at the values in your `.mtr`, and you change them before `ApplyStandardShader()`. Satin on a masked panel:
+
+```glsl
+#ifdef CX_STRANDS
+    cxStrandStrength = mask.r;      // 0 keeps today's highlight, 1 is all bands
+    cxStrandRoughness = 0.45;
+    cxStrandAngle = 90.0;
+    cxStrandSecond = 0.0;
+#endif
+    ApplyStandardShader();
+```
+
+The full rules are in [`docs/shader-overrides.md`](https://github.com/nwncxee/cx/blob/main/docs/shader-overrides.md).
+
+### Skin
+
+`CxSkin 1` marks a material as skin. Light then reaches a little past the edge of the shade, red the furthest, so a face by a torch has a warm edge where it turns away and not a grey one. `CxThinness` adds light that comes through from behind. It covers the whole material, so on a head keep it at `0` and set the ears from a mask in a custom fragment shader:
+
+```glsl
+#ifdef CX_SKIN
+    cxSkin = mask.r;       // where the texture shows skin
+    cxThinness = mask.g;   // the ears and the nostrils
+#endif
+    ApplyStandardShader();
+```
+
+- A material is cloth, skin or hair, never two. If it has `CxSkin` and `CxSheenColor`, it is skin, has no sheen, and `cx.log` says so once.
+- Light comes through a thin part only from the sun and from lamps that cast shadows.
+- The *Soft character lighting* setting (`light.sss`) also sets how strong this is. At `0` there is none.
+- The 3D figure on the character sheet does not show it.
 
 ### Combining `Cx*` factors with `CxOrm`
 
