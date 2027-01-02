@@ -120,7 +120,9 @@ if [ "$build" = 1 ]; then
         fi
         echo "$rust_key" > "$repo/build/libcxrs.so.key"
       }
-      cx_cache_fetch_or_build rust-cdylib-linux "$rust_key" _build_cxrs_so build/libcxrs.so build/libcxrs.so.key \
+      # Under build.sh's own lock: two Rust builds at once exhaust a desktop's memory.
+      _build_cxrs_so_alone() { cx_with_lock rust _build_cxrs_so; }
+      cx_cache_fetch_or_build rust-cdylib-linux "$rust_key" _build_cxrs_so_alone build/libcxrs.so build/libcxrs.so.key \
         || { echo ">> FAIL: could not build libcxrs.so" >&2; exit 1; }
     fi
   fi
