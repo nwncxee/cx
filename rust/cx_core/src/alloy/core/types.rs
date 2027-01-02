@@ -49,7 +49,32 @@ pub const MAP_BIT_HEIGHT: u32 = 8;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MAP_BIT_SELFILLUM: u32 = 16;
 
-/// `DefinedCx` bit flags (`CX_ALLOY`, `CX_SELFILLUM`, `CX_AO`).
+/// One thing the content environment offers a stage past the stock one. Bit `i` of a capability mask is row `i` of
+/// [`CX_CAPS`].
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[derive(Clone, Copy, Debug)]
+pub struct CxCap {
+    /// The macro the environment defines where it has the capability: a stage's conditionals on it are settled by that.
+    pub name: &'static str,
+    /// The environment's globals behind it. A stage uses the capability where it names one.
+    pub globals: &'static [&'static str],
+    /// `CX_CONTENT_<define>` tells the host of a half that uses it.
+    pub define: &'static str,
+    /// What sets those globals ahead of the half's body, a statement in the environment's own names.
+    pub seed: &'static str,
+    /// A half that uses it writes the pixel's own layer into the G-buffer (`cx_gbuf`'s kinds).
+    pub layer: bool,
+}
+
+/// The capabilities, a row each: `tools/content_stage.py`'s `CX_CAPS` holds the same rows in the same order.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub const CX_CAPS: &[CxCap] = &[
+    CxCap { name: "CX_ALLOY", globals: &[], define: "", seed: "", layer: false },
+    CxCap { name: "CX_SELFILLUM", globals: &["cxSelfIllum"], define: "SELFILLUM", seed: "cxSelfIllum = vec3(0.0);", layer: false },
+    CxCap { name: "CX_AO", globals: &["cxAo"], define: "AO", seed: "cxAo = CxHostAo;", layer: false },
+];
+
+/// The bits of [`CX_CAPS`]' rows.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const CX_DEF_ALLOY: u32 = 1;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -203,8 +228,6 @@ pub const PASS_DBANIM: u8 = 47;
 pub const SHADOW_NAME: &str = "cxOwnFragmentColor";
 pub const SHADOWED_NAME: &str = "FragmentColor";
 pub const OWN_PREFIX: &str = "CxConOwn_";
-pub const SELF_ILLUM_NAME: &str = "cxSelfIllum";
-pub const AO_NAME: &str = "cxAo";
 pub const GL_FRAG_Z: &str = "cxGlFragZ";
 pub const PRE_FN: &str = "CxContentMain";
 pub const POST_FN: &str = "CxContentPost";
@@ -302,12 +325,8 @@ pub struct StageFacts {
     pub reads_lights: u8,
     pub cuts: u8,
     pub no_keyhole: u8,
-    pub self_illum: u8,
     pub writes_depth: u8,
     pub env_stage: u8,
-    pub ao: u8,
-    pub _pad1: u8,
-    pub _pad2: u8,
     pub map_slot_bits: u32,
 }
 

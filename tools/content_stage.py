@@ -185,8 +185,17 @@ class Result:
     def __init__(self):
         self.host, self.params, self.notes, self.refused = "", [], [], None
         self.cuts = self.reads_plt = self.reads_lights = self.post = self.alpha_post = self.unlit_post = self.sets_alpha = self.no_keyhole = False
-        self.self_illum = self.ao = self.writes_depth = False
+        self.writes_depth = False
+        self.caps = set()      # the CX_CAPS it uses
         self.outputs = set()
+
+    @property
+    def self_illum(self):
+        return "CX_SELFILLUM" in self.caps
+
+    @property
+    def ao(self):
+        return "CX_AO" in self.caps
 
     def forward_only(self):
         """Mirrors ContentStage.Result.ForwardOnly."""
@@ -225,8 +234,12 @@ def resolve(text, chain, std_text, stack, depth, count, optional=False):
 
 # Mirrors ContentStage.AlloyBranch: a conditional on one CX_NAMES name alone settled the way the fragment environment defines it.
 COND_LINE = re.compile(r"^\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b(.*)$")
-# Mirrors ContentStage.CxNames: CX_ALLOY and each capability macro the fragment environment defines.
-CX_NAMES = ("CX_ALLOY", "CX_SELFILLUM", "CX_AO")
+# Mirrors cx_core's CX_CAPS, row for row: the macro an environment defines where it has the capability, the globals behind it,
+# the CX_CONTENT_* its host is told of a half that uses it, and what sets those globals ahead of the half's body.
+CX_CAPS = (("CX_ALLOY", (), "", ""),
+           ("CX_SELFILLUM", ("cxSelfIllum",), "SELFILLUM", "cxSelfIllum = vec3(0.0);"),
+           ("CX_AO", ("cxAo",), "AO", "cxAo = CxHostAo;"))
+CX_NAMES = tuple(c[0] for c in CX_CAPS)
 CX_NAME_ALT = "(" + "|".join(CX_NAMES) + ")"
 ALLOY_NAME = re.compile(r"^\s+" + CX_NAME_ALT + r"\s*(?://.*|/\*.*)?$")
 ALLOY_IF = re.compile(r"^\s+(!\s*)?defined\s*(?:\(\s*" + CX_NAME_ALT + r"\s*\)|\s+" + CX_NAME_ALT + r")\s*(?://.*|/\*.*)?$")
@@ -235,11 +248,16 @@ ALLOY_IF = re.compile(r"^\s+(!\s*)?defined\s*(?:\(\s*" + CX_NAME_ALT + r"\s*\)|\
 def defined_cx(defs):
     """Mirrors ContentStage.DefinedCx: the CX_NAMES an environment's text #defines."""
     return tuple(n for n in CX_NAMES if re.search(r"(?m)^[ \t]*#[ \t]*define[ \t]+" + n + r"\b", defs))
+
+
+def used_cx(flat, env, cx):
+    """Mirrors ac_used_cx_mask: the CX_CAPS of those macros a fragment half names a global of that its environment declares."""
+    def names(text, g):
+        return re.search(r"\b" + g + r"\b", text)
+    return {name for name, globs, _, _ in CX_CAPS if name in cx and any(names(flat, g) and names(env, g) for g in globs)}
+
+
 ELIF_WORD = re.compile(r"#(\s*)elif\b")
-SELF_ILLUM = "cxSelfIllum"
-SELF_ILLUM_USE = re.compile(r"\b" + SELF_ILLUM + r"\b")
-AO_NAME = "cxAo"
-AO_USE = re.compile(r"\b" + AO_NAME + r"\b")
 
 
 def _eval_stage_type(rest, fragment):
@@ -1243,7 +1261,8 @@ def split_main(text, r):
     if apply < 0 and lights_inline(text, b):
         adds = only_adds_after_lighting(b)
         r.alpha_post = adds
-        r.self_illum = r.self_illum or adds
+        if adds:
+            r.caps.add("CX_SELFILLUM")
         r.sets_alpha = adds or writes_alpha(b[b0:close])
         r.notes.append("calls ComputeLighting() itself: Alloy lights it at that call, and "
                        + ("what it adds after it is its self-illumination" if adds
@@ -1326,8 +1345,7 @@ def fragment_wrapper(r, has_params):
          + ("    CxConInitParams();\n" if has_params else "")
          + ("    cxContentFragDepth = -1.0;\n" if r.writes_depth else "")
          + ("    CxConFillLights();\n" if r.reads_lights else "")
-         + (f"    {SELF_ILLUM} = vec3(0.0);\n" if r.self_illum else "")
-         + (f"    {AO_NAME} = CxHostAo;\n" if r.ao else "")
+         + "".join(f"    {seed}\n" for name, _, _, seed in CX_CAPS if name in r.caps)
          + "    fEnvMapLevel = CxHostMat.z;\n    fOcclusion = 1.0;\n"
          + "    mat3 cxConViewR = mat3(m_view);\n"
          + "    vFragmentNormal = cxConViewR * vFragmentNormal;\n"
@@ -1432,8 +1450,7 @@ def translate(resref, fragment, chain, env, vanilla_defs, vanilla_env_fs, std_te
         r.cuts = bool(re.search(r"\bdiscard\b|\bAlphaDiscard\s*\(", flat)) or writes_alpha(flat) or bool(OWN_COVERAGE.search(flat))
         kh = KEYHOLE_DEFINE.findall(flat)
         r.no_keyhole = bool(kh) and int(kh[-1]) == 0
-        r.self_illum = bool(SELF_ILLUM_USE.search(flat))
-        r.ao = ("CX_AO" in cx) and bool(AO_USE.search(flat))
+        r.caps = used_cx(flat, env, cx)
         r.writes_depth = not sky and bool(FRAG_DEPTH_USE.search(flat))
     supplied = supplied_names(env, vanilla_defs, vanilla_env_fs, ahead)
     undef = []
@@ -1504,8 +1521,7 @@ def translate(resref, fragment, chain, env, vanilla_defs, vanilla_env_fs, std_te
                  + ("#define CX_CONTENT_ALPHA_POST 1\n" if r.alpha_post else "")
                  + ("#define CX_CONTENT_UNLIT_POST 1\n" if r.unlit_post else "")
                  + ("#define CX_CONTENT_ENVMAP 1\n" if ENV_STAGE.search(flat) else "")
-                 + ("#define CX_CONTENT_SELFILLUM 1\n" if r.self_illum else "")
-                 + ("#define CX_CONTENT_AO 1\n" if r.ao else "")
+                 + "".join(f"#define CX_CONTENT_{define} 1\n" for name, _, define, _ in CX_CAPS if name in r.caps)
                  + ("#define CX_CONTENT_FRAGDEPTH 1\n" if r.writes_depth else "")
                  + "bool CxHostSurface(int feat)\n{\n    if (feat < CX_FEAT_CONTENT0) return false;\n"
                  + "    CxContentBody();\n    return true;\n}\n")

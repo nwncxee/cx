@@ -72,6 +72,9 @@ internal static partial class ContentStage
         /// <summary>Does the fragment half name <see cref="ContentStage.SelfIllumName"/>, or add light after its own lighting call? Only then does its program zero and add it,
         /// so an environment override that predates the term still compiles every stage that never sets it.</summary>
         public bool SelfIllum;
+        /// <summary>Does the fragment half use a capability that sets the pixel's own layer (<c>cx_core</c>'s <c>CX_CAPS</c>)? The
+        /// G-buffer then carries it per pixel.</summary>
+        public bool WritesLayer;
         /// <summary>Does the fragment half switch keyholing off (<c>#define KEYHOLING 0</c>)? Its parts never dissolve.</summary>
         public bool NoKeyhole;
         /// <summary>Does the fragment half name <see cref="ContentStage.AoName"/> under an environment defining <c>CX_AO</c>?

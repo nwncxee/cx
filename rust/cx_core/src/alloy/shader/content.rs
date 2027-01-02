@@ -20,9 +20,9 @@ use super::splice::{MAX_STAGE_CHARS, RESREF_CHARS, Region, chain_text};
 use crate::alloy::core::content_stage::{
     ac_alloy_branch, ac_brace_delta, ac_defined_cx_mask, ac_has_ident, ac_include_allowed, ac_indexed_rewrite,
     ac_own_copies, ac_split_main, ac_stage_branch, ac_stage_facts, ac_strip_comments_to_space, ac_strip_directives,
-    ac_strip_line_comments, ac_to_working_colour, parse_cond_line,
+    ac_strip_line_comments, ac_to_working_colour, ac_used_cx_mask, parse_cond_line,
 };
-use crate::alloy::core::types::{AC_MAX_LANES, AO_NAME, BuildVersion, CX_DEF_AO, MAIN_OUT, StageFacts};
+use crate::alloy::core::types::{AC_MAX_LANES, BuildVersion, CX_CAPS, CX_DEF_SELFILLUM, CxCap, MAIN_OUT, StageFacts};
 use crate::alloy::core::vanilla_shader::{ac_gl_depth, ac_has_main_out, ac_parse_include_line};
 
 /// How the engine's upload feeds a content uniform from a `.mtr` `parameter` line, numbered as the shim's
@@ -92,12 +92,10 @@ pub struct Half {
     pub sets_alpha: bool,
     /// The fragment half writes `gl_FragDepth`, in OpenGL's window depth.
     pub writes_depth: bool,
-    /// The fragment half names [`SELF_ILLUM`] or adds light after its own lighting call. Only then does its program zero and
-    /// add it, so an environment override that predates the term compiles every stage that never sets it.
-    pub self_illum: bool,
-    /// The fragment half names [`AO_NAME`] and the environment defines `CX_AO`. Only then does its program seed and apply it,
-    /// so an environment override that predates the term compiles every stage cleanly.
-    pub ao: bool,
+    /// The [`CX_CAPS`] the environment defines and the fragment half uses, a bit a row. Only then does its program set and read their globals, so an
+    /// environment override that predates one compiles every stage that never uses it. Adding light after its own lighting
+    /// call is the self-illumination's.
+    pub caps: u32,
     /// The fragment half switches keyholing off: its parts never dissolve.
     pub no_keyhole: bool,
     /// The varyings a vertex half declares of its own, which the fragment half reads as written.
@@ -109,6 +107,16 @@ pub struct Half {
 }
 
 impl Half {
+    /// The [`CX_CAPS`] rows it uses.
+    fn used(&self) -> impl Iterator<Item = &'static CxCap> + '_ {
+        CX_CAPS.iter().enumerate().filter(|(i, _)| self.caps >> i & 1 != 0).map(|(_, c)| c)
+    }
+
+    /// It may write the pixel's own layer into the G-buffer.
+    pub fn writes_layer(&self) -> bool {
+        self.used().any(|c| c.layer)
+    }
+
     /// The pair draws forward, with no deferred twin.
     pub fn forward_only(&self) -> bool {
         self.post && !self.alpha_post && !self.unlit_post || self.reads_lights || self.writes_depth
@@ -183,10 +191,6 @@ const STANDARD: &str = "inc_standard";
 /// Include nesting and count caps. The engine has neither, and no cycle guard; these turn a cycle into a refusal.
 const MAX_DEPTH: usize = 8;
 const MAX_INCLUDES: usize = 64;
-
-/// The environment's self-illumination term: linear light a stage sets ahead of its `ApplyStandardShader()`, zeroed before
-/// the stage runs and added where the illumination map's is.
-pub const SELF_ILLUM: &str = "cxSelfIllum";
 
 /// What a fragment half's `main` is split into (`cx_core::alloy::core`'s splitter knows both names), a sky stage's is
 /// renamed to, and a vertex half's.
@@ -717,8 +721,7 @@ pub fn translate(s: &Stage, chain: &mut Chain, log: &mut dyn Log) -> Half {
         reads_lights: facts.reads_lights != 0,
         cuts: facts.cuts != 0,
         no_keyhole: facts.no_keyhole != 0,
-        self_illum: facts.self_illum != 0,
-        ao: (cx & CX_DEF_AO) != 0 && facts.ao != 0,
+        caps: if s.fragment { cx & ac_used_cx_mask(flat.as_bytes(), s.env.as_bytes()) } else { 0 },
         writes_depth: facts.writes_depth != 0,
         ..Half::default()
     };
@@ -782,7 +785,9 @@ pub fn translate(s: &Stage, chain: &mut Chain, log: &mut dyn Log) -> Half {
         (half.post, half.alpha_post, half.unlit_post) = (split.post, split.alpha_post, split.unlit_post);
         half.sets_alpha = split.sets_alpha;
         half.cuts |= split.cuts;
-        half.self_illum |= split.self_illum;
+        if split.self_illum {
+            half.caps |= CX_DEF_SELFILLUM;
+        }
         half.notes.extend(split.notes);
         // after the split, whose alpha-only test knows the engine's calls by name
         text = mask_reads(&split.text, &flat);
@@ -879,20 +884,17 @@ fn assemble(s: &Stage, half: &Half, text: &str, d: &Declared, taken: &[&String],
     if surface {
         MATERIAL_VALUES.iter().for_each(|m| o.undef(m.0));
         o.lines(s.defs);
-        for (on, define) in [
+        let routed = [
             (true, "PROGRAM"),
             (half.cuts || half.sets_alpha, "OWN_ALPHA"),
             (half.post, "POST"),
             (half.alpha_post, "ALPHA_POST"),
             (half.unlit_post, "UNLIT_POST"),
             (facts.env_stage != 0, "ENVMAP"),
-            (half.self_illum, "SELFILLUM"),
-            (half.ao, "AO"),
-            (half.writes_depth, "FRAGDEPTH"),
-        ] {
-            if on {
-                o.add(&["#define CX_CONTENT_", define, " 1\n"]);
-            }
+        ];
+        let routed = routed.into_iter().filter(|r| r.0).map(|r| r.1);
+        for define in routed.chain(half.used().map(|c| c.define)).chain(half.writes_depth.then_some("FRAGDEPTH")) {
+            o.add(&["#define CX_CONTENT_", define, " 1\n"]);
         }
         o.add(&["bool CxHostSurface(int feat)\n{\n    if (feat < CX_FEAT_CONTENT0) return false;\n    CxContentBody();\n    return true;\n}\n"]);
     }
@@ -924,12 +926,7 @@ fn surface_wrapper(o: &mut Out, half: &Half, init: &str) {
     if half.reads_lights {
         o.add(&["    CxConFillLights();\n"]);
     }
-    if half.self_illum {
-        o.add(&["    ", SELF_ILLUM, " = vec3(0.0);\n"]);
-    }
-    if half.ao {
-        o.add(&["    ", AO_NAME, " = CxHostAo;\n"]);
-    }
+    half.used().for_each(|c| o.add(&["    ", c.seed, "\n"]));
     o.add(&["    fEnvMapLevel = CxHostMat.z;\n    fOcclusion = 1.0;\n", TO_VIEW, "    ", PRE_FN, "();\n", FROM_VIEW]);
     o.add(&[
         "    fSpecularity = MATERIAL_SPECULARITY_VALUE;\n    fRoughness = MATERIAL_ROUGHNESS_VALUE;\n",
