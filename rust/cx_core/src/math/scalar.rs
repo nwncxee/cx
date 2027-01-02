@@ -526,7 +526,8 @@ mod tests {
     /// Each has the bits of the long way, which every number there is was compared for once; here some of every size are.
     #[test]
     fn what_goes_side_by_side_has_the_same_bits() {
-        let ends = [0x6061_5cf6, 0xe061_5cf6, 0x7f7f_ffff, 0x7f80_0000, 0xff80_0000, 0x7fc0_0000, 0x3f80_0000, 0xbf80_0000];
+        // (the first two are the only ones whose cosine is another when it is rounded so near the middle)
+        let ends = [0x3a54_4395, 0xba54_4395, 0x6061_5cf6, 0xe061_5cf6, 0x7f7f_ffff, 0x7f80_0000, 0xff80_0000, 0x7fc0_0000, 0x3f80_0000, 0xbf80_0000];
         for x in (0..u32::MAX).step_by(if cfg!(miri) { 19_999_999 } else { 19_937 }).chain(ends).map(f32::from_bits) {
             let (wide, quarter) = (f64::from(x), core::f64::consts::FRAC_PI_2);
             assert!(same(sin_f32(x), sin_f64(wide) as f32), "the sine of {x:e}");

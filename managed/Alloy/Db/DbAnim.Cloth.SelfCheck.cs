@@ -1,4 +1,6 @@
 using System;
+using System.Numerics;
+using System.Runtime.CompilerServices;
 using CX.Alloy.Mdl;
 using CX.Framework;
 
@@ -49,5 +51,66 @@ public static unsafe partial class DbAnim
         ClothNode to = _clothWords.Nodes[0];
         check.Expect(_clothWords.Hangs.Count == 0 && !to.Drawn && to.Places.N == 0 && to.Uv.N == 0, "one without a mesh that comes after it is stated with nothing of it");
         check.Expect(_clothWords.Held.Count == 0, "and nothing is held once it is stated");
+        WeakReference joints = StatesOne();
+        GC.Collect();
+        check.Expect(!joints.IsAlive, "...nor is a rig kept by it when its model goes");
+    }
+
+    /// <summary>States a banner that nobody has afterwards, and says where its joints are.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference StatesOne()
+    {
+        ModelDef m = Physics.DanglySelfCheck.Banner();
+        var rig = m.Nodes[0].Rig ??= Physics.DanglySelfCheck.Rig(m);
+        StateCloth(m, 0);
+        return new WeakReference(rig.JointRest);
+    }
+
+    /// <summary>A cloth keeps clear of meshes by pointers to them: a row has none once its mesh is gone, and a copy has one of its own.</summary>
+    private static void MeshesSayWhereTheyAre(Checker check)
+    {
+        DbId obj = DanglySubject(out int part);
+        if (obj.IsNull) { check.Expect(false, "the dangly fixture seats one part"); return; }
+        MeshDef mesh = SceneDb.PartMeshDef[part]!;
+        MeshShape* at = SceneDb.PartMeshDef.ShapeAt(part);
+        check.Expect(at == mesh.ShapeAt && at->PlacesN == 4, "a part says where the faces of its mesh are");
+        MeshDef copy = mesh.Copy();
+        copy.Positions = new Vector3[7];
+        check.Expect(copy.ShapeAt != at && copy.ShapeAt->PlacesN == 7 && at->PlacesN == 4, "a copy of a mesh that is changed says so of itself and not of the mesh");
+        SceneDb.PartMeshDef[part] = null;
+        check.Expect(SceneDb.PartMeshDef.ShapeAt(part) == null, "a part whose mesh is gone says so");
+        DropDangly(obj, part, 1);
+    }
+
+    /// <summary>A model that says something else than before is asked for again, and the recipe of a part that swings has the material the part was given.</summary>
+    private static void TakesWhatItIsGiven(Checker check)
+    {
+        DbId obj = DanglySubject(out int part);
+        if (obj.IsNull) { check.Expect(false, "the dangly fixture seats one part"); return; }
+        ModelDef m = SceneDb.PartModel[part]!;
+        string had = Dangly.Motion.V;
+        bool wasSkinning = AlloyRenderer.SelfCheckSkinning(true);
+        var mtr = MtrDef.Parse([], "cx_selfcheck_moving");
+        try
+        {
+            Dangly.Motion.Set(Dangly.MotionAuto);
+            Swings(obj, 1f / 60f);
+            check.Expect(SeenOf(part).Cell.N != 0 && DanglyCasterSlack(part) > 0f, "it swings by its joints, and its shadow has room for that");
+            m.Nodes[0].Rig = null;
+            EmitterModels.Restate(m);
+            (SceneDb.PartMtrOverride[part], SceneDb.PartMtr[part]) = (true, mtr);
+            Swings(obj, 1f / 60f);
+            check.Expect(SeenOf(part).Cell.N == 0 && DynRange(part) >= 0, "once its model has no joints any more it swings the engine's way");
+            check.Expect(DanglyCasterSlack(part) == 0f, "...and its shadow has no more room than it needs");
+            check.Expect(ReferenceEquals(DrawRecipe.Mtr(SceneDb.PartRecipe[part]), mtr), "...with the material it was given");
+        }
+        finally
+        {
+            (SceneDb.PartMtrOverride[part], SceneDb.PartMtr[part]) = (false, null);
+            Dangly.Motion.Set(had);
+            AlloyRenderer.SelfCheckSkinning(wasSkinning);
+        }
+        DanglyForget(obj);
+        DropDangly(obj, part, 1);
     }
 }

@@ -149,6 +149,61 @@ fn what_it_was_a_frame_ago_is_its_own() {
     assert!(t.view().settled > 0, "it came to rest");
 }
 
+/// A row of the models that is used again is another model's: C# is asked for that one, and nobody swings as the one before it did.
+#[test]
+fn a_row_used_again_is_another_model() {
+    let mut t = Town::new(4, 16);
+    let id = t.hang([0.0; 3], vec![strip(3)]);
+    let (p, root) = (t.x.part(id, 1), t.x.part(id, 0));
+    t.sways_on(id, FRAME);
+    assert_eq!(t.cell(p).n, 4);
+    let (one, w) = (t.p.w.part_model(p), t.w());
+    t.air.cloths.gone(&w, root, 2);
+    let next = one + (1 << 24);
+    assert_eq!(index(next), index(one));
+    let mut of = (*t.air.models[&one]).clone();
+    of.nodes[1].rig.as_mut().unwrap().class = DANGLY_CLASS_STATIC;
+    t.air.models.insert(next, Rc::new(of));
+    for q in [root, p] {
+        t.p.set(t.p.w.part_model, q, next);
+    }
+    t.sways_on(id, FRAME);
+    assert_eq!((t.cell(p).n, t.view().resting), (0, 1));
+}
+
+/// Its shadow has room for as far as it swings for as long as it swings, and no longer.
+#[test]
+fn its_shadow_has_room_while_it_swings() {
+    let mut t = Town::new(4, 16);
+    let id = t.hang([0.0; 3], vec![strip(3)]);
+    let p = t.x.part(id, 1);
+    let reach = |t: &mut Town| t.air.cloths.work.cells.reach[p];
+    let ways: [fn(&mut Town, u32, usize); 4] = [
+        |t, id, _| {
+            let w = t.w();
+            _ = t.air.cloths.walk(&w, index(id), 0, Far { rests: true, no_walls: true });
+        },
+        |t, _, p| {
+            let w = t.w();
+            t.air.cloths.recycled(&w, p);
+        },
+        |t, _, p| {
+            let w = t.w();
+            t.air.cloths.gone(&w, p, 1);
+        },
+        |t, _, _| {
+            let w = t.w();
+            t.air.cloths.lose(&w);
+        },
+    ];
+    for (k, goes) in ways.iter().enumerate() {
+        t.sways_on(id, FRAME);
+        assert!(reach(&mut t) > 0.0, "{k}");
+        goes(&mut t, id, p);
+        assert_eq!(reach(&mut t), 0.0, "{k}");
+    }
+}
+
 /// Too far off it hangs as it was made, and nothing of it is kept; near again it begins anew.
 #[test]
 fn far_off_it_lets_go_of_all() {

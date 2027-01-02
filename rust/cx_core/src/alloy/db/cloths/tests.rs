@@ -27,12 +27,12 @@ fn write(range: i32, at: &[V3], uv: Option<&[[f32; 2]]>) -> bool {
 }
 
 /// What a model says of its cloth, kept where it lies for as long as the scene.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Sewn {
     pub nodes: Vec<Node>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Node {
     pub place: V3,
     pub turn: [f32; 4],
@@ -45,7 +45,7 @@ pub struct Node {
 }
 
 /// Joints, each a distance below the one before, every vertex on one of them.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Rigged {
     pub class: u8,
     pub strand: bool,
