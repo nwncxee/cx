@@ -27,12 +27,35 @@ internal sealed record WorldFixtureShot(bool Indirect = false)
     public bool Pool { get; init; }
     /// <summary>The surfaces the G-buffer pass is told the frame has.</summary>
     public Surfaces On { get; init; }
+    /// <summary>The coat (strength, roughness) and the sheen every draw's record has, as <see cref="MtrParams.ResetExt"/> leaves them
+    /// where a material declares neither.</summary>
+    public Vector2 Coat { get; init; } = new(0f, -1f);
+    public Vector4 Sheen { get; init; } = new(0f, 0f, 0f, -1f);
 }
 
 public sealed unsafe partial class AlloyRenderer
 {
     /// <summary>The targets the G-buffer pass of <paramref name="shot"/> draws into.</summary>
-    private static VkTargets WorldFixtureTargets(WorldFixtureShot shot) => shot.Puddles ? VkTargets.Colour : VkTargets.ColourDry;
+    private static VkTargets WorldFixtureTargets(WorldFixtureShot shot) => WorldFixtureG3(shot) ? VkTargets.Colour : VkTargets.ColourDry;
+
+    /// <summary>Does it keep the G-buffer's last target? For its puddles, or for a layer its batches' pair sets, as a frame does.</summary>
+    private static bool WorldFixtureG3(WorldFixtureShot shot) => shot.Puddles || VkLayersDrawn();
+
+    /// <summary>Which half of its strip's width pixel <paramref name="i"/> shows, 0 or 1; -1 where no strip lies, or two do and the
+    /// nearer may have a hole.</summary>
+    internal static int WorldFixtureHalf(int i)
+    {
+        float ndc = (i % WorldFixtureSide + 0.5f) * 2f / WorldFixtureSide - 1f;
+        int half = -1;
+        foreach (WorldFixtureDraw p in WorldFixturePlan)
+        {
+            float u = (ndc * (10f - p.Z) - p.X0) / (p.X1 - p.X0);   // the camera stands at z = 10 and sees as wide as it is far
+            if (u is < 0f or >= 1f) continue;
+            if (half >= 0) return -1;
+            half = u < 0.5f ? 0 : 1;
+        }
+        return half;
+    }
 
     /// <summary>Recordings a shot waits for what a worker builds, ten milliseconds apart.</summary>
     private const int WorldFixtureTries = 6000;
@@ -51,7 +74,11 @@ public sealed unsafe partial class AlloyRenderer
         p.Hold(_vkWxs, v => _vkWxs = v, new VkWxSurfState { Dev = vk, NoiseTex = checker, SnowClump = checker, Tile = s.Raw });
         Weather.WorldFixturePins(p, shot.Weather);
         for (int g = 0; g < WorldFixtureGroups; g++) (_batch[g].Feat, _batch[g].Stained) = (shot.Feat, shot.Stained);
-        for (int i = WorldFixtureSlot; i < WorldFixtureSlot + WorldFixtureDrawN; i++) (_dData[i].FeatX, _dData[i].Ext.Ext2.Y) = (shot.Feat, shot.Word);
+        for (int i = WorldFixtureSlot; i < WorldFixtureSlot + WorldFixtureDrawN; i++)
+        {
+            (_dData[i].FeatX, _dData[i].Ext.Ext2.Y, _dData[i].Ext.Ext1) = (shot.Feat, shot.Word, shot.Sheen);
+            (_dData[i].Ext.Ext0.Z, _dData[i].Ext.Ext0.W) = (shot.Coat.X, shot.Coat.Y);
+        }
         for (int t = 0; !WorldFixtureBuilt(vk, s, shot); t++)
         {
             if (d.SunGbufFailed || d.NoSoftGbufFailed) return $"{shot.Prog} was refused";
@@ -67,6 +94,7 @@ public sealed unsafe partial class AlloyRenderer
         VkTargets into = WorldFixtureTargets(shot);
         if (_vkdef.SunGbufActive && !VkDefNoSunGbufReady(vk, s, into) || _vkdef.NoSoftGbufActive && !VkDefNoSoftGbufReady(vk, s, into)) return false;
         ContentVariant twin = _vkdef.SunGbufActive ? ContentVariant.DeferredNoSun : ContentVariant.Deferred;
+        if (ContentPrograms.IsForwardOnly(shot.Feat)) twin = ContentVariant.Forward;
         return shot.Feat == 0 || VkContentReady(shot.Feat, twin, 0, into, 0) != null;
     }
 

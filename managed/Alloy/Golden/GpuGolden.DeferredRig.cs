@@ -25,6 +25,9 @@ internal sealed class DeferredRigScene
     internal RigPixel[] Pixels = [];
     /// <summary>One <c>ext1</c> per ownership slot: rgb the sheen colour, w its roughness.</summary>
     internal Vector4[] Sheen = [];
+    /// <summary>The sheen one ownership slot's pixels hold of their own on the frame's left half, each as <see cref="Sheen"/> has it;
+    /// a roughness below 0 is none. Empty = a frame that keeps no such target.</summary>
+    internal Vector4[] Cloth = [];
     /// <summary>Shadow-casting cube slots in use, each at its light's position.</summary>
     internal CubeCaster[] Cubes = [];
     /// <summary>A content author's <c>cx_deferred_cs</c> text standing in for the shipped walk; null = the shipped one.</summary>
@@ -104,13 +107,15 @@ public sealed unsafe partial class AlloyRenderer
          // uLmPages gates the lightmap samplers, which the fill never reaches: a const 0 folds them out
          + ShaderSource.Get("cx_chartbuf.glsl").Replace("uniform int uLmPages;", "const int uLmPages = 0;", StringComparison.Ordinal)
          + ShaderSource.Get("cx_gbuf.glsl") + ShaderSource.Get("cx_shrec.glsl")
-         + $"layout(std430, binding = {SsboSlots.GoldenIn}) readonly buffer CxRigPixels {{ CxRigPixel uPx[]; }};\n" + """
+         + $"layout(std430, binding = {SsboSlots.GoldenIn}) readonly buffer CxRigPixels {{ CxRigPixel uPx[]; }};\n"
+         + $"layout(std430, binding = {SsboSlots.GoldenOut}) readonly buffer CxRigCloth {{ vec4 uCloth[]; }};\n" + """
            layout(rgba32ui, binding = 0) uniform writeonly uimage2D uG0;
            layout(rgba32ui, binding = 1) uniform writeonly uimage2D uG1;
            layout(rg32ui, binding = 2) uniform writeonly uimage2D uG2;
            layout(r32f, binding = 3) uniform writeonly image2D uDepthOut;
            layout(rgba8, binding = 4) uniform writeonly image2D uVisOut;
            layout(rg32ui, binding = 5) uniform writeonly uimage2D uKeyOut;
+           layout(r32ui, binding = 6) uniform writeonly uimage2D uG3;
            layout(push_constant) uniform CxRigFill { int uW, uH; float uPzz, uPzw; };
            void main()
            {
@@ -139,6 +144,8 @@ public sealed unsafe partial class AlloyRenderer
                imageStore(uG0, p, w0);
                imageStore(uG1, p, w1);
                imageStore(uG2, p, uvec4(w2, 0u, 0u));
+               vec4 cloth = g.slot < uCloth.length() && p.x < uW / 2 ? uCloth[g.slot] : vec4(-1.0);
+               imageStore(uG3, p, uvec4(CxGbWaterPack(0.4) | (cloth.w >= 0.0 ? CxGbClothPack(cloth.rgb, cloth.w) : CX_GB_LAYER_NONE)));
                float d = g.viewDepth > 0.0 ? uPzw / (g.viewDepth * (1.0 + r.skew)) - uPzz : 0.0;
                imageStore(uDepthOut, p, vec4(d));
                if ((p.x & 1) == 0 && (p.y & 1) == 0)
@@ -153,8 +160,8 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The device resources one rig run holds, destroyed together.</summary>
     private sealed class RigFrame
     {
-        public ImageId G0, G1, G2, Depth, Vis, Key, Hdr, Rec;
-        public BufferId Lights, Counts, Idx, Movers, Stats, Draws, Chart, Pass, Def, LooseWalk, LooseFilm, LooseBuild, ZeroUbo, Read;
+        public ImageId G0, G1, G2, G3, Depth, Vis, Key, Hdr, Rec;
+        public BufferId Lights, Counts, Idx, Movers, Stats, Draws, Cloth, Chart, Pass, Def, LooseWalk, LooseFilm, LooseBuild, ZeroUbo, Read;
         /// <summary>The froxel table the walk reads: the rig's own, or the light grid's, which the grid keeps.</summary>
         public BufferId WalkCounts, WalkIdx, WalkMovers;
         public ImageId Tex2D, TexU2D, Tex2DArray, Depth2DArray, TexCube, TexCubeArray, DepthCubeArray, Tex3D;
@@ -164,9 +171,9 @@ public sealed unsafe partial class AlloyRenderer
 
         public void Destroy(VkBackend vk)
         {
-            foreach (ImageId i in (ReadOnlySpan<ImageId>)[G0, G1, G2, Depth, Vis, Key, Hdr, Rec, Tex2D, TexU2D, Tex2DArray,
+            foreach (ImageId i in (ReadOnlySpan<ImageId>)[G0, G1, G2, G3, Depth, Vis, Key, Hdr, Rec, Tex2D, TexU2D, Tex2DArray,
                                                           Depth2DArray, TexCube, TexCubeArray, DepthCubeArray, Tex3D, Debt, MoverCubes]) vk.Destroy(i);
-            foreach (BufferId b in (ReadOnlySpan<BufferId>)[Lights, Counts, Idx, Movers, Stats, Draws, Chart, Pass, Def,
+            foreach (BufferId b in (ReadOnlySpan<BufferId>)[Lights, Counts, Idx, Movers, Stats, Draws, Cloth, Chart, Pass, Def,
                                                             LooseWalk, LooseFilm, LooseBuild, ZeroUbo, Read]) vk.Destroy(b);
         }
     }
@@ -221,6 +228,7 @@ public sealed unsafe partial class AlloyRenderer
         f.G0 = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba32Ui, w, h, 1, 1, 1, 1, both, "rig g0"));
         f.G1 = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba32Ui, w, h, 1, 1, 1, 1, both, "rig g1"));
         f.G2 = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rg32Ui, w, h, 1, 1, 1, 1, both, "rig g2"));
+        f.G3 = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.R32Ui, w, h, 1, 1, 1, 1, both, "rig g3"));
         f.Depth = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.R32F, w, h, 1, 1, 1, 1, both, "rig depth"));
         f.Vis = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba8, rw, rh, 1, 1, 1, 1, both, "rig shadow record"));
         f.Key = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rg32Ui, rw, rh, 1, 1, 1, 1, both, "rig shadow key"));
@@ -240,6 +248,7 @@ public sealed unsafe partial class AlloyRenderer
         for (int i = 0; i < slots; i++) draws[i].Alpha = i < sc.PartAlpha.Length ? sc.PartAlpha[i] : 1f;
         for (int i = 0; i < sc.Sheen.Length; i++) draws[i].Ext.Ext1 = sc.Sheen[i];
         f.Draws = RigBuffer(vk, MemoryMarshal.AsBytes(draws.AsSpan()), BufferUse.Storage, "rig draws");
+        f.Cloth = RigBuffer(vk, MemoryMarshal.AsBytes((sc.Cloth.Length > 0 ? sc.Cloth : [-Vector4.One]).AsSpan()), BufferUse.Storage, "rig cloth");
         f.Chart = sc.Charts.Length > 0 ? RigBuffer(vk, MemoryMarshal.AsBytes(sc.Charts.AsSpan()), BufferUse.Storage, "rig chart")
                 : vk.CreateBuffer(new BufferDesc(slots * LightmapBake.RecFloats * sizeof(float) * 2, BufferUse.Storage, MemoryKind.Device, "rig chart"));
         f.Pass = vk.CreateBuffer(new BufferDesc(PassBytes, BufferUse.Uniform, MemoryKind.Upload, "rig pass block"));
@@ -256,7 +265,7 @@ public sealed unsafe partial class AlloyRenderer
         f.TexCubeArray = VkStandIn(vk, ImageKind.CubeArray, Format.Rgba8, 6, "rig cube array");
         f.Depth2DArray = VkStandIn(vk, ImageKind.Tex2DArray, Format.D32F, 1, "rig shadow array");
         f.DepthCubeArray = VkStandIn(vk, ImageKind.CubeArray, Format.D32F, 6, "rig shadow cube array");
-        return !(f.G0.IsNull || f.G1.IsNull || f.G2.IsNull || f.Depth.IsNull || f.Vis.IsNull || f.Key.IsNull || f.Hdr.IsNull
+        return !(f.G0.IsNull || f.G1.IsNull || f.G2.IsNull || f.G3.IsNull || f.Cloth.IsNull || f.Depth.IsNull || f.Vis.IsNull || f.Key.IsNull || f.Hdr.IsNull
                  || f.Rec.IsNull || f.Lights.IsNull || f.Counts.IsNull || f.Idx.IsNull || f.Movers.IsNull || f.Stats.IsNull
                  || f.Draws.IsNull || f.Chart.IsNull || f.Pass.IsNull || f.Def.IsNull || f.ZeroUbo.IsNull || f.Read.IsNull
                  || f.Linear.IsNull || f.Shadow.IsNull || f.Tex2D.IsNull || f.TexU2D.IsNull || f.Tex2DArray.IsNull
@@ -311,7 +320,7 @@ public sealed unsafe partial class AlloyRenderer
             cl.Dispatch((RigGridX * RigGridY * RigGridZ + AlloyLights.GroupSize - 1) / AlloyLights.GroupSize);
         }
 
-        cl.ReadImages([f.G0, f.G1, f.G2, f.Depth, f.Vis, f.Key]);
+        cl.ReadImages([f.G0, f.G1, f.G2, f.G3, f.Depth, f.Vis, f.Key]);
         cl.SetPipeline(walk.Pipe);
         RigBind(cl, walk, f, f.LooseWalk);
         cl.Dispatch((w + VkDefGroup - 1) / VkDefGroup, (h + VkDefGroup - 1) / VkDefGroup);
@@ -337,9 +346,10 @@ public sealed unsafe partial class AlloyRenderer
     private static void RigFill(CommandList cl, DeferredRigScene sc, RigFrame f, PipelineId fill, BufferId cases)
     {
         cl.SetPipeline(fill);
-        cl.BindSet(0, new BindSet(default, [new BufferBinding(SsboSlots.GoldenIn, cases), new BufferBinding(SsboSlots.Chart, f.Chart)],
+        cl.BindSet(0, new BindSet(default, [new BufferBinding(SsboSlots.GoldenIn, cases), new BufferBinding(SsboSlots.GoldenOut, f.Cloth),
+                                              new BufferBinding(SsboSlots.Chart, f.Chart)],
             default, [new ImageBinding(0, f.G0), new ImageBinding(1, f.G1), new ImageBinding(2, f.G2), new ImageBinding(3, f.Depth),
-                      new ImageBinding(4, f.Vis), new ImageBinding(5, f.Key)]));
+                      new ImageBinding(4, f.Vis), new ImageBinding(5, f.Key), new ImageBinding(6, f.G3)]));
         var fp = new RigFillPush { W = sc.W, H = sc.H, Pzz = sc.Proj.M33, Pzw = sc.Proj.M43 };
         cl.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<RigFillPush>(in fp)));
         cl.Dispatch((sc.W + 7) / 8, (sc.H + 7) / 8);
@@ -413,6 +423,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             InvVp = invVp, Proj = sc.Proj, View = sc.View, EyePos = sc.Eye, Tiles = VkDefTiles(true, true, lights),
             Rect = new Int4(0, 0, w, h), ShSize = new Int2((w + 1) / 2, (h + 1) / 2), LightCount = lights, ShRes = 2,
+            Layers = new Int4(sc.Cloth.Length > 0 ? 1 : 0, 0, 0, 0),
         };
         def = new byte[Std140.BlockBytes<DeferredBlock>()];
         MemoryMarshal.Write(def, in b);
@@ -484,6 +495,7 @@ public sealed unsafe partial class AlloyRenderer
                         TextureSlots.Gbuf0 => new ImageBinding(o.Binding, f.G0),
                         TextureSlots.Gbuf1 => new ImageBinding(o.Binding, f.G1),
                         TextureSlots.Gbuf2 => new ImageBinding(o.Binding, f.G2),
+                        TextureSlots.Gbuf3 => new ImageBinding(o.Binding, f.G3),
                         TextureSlots.GbufDepth => new ImageBinding(o.Binding, f.Depth),
                         TextureSlots.ShadowVis => new ImageBinding(o.Binding, f.Vis),
                         TextureSlots.ShadowKey => new ImageBinding(o.Binding, f.Key),

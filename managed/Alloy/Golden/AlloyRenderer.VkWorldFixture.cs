@@ -296,8 +296,8 @@ public sealed unsafe partial class AlloyRenderer
         VkCopyDepth(cl, s);
         f.Decided = VkSurfaces();
         VkCutBegin(shot.On);
-        s.G3Written = shot.Puddles;
-        if (!VkGbufPass(vk, cl, s, vp, viewport, 0.5f, 100f, indirect, WorldFixtureTargets(shot), gbuf: true, wantG3: shot.Puddles, refl: false,
+        s.G3Written = WorldFixtureG3(shot);
+        if (!VkGbufPass(vk, cl, s, vp, viewport, 0.5f, 100f, indirect, WorldFixtureTargets(shot), gbuf: true, wantG3: s.G3Written, refl: false,
                         keep: true, out _))
             return false;
         (f.Cuttable, f.Cut) = (_vkdef.Cuttable, _vkdef.Cut);
@@ -339,7 +339,7 @@ public sealed unsafe partial class AlloyRenderer
         cl.CopyImageToBuffer(new CopyToBufferCmd(s.Depth, new ImageRegion(0, 0, 0, 0), side, side, rb, 0));
         cl.CopyImageToBuffer(new CopyToBufferCmd(s.Hdr, new ImageRegion(0, 0, 0, 0), side, side, rb, px * sizeof(float)));
         ImageId idImg = ids ? _vkIds.Tex : s.TexU2D;
-        ImageId g3 = shot.Puddles ? s.G3 : s.TexU2D;
+        ImageId g3 = s.G3Written ? s.G3 : s.TexU2D;
         ReadOnlySpan<ImageId> read = [s.G0, s.G1, s.G2, idImg, g3];
         cl.ReadImages(read);
         cl.SetPipeline(lanePipe);
