@@ -29,7 +29,7 @@ public static unsafe partial class DbAnim
         public int Columns, Segments;
         public float Omega, Zeta, Air, Cone, Arm;
         public Vector3 RestDown, Hang;
-        public SkinMany Rest, Parent, Cap, DragDiag, DragOff, BoneJoint, Weights, Bones;
+        public SkinMany Rest, Parent, Cap, DragDiag, DragOff, BoneJoint, Weights, Bones, Sheet;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -154,7 +154,7 @@ public static unsafe partial class DbAnim
             sizeof(ClothHang), Lies(&h, &h.Node), Lies(&h, &h.Displacement), Lies(&h, &h.Tightness), Lies(&h, &h.Period), Lies(&h, &h.Constraints), Lies(&h, &h.Rigged), Lies(&h, &h.Rig),
             sizeof(ClothRig), Lies(&r, &r.Class), Lies(&r, &r.Shear), Lies(&r, &r.Strand), Lies(&r, &r.Skinned), Lies(&r, &r.Columns), Lies(&r, &r.Segments), Lies(&r, &r.Omega), Lies(&r, &r.Zeta),
             Lies(&r, &r.Air), Lies(&r, &r.Cone), Lies(&r, &r.Arm), Lies(&r, &r.RestDown), Lies(&r, &r.Hang), Lies(&r, &r.Rest), Lies(&r, &r.Parent), Lies(&r, &r.Cap), Lies(&r, &r.DragDiag),
-            Lies(&r, &r.DragOff), Lies(&r, &r.BoneJoint), Lies(&r, &r.Weights), Lies(&r, &r.Bones),
+            Lies(&r, &r.DragOff), Lies(&r, &r.BoneJoint), Lies(&r, &r.Weights), Lies(&r, &r.Bones), Lies(&r, &r.Sheet),
             sizeof(ClothGot), Lies(&o, &o.Range), Lies(&o, &o.Recipe), Lies(&o, &o.RecipeGen),
             sizeof(ClothTold), Lies(&t, &t.What), Lies(&t, &t.Part), Lies(&t, &t.Form), Lies(&t, &t.Lives), Lies(&t, &t.Got),
             sizeof(ClothCell), Lies(&c, &c.At), Lies(&c, &c.N),
@@ -242,7 +242,7 @@ public static unsafe partial class DbAnim
         var to = new ClothRig
         {
             Class = r.Class, Shear = r.Shear, Strand = r.Strand, Skinned = r.Skin != null, Columns = r.Columns, Segments = r.Segments, Omega = r.Omega, Zeta = r.Zeta, Air = r.Air, Cone = r.Cone, Arm = r.Arm,
-            RestDown = r.RestDown, Hang = r.Hang, Rest = Hold(r.JointRest), Parent = Hold(r.JointParent), Cap = Hold(r.JointCap), DragDiag = Hold(r.DragDiag), DragOff = Hold(r.DragOff), BoneJoint = Hold(r.BoneJoint),
+            RestDown = r.RestDown, Hang = r.Hang, Rest = Hold(r.JointRest), Parent = Hold(r.JointParent), Cap = Hold(r.JointCap), DragDiag = Hold(r.DragDiag), DragOff = Hold(r.DragOff), BoneJoint = Hold(r.BoneJoint), Sheet = Hold(r.Sheet),
         };
         if (r.Skin is { } s) (to.Weights, to.Bones) = (SkinMany.In(s.Weights.Span), SkinMany.In(s.BoneIndices.Span));
         return to;

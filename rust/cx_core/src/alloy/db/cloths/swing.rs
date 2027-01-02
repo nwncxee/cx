@@ -219,7 +219,7 @@ impl Work {
             &params, vecs(&rig.rest), &rig.parent, &rig.cap, vecs(&rig.drag_diag), vecs(&rig.drag_off), &rig.bone_joint, &mut j.head, &mut j.x, &mut j.v, &mut j.published, &mut j.target,
             walls.map_or(&[], |f| &f.plane), walls.map_or(&[], |f| &f.edges[0]), walls.map_or(&[], |f| &f.edges[1]), walls.map_or(&[], |f| &f.edges[2]), n, walls.map_or(&[], |f| &f.first),
             walls.map_or(&[], |f| &f.count), walls.map_or(&[], |f| &f.pair_face), walls.map_or(&[], |f| &f.pair_clear), walls.map_or(0, |f| f.pairs as usize), body.map_or(&[], |b| &b.a),
-            body.map_or(&[], |b| &b.b), body.map_or(&[], |b| &b.r), body.map_or(0, |b| b.n), to,
+            body.map_or(&[], |b| &b.b), body.map_or(&[], |b| &b.r), body.map_or(0, |b| b.n), None, to,
         );
         let far = j.head.moved;
         let view = &mut *self.view;

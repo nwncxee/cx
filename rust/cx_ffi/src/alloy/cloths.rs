@@ -26,7 +26,7 @@ pub struct Around {
 }
 
 /// Every struct of this ABI, as `DbAnim.OpenCloths` measures it.
-const LAYOUT: [usize; 203] = layout! {
+const LAYOUT: [usize; 204] = layout! {
     Around { grid wind impulses }
     Wind { fields gusts first gusts_n t max_yaw max_pitch base added dropped }
     WindSourceRec { pos radius life strength duration }
@@ -35,7 +35,7 @@ const LAYOUT: [usize; 203] = layout! {
     Face { v rest }
     NodeIn { turn place swings drawn places uv }
     HangIn { node displacement tightness period constraints rigged rig }
-    RigIn { class shear strand skinned columns segments omega zeta air cone arm rest_down hang rest parent cap drag_diag drag_off bone_joint weights bones }
+    RigIn { class shear strand skinned columns segments omega zeta air cone arm rest_down hang rest parent cap drag_diag drag_off bone_joint weights bones sheet }
     Got { range recipe recipe_gen }
     Said { what part form lives got }
     Cell { at n }

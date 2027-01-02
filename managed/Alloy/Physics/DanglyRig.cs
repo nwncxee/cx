@@ -59,6 +59,8 @@ public sealed partial class DanglyRig
     /// <summary>A Swing authored with at least <c>StrandGive</c> of give: hair, a braid, a tail. Worn, it swings
     /// as a strand off its wearer's body instead of being caged like clothing; placed, it changes nothing.</summary>
     public bool Strand;
+    /// <summary>Of a strand as wide as a cloak, how its cloth lies about its joints (<c>cx_core::alloy::sims::sheet::Shape</c>); empty for any other.</summary>
+    public float[] Sheet = Array.Empty<float>();
 
     public int BoneCount => BoneJoint.Length;
 

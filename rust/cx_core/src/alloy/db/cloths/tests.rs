@@ -57,6 +57,8 @@ pub struct Rigged {
     pub bone_joint: Vec<i32>,
     pub weights: Vec<[f32; 4]>,
     pub bones: Vec<u16>,
+    /// The numbers of its cloth's shape, when it is as wide as a cloak.
+    pub sheet: Vec<f32>,
 }
 
 pub fn many<T: Copy>(v: &[T]) -> Many<T> {
@@ -172,7 +174,7 @@ fn stated(node: i32, (displacement, tightness, period, holds): &(f32, f32, f32, 
         rig: RigIn {
             class: r.class, shear: 0, strand: r.strand.into(), skinned: 1, columns: 1, segments: r.rest.len() as i32 - 1, omega: 6.0, zeta: 0.35, air: 1.0, cone: 1.2, arm: 1.0, rest_down: [0.0, 0.0, -1.0],
             hang: [0.0, 0.0, -1.0], rest: many(&r.rest), parent: many(&r.parent), cap: many(&r.cap), drag_diag: many(&r.drag), drag_off: many(&r.none), bone_joint: many(&r.bone_joint),
-            weights: many(&r.weights), bones: many(&r.bones),
+            weights: many(&r.weights), bones: many(&r.bones), sheet: many(&r.sheet),
         },
     }
 }
@@ -203,7 +205,7 @@ pub fn strip(n: usize) -> Node {
         turn: [0.0, 0.0, 0.0, 1.0], swings: true, uv: vec![[0.5; 2]; 2 * n], hang: Some((0.25, 1.0, 1.0, holds)),
         rig: Some(Rigged {
             class: DANGLY_CLASS_SWING, strand: false, parent: (0..n as i32).map(|k| k - 1).collect(), cap: (0..n).map(|k| if k == 0 { 0.0 } else { 0.5 }).collect(), drag: vec![[0.0, 1.0, 0.0]; n],
-            none: vec![[0.0; 3]; n], bone_joint: (0..n as i32).collect(), weights: vec![[1.0, 0.0, 0.0, 0.0]; 2 * n], bones: (0..2 * n).flat_map(|v| [(v / 2) as u16, 0, 0, 0]).collect(), rest,
+            none: vec![[0.0; 3]; n], bone_joint: (0..n as i32).collect(), weights: vec![[1.0, 0.0, 0.0, 0.0]; 2 * n], bones: (0..2 * n).flat_map(|v| [(v / 2) as u16, 0, 0, 0]).collect(), sheet: vec![], rest,
         }),
         places, ..Node::default()
     }

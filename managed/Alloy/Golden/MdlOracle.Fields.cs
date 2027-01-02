@@ -214,6 +214,7 @@ internal sealed class MdlFields
         Num("Rig.Columns", r.Columns, 1); Num("Rig.Segments", r.Segments, 1); Floats("Rig.JointRest", r.JointRest);
         Many("Rig.JointParent", r.JointParent); Floats("Rig.JointCap", r.JointCap); Floats("Rig.DragDiag", r.DragDiag);
         Floats("Rig.DragOff", r.DragOff); Many("Rig.BoneJoint", r.BoneJoint); Flag("Rig.Shear", r.Shear); Flag("Rig.Strand", r.Strand);
+        Floats("Rig.Sheet", r.Sheet);
         if (r.Skin != null) Skin("Rig.Skin.", r.Skin);
     }
 

@@ -115,7 +115,7 @@ fn dangly_solvers_resist_nan_inf_zero_edges_and_extreme_dt() {
         &p, &rest, &parent, &cap, &diag, &off, &bjoint,
         &mut hdr, &mut sx, &mut sv, &mut pub_x, &mut targ,
         &[], &[], &[], &[], 0, &[], &[], &[], &[], 0,
-        &[], &[], &[], 0, &mut bones,
+        &[], &[], &[], 0, None, &mut bones,
     ));
     // Second call integrates with huge dt (clamped) & tiny strand_knob & NaN point wind -> finite!
     p.dt = 100.0;
@@ -123,7 +123,7 @@ fn dangly_solvers_resist_nan_inf_zero_edges_and_extreme_dt() {
         &p, &rest, &parent, &cap, &diag, &off, &bjoint,
         &mut hdr, &mut sx, &mut sv, &mut pub_x, &mut targ,
         &[], &[], &[], &[], 0, &[], &[], &[], &[], 0,
-        &[], &[], &[], 0, &mut bones,
+        &[], &[], &[], 0, None, &mut bones,
     );
     for v in &sx {
         assert!(v3_finite(*v));
@@ -377,7 +377,7 @@ fn dangly_joints_step_worn_strand_body_count_zero_not_caged_and_topology_acyclic
             &p, &rest, &parent, &cap, &diag, &off, &bjoint,
             &mut hdr, &mut sx, &mut sv, &mut pub_x, &mut targ,
             &[], &[], &[], &[], 0, &[], &[], &[], &[], 0,
-            &[], &[], &[], 0, &mut bones,
+            &[], &[], &[], 0, None, &mut bones,
         ));
         for step in 1..=20 {
             p.time = step as f32 * 0.05;
@@ -385,7 +385,7 @@ fn dangly_joints_step_worn_strand_body_count_zero_not_caged_and_topology_acyclic
                 &p, &rest, &parent, &cap, &diag, &off, &bjoint,
                 &mut hdr, &mut sx, &mut sv, &mut pub_x, &mut targ,
                 &[], &[], &[], &[], 0, &[], &[], &[], &[], 0,
-                &[], &[], &[], 0, &mut bones,
+                &[], &[], &[], 0, None, &mut bones,
             );
         }
         v3_len(v3_sub(sx[1], rest[1]))

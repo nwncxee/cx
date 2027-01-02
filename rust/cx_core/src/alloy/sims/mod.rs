@@ -20,6 +20,8 @@ pub mod cloak;
 pub mod emitter_pool;
 #[cfg(not(verus_keep_ghost))]
 pub mod emitters;
+#[cfg(not(verus_keep_ghost))]
+pub mod sheet;
 pub mod fluid_hull;
 pub mod fluid_water;
 pub mod spill;

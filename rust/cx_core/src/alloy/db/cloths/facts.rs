@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 
 use crate::alloy::db::skins::Many;
 use crate::alloy::db::transforms::{Quat, V3};
+use crate::alloy::sims::sheet::Shape;
 use crate::alloy::sims::{DANGLY_CLASS_STATIC, Vec3F};
 
 /// A node as its file has it, and its mesh, whose numbers are the model's own and lie there for as long as anything in the scene is of it.
@@ -63,6 +64,8 @@ pub struct RigIn {
     pub weights: Many<[f32; 4]>,
     /// Four to a vertex.
     pub bones: Many<u16>,
+    /// The numbers of a [`Shape`], for a strand as wide as a cloak.
+    pub sheet: Many<f32>,
 }
 
 pub struct Rig {
@@ -87,6 +90,8 @@ pub struct Rig {
     pub bone_joint: Box<[i32]>,
     pub weights: Many<[f32; 4]>,
     pub bones: Many<u16>,
+    /// How its cloth lies about its joints, when it is a strand as wide as a cloak.
+    pub sheet: Option<Box<Shape>>,
 }
 
 pub struct Hang {
@@ -195,6 +200,7 @@ impl Rig {
                 bone_joint: r.bone_joint.all().into(),
                 weights: r.weights,
                 bones: r.bones,
+                sheet: Shape::of(r.sheet.all()).map(Box::new),
             }
         }
     }
