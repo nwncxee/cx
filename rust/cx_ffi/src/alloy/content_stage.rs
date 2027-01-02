@@ -72,7 +72,7 @@ fn facts(h: &Half) -> u32 {
         h.no_keyhole,
         h.caps & CX_DEF_AO != 0,
         h.kinds() & 1 != 0,
-        // (the ambient occlusion is the surface's own: a decal writes it like the rest of its material)
+        // (not its ambient occlusion: the decal layer has no room for one, and the surface under the decal has its own)
         h.caps & !CX_DEF_AO != 0,
         h.kinds() & 2 != 0,
         h.kinds() & 4 != 0,
