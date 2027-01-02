@@ -1,6 +1,9 @@
 #version 460 core
 #define CX_FS 1   // #642: gl_FragCoord is in reach for the shadow lib's dither
 #define CX_LIT_MATERIAL 1   // ADR 0026: the light loop folds the material's own lobe in (CxLoopSpec)
+#ifndef CX_GLASS
+#define CX_STRANDS_LIT 1    // ...and the bands of a surface made of strands (cx_strand)
+#endif
 #define CX_SUN_SOFT 1   // CX-49: the LIT surface is the one sun receiver that takes the blocker search + disc
 #define CX_SKY_VIEW 1   // CX-290: ...and the one that scales the area ambient by the sky its point can see
 in vec2 vUV;

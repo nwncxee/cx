@@ -262,11 +262,11 @@ uniform vec4 uMaterial;
 // by cx_material.glsl from the fragment's own material; only the lit stage defines CX_LIT_MATERIAL.
 vec3 CxLoopSpec(float lobe, vec3 N, vec3 V, vec3 L, float spread);
 #define CX_LOOP_SPEC(lobe, N, V, L, spread) CxLoopSpec(lobe, N, V, L, spread)
-vec3 CxLoopSpecH(float lobe, float NoH, float NoL, float NoV, float VoH, float fv, float spread);
-#define CX_LOOP_SPEC_H(lobe, NoH, NoL, NoV, VoH, fv, spread) CxLoopSpecH(lobe, NoH, NoL, NoV, VoH, fv, spread)
+vec3 CxLoopSpecH(float lobe, vec3 H, float NoH, float NoL, float NoV, float VoH, float fv, float spread);
+#define CX_LOOP_SPEC_H(lobe, H, NoH, NoL, NoV, VoH, fv, spread) CxLoopSpecH(lobe, H, NoH, NoL, NoV, VoH, fv, spread)
 #else
 #define CX_LOOP_SPEC(lobe, N, V, L, spread) vec3(lobe)
-#define CX_LOOP_SPEC_H(lobe, NoH, NoL, NoV, VoH, fv, spread) vec3(lobe)
+#define CX_LOOP_SPEC_H(lobe, H, NoH, NoL, NoV, VoH, fv, spread) vec3(lobe)
 #endif
 
 // Karis 2013 ("Real Shading in UE4", the sphere-light normalisation): a light is not a point. It is the
@@ -651,7 +651,7 @@ vec3 CxClusteredLightLm(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float on
         float fv = CxFresnel(VoH);
         float NoL = clamp(ndlRaw, 0.0, 1.0);
         float lobe = CxSpecLobeH(NoH, NoL, fv, rough, specularity, spread);
-        vec3 spc = dif * CX_LOOP_SPEC_H(lobe, NoH, NoL, NoV, VoH, fv, spread);
+        vec3 spc = dif * CX_LOOP_SPEC_H(lobe, H, NoH, NoL, NoV, VoH, fv, spread);
         vec3 unsh = CxPointDiffuse(c, att, ndlRaw, ndl);
         float lum = dot(abs(cLin), vec3(0.2126, 0.7152, 0.0722));
         if (slot < 0 || capN <= 0 || att * relW * lum < 0.002) { acc += unsh; spec += spc; continue; }
@@ -871,7 +871,7 @@ vec3 CxClusteredLightLm(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float on
             float fv = CxFresnel(VoH);
             float NoL = clamp(ndlRaw, 0.0, 1.0);
             float lobe = CxSpecLobeH(NoH, NoL, fv, rough, specularity, spread);
-            spc = dif * CX_LOOP_SPEC_H(lobe, NoH, NoL, NoV, VoH, fv, spread);
+            spc = dif * CX_LOOP_SPEC_H(lobe, H, NoH, NoL, NoV, VoH, fv, spread);
         }
         if (slot < 0 || capN <= 0) { acc += unsh; spec += spc; continue; }
         float lum = dot(abs(cLin), vec3(0.2126, 0.7152, 0.0722));

@@ -15,6 +15,34 @@
         aaKernel = max(aaKernel, CxSpecAAKernel(N));
         rough = sqrt(min(rough * rough + aaKernel, 1.0));
     }
+#ifdef CX_STRANDS_LIT
+    // hair or thread: bands across the strands take the round highlight's place by this much (cx_strand)
+    CxGbStrand strand = CxGbStrand(vec3(0.0), 0.0, 1.0, 0.0);
+#ifdef CX_CONTENT_STRAND
+    if (uMaterial.x > 0.5) strand.strength = CxGbStrandShare(cxStrandStrength, CX_GB_STRAND_SHARE);
+    if (strand.strength > 0.0)
+    {
+        strand.dir = CxStrandAlong(N, CxFaceNormal(vNrm, true), vTan, dp1, dp2, du1, du2, radians(cxStrandAngle));
+        if (strand.dir == vec3(0.0)) strand.strength = 0.0;   // a surface with no texture coordinates has no way for them to run
+    }
+    if (strand.strength > 0.0)
+    {
+        float sp = clamp(cxStrandRoughness, CX_GB_STRAND_SMOOTH, 1.0);
+        strand.rough = sp * sp;
+        // a band is as thin as any highlight: it takes the same specular AA
+        if (uMaterial.z > 0.5) strand.rough = sqrt(min(strand.rough * strand.rough + aaKernel, 1.0));
+        strand.second = CxGbStrandShare(cxStrandSecond, CX_GB_STRAND_SECOND);
+        if (strand.second > 0.0)
+        {
+            // a strand light goes through is no metal: its reflectance is one number, which leaves the G-buffer's colour
+            // words to the second band
+            spec = max(F0.r, max(F0.g, F0.b)); specColor = vec3(1.0); F0 = vec3(spec);
+        }
+        // strands smear what they mirror along their bands, so no lamp's mirror image is left in them (CxGlossy)
+        rough = mix(rough, max(rough, uLightOcc.y), strand.strength);
+    }
+#endif
+#endif
     cxCoat = 0.0; cxCoatRough = 0.0;
 #ifdef CX_GLASS
     cxSheen = vec3(0.0); cxSheenRough = 0.0;   // glass has neither layer: their words of the record are its own
@@ -24,6 +52,9 @@
     CxSheenOf(ownSheen, cxSheen, cxSheenRough);
 #else
     CxSheenOf(d.ext1, cxSheen, cxSheenRough);
+#endif
+#ifdef CX_STRANDS_LIT
+    if (strand.strength > 0.0) { cxSheen = vec3(0.0); cxSheenRough = 0.0; }   // a pixel is one kind (cx_gbuf)
 #endif
     vec3 msc = vec3(1.0);
     if (uMaterial.x > 0.5)
@@ -57,6 +88,13 @@
     cxF0 = F0; cxSpec = spec;
     cxHasSpecLayer = cxCoat > 0.0 || cxSheenRough > 0.0;
     cxSpecScale = CxSpecScaleOf(uMaterial.x > 0.5 ? F0 : specColor, NoV, rough, cxCoat);
+#ifdef CX_STRANDS_LIT
+    if (strand.strength > 0.0)
+    {
+        CxStrandSet(strand.dir, strand.strength, strand.rough, clamp(base, 0.0, 1.0) * strand.second, NoV);
+        cxHasSpecLayer = true;
+    }
+#endif
     // the diffuse share: the engine's 1 - fEnvironmentSpecularity (inc_lighting.shd:549, :603-609), the
     // specularity raised toward 1 by the view Fresnel and pulled back by sqrt(roughness); a physical metal has
     // none at all. The max() keeps a dielectric at 0.96 and still lets the wet splice's specularity take its share.
@@ -107,7 +145,11 @@
     // CX-188: a fragment lying on a surface the deferred walk already lit (a floor decal) takes that walk's answer
     bool fromRec = false;
     float owe = 0.0;
+#ifdef CX_STRANDS_LIT
+    if (uLightRecOn != 0 && uCapture == 0 && strand.strength <= 0.0)   // the record's highlight is the scalp's, not the hair's over it
+#else
     if (uLightRecOn != 0 && uCapture == 0)
+#endif
     {
         fromRec = CxLightRecRead(texelFetch(uLightRec, ivec2(gl_FragCoord.xy), 0), vDepth, baked, point, pointSpec, owe);
         if (fromRec) lmSub = vec3(0.0, owe, 0.0);
@@ -143,7 +185,7 @@
         // ...and a film's coat took each one's own image in CxFilmStatics below, so the pages' lobe leaves it out
         float lmLobe = CxSpecLobe(N, V, lmDir, rough, spec);
         vec3 lmSpec = lm * lmDirLen * (1.0 - CxGlossW(rough)) * (wxFilm > 0.0 && cxCoat > 0.0 && uCapture != 2
-                      ? CxLoopSpecBase(lmLobe, N, V, lmDir) : CxLoopSpec(lmLobe, N, V, lmDir));
+                      ? CxLoopSpecBase(lmLobe, N, V, lmDir, 0.0) : CxLoopSpec(lmLobe, N, V, lmDir));
         pointSpec += lmSpec;
 #ifdef CX_DEFERRED
         gLmSpec = lmSpec;

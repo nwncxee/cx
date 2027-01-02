@@ -53,13 +53,16 @@ fn a_map_a_stage_cuts_on_reads_white_where_none_is_bound() {
 /// The G-buffer keeps its last target for a sheen a pixel has of its own, and not for a coat, which G0 holds already.
 #[test]
 fn a_stage_says_which_layers_it_sets() {
-    const ENV: &str = "vec3 cxSheenColor;\nfloat cxClearcoat;\n#define CX_LAYERS 1\n";
+    const ENV: &str = "vec3 cxSheenColor;\nfloat cxClearcoat;\n#define CX_LAYERS 1\nfloat cxStrandSecond;\n#define CX_STRANDS 1\n";
     const SET: &str = "#ifdef CX_LAYERS\n    cxSheenColor = vec3(1.0);\n#else\n    FragmentColor.r = 0.5;\n#endif\n";
     let sheen = half_in(ENV, SET, "");
     assert!(sheen.host.contains("#define CX_CONTENT_SHEEN 1\n") && !sheen.host.contains("CX_CONTENT_COAT"), "{}", sheen.host);
     assert!(sheen.kinds() == kind::bit(kind::CLOTH) && !sheen.forward_only() && !sheen.host.contains("FragmentColor.r = 0.5;"), "{}", sheen.host);
     let coat = half_in(ENV, "    cxClearcoat = 1.0;\n", "");
     assert!(coat.host.contains("#define CX_CONTENT_COAT 1\n") && coat.caps != 0 && coat.kinds() == 0, "{}", coat.host);
+    let strand = half_in(ENV, "    cxStrandSecond = 1.0;\n", "");
+    assert!(strand.host.contains("#define CX_CONTENT_STRAND 1\n") && strand.kinds() == kind::bit(kind::STRAND), "{}", strand.host);
+    assert!(!strand.host.contains("CX_CONTENT_SHEEN") && !strand.host.contains("CX_CONTENT_COAT"), "{}", strand.host);
     for (env, ahead) in [("", SET), (ENV, "")] {
         let h = half_in(env, ahead, "");
         assert!(h.caps == 0 && h.kinds() == 0 && !h.host.contains("CX_CONTENT_SHEEN"), "{}", h.host);

@@ -7,6 +7,7 @@ layout(local_size_x = 16, local_size_y = 16) in;
 
 #define CX_NO_SYNTH 1
 #define CX_LIT_MATERIAL 1
+#define CX_STRANDS_LIT 1
 #define CX_SUN_SOFT 1
 
 vec2 cxPixel;
@@ -76,12 +77,14 @@ void main()
         vec3 V = normalize(uEyePos - worldPos);
         cxModern = (g.flags & CX_GB_STOCKLOBE) != 0u ? 0.0 : 1.0;
         cxFresnel = g.fresnel;
+        uint own = uLayers.x != 0 ? texelFetch(uGb3, p, 0).r : CX_GB_LAYER_NONE;
+        vec3 tint = CxGbStrandTint(own, g.spec, g.specC);
         cxSpecScale = CxSpecScaleOf(g.specC, max(dot(g.N, V), 0.0), g.rough, g.coat);
         cxF0 = g.specC; cxSpec = g.spec;
         cxCoat = g.coat; cxCoatRough = g.coatRough;
-        vec4 sheen = uDraw[g.slot].ext1;
-        if (uLayers.x != 0) sheen = CxGbClothOf(texelFetch(uGb3, p, 0).r, sheen);
-        CxSheenOf(sheen, cxSheen, cxSheenRough);
+        CxSheenOf(CxGbClothOf(own, uDraw[g.slot].ext1), cxSheen, cxSheenRough);
+        CxGbStrand strand = CxGbStrandOf(own, g0.x);
+        if (strand.strength > 0.0) CxStrandSet(strand.dir, strand.strength, strand.rough, tint, max(dot(g.N, V), 0.0));
         sunSpec = sunSpecIn * CxLoopSpec(CxSpecLobe(g.N, V, uAreaDir, g.rough, g.spec), g.N, V, uAreaDir);
     }
 

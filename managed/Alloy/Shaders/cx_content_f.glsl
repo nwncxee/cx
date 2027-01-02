@@ -240,6 +240,14 @@ float cxSheenRoughness = 0.5;
 float cxClearcoat = 0.0;
 float cxClearcoatRoughness = 0.15;
 #define CX_LAYERS 1
+// ...and strands, hair or thread, which a stage may set likewise under #ifdef CX_STRANDS: how far bands across them take the
+// round highlight's place, how rough the bands are, which way the strands run, in degrees from the texture's u axis toward
+// its v axis, and the strength of the second band, which takes the surface's colour. A surface with strands has no sheen.
+float cxStrandStrength = 0.0;
+float cxStrandRoughness = 0.35;
+float cxStrandAngle = 0.0;
+float cxStrandSecond = 0.0;
+#define CX_STRANDS 1
 
 // ---- helpers the macros above use
 int CxConBound(int bit) { return (int(uDraw[vDraw].pbr.w) & bit) != 0 ? 1 : 0; }

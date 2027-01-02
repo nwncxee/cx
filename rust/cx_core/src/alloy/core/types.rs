@@ -77,6 +77,13 @@ pub const CX_CAPS: &[CxCap] = &[
     CxCap { name: "CX_AO", globals: &["cxAo"], define: "AO", seed: "cxAo = CxHostAo;", kind: kind::NONE },
     CxCap { name: "CX_LAYERS", globals: &["cxSheenColor", "cxSheenRoughness"], define: "SHEEN", seed: "", kind: kind::CLOTH },
     CxCap { name: "CX_LAYERS", globals: &["cxClearcoat", "cxClearcoatRoughness"], define: "COAT", seed: "", kind: kind::NONE },
+    CxCap {
+        name: "CX_STRANDS",
+        globals: &["cxStrandStrength", "cxStrandRoughness", "cxStrandAngle", "cxStrandSecond"],
+        define: "STRAND",
+        seed: "",
+        kind: kind::STRAND,
+    },
 ];
 
 /// The bits of [`CX_CAPS`]' first rows, which code names.

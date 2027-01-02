@@ -226,6 +226,7 @@
         g.coat = cxCoat; g.coatRough = cxCoatRough;
         // the reader rebuilds cxSpecScale and fetches the sheen by slot (cx_gbuf)
         g.specC = uMaterial.x > 0.5 ? cxF0 : specColor; g.slot = vDraw;
+        if (strand.second > 0.0) g.specC = clamp(base, 0.0, 1.0);   // the second band's colour (CxGbStrandTint)
         // the ghost divide, applied to specLight just above: vanilla pre-divides the specular by the alpha it
         // is about to be blended by, so everything reaching the pixel THROUGH specLight carries it
         float ghost = partA < 1.0 && partA > 0.001 ? max(partA, 0.1) : 1.0;
@@ -260,7 +261,8 @@
         if (ownSheen != sheenWas) cxGbLayer = CxGbClothPack(ownSheen.rgb, ownSheen.a);
 #endif
         uint mark = CxGbMark(d.ext1);
-        if (mark != CX_GB_LAYER_NONE) cxGbLayer = CxGbMarkPack(mark, d.ext1.xyz);
+        if (mark == CX_GB_LAYER_SKIN) cxGbLayer = CxGbMarkPack(mark, d.ext1.xyz);
+        if (strand.strength > 0.0) cxGbLayer = CxGbStrandPack(CxGbNormalPack(g.N), strand);   // strands go before skin, and skin before cloth
 #endif
         CxGbufWrite(g);
     }

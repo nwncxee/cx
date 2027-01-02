@@ -112,6 +112,35 @@ The four sheen and clear coat parameters cover the whole material. A custom frag
 
 Keep the `#ifdef`: the stock client and older CX versions do not know these names. The full rules are in [`docs/shader-overrides.md`](https://github.com/nwncxee/cx/blob/main/docs/shader-overrides.md).
 
+### Hair and satin
+
+Hair and satin shine in bands that run across their strands, not in a round spot. A custom fragment shader can give any part of a material that highlight, before `ApplyStandardShader()`.
+
+Satin on a masked panel, one band:
+
+```glsl
+#ifdef CX_STRANDS
+    cxStrandStrength = mask.r;      // 0 keeps today's highlight, 1 is all bands
+    cxStrandRoughness = 0.45;
+    cxStrandAngle = 0.0;            // degrees in the texture: 0 along u, 90 along v
+#endif
+    ApplyStandardShader();
+```
+
+Hair, with the second band in the hair's own colour:
+
+```glsl
+#ifdef CX_STRANDS
+    cxStrandStrength = 1.0;
+    cxStrandRoughness = 0.35;
+    cxStrandAngle = 270.0;          // from the roots at the top of the texture down to the tips
+    cxStrandSecond = 1.0;
+#endif
+    ApplyStandardShader();
+```
+
+The bands are as bright as the material's `Specularity`, so raise that if the hair looks dull. They work with `NWN_ALPHA_MODE 2` and with two-sided cards. The inventory figure keeps the round highlight. The full rules are in [`docs/shader-overrides.md`](https://github.com/nwncxee/cx/blob/main/docs/shader-overrides.md).
+
 ### Combining `Cx*` factors with `CxOrm`
 
 Declaring `CxMetallic`, `CxRoughness`, or `CxOrm 1` marks a material as **physical PBR**, so its `Cx*` values win over stock ones under Alloy (keep stock parameters alongside them for vanilla players). Factors multiply the corresponding channel of `texture11` (R occlusion, G roughness, B metalness); a factor with no map or a map with no factor works on its own.

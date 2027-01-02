@@ -434,7 +434,7 @@ works out its own colour calls it after it has both. Where the engine would ligh
 A pair whose statements after the call change the colour, or one that reads the engine's per-light arrays, draws forward only:
 the deferred path has no lit colour to give it. Statements that only set the alpha and discard on it do not count, and
 neither does the hand-off `gl_FragColor = FragmentColor;`, so such a pair stays deferred. These facts are read off the
-branch Alloy compiles: a conditional on `CX_ALLOY` or a capability macro (`CX_SELFILLUM`, `CX_LAYERS`) alone (`#ifdef`,
+branch Alloy compiles: a conditional on `CX_ALLOY` or a capability macro (`CX_SELFILLUM`, `CX_LAYERS`, `CX_STRANDS`) alone (`#ifdef`,
 `#ifndef`, `#if defined(...)`, `#if !defined(...)`, with their `#else`, `#elif` and nesting) counts only its CX side,
 so an edit after the call under `#ifndef CX_ALLOY` keeps the deferred twin. Any other conditional counts both ways,
 which is how an older build reads a capability it does not have. The alpha you leave in
@@ -533,6 +533,39 @@ parameter's default, so a stage changes the pixels it means to and leaves the re
 - Deferred, a sheen the stage changed keeps 5 bits a channel and 7 bits of roughness in the G-buffer. One it left alone is
   read off the material whole.
 - A stage that names none of the four compiles to the program it had before.
+
+**Strands.** Hair, satin and brushed thread do not shine in a round spot but in bands across their strands. A fragment half
+gives the pixels it picks such a highlight under `#ifdef CX_STRANDS`, ahead of `ApplyStandardShader()`:
+
+| Global | Range | Starts at | What it is |
+| --- | --- | --- | --- |
+| `float cxStrandStrength` | 0..1 | 0 | how far the bands take the round highlight's place; 0 is the highlight the surface has today |
+| `float cxStrandRoughness` | 0.25..1, perceptual | 0.35 | how wide the bands are |
+| `float cxStrandAngle` | degrees | 0 | which way the strands run in the texture: 0 along u, 90 along v |
+| `float cxStrandSecond` | 0..1 | 0 | the second band, in the surface's own colour: 1 for hair, 0 for satin |
+
+```glsl
+#ifdef CX_STRANDS
+    vec4 mask = texture(texUnit7, vTexCoords);   // the .mtr's texture7: r = satin
+    cxStrandStrength = mask.r;
+    cxStrandAngle = 90.0;                        // the weave's shiny threads run up the texture
+#endif
+    ApplyStandardShader();
+```
+
+- The second band lies a little to the side the strands come from. Hair runs from its root to its tip, so give the angle the
+  texture goes that way in: 270 where the roots are at the top of it. Half a turn more puts the band on the other side.
+- How bright the bands are is the surface's own `Specularity`, as it is for the round highlight. The second one also takes the
+  colour of the surface, so it is strong on blond hair and hardly there on black.
+- A normal map that tips the surface along its strands moves the bands, which breaks them up as real hair does.
+- The direction comes from the mesh's tangents, or from its texture coordinates where it has none. A surface with no texture
+  coordinates keeps its round highlight.
+- A pixel has strands or a sheen, not both: strands of any strength switch its sheen off. The clear coat and standing water
+  lie over either.
+- It is the lights' highlight alone: what the surface reflects of its surroundings stays as it was. Strands need the modern
+  lighting model (`light.brdf`). Glass and GUI parts, the character sheet's figure among them, have none and keep the round highlight.
+- It works on opaque, cut out, blended and `NWN_ALPHA_MODE 2` surfaces, and on both sides of a two-sided one. Deferred, the
+  G-buffer keeps the angle in steps of 0.7 degrees and the strength in steps of a 15th.
 
 "View space" is world space with the eye at the origin, so `normalize(vPosView)` is the view direction and
 `m_view_inv * vPosView` is the world position, as they are in the engine. The full map is `cx_content_f.glsl`,

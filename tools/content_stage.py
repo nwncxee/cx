@@ -240,7 +240,8 @@ CX_CAPS = (("CX_ALLOY", (), "", ""),
            ("CX_SELFILLUM", ("cxSelfIllum",), "SELFILLUM", "cxSelfIllum = vec3(0.0);"),
            ("CX_AO", ("cxAo",), "AO", "cxAo = CxHostAo;"),
            ("CX_LAYERS", ("cxSheenColor", "cxSheenRoughness"), "SHEEN", ""),
-           ("CX_LAYERS", ("cxClearcoat", "cxClearcoatRoughness"), "COAT", ""))
+           ("CX_LAYERS", ("cxClearcoat", "cxClearcoatRoughness"), "COAT", ""),
+           ("CX_STRANDS", ("cxStrandStrength", "cxStrandRoughness", "cxStrandAngle", "cxStrandSecond"), "STRAND", ""))
 CX_NAMES = tuple(dict.fromkeys(c[0] for c in CX_CAPS))
 CX_NAME_ALT = "(" + "|".join(CX_NAMES) + ")"
 ALLOY_NAME = re.compile(r"^\s+" + CX_NAME_ALT + r"\s*(?://.*|/\*.*)?$")
@@ -1660,6 +1661,12 @@ FIXTURE = {
                      "        cxSheenColor = vec3(1.0, 0.25, 0.0);\n        cxSheenRoughness = 0.5;\n"
                      "        cxClearcoat = 0.8;\n        cxClearcoatRoughness = 0.2;\n    }\n#else\n    FragmentColor.rgb *= 0.5;\n#endif\n"
                      "    ApplyStandardShader();\n    gl_FragColor = FragmentColor;\n}\n"),
+    # hair on one half of the surface, and the colour stock has where a build has no strands
+    "cx_fixstrands": ('#define SHADER_TYPE 2\n#define LIGHTING 1\n#include "inc_standard"\nvoid main()\n{\n    FragmentColor = vec4(1.0);\n'
+                      "    SetupStandardShaderInputs();\n#ifdef CX_STRANDS\n    if (vTexCoords.x < 0.5)\n    {\n"
+                      "        cxStrandStrength = 1.0;\n        cxStrandRoughness = 0.4;\n"
+                      "        cxStrandAngle = 90.0;\n        cxStrandSecond = 0.5;\n    }\n#else\n    FragmentColor.rgb *= 0.5;\n#endif\n"
+                      "    ApplyStandardShader();\n    gl_FragColor = FragmentColor;\n}\n"),
     "cx_fixglowpost": ('#include "inc_standard"\nuniform vec4 slotM;\nvoid main()\n{\n    FragmentColor = vec4(1.0);\n'
                        "    SetupStandardShaderInputs();\n    vec3 display = RevertColorSpace(FragmentColor.rgb);\n    ApplyStandardShader();\n"
                        "    FragmentColor.a = 1.0;\n    FragmentColor.rgb += display * max(slotM.w, 0.0);\n    gl_FragColor = FragmentColor;\n}\n"),
@@ -1956,14 +1963,16 @@ def selfcheck(env_fs, env_vs, defs, vanfs, std_fs, std_vs, lit_vs, env_sky_fs=No
        or "cxSelfIllum = ApplyColorSpace(display * slotM.w);" not in glow.host or "+= display" in glow.host \
        or "cxHoist_display" in glow.host:
         bad.append(f"a glow under CX_ALLOY ahead of the call, its stock add guarded out after it: {glow.refused or 'not deferred with its term'}")
-    layers = translate("cx_fixlayers", True, FIXTURE.get, env_fs, defs, vanfs, std_fs, "")
-    if layers.refused or layers.forward_only() or layers.caps != {"SHEEN", "COAT"} or "#define CX_CONTENT_SHEEN 1" not in layers.host \
-       or "#define CX_CONTENT_COAT 1" not in layers.host or "FragmentColor.rgb *= 0.5;" in layers.host:
-        bad.append(f"a sheen and a coat set under CX_LAYERS: {layers.refused or 'the wrong branch, or a program that is not told'}")
-    old_env = re.sub(r"vec3 cxSheenColor.*?#define CX_LAYERS 1\n", "", env_fs, flags=re.S)
-    old = translate("cx_fixlayers", True, FIXTURE.get, old_env, defs, vanfs, std_fs, "")
-    if len(old_env) >= len(env_fs) or old.refused or old.caps or "FragmentColor.rgb *= 0.5;" not in old.host:
-        bad.append("under an environment override with no CX_LAYERS, a stage guarded on it loses its stock branch or is asked for a layer")
+    for name, macro, first, tells in (("cx_fixlayers", "CX_LAYERS", "vec3 cxSheenColor", {"SHEEN", "COAT"}),
+                                      ("cx_fixstrands", "CX_STRANDS", "float cxStrandStrength", {"STRAND"})):
+        own = translate(name, True, FIXTURE.get, env_fs, defs, vanfs, std_fs, "")
+        if own.refused or own.forward_only() or own.caps != tells or "FragmentColor.rgb *= 0.5;" in own.host \
+           or any(f"#define CX_CONTENT_{t} 1" not in own.host for t in tells):
+            bad.append(f"what {name} sets under {macro}: {own.refused or 'the wrong branch, or a program that is not told'}")
+        old_env = re.sub(first + r".*?#define " + macro + r" 1\n", "", env_fs, flags=re.S)
+        old = translate(name, True, FIXTURE.get, old_env, defs, vanfs, std_fs, "")
+        if len(old_env) >= len(env_fs) or old.refused or old.caps or "FragmentColor.rgb *= 0.5;" not in old.host:
+            bad.append(f"under an environment override with no {macro}, {name} loses its stock branch or is asked for a layer")
     unguarded = translate("cx_fixglowpost", True, FIXTURE.get, env_fs, defs, vanfs, std_fs, "")
     if unguarded.refused or not unguarded.forward_only() or unguarded.self_illum or "CX_CONTENT_SELFILLUM" in unguarded.host \
        or "    cxSelfIllum = vec3(0.0);\n    fEnvMapLevel" in unguarded.host:
