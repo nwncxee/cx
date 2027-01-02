@@ -72,10 +72,36 @@ struct Joint {
     end: usize,
 }
 
+/// Eight joints side by side, for a face is asked of all of them: where each is and its root, and how far from that it may come, with the box of it.
+/// A place that no joint has, or one that does not reach, has a box of no numbers, which nothing touches.
+#[derive(Clone, Copy)]
+struct Eight {
+    at: [[f32; 8]; 3],
+    root: [[f32; 8]; 3],
+    r: [f32; 8],
+    lo: [[f32; 8]; 3],
+    hi: [[f32; 8]; 3],
+}
+
+impl Eight {
+    const NONE: Self = Self { at: [[0.0; 8]; 3], root: [[0.0; 8]; 3], r: [0.0; 8], lo: [[f32::NAN; 8]; 3], hi: [[f32::NAN; 8]; 3] };
+
+    /// How far each hangs in front of the plane `n`, `d` of a face in the box from `lo` to `hi`, and no number for one that is behind it or does not reach it.
+    #[inline(always)]
+    fn before(&self, n: V3, d: f32, lo: V3, hi: V3) -> [f32; 8] {
+        core::array::from_fn(|i| {
+            let far = abs(dot(n, [0, 1, 2].map(|k| self.root[k][i])) + d) > self.r[i];
+            let met = (0..3).fold(true, |met, k| met & (lo[k] <= self.hi[k][i]) & (hi[k] >= self.lo[k][i]));
+            let s = dot(n, [0, 1, 2].map(|k| self.at[k][i])) + d;
+            if !far & met & !(s < 0.0) { s } else { f32::NAN }
+        })
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct Face {
     plane: Vec4F,
-    edges: [Vec4F; 3],
+    corners: [V3; 3],
     key: f32,
     keep: i32,
 }
@@ -88,9 +114,12 @@ struct Pair {
     room: f32,
 }
 
+const EIGHTS: usize = DANGLY_MAX_JOINTS.div_ceil(8);
+
 /// A search, with room for one at a time.
 pub struct Near {
     joints: [Joint; DANGLY_MAX_JOINTS],
+    eights: [Eight; EIGHTS],
     nj: usize,
     /// The vertices, those of each joint together.
     verts: Box<[V3]>,
@@ -111,6 +140,7 @@ impl Default for Near {
     fn default() -> Self {
         Self {
             joints: [Joint::default(); DANGLY_MAX_JOINTS],
+            eights: [Eight::NONE; EIGHTS],
             nj: 0,
             verts: vec![[0.0; 3]; VERTS].into(),
             faces: vec![Face::default(); FACES].into(),
@@ -155,6 +185,16 @@ fn edge(n: V3, a: V3, b: V3) -> Vec4F {
     Vec4F { x: m[0], y: m[1], z: m[2], w: -dot(m, a) }
 }
 
+/// The bits that are set, from the lowest on.
+#[inline(always)]
+fn each(mut of: u32) -> impl Iterator<Item = usize> {
+    core::iter::from_fn(move || {
+        let at = of.trailing_zeros();
+        of &= of.wrapping_sub(1);
+        (at < u32::BITS).then_some(at as usize)
+    })
+}
+
 impl Near {
     /// Begins a search for `c`, which hangs at `world`. False when nothing of it moves.
     pub fn begin(&mut self, c: &Hangs, world: &Mat) -> bool {
@@ -182,6 +222,18 @@ impl Near {
             return false;
         }
         self.nj = nj;
+        self.eights = [Eight::NONE; EIGHTS];
+        for (j, joint) in self.joints[..nj].iter().enumerate() {
+            let (eight, i) = (&mut self.eights[j / 8], j % 8);
+            let r = joint.reach + SKIN + DANGLY_COLLIDER_EDGE_SLACK;
+            eight.r[i] = r;
+            for k in 0..3 {
+                (eight.at[k][i], eight.root[k][i]) = (joint.at[k], joint.root[k]);
+                if joint.reach > 0.0 {
+                    (eight.lo[k][i], eight.hi[k][i]) = (joint.root[k] - r, joint.root[k] + r);
+                }
+            }
+        }
         self.carried(c, world);
         true
     }
@@ -243,38 +295,27 @@ impl Near {
             return;
         }
         // (none for a joint that does not mind it)
-        let mut near = [f32::NAN; DANGLY_MAX_JOINTS];
-        let mut any = false;
-        for (near, j) in near.iter_mut().zip(&self.joints[..self.nj]) {
-            if !(j.reach > 0.0) {
-                continue;
-            }
-            let r = j.reach + SKIN + DANGLY_COLLIDER_EDGE_SLACK;
-            if abs(dot(n, j.root) + d) > r || !touch(lo, hi, j.root.map(|v| v - r), j.root.map(|v| v + r)) {
-                continue;
-            }
-            let s = dot(n, j.at) + d;
-            if !(s < 0.0) {
-                *near = s;
-                any = true;
-            }
+        let mut near = [[f32::NAN; 8]; EIGHTS];
+        let mut minds = 0u32;
+        for (k, (near, eight)) in near.iter_mut().zip(&self.eights[..self.nj.div_ceil(8)]).enumerate() {
+            *near = eight.before(n, d, lo, hi);
+            minds |= (0..8).fold(0, |all, i| all | u32::from(!near[i].is_nan()) << i) << (8 * k);
         }
-        if !any {
+        if minds == 0 {
             return;
         }
-        for (near, j) in near.iter_mut().zip(&self.joints[..self.nj]) {
-            if near.is_nan() {
-                continue;
-            }
-            for &v in &self.verts[j.first..j.end] {
+        let near = near.as_flattened_mut();
+        for j in each(minds) {
+            let Joint { first, end, .. } = self.joints[j];
+            for &v in &self.verts[first..end] {
                 let s = dot(n, v) + d;
-                if s >= -REST_SLOP && s < *near {
-                    *near = s;
+                if s >= -REST_SLOP && s < near[j] {
+                    near[j] = s;
                 }
             }
         }
         let (mut f, mut key) = (None, f32::MAX);
-        for j in (0..self.nj).filter(|&j| !near[j].is_nan()) {
+        for j in each(minds) {
             let f = match f {
                 Some(f) => f,
                 None if self.faces_n >= FACES => {
@@ -282,7 +323,7 @@ impl Near {
                     return;
                 }
                 None => {
-                    self.faces[self.faces_n] = Face { plane: Vec4F { x: n[0], y: n[1], z: n[2], w: d }, edges: [edge(n, a, b), edge(n, b, c), edge(n, c, a)], ..Face::default() };
+                    self.faces[self.faces_n] = Face { plane: Vec4F { x: n[0], y: n[1], z: n[2], w: d }, corners: [a, b, c], ..Face::default() };
                     self.faces_n += 1;
                     *f.insert(self.faces_n - 1)
                 }
@@ -320,9 +361,10 @@ impl Near {
         }
         for face in &self.faces[..found] {
             let Ok(k) = usize::try_from(face.keep) else { continue };
+            let ([a, b, c], n) = (face.corners, [face.plane.x, face.plane.y, face.plane.z]);
             to.plane[k] = face.plane;
-            for (edges, &edge) in to.edges.iter_mut().zip(&face.edges) {
-                edges[k] = edge;
+            for (edges, (from, to)) in to.edges.iter_mut().zip([(a, b), (b, c), (c, a)]) {
+                edges[k] = edge(n, from, to);
             }
         }
         to.faces = nf as i32;
