@@ -46,4 +46,12 @@ float CxWetOpenShape(float open, vec2 worldXY, float breakup)
     float n = CxWxEdgeNoise(worldXY * CX_WX_EDGE_FREQ) - 0.5;
     return clamp(smoothstep(0.15, 0.85, open + n * breakup * 4.0 * open * (1.0 - open)), 0.0, 1.0);
 }
+
+/// Evaluates one bimodal texel <c>(d_top, d_bot, f_open)</c> at compare depth <c>ref</c>.
+float CxSnowFieldEval(vec4 q, float ref, float softZ)
+{
+    float belowTop = smoothstep(q.x - softZ, q.x + softZ, ref);
+    float belowBot = smoothstep(q.y - softZ, q.y + softZ, ref);
+    return mix(mix(1.0, q.z, belowTop), 0.0, belowBot);
+}
 #endif

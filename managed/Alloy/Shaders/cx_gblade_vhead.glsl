@@ -6,7 +6,7 @@
 // pass's: two programs over this one text, so the clip position must come out bit-identical from both
 invariant gl_Position;
 layout(location = 2) in vec4 iPos;      // xyz world root, w facing (radians about Z)
-layout(location = 3) in vec4 iParam;    // x height, y material*4 + cell, z what the patch it grows in is like 0..1, w bend
+layout(location = 3) in vec4 iParam;    // x height, y material*4 + cell plus the metres of snow it stands in, z what the patch it grows in is like 0..1, w bend
 layout(location = 4) in vec4 iNrm;      // xyz the ground's normal, w fade (1 = whole, 0 = the ground's colour)
 #include "cx_featdecl.glsl"
 #include "cx_keyfogdecl.glsl"

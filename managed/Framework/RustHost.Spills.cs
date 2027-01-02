@@ -124,7 +124,7 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] private static extern void cxrs_spill_wash(uint i, float dt);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] private static extern byte cxrs_spill_page(CxSpillHead* head, ulong* cells, uint n);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] private static extern uint cxrs_spill_drops(CxSpillDrop* into, uint n);
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] private static extern uint cxrs_spill_view(Matrix4x4* vp, Vector3* eye, Vector2* depth, Vector2* size, CxSpillHead* heads, CxSpillPush* to, uint n);
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] private static extern uint cxrs_spill_view(Matrix4x4* vp, Vector3* eye, Vector2* depth, Vector2* size, CxSpillHead* heads, CxSpillPush* to, uint n, float snow);
 
     /// <summary>Read <c>cx_fluids.2da</c>, empty for none: how many models it names.</summary>
     public static int SpillTable(ReadOnlySpan<byte> bytes) { fixed (byte* p = bytes) return cxrs_spill_table(p, (uint)bytes.Length); }
@@ -251,12 +251,13 @@ public static unsafe partial class RustHost
     /// <summary>The parcels in the air: how many <paramref name="into"/> took.</summary>
     public static int SpillDrops(Span<CxSpillDrop> into) { fixed (CxSpillDrop* p = into) return (int)cxrs_spill_drops(p, (uint)into.Length); }
 
-    /// <summary>The dispatches of the pages on the screen: how many. <paramref name="depth"/> is the projection's M33 and M43.</summary>
-    public static int SpillView(in Matrix4x4 vp, Vector3 eye, Vector2 depth, Vector2 size, ReadOnlySpan<CxSpillHead> heads, Span<CxSpillPush> to)
+    /// <summary>The dispatches of the pages on the screen: how many. <paramref name="depth"/> is the projection's M33 and M43;
+    /// <paramref name="snow"/> how high snow may stand over the ground with what was spilled on top of it.</summary>
+    public static int SpillView(in Matrix4x4 vp, Vector3 eye, Vector2 depth, Vector2 size, ReadOnlySpan<CxSpillHead> heads, Span<CxSpillPush> to, float snow)
     {
         fixed (Matrix4x4* m = &vp)
         fixed (CxSpillHead* h = heads)
         fixed (CxSpillPush* o = to)
-            return (int)cxrs_spill_view(m, &eye, &depth, &size, h, o, (uint)Math.Min(heads.Length, to.Length));
+            return (int)cxrs_spill_view(m, &eye, &depth, &size, h, o, (uint)Math.Min(heads.Length, to.Length), snow);
     }
 }

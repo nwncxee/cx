@@ -180,6 +180,8 @@ internal sealed class FluidWaterState
     public readonly Matrix4x4[] BuoyMatByObj = StageTable.Pinned<Matrix4x4>(SceneDb.MaxObjects);
     public int BuoyCount;
     public int BuoyActiveCount;
+    /// <summary>How many objects ride on something else than water (<see cref="FluidWater.Raise"/>).</summary>
+    public int RaisedCount;
     public int BuoyProbeCount;
     public int BuoyancyClock;
     /// <summary>Frames left of <see cref="FluidWater.AskHoldFrames"/> since a material last asked for the simulation.</summary>

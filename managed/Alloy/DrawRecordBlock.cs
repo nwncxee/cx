@@ -42,7 +42,9 @@ internal struct DrawRecordBlock
     public Matrix4x4 Prev;
     public MaterialExt Ext;
 
-    /// <summary>Bit 1 of <c>int(abs(FeatW))</c>: this draw's arena mesh carries UV sets 1..3 (<see cref="Db.MeshArena.CarriesUvSets"/>).</summary>
+    /// <summary>Bit 1 of <c>int(abs(FeatW))</c>: this draw's arena mesh carries UV sets 1..3 (<see cref="Db.MeshArena.CarriesUvSets"/>).
+    /// Above it Rust's feed adds how little snow the part holds: three bits of eighths
+    /// (<see cref="AlloyRenderer.SnowLessShift"/>), and one for a see-through sheet on the ground.</summary>
     internal const int FeatWUvsBit = 2;
 
     /// <summary>Encode the dangly marker (sign: negative = dangly) and UV-set presence (<see cref="FeatWUvsBit"/>) into <see cref="FeatW"/>.</summary>

@@ -180,6 +180,22 @@ internal struct RustP18TrackTexel
     public float Depth, Stamp, Tag, FootZ;
 }
 
+/// <summary>The clocks prints fade by: seconds now and the share soft ground fills in a second, and lying snow's own
+/// clock, which runs as fresh snow falls.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustP18TrackClock
+{
+    public float Now, Rate, SnowFill;
+}
+
+/// <summary>One foot coming down in lying weather snow.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustP18SnowFoot
+{
+    public Vector2 At, Heading, Focus;
+    public float Reach, FootZ;
+}
+
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustP18FootPod
 {
@@ -491,8 +507,9 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
     private static extern byte cxrs_p18_pass_env_surface_tick_step(
-        RustP18SurfaceIntegrators* cur, float dt, byte rain, byte snow, float density,
-        float accumSec, float drySec, float meltSec, float puddleThresh, RustP18SurfaceIntegrators* outNext);
+        RustP18SurfaceIntegrators* cur, float dt, byte rain, float density,
+        float accumSec, float drySec, float meltSec, float puddleThresh,
+        float snowCover, byte snowLies, byte snowTold, RustP18SurfaceIntegrators* outNext);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -540,18 +557,33 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
     private static extern float cxrs_p18_pass_env_track_texel_shows(
-        RustP18TrackTexel* texel, int tx, int ty, float worldZ, float now, float rate);
+        RustP18TrackTexel* texel, int tx, int ty, float worldZ, RustP18TrackClock* clock);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
     private static extern byte cxrs_p18_pass_env_track_stamp_texel(
         RustP18TrackTexel* texelsPtr, nuint texelsLen, int gx, int gy,
-        float depth, float now, float rate, Vector2* focus, float footZ, byte kind, int* lo, int* hi);
+        float depth, RustP18TrackClock* clock, Vector2* focus, float footZ, byte kind, int* lo, int* hi);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p18_pass_env_track_print_shape(
         RustP18TrackTexel* texelsPtr, nuint texelsLen, Vector2* at, Vector2* heading,
-        float now, float rate, Vector2* focus, RustP18PrintShape* shape, float footZ, byte kind, int* lo, int* hi);
+        RustP18TrackClock* clock, Vector2* focus, RustP18PrintShape* shape, float footZ, byte kind, int* lo, int* hi);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    [SuppressGCTransition]
+    private static extern double cxrs_p18_pass_env_track_snow_fill(
+        double fill, float last, float cover, float falling, float dt, float fillSec);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern float cxrs_p18_pass_env_track_press_snow_shape(
+        RustP18TrackTexel* texelsPtr, nuint texelsLen, RustP18SnowFoot* foot, RustP18PrintShape* shape,
+        RustP18TrackClock* clock, int* lo, int* hi);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern float cxrs_p18_pass_env_track_press_snow_grid(
+        RustP18TrackTexel* texelsPtr, nuint texelsLen, RustP18SnowFoot* foot, int gx0, int gy0, int w, int h,
+        float* gridPtr, nuint gridLen, RustP18TrackClock* clock, int* lo, int* hi);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -607,13 +639,13 @@ public static unsafe partial class RustHost
         float px, float py, Vector3* a, Vector3* b, Vector3* c, RustP18ClosestTriOut* outTri);
 
     internal static RustP18SurfaceIntegrators P18EnvSurfaceTickStep(
-        RustP18SurfaceIntegrators cur, float dt, bool rain, bool snow, float density,
-        float accumSec, float drySec, float meltSec, float puddleThresh)
+        RustP18SurfaceIntegrators cur, float dt, bool rain, float density,
+        float accumSec, float drySec, float puddleThresh, in RustSnowAreaNow snow)
     {
         RustP18SurfaceIntegrators next = default;
         cxrs_p18_pass_env_surface_tick_step(
-            &cur, dt, rain ? (byte)1 : (byte)0, snow ? (byte)1 : (byte)0,
-            density, accumSec, drySec, meltSec, puddleThresh, &next);
+            &cur, dt, rain ? (byte)1 : (byte)0, density, accumSec, drySec, snow.MeltSec, puddleThresh,
+            snow.Cover, snow.Lies, snow.Told, &next);
         return next;
     }
 
@@ -667,33 +699,68 @@ public static unsafe partial class RustHost
         return cxrs_p18_pass_env_track_print_depth(&rel, &heading, &s);
     }
 
-    internal static float P18EnvTrackTexelShows(in RustP18TrackTexel texel, int tx, int ty, float worldZ, float now, float rate)
+    internal static float P18EnvTrackTexelShows(in RustP18TrackTexel texel, int tx, int ty, float worldZ, RustP18TrackClock clock)
     {
         RustP18TrackTexel copy = texel;
-        return cxrs_p18_pass_env_track_texel_shows(&copy, tx, ty, worldZ, now, rate);
+        return cxrs_p18_pass_env_track_texel_shows(&copy, tx, ty, worldZ, &clock);
+    }
+
+    /// <summary>Lying snow's fill clock a frame on: <paramref name="last"/> is its latest print, <paramref name="cover"/> the
+    /// snow lying and <paramref name="falling"/> the density of the snow coming down.</summary>
+    internal static double P18EnvTrackSnowFill(double fill, float last, float cover, float falling, float dt, float fillSec)
+        => cxrs_p18_pass_env_track_snow_fill(fill, last, cover, falling, dt, fillSec);
+
+    /// <summary>Presses a foot of outline <paramref name="shape"/> into lying snow: its print, the trough trodden round it
+    /// and the loose snow beside them. Returns the metres round it anything changed in, 0 for nothing.</summary>
+    internal static float P18EnvTrackPressSnow(
+        Span<RustP18TrackTexel> texels, RustP18SnowFoot foot, in RustP18PrintShape shape, RustP18TrackClock clock, ref int lo, ref int hi)
+    {
+        RustP18PrintShape s = shape;
+        int l = lo, h = hi;
+        float reach;
+        fixed (RustP18TrackTexel* tp = texels)
+            reach = cxrs_p18_pass_env_track_press_snow_shape(tp, (nuint)texels.Length, &foot, &s, &clock, &l, &h);
+        lo = l;
+        hi = h;
+        return reach;
+    }
+
+    /// <summary>As the other, for a foot drawn as a grid of depths whose corner is texel (<paramref name="gx0"/>, <paramref name="gy0"/>).</summary>
+    internal static float P18EnvTrackPressSnow(
+        Span<RustP18TrackTexel> texels, RustP18SnowFoot foot, int gx0, int gy0, int w, int h, ReadOnlySpan<float> grid,
+        RustP18TrackClock clock, ref int lo, ref int hi)
+    {
+        int l = lo, u = hi;
+        float reach;
+        fixed (RustP18TrackTexel* tp = texels)
+        fixed (float* gp = grid)
+            reach = cxrs_p18_pass_env_track_press_snow_grid(tp, (nuint)texels.Length, &foot, gx0, gy0, w, h, gp, (nuint)grid.Length, &clock, &l, &u);
+        lo = l;
+        hi = u;
+        return reach;
     }
 
     internal static bool P18EnvTrackStampTexel(
-        Span<RustP18TrackTexel> texels, int gx, int gy, float depth, float now, float rate,
+        Span<RustP18TrackTexel> texels, int gx, int gy, float depth, RustP18TrackClock clock,
         Vector2 focus, float footZ, byte kind, ref int lo, ref int hi)
     {
         int l = lo, h = hi;
         byte ok;
         fixed (RustP18TrackTexel* tp = texels)
-            ok = cxrs_p18_pass_env_track_stamp_texel(tp, (nuint)texels.Length, gx, gy, depth, now, rate, &focus, footZ, kind, &l, &h);
+            ok = cxrs_p18_pass_env_track_stamp_texel(tp, (nuint)texels.Length, gx, gy, depth, &clock, &focus, footZ, kind, &l, &h);
         lo = l;
         hi = h;
         return ok != 0;
     }
 
     internal static void P18EnvTrackPrintShape(
-        Span<RustP18TrackTexel> texels, Vector2 at, Vector2 heading, float now, float rate,
+        Span<RustP18TrackTexel> texels, Vector2 at, Vector2 heading, RustP18TrackClock clock,
         Vector2 focus, in RustP18PrintShape shape, float footZ, byte kind, ref int lo, ref int hi)
     {
         RustP18PrintShape s = shape;
         int l = lo, h = hi;
         fixed (RustP18TrackTexel* tp = texels)
-            cxrs_p18_pass_env_track_print_shape(tp, (nuint)texels.Length, &at, &heading, now, rate, &focus, &s, footZ, kind, &l, &h);
+            cxrs_p18_pass_env_track_print_shape(tp, (nuint)texels.Length, &at, &heading, &clock, &focus, &s, footZ, kind, &l, &h);
         lo = l;
         hi = h;
     }

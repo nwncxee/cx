@@ -765,6 +765,10 @@ def programs(g):
         # CX-188: the deferred twin -- the same two defines Programs.WithDeferred injects, in the same place
         "clustered lit (deferred twin)": (g["cx_ownlit_vs"], g["cx_ownlit_fs"].replace("#version 460 core\n", "#version 460 core\n#define CX_DEFERRED 1\n#define CX_GBUF_OUT 1\n", 1)),
         "clustered lit (deferred twin, deferred sun)": (g["cx_ownlit_vs"], define(define(define(nosun(g["cx_ownlit_fs"]), "CX_DEFERRED 1"), "CX_GBUF_OUT 1"), "CX_DEFERRED_SUN 1")),
+        # the near surface's own vertices under the deferred twin, and under the depth prepass's stage
+        "near snow surface": (g["cx_snowsheet_v"], define(define(define(g["cx_ownlit_fs"], "CX_GBUF_OUT 1"), "CX_DEFERRED 1"), "CX_SNOW_SHEET 1")),
+        "near snow surface depth": (g["cx_snowsheet_v"], g["cx_depth_f"]),
+        "near snow surface vertices": (g["cx_snowsheet_c"],),
         "clustered lit (decal layer writer)": (g["cx_ownlit_vs"], g["cx_ownlit_fs"].replace("#version 460 core\n", "#version 460 core\n#define CX_DECAL_WRITE 1\n", 1)),
         "clustered lit (blended)": (g["cx_ownlit_vs"], define(define(nosun(g["cx_ownlit_fs"]), "CX_NO_HOT 1"), "CX_BLENDED_LIT 1")),
         "clustered lit (glass)": (g["cx_ownlit_vs"], define(define(define(nosun(g["cx_ownlit_fs"]), "CX_NO_HOT 1"), "CX_BLENDED_LIT 1"), "CX_GLASS 1")),
@@ -904,6 +908,7 @@ def programs(g):
         "sky (stub)": (g["cx_own_vs"], g["cx_sky_fs"]),
         "pass wrapper (stub)": (g["cx_pass_cs"],),
         "weather noise tile": (g["cx_wx_noise_c"],),
+        "weather lump tile": (g["cx_wx_clump_c"],),
         "weather ripple tile": (g["cx_wx_ripl_c"],),
         "air dust": (g["cx_airdust_cs"],),
         "air dust up": (g["cx_fullscreen_v"], g["cx_airdustup"]),
@@ -959,7 +964,8 @@ CUT_LIBS = ("cx_wx_lib.glsl", "cx_spill_relief.glsl", "cx_spill_sunk.glsl", "cx_
 CUT_READS = {"dry": "uFlCounts uFlFallCtrl uFlOrigin uTrackBounds uWxRun uWxTrack"}
 CUT_READS["rain"] = CUT_READS["dry"] + (" uCoverLayer uCoverVp uSnowLook uWeather uWeatherLook uWxCache uWxEdge uWxMap uWxMapP uWxMapXf"
                                         " uWxNoise uWxRipple uWxShelter")
-CUT_READS["snow"] = CUT_READS["rain"] + " uCoverEsm uCoverEsmP uSnowLight uSnowPom"
+CUT_READS["snow"] = CUT_READS["rain"] + (" uCoverEsm uCoverEsmP uSnowArea uSnowClump uSnowForm uSnowLight uSnowMap uSnowMapXf"
+                                        " uSnowPom")
 
 
 def optimised(src, tmp, name):
@@ -1618,6 +1624,14 @@ def stage_sampler_room():
     return int(slots.group(1)) - int(base.group(1))
 
 
+def stage_units_claimed(src):
+    """How many of those slots a program's own text already names, which its images are then placed past (slots.rs, stage_units)."""
+    base = re.search(r"\bTextureSlots\.ResourceBase == (\d+)",
+                     open(os.path.join(MANAGED, "Alloy/Pass/StageResources.SelfCheck.cs"), encoding="utf-8").read())
+    return len({u for u in map(int, re.findall(r"layout\(binding\s*=\s*(\d+)\)\s*uniform\s+\w*sampler", COMMENTS_RE.sub(" ", src)))
+                if u >= int(base.group(1))})
+
+
 def stage_samplers(src, images):
     """The stage's own images one program samples, counted as the client counts them: every declaration in its text takes
     a slot, one the preprocessor would drop included, but for an image the program writes."""
@@ -1873,10 +1887,11 @@ def engine_programs(raw, g):
             fail(f"`{im['name']}` is declared `history` but no frame pass writes it as an image")
     if overlay is not None and overlay not in written:
         fail(f"the overlay image `{overlay}` is not written as an image by any frame pass")
-    room, sampled = stage_sampler_room(), 0
+    sampled = 0
     for name, stages in texts.items():
         got = stage_samplers(stages[-1], images)
         sampled = max(sampled, len(got))
+        room = stage_sampler_room() - stage_units_claimed(stages[-1])
         if len(got) > room:
             fail(f"{name}: samples {len(got)} of its images, past the {room} a stage has slots for: {', '.join(got)}")
     if not sampled:

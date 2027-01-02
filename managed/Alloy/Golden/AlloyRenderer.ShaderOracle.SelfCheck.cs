@@ -89,9 +89,10 @@ public sealed unsafe partial class AlloyRenderer
         {
             ("cx_wx_scat_c", RustHost.WxSlotScatter), ("cx_wx_int_c", RustHost.WxSlotIntegrate), ("cx_wx_shel_c", RustHost.WxSlotShelter),
             ("cx_wx_noise_c", RustHost.WxSlotNoise), ("cx_wx_ripl_c", RustHost.WxSlotRipple), ("cx_wx_snowdn_c", RustHost.WxSlotSnowDown),
-            ("cx_wx_snowblur_c", RustHost.WxSlotSnowBlur),
+            ("cx_wx_snowblur_c", RustHost.WxSlotSnowBlur), ("cx_wx_clump_c", RustHost.WxSlotClump),
         })
             yield return OracleSlot(resref, RustHost.PassWxSurface, slot);
+        yield return OracleSlot("cx_snowsheet_c", RustHost.PassSnowSheet, RustHost.SheetSlotVertices);
         yield return OracleSlot("grass scatter", RustHost.PassOwned, (uint)ProgOwned.GrassScatter);
         yield return OracleSlot("grass tufts", RustHost.PassOwned, (uint)ProgOwned.GrassTufts);
     }
@@ -138,6 +139,7 @@ public sealed unsafe partial class AlloyRenderer
             ("storm sky", ProgEffect.StormSky), ("storm bolts", ProgEffect.StormBolts),
             ("air particles", ProgEffect.AirParticles), ("air ribbons", ProgEffect.AirRibbons), ("air dust up", ProgEffect.AirDustUp),
             ("fluid splash", ProgEffect.FluidSplash), ("spill velocity", ProgEffect.SpillMotion), ("fluid underwater", ProgEffect.FluidUnderwater),
+            ("near snow surface", ProgEffect.SnowSheet), ("near snow surface depth", ProgEffect.SnowSheetDepth),
         })
         {
             VkProgramText t = SlotPrograms.Text(id, log);

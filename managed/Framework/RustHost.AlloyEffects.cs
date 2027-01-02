@@ -327,10 +327,11 @@ internal struct RustAlloyGrassTerms : IRustEffect
 internal struct RustAlloyGrassScatterTerms : IRustEffect
 {
     public static uint Kind => 23;
+    public Matrix4x4 CoverVp;
     public FrustumPlanes Planes;
-    public Vector4 Lod;
+    public Vector4 Lod, CoverEsm, SnowArea, SnowMapXf, SnowForm;
     public Vector3 Eye, PushWindow;
-    public Vector2 Fade, Clump;
+    public Vector2 Fade, Clump, SnowLies;
     public Int2 BladeCap;
     public float SnowThin, Near, TuftKeep;
     /// <summary><c>uClamp</c>: 0 scatters, past it clamps the counts of that many materials.</summary>
@@ -389,6 +390,20 @@ internal struct RustAlloyBakeEncodeTerms : IRustEffect
     public int Layer, BandX;
 }
 
+/// <summary>The near snow surface's vertices (<c>SnowSheetTerms</c>): where the surface lies, then the weather as the lit stage
+/// takes it (<see cref="RustAlloyLitTerms"/>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloySnowSheetTerms : IRustEffect
+{
+    public static uint Kind => 29;
+    public RustAlloySheetPlan Plan;
+    public Matrix4x4 CoverVp;
+    public Vector4 Ground, Weather, SnowLook, SnowLight, SnowPom, CoverLayer, WxEdge, WxRun, TrackBounds, CoverEsm;
+    public Vector4 SnowArea, SnowMapXf, SnowForm;
+    public Vector3 Eye;
+    public float WxCache;
+}
+
 /// <summary>One fill of an effect's block, matching <c>cx_ffi::alloy::frame_fill::EffectCall</c> (32 bytes).</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct RustAlloyEffectCall
@@ -427,7 +442,7 @@ public static unsafe partial class RustHost
             && Is<RustAlloyWaterTerms>() && Is<RustAlloyFluidSplashTerms>() && Is<RustAlloyLensTerms>()
             && Is<RustAlloyGrassTerms>() && Is<RustAlloyGrassScatterTerms>() && Is<RustAlloyAirTerms>() && Is<RustAlloyAirDustTerms>()
             && Is<RustAlloyBakeTerms>() && Is<RustAlloyBakeEncodeTerms>()
-            && Is<RustAlloyNativeTerms>();
+            && Is<RustAlloySnowSheetTerms>() && Is<RustAlloyNativeTerms>();
 
         static bool Is<T>() where T : unmanaged, IRustEffect => cxrs_alloy_effect_abi_size(T.Kind) == (nuint)sizeof(T);
     }

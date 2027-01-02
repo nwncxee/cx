@@ -1,8 +1,9 @@
 #ifndef CX_WX_SNOW
 #define CX_WX_SNOW
-// Snow ground-cover arithmetic: geometric vertical-plane rejection, relief-broken coverage edges, micro-shading
-// and distance-filtered crystal sparkle. Pure functions of scalar inputs and CxWeatherHash (cx_wx_ring), with
-// no sampler or uniform of its own so the snow-surface GPU golden compiles and runs them directly.
+// Snow ground-cover arithmetic: geometric vertical-plane rejection, the cover's lumpy edge, packed roads, micro-shading
+// and distance-filtered crystal sparkle. Pure functions of scalar inputs, cx_wx_snowlay and CxWeatherHash (cx_wx_ring),
+// with no sampler or uniform of its own so the snow-surface GPU golden compiles and runs them directly.
+#include "cx_wx_snowlay.glsl"
 
 /// True geometric slope cosines (|faceNormal.z|) over which snow starts and reaches full pass: a vertical wall
 /// or doorway plane (~0) takes zero snow even when its vertices carry an upward normal, while curved low-poly
@@ -11,8 +12,6 @@ const float CX_SNOW_GEO_MIN = 0.08;
 const float CX_SNOW_GEO_MAX = 0.26;
 /// Smoothing allowance between vertex normal and true face normal so faceted hills do not show triangle seams.
 const float CX_SNOW_GEO_SLACK = 0.22;
-/// Snow budget above which coverage reaches 1.0 even on raised surface relief, skipping edge micro-height taps.
-const float CX_SNOW_EDGE_HI = 0.92;
 
 /// True when slope alone zeroes out snow before any texture fetches run. Matches <c>CxSnowSlope</c> conservatively.
 bool CxSnowSlopeZero(float up, float geoUp, float cosSlope)
@@ -30,26 +29,50 @@ float CxSnowSlope(float up, float geoUp, float cosSlope, float nMed)
     return smoothstep(cosSlope - 0.14, cosSlope + 0.14, effUp + (nMed - 0.5) * 0.28) * geoGate;
 }
 
-/// Snow supply budget before relief masking: full open cover stays near 1 instead of turning muddy grey, while
-/// <c>vary</c> carves gentle wind-scoured patches and <c>pile</c> banks deeper drifts against walls.
-float CxSnowBudget(float amount, float open, float slope, float pile, float vary, float nBroad)
+/// How much of a surface's own relief (0 deep in it .. 1 on its crests) and of the fine noise shows in the edge of the cover.
+float CxSnowRough(float surfH, float nFine) { return (surfH - 0.5) * 0.25 + (nFine - 0.5) * 0.2; }
+
+/// Snow cover 0..1 from `margin`, the supply past what the point needs. With `whole` at 1 it comes and goes a lump at a
+/// time, each where its own random number `lump` says; at 0 it is one soft ramp, for pixels too large to hold a lump.
+float CxSnowCover(float margin, float lump, float whole)
 {
-    float scoured = 1.0 - vary * smoothstep(0.48, 0.88, nBroad) * 0.28;
-    return amount * open * slope * scoured * (1.0 + pile * 0.50);
+    float w = mix(0.5, 0.07, whole);
+    float at = w + lump * (1.0 - 2.0 * w);
+    return smoothstep(at - w, at + w, clamp(margin / CX_SNOW_EDGE, 0.0, 1.0));
 }
 
-/// x = softly feathered, relief-modulated coverage 0..1: linear across [0, 0.86] so shelter's smooth ramp
-/// never collapses into a binary cutout, with windowed crevice-before-crest relief modulation that vanishes
-/// at both 0 and 1; y = thickness 0..1 for mound relief prominence, normal smoothing and wall-drift lean.
-vec2 CxSnowMask(float budget, float surfH, float nMed, float nFine)
+/// How much lumps show at a pixel `px` metres wide, `dist` metres off: gone before they are too small to hold still.
+float CxSnowLumpNear(float px, float dist)
 {
-    if (budget <= 0.001) return vec2(0.0);
-    float relief = clamp(surfH * 0.55 + nMed * 0.30 + nFine * 0.15, 0.0, 1.0);
-    float base = clamp(budget / 0.86, 0.0, 1.0);
-    float win = 4.0 * base * (1.0 - base);
-    float cov = clamp(base + (0.50 - relief) * 0.52 * win, 0.0, 1.0);
-    float thick = smoothstep(0.10, 0.90, budget) * cov;
-    return vec2(cov, thick);
+    return (1.0 - smoothstep(0.018, 0.042, px)) * (1.0 - smoothstep(20.0, 32.0, dist));
+}
+
+/// The side the snow ends in, where its depth falls by `slope` metres a metre: seen through more snow, it is bluer and darker.
+vec3 CxSnowSideTint(float slope) { return mix(vec3(1.0), vec3(0.80, 0.87, 0.96), smoothstep(0.15, 0.9, slope)); }
+
+/// A slope as steep as `g` while it is gentle, and never steeper than `most`: it bends over on the way, where a cut would leave a
+/// crease for the light to draw.
+vec2 CxSnowSoft(vec2 g, float most) { return g / sqrt(1.0 + dot(g, g) / (most * most)); }
+
+/// How broken a footprint leaves the snow, 0..1: the crumbs round it, a little of its walls, and nothing of its packed floor.
+float CxSnowPrintLumps(float print, float rim)
+{
+    return max(0.35 * smoothstep(0.05, 0.3, print) * (1.0 - smoothstep(0.5, 0.9, print)), 0.8 * smoothstep(0.05, 0.6, rim));
+}
+
+/// How disturbed the snow is, 0..1: what trod on it, or lying too thin to close. Untouched snow of any depth is 0.
+float CxSnowBroken(float margin, float trodden) { return max(trodden, 1.0 - clamp(margin / CX_SNOW_FRINGE, 0.0, 1.0)); }
+
+/// Share of the surface that snow packed down on a road hides, 1 off it. `wear` 0..1 is how worn through it is there.
+float CxSnowPackedHides(float amount, float packed, float wear)
+{
+    return 1.0 - packed * mix(0.62, 0.16, amount * amount) * mix(0.55, 1.25, wear);
+}
+
+/// The colour of snow packed down on a road as a share of loose snow's: grey-blue, whitening as the cover nears full.
+vec3 CxSnowPackedTint(float amount, float packed)
+{
+    return mix(vec3(1.0), mix(vec3(0.50, 0.58, 0.69), vec3(0.74, 0.80, 0.89), amount), packed);
 }
 
 /// Alpine cool-trough / warm-ivory-crest tint and drift brightening so snow mounds read with sculptural depth.

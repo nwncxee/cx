@@ -211,6 +211,12 @@ internal static class MtrParams
                      && FoldOne("texture0 plain\n").SlotFlags == 0
                      && FoldOne("parameter int CxSnowCoverX 0\n").SlotFlags == 0,
                      "CxSnowCover int/float parsing, case-folding, last-line-wins or prefix guard failed");
+        check.Expect(FoldOne("parameter float CxSnowCover 0.5\n").SlotFlags == 4 << AlloyRenderer.SnowLessShift
+                     && FoldOne("parameter float CxSnowCover 0.01\n").SlotFlags == AlloyRenderer.SnowLessMax << AlloyRenderer.SnowLessShift
+                     && FoldOne("parameter float CxSnowCover 0.99\n").SlotFlags == 0
+                     && FoldOne("parameter float CxSnowCover 0.25\nparameter int CxSnowCover 1\n").SlotFlags == 0
+                     && FoldOne("parameter float CxSnowCover 0.25\nparameter int CxSnowCover 0\n").SlotFlags == AlloyRenderer.NoSnowBit,
+                     "a CxSnowCover between 0 and 1 is not its share in eighths, or a later line does not replace it");
         check.Expect(FoldOne("parameter int CxRainWetness 1\n").SlotFlags == 0
                      && FoldOne("parameter float cxrainwetness 0\n").SlotFlags == AlloyRenderer.NoWetBit
                      && FoldOne("parameter float CxRainWetness 1\n").SlotFlags == 0

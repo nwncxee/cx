@@ -24,6 +24,13 @@ uniform float uTuftKeep;       // how much longer a tuft of blades stands than a
 uniform ivec2 uBladeCap;       // records the near and far blade regions hold
 uniform sampler2D uPushTex;
 uniform vec3 uPushWindow;
+uniform vec2 uSnowLies;        // x snow cover 0..1, y how uneven it lies
+uniform mat4 uCoverVp;         // world -> the cover view, and the snow shelter field over it (cx_wx_edge)
+uniform vec4 uCoverEsmP;
+uniform sampler2D uCoverEsm;
+layout(binding = 24) uniform sampler2D uWxNoise;   // the weather noise tile, 32 m (cx_wx_lib)
+#include "cx_wx_shape.glsl"
+#include "cx_wx_snowmap.glsl"
 
 uint CxHash(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; }
 float CxRnd(inout uint st) { st = CxHash(st + 0x9e3779b9u); return float(st >> 8) * (1.0 / 16777216.0); }
@@ -42,6 +49,30 @@ float CxPatch(vec2 p)
     f = f * f * (3.0 - 2.0 * f);
     return mix(mix(CxPatchCorner(c), CxPatchCorner(c + ivec2(1, 0)), f.x),
                mix(CxPatchCorner(c + ivec2(0, 1)), CxPatchCorner(c + ivec2(1, 1)), f.x), f.y);
+}
+
+/// How open the sky is over a tuft, 0 under a roof .. 1: the nearest texel of the snow shelter field, which a tuft is no finer than.
+float CxTuftOpen(vec3 root)
+{
+    if (uCoverVp[3][3] == 0.0 || uCoverEsmP.z < 0.5) return 1.0;
+    vec4 clip = uCoverVp * vec4(root, 1.0);
+    vec3 ndc = clip.xyz / clip.w;
+    if (any(greaterThan(abs(ndc), vec3(1.0)))) return 1.0;
+    ivec2 sz = textureSize(uCoverEsm, 0);
+    vec4 q = texelFetch(uCoverEsm, clamp(ivec2((ndc.xy * 0.5 + 0.5) * vec2(sz)), ivec2(0), sz - 1), 0);
+    return smoothstep(0.04, 0.85, CxSnowFieldEval(q, ndc.z * 0.5 + 0.5 - uCoverEsmP.y, max(uCoverEsmP.x, 1e-5)));
+}
+
+/// Metres of snow a tuft `dist` from the eye stands in, by the same arithmetic as the ground under it. None where the near
+/// surface draws the snow, which covers the grass itself.
+float CxTuftBuried(vec3 root, float dist)
+{
+    if (uSnowLies.x <= 0.0) return 0.0;
+    float bare = uSnowForm.w > 0.5 ? smoothstep(0.7 * CX_SNOW_SHEET_M, CX_SNOW_SHEET_M, dist) : 1.0;
+    float cover = uSnowLies.x * (bare > 0.0 ? CxTuftOpen(root) : 0.0);
+    if (cover <= 0.0) return 0.0;
+    vec4 noise = textureLod(uWxNoise, (root.xy + uSnowArea.xy) / 32.0, 0.0);
+    return min(bare * CxSnowDepthM(cover, CxSnowUneven(CxSnowGroundAt(root.xy), noise, uSnowLies.y)), 0.45);
 }
 
 void main()
@@ -120,6 +151,8 @@ void main()
             cap = uint(cmd == 0u ? uBladeCap.x : uBladeCap.y);
         }
         else { cmd = 2u + uint(cardSlot); cap = cardCap; }
+        float buried = CxTuftBuried(pos, dist);
+        if (buried > 0.0 && buried >= scale * 1.2) continue;   // gone under, its tallest blade too
         uint idx = atomicAdd(uCmd[cmd * 4u + 1u], 1u);
         if (idx >= cap) continue;
         uint o = (uCmd[cmd * 4u + 3u] + idx) * CX_GRASS_RECV;
@@ -127,7 +160,8 @@ void main()
         n = length(n) > 0.0 ? normalize(n) : vec3(0.0, 0.0, 1.0);
         if (n.z < 0.0) n = -n;
         uOut[o] = vec4(pos, rot);
-        uOut[o + 1u] = vec4(scale, blade ? float(mat * 4u + cell) : float(cell), rank, bend);
+        // the whole number names the cell; the fraction is how many metres of snow the tuft stands in
+        uOut[o + 1u] = vec4(scale, (blade ? float(mat * 4u + cell) : float(cell)) + buried, rank, bend);
         uOut[o + 2u] = vec4(n, lod * (1.0 - smoothstep(uFade.x, uFade.y, dist)));
     }
 }

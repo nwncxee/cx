@@ -102,6 +102,7 @@ pub mod stack;
 pub mod tex_device;
 pub mod sky;
 pub mod sky_view;
+pub mod snow_sheet;
 pub mod ssao;
 pub mod ssr;
 pub mod water;
@@ -176,6 +177,8 @@ pub const PASS_WATER: u8 = 57;
 /// The fluid effects ([`fluid_fx`]): the splash particles and the underwater lens (colour programs; it only drops
 /// here).
 pub const PASS_FLUID_FX: u8 = 58;
+/// The near snow surface ([`snow_sheet`]): one compute stage.
+pub const PASS_SNOW_SHEET: u8 = 59;
 /// Order-independent transparency's composite ([`oit`]): two reflected slots, three compute ones.
 pub const PASS_OIT: u8 = 60;
 /// The alpha-to-coverage layer ([`cover`]): its seed and resolve, two reflected slots.
@@ -212,6 +215,7 @@ pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, o: &programs::dis
         PASS_LIGHT_GRID => light_grid::LIGHT_GRID.lock().load_program(dev, slot, a, b, last),
         PASS_WEATHER => weather::WEATHER.lock().load_program(dev, slot, a, b, last),
         PASS_WX_SURFACE => wx_surface::WX_SURFACE.lock().load_program(dev, slot, a, b, last),
+        PASS_SNOW_SHEET => snow_sheet::SNOW_SHEET.lock().load_program(dev, slot, a, b, last),
         PASS_AIR => air::AIR.lock().load_program(dev, slot, a, b, last),
         PASS_OIT => oit::OIT.lock().load_program(dev, slot, a, b, last),
         PASS_SSR => ssr::SSR.lock().load_program(dev, slot, a, b, last),
@@ -255,6 +259,7 @@ pub fn drop_programs(dev: &impl PassDevice, pass: u8) -> bool {
         PASS_LIGHT_GRID => light_grid::LIGHT_GRID.lock().drop_programs(dev),
         PASS_WEATHER => weather::WEATHER.lock().drop_programs(dev),
         PASS_WX_SURFACE => wx_surface::WX_SURFACE.lock().drop_programs(dev),
+        PASS_SNOW_SHEET => snow_sheet::SNOW_SHEET.lock().drop_programs(dev),
         PASS_AIR => air::AIR.lock().drop_programs(dev),
         PASS_FLUID_FX => fluid_fx::FLUID_FX.lock().drop_programs(dev),
         PASS_OIT => oit::OIT.lock().drop_programs(dev),
@@ -302,6 +307,7 @@ pub fn forget_device(key: usize) {
     light_grid::LIGHT_GRID.lock().forget(key);
     weather::WEATHER.lock().forget(key);
     wx_surface::WX_SURFACE.lock().forget(key);
+    snow_sheet::SNOW_SHEET.lock().forget(key);
     air::AIR.lock().forget(key);
     water::WATER.lock().forget(key);
     glass::GLASS.lock().forget(key);

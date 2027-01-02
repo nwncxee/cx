@@ -228,6 +228,11 @@ internal static class TextureSlots
     /// driver's combined count; only the samplers one stage ACTIVELY reads count against its own 32.</summary>
     internal const uint ResourceBase = LightVolBlended + 1;
 
+    /// <summary>What lies under the snow (<c>uSnowMap</c>: how well the ground holds it, the drifts, where it is trodden, where it
+    /// melts) and the lumps it breaks into (<c>uSnowClump</c>), read by the lit and grass stages. They sit where the native
+    /// stages' images begin: a program whose own text names them has its images on the units left over.</summary>
+    internal const uint SnowMap = LightVolBlended + 1, SnowClump = LightVolBlended + 2;
+
     /// <summary>The sky-visibility map (<see cref="SkyView"/>), read by the lit stage: the highest unit under the
     /// per-stage budget (<see cref="VFog"/> sits past it). Declared behind <c>CX_SKY_VIEW</c>, which <see cref="Programs.WithoutSkyView"/> takes
     /// out of the stage on a driver reporting fewer than <see cref="Programs.SkyViewUnitsNeed"/> fragment
@@ -328,11 +333,12 @@ internal static class TextureSlots
         // the plain program's need or one of the soft sun's two on top.
         foreach (uint u in Claimed(litDecls))
             check.Expect(u < Programs.LitUnitsNeed || u == SunShadowRaw || u == SunShadowDynRaw
-                      || u == SkyMap || u == VFog || u == LightVolBlended || u == ContentFbColor || u == ContentFbDepth,
+                      || u == SkyMap || u == VFog || u == LightVolBlended || u == ContentFbColor || u == ContentFbDepth
+                      || u == SnowMap || u == SnowClump,
               $"unit {u} is claimed in {AlloyRenderer.ShdLitFs} but sits above Programs.LitUnitsNeed ({Programs.LitUnitsNeed})");
         // ...and every one of them under the units native stages' images stay bound on, for the whole frame.
         foreach (uint u in Claimed(litDecls))
-            check.Expect(u < ResourceBase, $"unit {u} is claimed in {AlloyRenderer.ShdLitFs} at or past {ResourceBase}, where native stages' images sit");
+            check.Expect(u < ResourceBase || u == SnowMap || u == SnowClump, $"unit {u} is claimed in {AlloyRenderer.ShdLitFs} at or past {ResourceBase}, where native stages' images sit");
         check.Expect(ShaderSource.Get("cx_fogterms.glsl").Contains($"layout(binding = {VFog}) uniform sampler3D uVFogVol;")
           && litDecls.Contains($"layout(binding = {VFog}) uniform sampler3D uVFogVol;"), $"{VFog} uVFogVol (every stage that fogs)");
         check.Expect(SkyView.Lib.Contains($"layout(binding = {SkyMap}) uniform sampler2D uSkyMap;")

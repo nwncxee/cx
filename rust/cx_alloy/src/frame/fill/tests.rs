@@ -17,7 +17,8 @@ fn every() -> Vec<(String, i32, bool)> {
     let floats = [
         ("uVP", 16), ("uTint", 3), ("uAoCutout", 1), ("uAoMapOff", 1), ("uMirrorZ", 1), ("uLightVolMap", 4), ("uDecalZ", 2),
         ("uLightOcc", 2), ("uMaterial", 4), ("uWeather", 4), ("uWeatherLook", 4), ("uSnowLook", 4), ("uSnowLight", 4),
-        ("uSnowPom", 4), ("uCoverVp", 16), ("uCoverLayer", 4), ("uWxEdge", 4), ("uWxCache", 1), ("uWxRun", 4),
+        ("uSnowPom", 4), ("uSnowArea", 4), ("uSnowMapXf", 4), ("uSnowForm", 4),
+        ("uCoverVp", 16), ("uCoverLayer", 4), ("uWxEdge", 4), ("uWxCache", 1), ("uWxRun", 4),
         ("uTrackBounds", 4), ("uCoverEsmP", 4), ("uWxMapXf", 4), ("uWxMapP", 4), ("uSkyVp", 16), ("uSkyTerm", 4),
         ("uHlColor", 4), ("uPixel", 3), ("uLodBias", 1), ("uNow", 1), ("uFogParams", 4), ("uFogColor", 4), ("uEyePos", 3),
         ("uFogOrigin", 4), ("uFogSky", 3), ("uFogSkyColor", 3), ("uFogSun", 4), ("uFogSunColor", 3), ("uVFog", 4),

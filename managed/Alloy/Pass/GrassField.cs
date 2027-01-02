@@ -222,14 +222,14 @@ internal static unsafe partial class GrassField
     internal readonly record struct VkScatterKey(
         long Epoch, VkFrame Frame, bool BladesBuilt, int Style, int NearSegs, int FarSegs,
         float Density, float BladeDensity, float BladeLod, float Lod, float LodMin,
-        float LodWidth, float LodHeight, float Clump, float FarDist, float SnowThin, Vector3 PushWindow);
+        float LodWidth, float LodHeight, float Clump, float FarDist, float SnowThin, Weather.GrassSnow Snow, Vector3 PushWindow);
 
     /// <summary>Current Vulkan scatter key for <paramref name="f"/> and <paramref name="bladesBuilt"/>.</summary>
     internal static VkScatterKey VkScatterState(in VkFrame f, bool bladesBuilt)
         => new(_scatter.Epoch, f, bladesBuilt, Grass.Style.V, NearSegments, FarSegments,
                Grass.Density.V, Grass.BladeDensity.V, Grass.BladeLod.V, _vkg.Plan.Lod, Grass.LodMin.V,
                Grass.LodWidth.V, Grass.LodHeight.V, Grass.Clump.V, _vkg.Plan.Far > 0f ? _vkg.Plan.Far : FarDist(),
-               SnowThinNow(),
+               SnowThinNow(), Weather.GrassSnowNow(),
                new Vector3(_pushOriginX, _pushOriginY, _pushPerUnit / PushRes));
 
     /// <summary>Content hash of this frame's staged patch descriptors and material table for scatter reuse.</summary>
@@ -531,8 +531,11 @@ internal static unsafe partial class GrassField
     internal static RustAlloyGrassScatterTerms VkScatterTerms(in Matrix4x4 vp)
     {
         FramePlan p = _vkg.Plan;
+        Weather.GrassSnow snow = Weather.GrassSnowNow();
         var t = new RustAlloyGrassScatterTerms
         {
+            CoverVp = snow.CoverEsm.Z > 0f ? CasterPass.CoverVp : default, CoverEsm = snow.CoverEsm, SnowLies = snow.Lies,
+            SnowArea = snow.Area, SnowMapXf = snow.MapXf, SnowForm = snow.Form,
             Lod = new Vector4(p.Lod, Grass.LodMin.V, Grass.LodWidth.V, Grass.LodHeight.V), Eye = p.Eye, PushWindow = PushWindow,
             Fade = new Vector2(p.Near, p.Far), Clump = new Vector2(ClumpCell, Grass.Clump.V), BladeCap = new Int2(_bladeNear, _bladeFar),
             SnowThin = SnowThinNow(), Near = Grass.BladeLod.V, TuftKeep = TuftKeep,

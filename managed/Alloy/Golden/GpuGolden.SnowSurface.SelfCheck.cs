@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using CX.Framework;
 using CX.Graphics.Rhi;
 using CX.Rhi;
@@ -8,7 +9,8 @@ namespace CX.Alloy;
 /// <summary>
 /// Snow ground-cover arithmetic on the GPU: the shipped functions in <c>cx_wx_snow.glsl</c> over hand-written cases.
 /// Oracles: vertical doorway planes carrying upward vertex normals at both 55° and 85° slope limits, ceilings,
-/// curved hills, crevice-before-crest edge masking, trough/crest tinting, and distance-filtered sparkle.
+/// curved hills, crevice-before-crest edges, how much of the ground each depth of cover leaves bare, roads, lumps,
+/// trough/crest tinting, and distance-filtered sparkle.
 /// </summary>
 internal static partial class GpuGolden
 {
@@ -17,17 +19,17 @@ internal static partial class GpuGolden
     private static void SnowSurfaceSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
     {
         string snow = ShaderSource.Get("cx_wx_snow.glsl");
-        string edge = ShaderSource.Get("cx_wx_edge.glsl");
+        string shape = ShaderSource.Get("cx_wx_shape.glsl");
         string hash = Function(ShaderSource.Get("cx_wx_ring.glsl"), "float CxWeatherHash(");
-        string fieldEval = Function(edge, "float CxSnowFieldEval(");
+        string fieldEval = Function(shape, "float CxSnowFieldEval(");
         bool have = hash.Length > 0 && fieldEval.Length > 0
                  && Function(snow, "bool CxSnowSlopeZero(").Length > 0
                  && Function(snow, "float CxSnowSlope(").Length > 0
-                 && Function(snow, "float CxSnowBudget(").Length > 0
-                 && Function(snow, "vec2 CxSnowMask(").Length > 0
+                 && Function(snow, "float CxSnowMargin(").Length > 0
+                 && Function(snow, "float CxSnowCover(").Length > 0
                  && Function(snow, "vec3 CxSnowTint(").Length > 0
                  && Function(snow, "float CxSnowSparkle(").Length > 0;
-        check.Expect(have, "snow surface: cx_wx_snow declares all snow surface functions, cx_wx_edge declares CxSnowFieldEval, and cx_wx_ring declares CxWeatherHash");
+        check.Expect(have, "snow surface: cx_wx_snow declares all snow surface functions, cx_wx_shape declares CxSnowFieldEval, and cx_wx_ring declares CxWeatherHash");
         if (!have) return;
 
         PipelineId pipe = vk.CreateCompute(Version + "layout(local_size_x = 1) in;\n" + CaseBlocks(SnowSurfIn, SnowSurfOut) + hash + fieldEval + snow + """
@@ -40,8 +42,8 @@ internal static partial class GpuGolden
                 float surfH = uIn[i + 7u], nMed = uIn[i + 8u], nFine = uIn[i + 9u], px = uIn[i + 10u];
                 bool anti = uIn[i + 11u] > 0.5;
                 float slope = CxSnowSlope(up, geoUp, cosSlope, nMed);
-                float budget = CxSnowBudget(amount, open, slope, pile, vary, nMed);
-                vec2 mask = CxSnowMask(budget, surfH, nMed, nFine);
+                float lie = CxSnowLie(0.5, 0.5, nMed, vary);
+                float margin = CxSnowMargin(CxSnowSupply(amount * open * slope, 1.0, 0.0), lie + pile * 0.35, CxSnowRough(surfH, nFine));
                 vec3 tint = CxSnowTint(0.9, surfH, pile);
                 float glMax = 0.0;
                 vec3 N = vec3(0.0, 0.0, 1.0);
@@ -53,9 +55,9 @@ internal static partial class GpuGolden
                 float antiGl = anti ? CxSnowSparkle(vec3(0.1, 0.2, 0.0), N, vec3(0.0, 0.0, -1.0), N, px) : 0.0;
                 uOut[o] = CxSnowSlopeZero(up, geoUp, cosSlope) ? 1.0 : 0.0;
                 uOut[o + 1u] = slope;
-                uOut[o + 2u] = budget;
-                uOut[o + 3u] = mask.x;
-                uOut[o + 4u] = mask.y;
+                uOut[o + 2u] = margin;
+                uOut[o + 3u] = CxSnowCover(margin, 0.5, 0.0);
+                uOut[o + 4u] = CxSnowBroken(margin, 0.0);
                 uOut[o + 5u] = tint.r;
                 uOut[o + 6u] = tint.g;
                 uOut[o + 7u] = tint.b;
@@ -91,8 +93,8 @@ internal static partial class GpuGolden
             1.0f, 1.0f, cos55, 0.35f, 1.0f, 0.0f, 0.0f, 0.85f, 0.5f, 0.5f, 0.004f, 0f,
             // 8: outer feathered canopy edge (open 0.18, neutral relief 0.5)
             1.0f, 1.0f, cos55, 1.0f, 0.18f, 0.0f, 0.0f, 0.5f, 0.5f, 0.5f, 0.004f, 0f,
-            // 9: mid feathered canopy edge (open 0.44, neutral relief 0.5)
-            1.0f, 1.0f, cos55, 1.0f, 0.44f, 0.0f, 0.0f, 0.5f, 0.5f, 0.5f, 0.004f, 0f,
+            // 9: mid feathered canopy edge (open 0.39, neutral relief 0.5)
+            1.0f, 1.0f, cos55, 1.0f, 0.39f, 0.0f, 0.0f, 0.5f, 0.5f, 0.5f, 0.004f, 0f,
         ];
         const int nCases = 10;
         float[]? got = pipe.IsNull ? null : RunCases(vk, log, pipe, nCases, cases, nCases * SnowSurfOut, "golden snow surface");
@@ -118,18 +120,18 @@ internal static partial class GpuGolden
         check.Expect(got[o4] == 0f && MathF.Abs(got[o4 + 1] - wantCurve) < 0.01f,
             FormattableString.Invariant($"snow surface: curved hill slope {got[o4 + 1]:F4}, want {wantCurve:F4} with slopeZero={got[o4]}"));
 
-        // Full open cover stays solid even on high stone relief
-        check.Expect(got[o5 + 3] == 1f && got[o5 + 4] == 1f,
-            FormattableString.Invariant($"snow surface: full open ground cov={got[o5 + 3]:F3} thick={got[o5 + 4]:F3} (want 1, 1)"));
+        // Full open cover stays solid, and whole, even on high stone relief
+        check.Expect(got[o5 + 3] == 1f && got[o5 + 4] == 0f,
+            FormattableString.Invariant($"snow surface: full open ground cov={got[o5 + 3]:F3} broken={got[o5 + 4]:F3} (want 1, 0)"));
 
-        // Edge breaks by surface relief while feathering gently: crevices fill much faster than raised stones
+        // Edge breaks by surface relief: crevices fill well before raised stones go under
         check.Expect(got[o6 + 3] > 0.45f && got[o7 + 3] < 0.35f && got[o6 + 3] - got[o7 + 3] > 0.15f,
-            FormattableString.Invariant($"snow surface: edge at 0.35 budget fills crevice cov={got[o6 + 3]:F3} (>0.45) more than raised stone cov={got[o7 + 3]:F3} (<0.35)"));
+            FormattableString.Invariant($"snow surface: a cover of 0.35 fills crevice cov={got[o6 + 3]:F3} (>0.45) more than raised stone cov={got[o7 + 3]:F3} (<0.35)"));
 
-        // Shelter edge feathers smoothly through partial openness without binary cutout collapse
+        // Snow thins out towards a shelter: none well under it, and part of a cover on the way there
         int o8 = 8 * SnowSurfOut, o9 = 9 * SnowSurfOut;
-        check.Expect(got[o8 + 3] > 0.15f && got[o8 + 3] < 0.28f && got[o9 + 3] > 0.44f && got[o9 + 3] < 0.58f,
-            FormattableString.Invariant($"snow surface: shelter edge feathers smoothly cov(0.18)={got[o8 + 3]:F3}, cov(0.44)={got[o9 + 3]:F3}"));
+        check.Expect(got[o8 + 3] == 0f && got[o9 + 3] > 0.2f && got[o9 + 3] < 0.9f,
+            FormattableString.Invariant($"snow surface: shelter edge cov(0.18)={got[o8 + 3]:F3} (want 0), cov(0.39)={got[o9 + 3]:F3} (want part)"));
 
         // Trough tint is cooler and dimmer than crest tint
         check.Expect(got[o6 + 7] > got[o6 + 5] && got[o5 + 5] > got[o6 + 5],
@@ -153,23 +155,25 @@ internal static partial class GpuGolden
         SnowOpenCeilingSelfCheck(vk, check, log);
         SnowSlotGateSelfCheck(vk, check, log);
         SnowNoiseTileSelfCheck(vk, check, log);
+        SnowLieSelfCheck(vk, check, log);
+        SnowLumpTileSelfCheck(vk, check, log);
         SnowMaterialUnifySelfCheck(vk, check, log);
         SurfaceTrackSelfCheck(vk, check, log);
     }
 
-    /// <summary>Shipped <c>cx_wx_snowblur_c</c> <c>CxSnowOpenCeiling</c> paired with <c>cx_wx_edge</c>
+    /// <summary>Shipped <c>cx_wx_snowblur_c</c> <c>CxSnowOpenCeiling</c> paired with <c>cx_wx_shape</c>
     /// <c>CxSnowFieldEval</c>: verifies on GPU that the conservative 2x2 <c>.w</c> open-ceiling fast path triggers
     /// only when all four bilinear taps evaluate to open snow (&gt;= 0.99), never falsely across canopy or roof edges.</summary>
     private static void SnowOpenCeilingSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
     {
         const int CeilIn = 14, CeilOut = 3;
         string blur = ShaderSource.Get("cx_wx_snowblur_c.glsl");
-        string edge = ShaderSource.Get("cx_wx_edge.glsl");
+        string shape = ShaderSource.Get("cx_wx_shape.glsl");
         string skyCut = Declaration(blur, "const float CX_SNOW_SKY_CUT");
         string ceilFn = Function(blur, "float CxSnowOpenCeiling(");
-        string evalFn = Function(edge, "float CxSnowFieldEval(");
+        string evalFn = Function(shape, "float CxSnowFieldEval(");
         bool have = skyCut.Length > 0 && ceilFn.Length > 0 && evalFn.Length > 0;
-        check.Expect(have, "snow open ceiling: cx_wx_snowblur_c declares CX_SNOW_SKY_CUT and CxSnowOpenCeiling, cx_wx_edge declares CxSnowFieldEval");
+        check.Expect(have, "snow open ceiling: cx_wx_snowblur_c declares CX_SNOW_SKY_CUT and CxSnowOpenCeiling, cx_wx_shape declares CxSnowFieldEval");
         if (!have) return;
 
         PipelineId pipe = vk.CreateCompute(Version + "layout(local_size_x = 1) in;\n"
@@ -348,7 +352,7 @@ internal static partial class GpuGolden
     {
         const int NoiseTileIn = 2, NoiseTileOut = 20;
         string noise = ShaderSource.Get("cx_wx_noise_c.glsl");
-        string tileConst = Declaration(noise, "CX_TILE_M");
+        string tileConst = Declaration(noise, "CX_TILE_M") + Declaration(noise, "CX_RIPPLE_ROUND");
         string edgeHashFn = Function(noise, "float CxWxEdgeHash(");
         string floorDivFn = Function(noise, "int CxFloorDiv(");
         string wrapIntFn = Function(noise, "int CxWrapInt(");
@@ -450,6 +454,167 @@ internal static partial class GpuGolden
 
         log.Info(FormattableString.Invariant(
             $"GpuGolden: snow noise tile: maxWrapErr={maxWrapErr:E2}, maxSeamJump={maxSeamJump:F4}, moundRange={minW:F3}..{maxW:F3}, subShiftDiff={maxSubDiff:F3}"));
+    }
+
+    /// <summary>The weather noise tile's own functions as <c>cx_wx_noise_c</c> ships them, for a golden to evaluate it by.</summary>
+    private static string NoiseTileFunctions()
+    {
+        string noise = ShaderSource.Get("cx_wx_noise_c.glsl"), all = Declaration(noise, "CX_TILE_M") + Declaration(noise, "CX_RIPPLE_ROUND");
+        foreach (string fn in (ReadOnlySpan<string>)["float CxWxEdgeHash(", "int CxFloorDiv(", "int CxWrapInt(", "vec2 CxWrapWind(", "float CxPNoise(",
+                                                     "float CxPNoise2(", "float CxPNoiseWind(", "vec4 CxWxNoiseEval("])
+            all += Function(noise, fn);
+        return all;
+    }
+
+    /// <summary>What one 20 m square of ground came to: the share of it under snow, its barest and its fullest spot, how white it
+    /// is, the metres of snow on it, and the share of it that lies unbroken.</summary>
+    private readonly record struct SnowLie(float Cover, float Least, float Most, float White, float Metres, float Whole);
+
+    /// <summary>
+    /// How much of 20 m of open, level ground lies under snow, over the noise tile the game bakes: patches at a light cover
+    /// with the hollows filling first, nearly all of it at a heavier one, everything at full; a road always barer and thinner
+    /// than the ground beside it, and nothing where a fire melts it. Lumps only where the snow is thin or trodden, each coming
+    /// and going whole near the camera, and none left at a pixel too large for them.
+    /// </summary>
+    private static void SnowLieSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
+    {
+        const int LieIn = 4, LieOut = 6;
+        PipelineId pipe = vk.CreateCompute(Version + "layout(local_size_x = 1) in;\n" + CaseBlocks(LieIn, LieOut) + NoiseTileFunctions()
+            + Function(ShaderSource.Get("cx_wx_ring.glsl"), "float CxWeatherHash(") + ShaderSource.Get("cx_wx_snow.glsl") + """
+            void main()
+            {
+                uint i = gl_WorkGroupID.x * uint(CX_GOLD_IN);
+                uint o = gl_WorkGroupID.x * uint(CX_GOLD_OUT);
+                float amount = uIn[i], drift = uIn[i + 1u], holds = uIn[i + 2u], heat = uIn[i + 3u];
+                float cover = 0.0, least = 1.0, most = 0.0, white = 0.0, metres = 0.0, whole = 0.0;
+                for (int y = 0; y < 48; y++)
+                    for (int x = 0; x < 48; x++)
+                    {
+                        vec4 n = CxWxNoiseEval(vec2(float(x), float(y)) * (20.0 / 48.0) + 0.1);
+                        float lie = CxSnowLie(drift, n.z, n.x, 0.5);
+                        float margin = CxSnowMargin(CxSnowSupply(amount, holds, heat), lie, CxSnowRough(0.5, n.y));
+                        float c = CxSnowCover(margin, 0.5, 0.0);
+                        cover += c; least = min(least, c); most = max(most, c);
+                        white += c * CxSnowPackedHides(amount, 1.0 - holds, n.y);
+                        metres += CxSnowMetres(0.1, amount, lie, holds, heat);
+                        whole += CxSnowBroken(margin, 0.0) == 0.0 ? 1.0 : 0.0;
+                    }
+                uOut[o] = cover / 2304.0;
+                uOut[o + 1u] = least;
+                uOut[o + 2u] = most;
+                uOut[o + 3u] = white / 2304.0;
+                uOut[o + 4u] = metres / 2304.0;
+                uOut[o + 5u] = whole / 2304.0;
+            }
+            """, "golden snow lie");
+        float[] amounts = [0.3f, 0.5f, 0.7f, 0.85f, 1f];
+        // open ground of even drift at every amount, a road at the same ones, then the special places
+        var cases = new System.Collections.Generic.List<float>();
+        foreach (float holds in (ReadOnlySpan<float>)[1f, 0f])
+            foreach (float a in amounts)
+                cases.AddRange([a, 0.5f, holds, 0f]);
+        int hollow = cases.Count / LieIn;
+        cases.AddRange([0.3f, 0.85f, 1f, 0f]);
+        cases.AddRange([0.3f, 0.15f, 1f, 0f]);
+        cases.AddRange([1f, 0f, 1f, 0f]);
+        cases.AddRange([1f, 0.5f, 1f, 1f]);
+        cases.AddRange([0f, 1f, 1f, 0f]);
+        int nCases = cases.Count / LieIn;
+        float[]? got = pipe.IsNull ? null : RunCases(vk, log, pipe, nCases, cases.ToArray(), nCases * LieOut, "golden snow lie");
+        vk.Destroy(pipe);
+        check.Expect(got != null, "snow lie: the stage was refused (logged above)");
+        if (got == null) return;
+        ReadOnlySpan<SnowLie> lie = MemoryMarshal.Cast<float, SnowLie>(got);
+
+        check.Expect(lie[0].Cover > 0.08f && lie[0].Cover < 0.45f && lie[0].Least == 0f && lie[0].Most == 1f,
+            FormattableString.Invariant($"snow lie: a cover of 0.3 takes {lie[0].Cover:F2} of the ground, from {lie[0].Least:F2} to {lie[0].Most:F2} (want patches, bare to whole)"));
+        check.Expect(lie[2].Cover > 0.8f && lie[2].Least < 1f,
+            FormattableString.Invariant($"snow lie: a cover of 0.7 takes {lie[2].Cover:F2} of the ground, {lie[2].Least:F2} at least (want most of it, thin in places)"));
+        check.Expect(lie[4].Least == 1f && lie[hollow + 2].Least == 1f,
+            FormattableString.Invariant($"snow lie: full cover leaves {lie[4].Least:F2} at least, {lie[hollow + 2].Least:F2} where the wind scours most (want 1)"));
+        check.Expect(lie[hollow].Cover > lie[0].Cover + 0.1f && lie[hollow + 1].Cover < lie[0].Cover - 0.02f,
+            FormattableString.Invariant($"snow lie: at 0.3 a hollow takes {lie[hollow].Cover:F2}, even ground {lie[0].Cover:F2}, a scoured crest {lie[hollow + 1].Cover:F2}"));
+        check.Expect(lie[hollow + 3].Most == 0f && lie[hollow + 4].Most == 0f,
+            FormattableString.Invariant($"snow lie: by a fire {lie[hollow + 3].Most:F2}, with no snow fallen {lie[hollow + 4].Most:F2} (want 0)"));
+        for (int k = 0; k < amounts.Length; k++)
+        {
+            int road = amounts.Length + k;
+            check.Expect(lie[road].White < lie[k].White && lie[road].Metres < lie[k].Metres && (k == 0 || lie[k].Cover > lie[k - 1].Cover && lie[k].Metres > lie[k - 1].Metres),
+                FormattableString.Invariant($"snow lie: at {amounts[k]:F2} a road is {lie[road].White:F2} white under {lie[road].Metres * 100f:F1} cm, the ground beside it {lie[k].White:F2} under {lie[k].Metres * 100f:F1} cm"));
+        }
+        check.Expect(lie[4].Whole > 0.95f, FormattableString.Invariant($"snow lie: {lie[4].Whole:F2} of an untouched full cover lies whole (want nearly all)"));
+        log.Info(FormattableString.Invariant(
+            $"GpuGolden: snow lie: ground under cover at 0.3/0.5/0.7/0.85/1: {lie[0].Cover:F2}/{lie[1].Cover:F2}/{lie[2].Cover:F2}/{lie[3].Cover:F2}/{lie[4].Cover:F2}, a road {lie[5].White:F2}/{lie[6].White:F2}/{lie[7].White:F2}/{lie[8].White:F2}/{lie[9].White:F2} white, depth at 1 {lie[4].Metres * 100f:F1} cm"));
+    }
+
+    /// <summary>
+    /// The snow's lump tile as <c>cx_wx_clump_c</c> bakes it: the same one tile over, lumps some centimetres across that each
+    /// keep one random number and are parted by cracks, and how <c>cx_wx_snow</c> takes them: whole near the camera, smoothed
+    /// out at a large footprint.
+    /// </summary>
+    private static void SnowLumpTileSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
+    {
+        const int LumpIn = 2, LumpOut = 12;
+        string clump = ShaderSource.Get("cx_wx_clump_c.glsl");
+        string tile = Declaration(clump, "CX_CLUMP_CELLS") + Declaration(clump, "CX_CLUMP_PULL") + Declaration(clump, "CX_CLUMP_WALK")
+                    + Function(clump, "float CxWxEdgeHash(") + Function(clump, "vec2 CxClumpWrap(") + Function(clump, "vec3 CxClumpSeed(") + Function(clump, "vec4 CxClumpEval(");
+        PipelineId pipe = vk.CreateCompute(Version + "layout(local_size_x = 1) in;\n" + CaseBlocks(LumpIn, LumpOut) + tile
+            + Function(ShaderSource.Get("cx_wx_ring.glsl"), "float CxWeatherHash(") + ShaderSource.Get("cx_wx_snow.glsl") + """
+            void main()
+            {
+                uint i = gl_WorkGroupID.x * uint(CX_GOLD_IN);
+                uint o = gl_WorkGroupID.x * uint(CX_GOLD_OUT);
+                vec2 p = vec2(uIn[i], uIn[i + 1u]);
+                float side = float(CX_CLUMP_CELLS);
+                vec4 at = CxClumpEval(p);
+                vec4 apart = max(abs(CxClumpEval(p + vec2(side, 0.0)) - at), abs(CxClumpEval(p + vec2(0.0, side)) - at));
+                // a walk across the whole tile: how many lumps it crosses, and how low and how high it goes
+                float lumps = 0.0, low = 1.0, high = 0.0, last = -1.0, leastTilt = 1.0, mostTilt = 0.0;
+                for (int k = 0; k < 2048; k++)
+                {
+                    vec4 v = CxClumpEval(vec2(side * (float(k) + 0.5) / 2048.0, p.y));
+                    if (abs(v.a - last) > 1e-5) lumps += 1.0;
+                    last = v.a;
+                    low = min(low, v.b); high = max(high, v.b);
+                    leastTilt = min(leastTilt, min(v.r, v.g)); mostTilt = max(mostTilt, max(v.r, v.g));
+                }
+                float near = CxSnowLumpNear(0.004, 5.0), far = CxSnowLumpNear(0.05, 5.0);
+                uOut[o] = max(max(apart.x, apart.y), max(apart.z, apart.w));
+                uOut[o + 1u] = lumps;
+                uOut[o + 2u] = low;
+                uOut[o + 3u] = high;
+                uOut[o + 4u] = leastTilt;
+                uOut[o + 5u] = mostTilt;
+                uOut[o + 6u] = near;
+                uOut[o + 7u] = far;
+                uOut[o + 8u] = CxSnowCover(CX_SNOW_EDGE * 0.5, 0.2, near);
+                uOut[o + 9u] = CxSnowCover(CX_SNOW_EDGE * 0.5, 0.8, near);
+                uOut[o + 10u] = CxSnowCover(CX_SNOW_EDGE * 0.5, 0.2, far) - CxSnowCover(CX_SNOW_EDGE * 0.5, 0.8, far);
+                uOut[o + 11u] = CxSnowBroken(CX_SNOW_FRINGE, 0.0) + CxSnowPrintLumps(0.0, 0.0) + (1.0 - CxSnowBroken(CX_SNOW_FRINGE, 1.0));
+            }
+            """, "golden snow lump tile");
+        float[] cases = [0.3f, 0.4f, 17.2f, 31.7f, 50.5f, 63.1f, 99.6f, 88.9f];
+        int nCases = cases.Length / LumpIn;
+        float[]? got = pipe.IsNull ? null : RunCases(vk, log, pipe, nCases, cases, nCases * LumpOut, "golden snow lump tile");
+        vk.Destroy(pipe);
+        check.Expect(got != null, "snow lump tile: the stage was refused (logged above)");
+        if (got == null) return;
+        for (int c = 0; c < nCases; c++)
+        {
+            int b = c * LumpOut;
+            float chord = 800f / got[b + 1];
+            check.Expect(got[b] < 2e-3f, FormattableString.Invariant($"snow lump tile: case {c} differs by {got[b]:E2} one tile over"));
+            check.Expect(chord > 3f && chord < 12f, FormattableString.Invariant($"snow lump tile: a walk crosses a lump every {chord:F1} cm (want 3 to 12)"));
+            check.Expect(got[b + 2] >= 0f && got[b + 2] < 0.05f && got[b + 3] > 0.8f && got[b + 3] <= 1f,
+                FormattableString.Invariant($"snow lump tile: heights run from {got[b + 2]:F2} to {got[b + 3]:F2} (want cracks at 0 and crests near 1)"));
+            check.Expect(got[b + 4] >= 0f && got[b + 4] < 0.35f && got[b + 5] > 0.65f && got[b + 5] <= 1f,
+                FormattableString.Invariant($"snow lump tile: tilts run from {got[b + 4]:F2} to {got[b + 5]:F2} (want both ways about 0.5)"));
+        }
+        check.Expect(got[6] == 1f && got[7] == 0f, FormattableString.Invariant($"snow lumps: {got[6]:F2} of them show near, {got[7]:F2} at a large footprint (want 1, 0)"));
+        check.Expect(got[8] == 1f && got[9] == 0f && got[10] == 0f,
+            FormattableString.Invariant($"snow lumps: half way into the edge one lump is {got[8]:F2} there and another {got[9]:F2}, {got[10]:F2} apart from afar (want 1, 0, 0)"));
+        check.Expect(got[11] == 0f, FormattableString.Invariant($"snow lumps: untouched snow is {got[11]:F2} broken (want 0, and 1 where it is trodden)"));
+        log.Info(FormattableString.Invariant($"GpuGolden: snow lump tile: a lump every {400f / got[1]:F1} cm, {got[0]:E1} apart one tile over"));
     }
 
     /// <summary>Shipped <c>cx_wx_litsplice</c> snow-branch unification: suppresses buried <c>metal</c>,
@@ -629,34 +794,40 @@ internal static partial class GpuGolden
 
     /// <summary>Shipped <c>cx_wx_track</c> <c>CxTrackRow</c>/<c>CxTrack</c>: verifies on GPU that the 3x3 quadratic
     /// B-spline filter is C1-continuous across texel boundaries (no bilinear normal jump), stays bounded in [0, 1] with
-    /// zero ringing, points its gradient into the print, and skips work outside <c>uTrackBounds</c>.</summary>
+    /// zero ringing, points its gradient into the print, skips work outside <c>uTrackBounds</c>, and reports the loose snow
+    /// beside a print with its slope in the gradient.</summary>
     private static void TrackFilterSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
     {
-        const int InN = 4, OutN = 4;
+        const int InN = 4, OutN = 5;
         string track = ShaderSource.Get("cx_wx_track.glsl");
         string sizeConst = Declaration(track, "const int CX_TRACK_SIZE");
         string periodConst = Declaration(track, "const float CX_TRACK_PERIOD_M");
         string weatherSnowConst = Declaration(track, "const int CX_TRACK_WEATHER_SNOW");
         string sandConst = Declaration(track, "const int CX_TRACK_SAND");
-        string rowFn = Function(track, "vec2 CxTrackRow(");
+        string dentConst = Declaration(track, "const float CX_WX_TRACK_DENT");
+        string rimConst = Declaration(track, "const float CX_WX_TRACK_RIM_M");
+        string rowFn = Function(track, "vec4 CxTrackRow(");
         string trackFn = Function(track, "vec3 CxTrack(");
         bool have = sizeConst.Length > 0 && periodConst.Length > 0 && weatherSnowConst.Length > 0
-                 && sandConst.Length > 0 && rowFn.Length > 0 && trackFn.Length > 0;
-        check.Expect(have, "track filter: cx_wx_track declares size/period constants, CxTrackRow and CxTrack");
+                 && sandConst.Length > 0 && dentConst.Length > 0 && rimConst.Length > 0 && rowFn.Length > 0 && trackFn.Length > 0;
+        check.Expect(have, "track filter: cx_wx_track declares size/period/height constants, CxTrackRow and CxTrack");
         if (!have) return;
 
         PipelineId pipe = vk.CreateCompute(Version + "layout(local_size_x = 1) in;\n"
             + CaseBlocks(InN, OutN)
             + "const vec4 uWxRun = vec4(0.0, 0.0, 10.0, 0.01);\n"
             + "const vec4 uTrackBounds = vec4(0.0, 0.0, 1.0, 1.0);\n"
-            + sizeConst + periodConst + weatherSnowConst + sandConst
-            + "float CxTrackTexel(ivec2 g, float worldZ, inout float bestDepth, inout int bestKind)\n{\n"
+            + sizeConst + periodConst + weatherSnowConst + sandConst + dentConst + rimConst
+            + "float cxTrackRim = 0.0;\n"
+            + "vec2 CxTrackTexel(ivec2 g, float worldZ, inout float bestDepth, inout int bestKind)\n{\n"
             + "    if (g.x >= 4 && g.x <= 6 && g.y >= 4 && g.y <= 6)\n"
             + "    {\n"
             + "        if (1.0 > bestDepth) { bestDepth = 1.0; bestKind = CX_TRACK_SAND; }\n"
-            + "        return 1.0;\n"
+            + "        return vec2(1.0, 0.0);\n"
             + "    }\n"
-            + "    return 0.0;\n"
+            // loose snow with no print in it
+            + "    if (g.x >= 20 && g.x <= 22) return vec2(0.0, 1.0);\n"
+            + "    return vec2(0.0);\n"
             + "}\n"
             + rowFn + trackFn
             + "void main()\n{\n"
@@ -664,7 +835,7 @@ internal static partial class GpuGolden
             + "    uint o = gl_WorkGroupID.x * uint(CX_GOLD_OUT);\n"
             + "    int kind;\n"
             + "    vec3 tr = CxTrack(vec3(uIn[i], uIn[i + 1u], uIn[i + 2u]), kind);\n"
-            + "    uOut[o + 0u] = tr.x; uOut[o + 1u] = tr.y; uOut[o + 2u] = tr.z; uOut[o + 3u] = float(kind);\n"
+            + "    uOut[o + 0u] = tr.x; uOut[o + 1u] = tr.y; uOut[o + 2u] = tr.z; uOut[o + 3u] = float(kind); uOut[o + 4u] = cxTrackRim;\n"
             + "}\n", "golden track filter");
 
         float tpm = Weather.TrackSize / Weather.TrackPeriodM;
@@ -673,6 +844,7 @@ internal static partial class GpuGolden
         // 2: plateau centre x = 5.5/tpm (full depth, zero gradient)
         // 3: far outside slab x = 2.0/tpm (exact zero, no ringing)
         // 4: outside uTrackBounds (early-out zero)
+        // 5 & 6: on the near side of a ridge of loose snow, and on its crest
         float[] cases =
         [
             (4.0f - 0.001f) / tpm, midY, 0f, 0f,
@@ -680,8 +852,10 @@ internal static partial class GpuGolden
             5.5f / tpm,            midY, 0f, 0f,
             2.0f / tpm,            midY, 0f, 0f,
             2.0f,                  midY, 0f, 0f,
+            20.0f / tpm,           midY, 0f, 0f,
+            21.5f / tpm,           midY, 0f, 0f,
         ];
-        const int nCases = 5;
+        const int nCases = 7;
         float[]? got = pipe.IsNull ? null : RunCases(vk, log, pipe, nCases, cases, nCases * OutN, "golden track filter");
         vk.Destroy(pipe);
         check.Expect(got != null, "track filter: the stage was refused (logged above)");
@@ -696,5 +870,61 @@ internal static partial class GpuGolden
             FormattableString.Invariant($"track filter plateau: d={got[mid]:F4}, g=({got[mid + 1]:F4},{got[mid + 2]:F4}), kind={got[mid + 3]:F0}"));
         check.Expect(got[far] == 0f && got[far + 1] == 0f && got[oob] == 0f && got[oob + 1] == 0f,
             "track filter zero ringing outside support and clean bounds early-out");
+        int side = 5 * OutN, crest = 6 * OutN;
+        check.Expect(got[mid + 4] == 0f && got[far + 4] == 0f && got[oob + 4] == 0f
+          && got[side] == 0f && got[side + 4] > 0.3f && got[side + 4] < 0.7f && got[side + 1] < -5f && got[side + 1] > -got[l + 1]
+          && MathF.Abs(got[crest + 4] - 1f) < 1e-4f && MathF.Abs(got[crest + 1]) < 1e-3f,
+            FormattableString.Invariant($"track filter rim: {got[side + 4]:F3} on its side with gx={got[side + 1]:F2} falling away from it, {got[crest + 4]:F3} on its crest, none in a print"));
+        TrackTexelSelfCheck(vk, check, log);
+    }
+
+    /// <summary>Shipped <c>cx_wx_track</c> <c>CxTrackEval</c>: one texel, unpacked on GPU as Rust packed it. A print in lying
+    /// snow carries its rim and fills by the snow's clock alone, one in sand by the seconds, and neither shows at another
+    /// height or, for snow, once the cover is gone.</summary>
+    private static void TrackTexelSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
+    {
+        const int InN = 8, OutN = 4;
+        string track = ShaderSource.Get("cx_wx_track.glsl");
+        string head = string.Concat(Array.ConvertAll(
+            new[] { "int CX_TRACK_TILE_BIAS", "int CX_TRACK_TILE_MASK", "int CX_TRACK_KIND_SHIFT", "int CX_TRACK_KIND_MASK", "float CX_TRACK_Z_TOL",
+                    "int CX_TRACK_WEATHER_SNOW", "float CX_TRACK_RIM_STEPS" }, n => Declaration(track, "const " + n)));
+        string evalFn = Function(track, "vec2 CxTrackEval(");
+        check.Expect(evalFn.Length > 0, "track texel: cx_wx_track declares CxTrackEval");
+        if (evalFn.Length == 0) return;
+        PipelineId pipe = vk.CreateCompute(Version + "layout(local_size_x = 1) in;\n"
+            + CaseBlocks(InN, OutN)
+            + "vec4 uWxRun, uWeather;\n#define CX_TRACK_SNOW_CLOCK uIn[gl_WorkGroupID.x * uint(CX_GOLD_IN) + 6u]\n"
+            + head + evalFn
+            + "void main()\n{\n"
+            + "    uint i = gl_WorkGroupID.x * uint(CX_GOLD_IN);\n"
+            + "    uint o = gl_WorkGroupID.x * uint(CX_GOLD_OUT);\n"
+            + "    uWxRun = vec4(0.0, 0.0, uIn[i + 5u], 0.01);\n"
+            + "    uWeather = vec4(0.0, uIn[i + 7u], 0.0, 0.0);\n"
+            + "    float best = 0.0;\n    int kind = 7;\n"
+            + "    vec2 d = CxTrackEval(vec4(uIn[i], uIn[i + 1u], uIn[i + 2u], uIn[i + 3u]), ivec2(-3, 4), uIn[i + 4u], best, kind);\n"
+            + "    uOut[o] = d.x; uOut[o + 1u] = d.y; uOut[o + 2u] = best; uOut[o + 3u] = float(kind);\n"
+            + "}\n", "golden track texel");
+        float snow = Weather.PackTag(-3, 4, Weather.PrintKind.WeatherSnow), sand = Weather.PackTag(-3, 4, Weather.PrintKind.Sand);
+        // depth, stamp, tag, foot height | point's height, seconds now, snow's clock, cover
+        float[] cases =
+        [
+            0.25f + 2f * 63f, 2f, snow, 0f,   0.1f, 500f, 2f,    1f,   // an hour-old print with a full rim, no snow since
+            0.25f + 2f * 63f, 2f, snow, 0f,   0.1f, 500f, 2.5f,  1f,   // half filled
+            0.25f + 2f * 63f, 2f, snow, 0f,   0.1f, 500f, 2f,    0f,   // the cover melted
+            0.25f + 2f * 63f, 2f, snow, 0f,   3.0f, 500f, 2f,    1f,   // a roof above it
+            1f,               10f, sand, 0f,  0.1f, 60f,  900f,  1f,   // sand, half its time gone
+            -1f,              0f, 0f, 0f,     0.1f, 60f,  0f,    1f,   // beside a print
+        ];
+        const int nCases = 6;
+        float[]? got = pipe.IsNull ? null : RunCases(vk, log, pipe, nCases, cases, nCases * OutN, "golden track texel");
+        vk.Destroy(pipe);
+        check.Expect(got != null, "track texel: the stage was refused (logged above)");
+        if (got == null) return;
+        int fresh = 0 * OutN, half = 1 * OutN, melted = 2 * OutN, roof = 3 * OutN, old = 4 * OutN, beside = 5 * OutN;
+        bool Is(int at, float depth, float rim) => MathF.Abs(got[at] - depth) < 1e-3f && MathF.Abs(got[at + 1] - rim) < 1e-3f;
+        check.Expect(Is(fresh, 0.25f, 1f) && got[fresh + 3] == 0f && Is(half, 0.125f, 0.5f) && Is(melted, 0f, 0f) && Is(roof, 0f, 0f),
+            FormattableString.Invariant($"track texel snow: ({got[fresh]:F3},{got[fresh + 1]:F3}) fresh, ({got[half]:F3},{got[half + 1]:F3}) half filled, ({got[melted]:F3},{got[melted + 1]:F3}) melted, ({got[roof]:F3},{got[roof + 1]:F3}) on the roof"));
+        check.Expect(Is(old, 0.5f, 0f) && got[old + 3] == 2f && Is(beside, 0f, 0f),
+            FormattableString.Invariant($"track texel sand: ({got[old]:F3},{got[old + 1]:F3}) kind {got[old + 3]:F0} at half its time"));
     }
 }

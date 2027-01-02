@@ -61,29 +61,30 @@ internal static partial class GpuGolden
         }
     }
 
-    // Given the weather's moment pair, wetness map, shelter cache and noise tile, new and latched
+    // Given the weather's moment pair, wetness map, shelter cache, noise tile and lump tile, new and latched
     // When a frame passes with no move, or one of them moves back to device memory
-    // Then nothing is owed after the first, and after the second exactly that map is owed again, the noise tile let go
+    // Then nothing is owed after the first, and after the second exactly that map is owed again, a tile let go
     private static void WeatherMapsMoved(VkBackend vk, Checker check)
     {
         const ImageUse Use = ImageUse.Sampled | ImageUse.Storage | ImageUse.ColorTarget;
-        (int Image, (bool, bool, bool, bool) Owed)[] cases =
+        (int Image, (bool, bool, bool, bool, bool) Owed)[] cases =
         [
-            (-1, (false, false, false, false)), (0, (true, false, false, false)), (1, (true, false, false, false)),
-            (2, (false, true, false, false)), (3, (false, false, true, false)), (4, (false, false, false, true)),
+            (-1, (false, false, false, false, false)), (0, (true, false, false, false, false)), (1, (true, false, false, false, false)),
+            (2, (false, true, false, false, false)), (3, (false, false, true, false, false)), (4, (false, false, false, true, false)),
+            (5, (false, false, false, false, true)),
         ];
-        foreach ((int at, (bool, bool, bool, bool) owed) in cases)
+        foreach ((int at, (bool, bool, bool, bool, bool) owed) in cases)
         {
-            ImageId[]? ids = MoveImages(vk, check, Use, 5, "weather");
+            ImageId[]? ids = MoveImages(vk, check, Use, 6, "weather");
             if (ids == null) return;
             try
             {
                 bool moved = false;
-                var got = AlloyRenderer.VkWxLosesForCheck(vk, ids[0], ids[1], ids[2], ids[3], ids[4],
+                var got = AlloyRenderer.VkWxLosesForCheck(vk, ids[0], ids[1], ids[2], ids[3], ids[4], ids[5],
                                                           () => moved = at >= 0 && vk.MoveBackForCheck(ids[at]));
                 check.Expect(moved == (at >= 0), $"move back weather: case {at} moved back {moved}");
                 check.Expect(got == owed, $"move back weather: case {at} owed {got}, want {owed}");
-                check.Expect(at != 4 || vk.MovesOf(ids[4]) == 0, "move back weather: the moved noise tile is still a live image");
+                check.Expect(at < 4 || vk.MovesOf(ids[at]) == 0, $"move back weather: the moved tile {at} is still a live image");
             }
             finally
             {

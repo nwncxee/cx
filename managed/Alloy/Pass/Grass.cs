@@ -65,8 +65,8 @@ internal static class Grass
                          help: "Distance within which grass receives full dynamic lighting and shadows before switching to faster distant shading.")
                  .Ladder(Quality.Grass, 8f, 14f, 18f, 28f).AllowServer();
         G.Section("");
-        SnowThin = G.Slider("snowthin", "Thinning under snow", 0f, 1f, 0.05f, 0.85f, tier: Tier.ChatOnly,
-                            help: "Share of the blades that vanish under full snow cover (the rest stand shorter). 0 keeps a summer meadow.").AllowServer();
+        SnowThin = G.Slider("snowthin", "Thinning under snow", 0f, 1f, 0.05f, 0.6f, tier: Tier.ChatOnly,
+                            help: "Share of the blades that vanish under full snow cover. The rest stand in the snow, so only their tips or the tall ones show. 0 keeps them all.").AllowServer();
         SnowFall = G.Slider("snowfall", "Density while snowing", 0f, 1f, 0.05f, 0.1f, tier: Tier.ChatOnly,
                             help: "Share of the blades that stand while snow is falling, whatever the cover. 1 leaves the field alone.").AllowServer();
         SnowLook = G.Slider("snowlook", "Winter look", 0f, 1f, 0.05f, 1f, tier: Tier.ChatOnly,

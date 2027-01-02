@@ -12,7 +12,7 @@ use super::keys::pow_pos_f32;
 use super::types::{
     AMB_FLOAT, DIF_FLOAT, DRAW_BYTES, DRAW_FLOATS, DRAW_STD430_ALIGN, DirtySpanPod, DrawRecordPod,
     EMI_FLOAT, EXT_FLOAT, EXT2_EXACT_F32_MAX, EXT2_FOOTPRINTS_MOD, EXT2_ORM_BIT, EXT2_UPPER_MUL,
-    FEAT_FLOAT, FEAT_W_UVS_BIT, FOOTPRINT_DIRT, FOOTPRINT_MAX, FOOTPRINT_MUD, FOOTPRINT_OFF,
+    FEAT_FLOAT, FEAT_W_SHEET_BIT, FEAT_W_SNOW_STEP, FEAT_W_UVS_BIT, FOOTPRINT_DIRT, FOOTPRINT_MAX, FOOTPRINT_MUD, FOOTPRINT_OFF,
     FOOTPRINT_ON, FOOTPRINT_SAND, FOOTPRINT_SNOW, MODEL_FLOAT, NO_SNOW_BIT, NO_WET_BIT,
     PARAM_CUSTOM_SPECULAR_COLOR, PARAM_CX_CLEARCOAT, PARAM_CX_CLEARCOAT_ROUGHNESS,
     PARAM_CX_EMISSIVE_STRENGTH, PARAM_CX_FOOTPRINTS, PARAM_CX_METALLIC, PARAM_CX_ORM,
@@ -26,7 +26,7 @@ use super::types::{
     PB_SUN_PENUM, PB_SUN_RADIUS, PB_SUN_TEXEL, PB_SUN_VP, PB_TILE, PB_WRAP, PB_WRAP_N, PB_Z,
     PBR_FLOAT, PREV_FLOAT, ParamRowPod, PassBlockFillIn, RECORD_WHOLE_COUNT, RECORD_WHOLE_GREW,
     RECORD_WHOLE_NONE, REVEAL_FLOAT, ROT_FLOAT, RecordFrameStatePod, RecordUploadTrackerPod,
-    SHADE_SIDE, SHADE_TEXELS, SPC_FLOAT, UploadPlanOut, Vec3Pod, Vec4Pod,
+    SHADE_SIDE, SHADE_TEXELS, SNOW_LESS_MAX, SNOW_LESS_SHIFT, SPC_FLOAT, UploadPlanOut, Vec3Pod, Vec4Pod,
 };
 
 #[cfg(verus_keep_ghost)]
@@ -814,6 +814,32 @@ pub fn param_parse_footprint_value(v: f32) -> u8 {
     }
 }
 
+/// `ParamRow.SlotFlags` with a material's `CxSnowCover` in it: 0 takes no snow at all, 1 and more (or no number) as much
+/// as open ground, and a fraction between its share in eighths, never so little that it is none.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn param_snow_cover_flags(flags: i32, cover: f32) -> i32 {
+    let clear = flags & !(NO_SNOW_BIT | (SNOW_LESS_MAX << SNOW_LESS_SHIFT));
+    if cover <= 0.0 {
+        return clear | NO_SNOW_BIT;
+    }
+    if cover.is_nan() || cover >= 1.0 {
+        return clear;
+    }
+    let less = round_ties_even_f32((1.0 - cover) * 8.0) as i32;
+    clear | (less.clamp(0, SNOW_LESS_MAX) << SNOW_LESS_SHIFT)
+}
+
+/// `FeatW` with how the part holds snow: the eighths its material holds less than open ground (`ParamRow.SlotFlags`), and
+/// whether it is a sheet laid over the ground.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn feat_w_with_snow(feat_w: f32, slot_flags: i32, sheet: bool) -> f32 {
+    let less = ((slot_flags >> SNOW_LESS_SHIFT) & SNOW_LESS_MAX) * FEAT_W_SNOW_STEP;
+    let more = (less + if sheet { FEAT_W_SHEET_BIT } else { 0 }) as f32;
+    if feat_w < 0.0 { feat_w - more } else { feat_w + more }
+}
+
 /// Apply one named material parameter to a `ParamRowPod` (`ParamRow.Set`).
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn param_row_set(row: &mut ParamRowPod, name: u8, v: f32) {
@@ -830,13 +856,7 @@ pub fn param_row_set(row: &mut ParamRowPod, name: u8, v: f32) {
         PARAM_CX_SHEEN_ROUGHNESS => row.ext1[3] = v,
         PARAM_CX_EMISSIVE_STRENGTH => row.ext2[0] = v,
         PARAM_CX_ORM => row.ext2[1] = param_ext2_set_orm(row.ext2[1], v.is_finite() && v > 0.5),
-        PARAM_CX_SNOW_COVER => {
-            if v.is_finite() && v < 0.5 {
-                row.slot_flags |= NO_SNOW_BIT;
-            } else {
-                row.slot_flags &= !NO_SNOW_BIT;
-            }
-        }
+        PARAM_CX_SNOW_COVER => row.slot_flags = param_snow_cover_flags(row.slot_flags, v),
         PARAM_CX_RAIN_WETNESS => {
             if v.is_finite() && v < 0.5 {
                 row.slot_flags |= NO_WET_BIT;

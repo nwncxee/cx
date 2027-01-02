@@ -195,6 +195,12 @@ internal static class RenderPasses
             ContextLost = Weather.ContextLost,
             Stats = _ => Weather.Stats(),
         }, log);
+        Reg(new PassLifecycle
+        {
+            Name = "snowsheet",
+            SelfCheck = AlloyRenderer.SnowSheetSelfCheck,
+            Revoke = PassLifecycle.NoRevoke("worked out anew every frame it draws"),
+        }, log);
         // CX-273: the ground decals' layer -- two frame-sized targets and an FBO, so it goes with the context.
         Reg(new PassLifecycle
         {

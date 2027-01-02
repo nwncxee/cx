@@ -1,4 +1,4 @@
-//! Pure `#![no_std]` + `alloc` simulation for Alloy's layered 3D footstep dust and sand puffs.
+//! Pure `#![no_std]` + `alloc` simulation for Alloy's layered 3D footstep dust and sand puffs, and the snow a step throws.
 //!
 //! Replaces stock `fx_step_dust`'s flat `Billboard_to_World_Z` pancakes with a two-layer physical
 //! micro-plume per footfall:
@@ -7,6 +7,8 @@
 //! - Crisp ballistic soil/sand grit grains (`FOOT_DUST_PART_GRIT = 8.0`) that kick out along
 //!   short parabolic arcs and drop back to the ground plane, immediately conveying whether the
 //!   surface is dusty earth or loose sand.
+//! - Clods of lying snow (`FOOT_DUST_PART_CLOD = 9.0`) tossed ahead of the foot, which land, rest and fade; a few when
+//!   walking in powder, more at a run, for a large creature, and where the snow is crusted.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -23,6 +25,15 @@ pub const FOOT_DUST_PART_WISP: f32 = 7.0;
 /// `cx_airpart_v` / `cx_airpart_f` particle kind for ballistic dirt/sand grit grains.
 pub const FOOT_DUST_PART_GRIT: f32 = 8.0;
 
+/// `cx_airpart_v` / `cx_airpart_f` particle kind for clods of snow.
+pub const FOOT_DUST_PART_CLOD: f32 = 9.0;
+
+/// Most clods one step throws, whatever throws them.
+pub const MAX_STEP_CLODS: usize = 12;
+/// Metres a second between which a step turns from a walk into a run.
+const WALK_MPS: f32 = 2.4;
+const RUN_MPS: f32 = 3.8;
+
 /// Maximum live footstep dust particles (wisps + grit across nearby walkers).
 pub const MAX_FOOT_DUST: usize = 512;
 
@@ -38,13 +49,22 @@ const TAU: f32 = 6.283_185_5;
 pub struct FootDustPackedRec {
     /// `xyz` = world position, `w` = radius in metres.
     pub pos_size: [f32; 4],
-    /// `xyz` = world velocity, `w` = `cx_airpart` kind (`7.0` wisp, `8.0` grit).
+    /// `xyz` = world velocity, `w` = `cx_airpart` kind (`7.0` wisp, `8.0` grit, `9.0` clod).
     pub vel_kind: [f32; 4],
     /// `rgb` = linear base albedo, `a` = opacity (`0..1`).
     pub tint_alpha: [f32; 4],
     /// `x` = roll radians, `y` = normalized age (`0..1`), `z` = seed (`0..1`),
-    /// `w` = sandiness (`0.0` dirt, `1.0` sand).
+    /// `w` = sandiness (`0.0` dirt and snow, `1.0` sand).
     pub rot_phase: [f32; 4],
+}
+
+/// How a particle moves and is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Form {
+    #[default]
+    Wisp,
+    Grit,
+    Clod,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -64,7 +84,7 @@ struct DustParticle {
     drag: f32,
     gravity: f32,
     wind_follow: f32,
-    is_grit: bool,
+    form: Form,
     is_sand: bool,
     alive: bool,
 }
@@ -121,7 +141,6 @@ impl FootDustSim {
     }
 
     /// Emit one footfall's layered dust wisps and ballistic grit grains at `pos`.
-    #[allow(clippy::too_many_arguments)]
     pub fn emit_step(
         &mut self,
         pos: [f32; 3],
@@ -153,11 +172,7 @@ impl FootDustSim {
         let (rx, ry) = (hy, -hx);
         let is_sand = surface_kind == FOOT_DUST_KIND_SAND;
 
-        // Mix the foot's position into the RNG stream so simultaneous steps vary organically.
-        let mix = pos[0].to_bits().wrapping_mul(0x9E37_79B1)
-            ^ pos[1].to_bits().wrapping_mul(0x85EB_CA77)
-            ^ pos[2].to_bits().wrapping_mul(0xC2B2_AE3D);
-        self.rng ^= mix | 1;
+        self.mix_in(pos);
 
         let wisp_count = if is_sand {
             (3.0 + 2.5 * eff + 0.5) as usize
@@ -238,7 +253,7 @@ impl FootDustSim {
                 drag,
                 gravity: grav,
                 wind_follow: if is_sand { 0.40 } else { 0.55 },
-                is_grit: false,
+                form: Form::Wisp,
                 is_sand,
                 alive: true,
             });
@@ -312,10 +327,100 @@ impl FootDustSim {
                 drag: if is_sand { 1.15 } else { 1.45 },
                 gravity: if is_sand { -7.2 } else { -6.4 },
                 wind_follow: 0.15,
-                is_grit: true,
+                form: Form::Grit,
                 is_sand,
                 alive: true,
             });
+        }
+    }
+
+    /// Throw the snow one footfall at `pos` kicks up: clods tossed forward and to the sides, and a light puff of powder
+    /// where the snow is not crusted (`crust` 0..1). `speed` is the walker's, in metres a second.
+    pub fn emit_snow_step(
+        &mut self,
+        pos: [f32; 3],
+        heading: [f32; 2],
+        intensity: f32,
+        scale: f32,
+        crust: f32,
+        speed: f32,
+    ) {
+        if pos.iter().any(|v| !v.is_finite()) || !intensity.is_finite() || intensity <= 0.01 {
+            return;
+        }
+        let eff = clamp01(intensity);
+        let sc = if scale.is_finite() { clamp_f32(scale, 0.55, 3.5) } else { 1.0 };
+        let crust = if crust.is_finite() { clamp01(crust) } else { 0.0 };
+        let pace = if speed.is_finite() { smoothstep(WALK_MPS, RUN_MPS, speed) } else { 0.0 };
+        let (hx, hy) = unit_heading(heading);
+        let (rx, ry) = (hy, -hx);
+        self.mix_in(pos);
+
+        let wanted = eff * (1.6 + 2.8 * pace + 3.0 * crust) * (0.45 + 0.55 * sc);
+        let clods = ((wanted + self.next_f32()) as usize).min(MAX_STEP_CLODS);
+        let chunk = (1.0 + 0.9 * crust) * clamp_f32(sqrt_f32(sc), 0.8, 1.8);
+        for _ in 0..clods {
+            // forward to a little behind the sides: the foot pushes snow ahead of it as it lands and rolls off
+            let ang = (self.next_f32() + self.next_f32() - 1.0) * 1.75;
+            let (ca, sa) = (cos_f32(ang), sin_f32(ang));
+            let (dx, dy) = (hx * ca + rx * sa, hy * ca + ry * sa);
+            let off = (0.05 + 0.06 * self.next_f32()) * sc;
+            let radius = (0.006 + 0.008 * self.next_f32() * self.next_f32()) * chunk;
+            let out = (0.30 + 0.55 * self.next_f32()) * (1.0 + 0.9 * pace) * clamp_f32(sc, 0.8, 1.6);
+            let up = (0.55 + 0.65 * self.next_f32()) * (1.0 + 0.5 * pace) * clamp_f32(sc, 0.8, 1.5);
+            let tone = self.next_f32();
+            let p = DustParticle {
+                pos: [pos[0] + dx * off, pos[1] + dy * off, pos[2] + 0.015 + radius],
+                vel: [dx * out, dy * out, up],
+                floor_z: pos[2],
+                age: 0.0,
+                life: 0.75 + 0.45 * self.next_f32(),
+                radius_start: radius,
+                radius_end: radius,
+                alpha_peak: 1.0,
+                roll: self.next_f32() * TAU,
+                spin: (self.next_f32() - 0.5) * 14.0,
+                seed: self.next_f32(),
+                tint: lerp3([0.70, 0.75, 0.82], [0.86, 0.89, 0.93], tone),
+                drag: 0.5,
+                gravity: -8.6,
+                wind_follow: 0.04,
+                form: Form::Clod,
+                is_sand: false,
+                alive: true,
+            };
+            self.insert(p);
+        }
+
+        let puffs = (eff * (1.0 - crust) * (1.4 + 1.8 * pace) * clamp_f32(sc, 0.7, 1.6) + self.next_f32()) as usize;
+        for _ in 0..puffs {
+            let ang = self.next_f32() * TAU;
+            let (ca, sa) = (cos_f32(ang), sin_f32(ang));
+            let (dx, dy) = (hx * ca + rx * sa, hy * ca + ry * sa);
+            let off = (0.03 + 0.06 * self.next_f32()) * sc;
+            let out = (0.16 + 0.24 * self.next_f32()) * clamp_f32(sc, 0.7, 1.6);
+            let fore = 0.20 * pace;
+            let p = DustParticle {
+                pos: [pos[0] + dx * off, pos[1] + dy * off, pos[2] + (0.03 + 0.03 * self.next_f32()) * sc],
+                vel: [dx * out + hx * fore, dy * out + hy * fore, 0.18 + 0.22 * self.next_f32()],
+                floor_z: pos[2],
+                age: 0.0,
+                life: 0.50 + 0.35 * self.next_f32(),
+                radius_start: (0.045 + 0.025 * self.next_f32()) * clamp_f32(sc, 0.7, 2.0),
+                radius_end: (0.13 + 0.07 * self.next_f32()) * clamp_f32(sc, 0.7, 2.0),
+                alpha_peak: (0.14 + 0.10 * self.next_f32()) * eff,
+                roll: self.next_f32() * TAU,
+                spin: (self.next_f32() - 0.5) * 1.4,
+                seed: self.next_f32(),
+                tint: [0.80, 0.84, 0.90],
+                drag: 3.8,
+                gravity: -0.45,
+                wind_follow: 0.60,
+                form: Form::Wisp,
+                is_sand: false,
+                alive: true,
+            };
+            self.insert(p);
         }
     }
 
@@ -351,7 +456,7 @@ impl FootDustSim {
             let drag_k = exp_f32(-p.drag * dt);
             p.vel[0] *= drag_k;
             p.vel[1] *= drag_k;
-            if !p.is_grit {
+            if p.form == Form::Wisp {
                 p.vel[2] *= drag_k;
             }
 
@@ -364,7 +469,7 @@ impl FootDustSim {
             p.vel[2] += p.gravity * dt;
 
             // Gentle organic curl drift on wisps so puffs unfold naturally instead of sliding linearly
-            if !p.is_grit {
+            if p.form == Form::Wisp {
                 let ph = p.age * 4.5 + p.seed * TAU;
                 let curl = 0.08 * dt;
                 p.pos[0] += cos_f32(ph) * curl;
@@ -376,17 +481,31 @@ impl FootDustSim {
             p.pos[2] += p.vel[2] * dt;
             p.roll += p.spin * dt;
 
-            if p.is_grit {
-                if p.age > 0.04 && p.pos[2] <= p.floor_z {
-                    p.alive = false;
-                    continue;
+            match p.form {
+                Form::Grit => {
+                    if p.age > 0.04 && p.pos[2] <= p.floor_z {
+                        p.alive = false;
+                        continue;
+                    }
                 }
-            } else {
-                let min_z = p.floor_z + 0.025;
-                if p.pos[2] < min_z {
-                    p.pos[2] = min_z;
-                    if p.vel[2] < 0.0 {
-                        p.vel[2] = 0.0;
+                Form::Clod => {
+                    // it lands half sunk into the snow and lies there until it fades
+                    let rest_z = p.floor_z + 0.5 * p.radius_start;
+                    if p.vel[2] < 0.0 && p.pos[2] <= rest_z {
+                        p.pos[2] = rest_z;
+                        p.vel = [0.0; 3];
+                        p.gravity = 0.0;
+                        p.spin = 0.0;
+                        p.wind_follow = 0.0;
+                    }
+                }
+                Form::Wisp => {
+                    let min_z = p.floor_z + 0.025;
+                    if p.pos[2] < min_z {
+                        p.pos[2] = min_z;
+                        if p.vel[2] < 0.0 {
+                            p.vel[2] = 0.0;
+                        }
                     }
                 }
             }
@@ -413,18 +532,24 @@ impl FootDustSim {
                 break;
             }
             let u = clamp01(p.age / p.life.max(1e-4));
-            let (radius, alpha, kind) = if p.is_grit {
-                let fade_in = smoothstep(0.0, 0.06, u);
-                let fade_out = (1.0 - u) * sqrt_f32((1.0 - u).max(0.0));
-                (p.radius_start, p.alpha_peak * fade_in * fade_out, FOOT_DUST_PART_GRIT)
-            } else {
-                let grow = sqrt_f32(u);
-                let r = p.radius_start + (p.radius_end - p.radius_start) * grow;
-                let fade_in = smoothstep(0.0, 0.09, u);
-                let rem = (1.0 - u).max(0.0);
-                // (1 - u)^1.5: rises crisply on impact, then dissolves into a soft wispy veil.
-                let fade_out = rem * sqrt_f32(rem);
-                (r, p.alpha_peak * fade_in * clamp01(fade_out), FOOT_DUST_PART_WISP)
+            let (radius, alpha, kind) = match p.form {
+                Form::Grit => {
+                    let fade_in = smoothstep(0.0, 0.06, u);
+                    let fade_out = (1.0 - u) * sqrt_f32((1.0 - u).max(0.0));
+                    (p.radius_start, p.alpha_peak * fade_in * fade_out, FOOT_DUST_PART_GRIT)
+                }
+                Form::Clod => {
+                    (p.radius_start, p.alpha_peak * (1.0 - smoothstep(0.65, 1.0, u)), FOOT_DUST_PART_CLOD)
+                }
+                Form::Wisp => {
+                    let grow = sqrt_f32(u);
+                    let r = p.radius_start + (p.radius_end - p.radius_start) * grow;
+                    let fade_in = smoothstep(0.0, 0.09, u);
+                    let rem = (1.0 - u).max(0.0);
+                    // (1 - u)^1.5: rises crisply on impact, then dissolves into a soft wispy veil.
+                    let fade_out = rem * sqrt_f32(rem);
+                    (r, p.alpha_peak * fade_in * clamp01(fade_out), FOOT_DUST_PART_WISP)
+                }
             };
             if alpha <= 0.003 {
                 continue;
@@ -438,6 +563,14 @@ impl FootDustSim {
             n += 1;
         }
         n
+    }
+
+    /// Mixes a foot's place into the random stream, so steps in the same frame differ.
+    fn mix_in(&mut self, pos: [f32; 3]) {
+        let mix = pos[0].to_bits().wrapping_mul(0x9E37_79B1)
+            ^ pos[1].to_bits().wrapping_mul(0x85EB_CA77)
+            ^ pos[2].to_bits().wrapping_mul(0xC2B2_AE3D);
+        self.rng ^= mix | 1;
     }
 
     fn insert(&mut self, p: DustParticle) {
@@ -585,6 +718,72 @@ mod tests {
             sim.step(0.05, [4.0, 0.0]);
         }
         assert_eq!(sim.live_count(), 0, "all footstep particles must retire within ~1s");
+    }
+
+    /// The records of `steps` steps in snow, each thrown from the origin towards +X and looked at a moment later.
+    fn snow_steps(steps: usize, scale: f32, crust: f32, speed: f32) -> Vec<FootDustPackedRec> {
+        let mut all = Vec::new();
+        for i in 0..steps {
+            let mut sim = FootDustSim::new();
+            sim.emit_snow_step([0.01 * i as f32, 0.0, 0.0], [1.0, 0.0], 1.0, scale, crust, speed);
+            sim.step(0.05, [0.0, 0.0]);
+            let mut recs = [FootDustPackedRec::default(); 64];
+            let n = sim.pack(&mut recs);
+            all.extend_from_slice(&recs[..n]);
+        }
+        all
+    }
+
+    fn of_kind(recs: &[FootDustPackedRec], kind: f32) -> Vec<&FootDustPackedRec> {
+        recs.iter().filter(|r| r.vel_kind[3] == kind).collect()
+    }
+
+    #[test]
+    fn a_step_in_snow_throws_a_few_clods_and_more_at_a_run_when_large_and_in_crust() {
+        const N: usize = 40;
+        let count = |scale, crust, speed| of_kind(&snow_steps(N, scale, crust, speed), FOOT_DUST_PART_CLOD).len();
+        let walk = count(1.0, 0.0, 1.8);
+        assert!(walk >= N && walk <= 4 * N, "a walk throws a few ({walk} over {N} steps)");
+        assert!(count(1.0, 0.0, 4.0) > walk * 3 / 2, "a run throws more");
+        assert!(count(3.0, 0.0, 1.8) > walk * 3 / 2, "a large creature throws more");
+        assert!(count(1.0, 1.0, 1.8) > walk * 3 / 2, "crusted snow breaks into more");
+        assert!(count(9.0, 1.0, 9.0) <= MAX_STEP_CLODS * N, "never more than a handful");
+
+        let size = |crust| {
+            let recs = snow_steps(N, 1.0, crust, 1.8);
+            let c = of_kind(&recs, FOOT_DUST_PART_CLOD);
+            c.iter().map(|r| r.pos_size[3]).sum::<f32>() / c.len() as f32
+        };
+        assert!(size(1.0) > size(0.0) * 1.5, "and chunkier");
+        let recs = snow_steps(N, 1.0, 0.0, 1.8);
+        let ahead = of_kind(&recs, FOOT_DUST_PART_CLOD).iter().filter(|r| r.vel_kind[0] > 0.0).count();
+        assert!(ahead * 3 > walk * 2, "most fly the way the walker goes ({ahead} of {walk})");
+        assert!(!of_kind(&recs, FOOT_DUST_PART_WISP).is_empty(), "powder puffs");
+        assert!(of_kind(&snow_steps(N, 1.0, 1.0, 4.0), FOOT_DUST_PART_WISP).is_empty(), "crust does not");
+    }
+
+    #[test]
+    fn a_clod_flies_lands_on_the_snow_and_is_gone_soon() {
+        let mut sim = FootDustSim::new();
+        sim.emit_snow_step([0.0, 0.0, 2.0], [1.0, 0.0], 1.0, 1.0, 1.0, 4.0);
+        let mut recs = [FootDustPackedRec::default(); 64];
+        let mut highest = 0.0f32;
+        for _ in 0..30 {
+            sim.step(1.0 / 60.0, [3.0, 0.0]);
+            let n = sim.pack(&mut recs);
+            highest = recs[..n].iter().fold(highest, |h, r| h.max(r.pos_size[2] - 2.0));
+        }
+        let n = sim.pack(&mut recs);
+        assert!(highest > 0.03 && highest < 0.4, "it rises a little: {highest}");
+        assert!(n > 0 && recs[..n].iter().all(|r| r.pos_size[2] >= 2.0), "none sinks through the ground");
+        assert!(recs[..n].iter().any(|r| r.vel_kind[..3] == [0.0; 3]), "by half a second some lie still");
+        for _ in 0..60 {
+            sim.step(1.0 / 60.0, [3.0, 0.0]);
+        }
+        assert_eq!(sim.live_count(), 0);
+        sim.emit_snow_step([f32::NAN, 0.0, 0.0], [1.0, 0.0], 1.0, 1.0, 0.0, 2.0);
+        sim.emit_snow_step([0.0; 3], [1.0, 0.0], 0.0, 1.0, 0.0, 2.0);
+        assert_eq!(sim.live_count(), 0, "no place or no strength: nothing is thrown");
     }
 
     #[test]

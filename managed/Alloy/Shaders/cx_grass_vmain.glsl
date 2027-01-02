@@ -26,7 +26,9 @@ void main()
     if (uCast != 0) widen *= uCastWidth;
     float c = cos(iPos.w), s = sin(iPos.w);
     vec3 p = vec3((aPos.x * c - aPos.y * s) * widen, (aPos.x * s + aPos.y * c) * widen, aPos.z * grow) * iParam.x;
-    p.z *= 1.0 - 0.4 * uSnow.y;   // beaten down under the weight
+    // snow: what stands in it is hidden by the ground it lies on, and the rest is beaten down a little under the weight
+    float buried = iParam.y - floor(iParam.y + 0.5);
+    p.z = p.z * (1.0 - min(buried * 2.5, 0.25)) - buried;
 
     // The engine's areaGlobalWind is a world vector; a still area still wants a breeze, so a floor
     // stands in for it the way the stock wind shaders' 0.356 does.

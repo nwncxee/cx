@@ -1137,6 +1137,7 @@ fn the_jitter_moves_the_viewport_of_the_worlds_surfaces_alone() {
         kind::MOVER,
         kind::HIGHLIGHT_MASK,
         kind::GLASS,
+        kind::SNOW_SHEET,
     ] {
         let (x, y) = shift(WorldFrame { kind, jitter, ..frame() }).expect("shifted ahead of the first draw");
         assert!((x - 0.25).abs() < 1e-6 && (y + 0.125).abs() < 1e-6, "{}: {x}, {y}", kind::name(kind));

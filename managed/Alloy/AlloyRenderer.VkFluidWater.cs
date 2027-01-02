@@ -2568,7 +2568,7 @@ public sealed unsafe partial class AlloyRenderer
 
     private static void VkFluidCollectStaticCandSlice(VkFluidWaterState s, int from, int to, bool isCutout,
                                                       float minX, float maxX, float minY, float maxY,
-                                                      ref int n, Span<int> fmtCount, bool sheets)
+                                                      ref int n, Span<int> fmtCount, bool sheets, bool floorOnly = false)
     {
         ObsStaticCand[] cands = s.ObsStaticCands;
         for (int k = from; k < to; k++)
@@ -2587,6 +2587,7 @@ public sealed unsafe partial class AlloyRenderer
                 continue;
             int o = cand.Obj;
             if (!SceneDb.Objects.LiveAt(o) || !SceneDb.ObjVisible[o]) continue;
+            if (floorOnly && ((SceneDb.ObjFlags[o] & ObjFlag.Tile) == 0 || (SceneDb.PartMeshDef[part] is { } mesh && !DrawRecipe.IsFloor(mesh)))) continue;
             if (SceneDb.LodHidden(SceneDb.PartLodTree[part], SceneDb.ObjLodShown[o])) continue;
             if (!MeshArenaDraw.Draw(cand.Range, 0, out int idxCount, out nint off, out int baseVert) || idxCount <= 0) continue;
             if (MeshArena.VkVbo((MeshArena.Fmt)cand.Fmt).IsNull) continue;

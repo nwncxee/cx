@@ -17,7 +17,7 @@ internal static unsafe partial class Weather
     /// <summary>What the Vulkan maps hold, replaced whole with the device.</summary>
     private sealed class WeatherVkState
     {
-        public bool EsmValid, ShelValid, NoiseDone, MapFailed, MapWetted;
+        public bool EsmValid, ShelValid, NoiseDone, ClumpDone, MapFailed, MapWetted;
         /// <summary>The wetness map's side as made; 0 = none.</summary>
         public int MapSize;
         /// <summary>World-space border padding in metres on each side of the playable area (origin is (-MapPad, -MapPad)).</summary>
@@ -58,9 +58,12 @@ internal static unsafe partial class Weather
     /// <summary>The noise tile moved back and holds nothing: it is owed again.</summary>
     internal static void NoiseLostVk() => _vks.NoiseDone = false;
 
+    /// <summary>The snow's lump tile moved back and holds nothing: it is owed again.</summary>
+    internal static void ClumpLostVk() => _vks.ClumpDone = false;
+
     /// <summary>Which maps are owed once <paramref name="follow"/> runs over maps held whole, after <paramref name="baseline"/>
     /// latched them; what the Vulkan maps hold comes back as it was.</summary>
-    internal static (bool Cover, bool Map, bool Shelter, bool Noise) LostForCheck(Action baseline, Action follow)
+    internal static (bool Cover, bool Map, bool Shelter, bool Noise, bool Clump) LostForCheck(Action baseline, Action follow)
     {
         WeatherVkState keep = _vks;
         bool clear = _mapClear;
@@ -68,10 +71,10 @@ internal static unsafe partial class Weather
         {
             _vks = new WeatherVkState();
             baseline();
-            _vks = new WeatherVkState { EsmValid = true, ShelValid = true, NoiseDone = true, FilteredBake = 0 };
+            _vks = new WeatherVkState { EsmValid = true, ShelValid = true, NoiseDone = true, ClumpDone = true, FilteredBake = 0 };
             _mapClear = false;
             follow();
-            return (!_vks.EsmValid && _vks.FilteredBake < 0, _mapClear && _vks.FilteredBake < 0, !_vks.ShelValid, !_vks.NoiseDone);
+            return (!_vks.EsmValid && _vks.FilteredBake < 0, _mapClear && _vks.FilteredBake < 0, !_vks.ShelValid, !_vks.NoiseDone, !_vks.ClumpDone);
         }
         finally { _vks = keep; _mapClear = clear; }
     }
@@ -257,6 +260,12 @@ internal static unsafe partial class Weather
     internal static int NoiseSizeVk => NoiseSize;
     internal static bool NoiseOwedVk => !_vks.NoiseDone;
     internal static void NoiseDoneVk() => _vks.NoiseDone = true;
+
+    /// <summary>The snow's lump tile: its side, whether it is held, and whether lying snow still waits for it.</summary>
+    internal static int ClumpSizeVk => NoiseSize;
+    internal static bool ClumpHeldVk => _vks.ClumpDone;
+    internal static bool ClumpOwedVk => !_vks.ClumpDone && _snow > 0f;
+    internal static void ClumpDoneVk() => _vks.ClumpDone = true;
 
     /// <summary>This frame's ripple rate, 0 while nothing rings; the tile's side.</summary>
     internal static float RippleRateVk => SplashRate(false);

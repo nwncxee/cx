@@ -154,6 +154,7 @@ as device properties (`GetPlayerDeviceProperty`, names lowercase):
 | `cx_cap_policy` | `1`: headless `{"cx_policy": ...}` NUI JSON applies session-scoped policy holds without opening a window, including `PolicySet` text and `{"bind": ...}` live updates (see [Session policy without a window (`cx_policy`)](#session-policy-without-a-window-cx_policy)). Live whenever the window hooks resolved (not gated on `nui.enabled` or `nui.cxjson`, matching `PolicySet`) |
 | `cx_cap_map` | `1`: the CX area map & persistent minimap is active (`map.enabled` on and hooks resolved), supporting custom markers (`map.marker.<id>`), custom illustrated map overlays (`map.overlay` / `map.overlay.<area_resref>`), transient pings (`map.ping`), zero-polling server clock sync (`map.time`), header overrides (`map.title` / `map.subtitle`), and click/marker/ping `UiEvent`s (see [Area map & minimap](#area-map--minimap)) |
 | `cx_cap_lut` | `1`: 3D color-grading LUTs are active (Alloy capable, HDR resolve configured, and `lut.enabled` on), supporting server-shipped `.txt` (Adobe `.cube`) and `.tga` (2D strip or Hald CLUT) 3D LUTs via `lut.*` knobs, per-area `lut.area.<area_resref>` policy rules, and `cx_lut.2da` (see [Color grading (LUT)](#color-grading-lut)) |
+| `cx_cap_snow` | `1`: Alloy draws and `weather.enabled` is on, so the client follows `snow.ground`, `snow.area.<area_resref>` and `cx_snow.2da` (see [Snow on the ground](#snow-on-the-ground)) |
 | `cx_cap_nameplate` | `1`: CX overhead nameplates & chat bubbles are active (`nameplate.enabled` on and hooks resolved), integrating with the active UI theme (`ui.look` / `ui.palette` / `ui.motion`) and supporting the `nameplatestyle` JSON policy key and holdable `nameplate.*` styling knobs (see [Nameplates & chat bubbles](#nameplates--chat-bubbles)) |
 | `cx_cap_sky` | the version of the CX sky engine that can draw (`1` the first; `2` adds `sky.over.*`, `sky.wind`, `sky.meteors`, `sky.report`, the `fade` of `sky.blend`, `seconds` of `sky.clock`, `rain`/`snow`/`dust` of `sky.weather`, `trail`/`spread`/`light` of `sky.tears` and their fields): Alloy draws on Vulkan, the screen is Alloy's, and the engine has not failed to build on this machine. The `sky.*` lines of [Sky engine](#sky-engine) drive it. The player's `sky.engine` knob is not part of the predicate: a player who switched the engine off still advertises it and keeps the area's sky |
 
@@ -1509,6 +1510,38 @@ When a client advertises `cx_cap_lut=1`, a server can ship custom 3D color LUTs 
 Setting `none` at any higher level explicitly disables LUT grading without falling through to lower levels.
 
 Photo mode's Color tab, where a player builds a LUT, shows the player's look in place of 3 and 4 while photo mode is on. It never shows over 1 or 2, and it is off while `lut.enabled` is held at 0. Outside photo mode the order above always decides.
+
+## Snow on the ground
+
+Without any of this the snow in an area is automatic: the client works out the amount, the two drift patterns and the mix between them, the wind and the condition from the area's resref and the module date alone, so every client in the area agrees. The date is the one the game sends with each area and on each change. When a client advertises `cx_cap_snow=1`, a server may direct any part of it.
+
+| Key | Value | Meaning |
+|---|---|---|
+| `snow.ground` | JSON object | The snow wherever the player is. |
+| `snow.area.<area_resref>` | JSON object | The snow in one area (up to 256 areas). The resref is 1..16 letters, digits or `_`; case does not matter. |
+
+Every field is optional, and `null` is the same as leaving it out:
+
+| Field | Range | Meaning |
+|---|---|---|
+| `cover` | `0..1` | How much snow lies. |
+| `seed` | whole, `0..2147483647` | The drift pattern, in place of the day's. |
+| `wind` | `-360..360` | Where the wind that laid the drifts blew from, in degrees clockwise from north, as `from` of `sky.wind`. |
+| `roads` | `0..1` | How clear roads are kept (automatic: `1`). |
+| `condition` | `0..1` | Powder to crust. |
+| `melt` | `10..86400` | Seconds a full cover takes to melt, in place of `weather.melt`. |
+
+A line is the whole of what its key asks for: the next one replaces it, and an empty value releases it. `snow.area.*=` releases every area, `snow.*=` everything. A line with an unknown field, a field given twice, or a number out of range is refused whole, and the last good line stays; `/policy` says why.
+
+**Static content table (`cx_snow.2da`):** columns `Area` (an area's resref, a tileset's, or `*`), `Cover`, `Seed`, `Wind`, `Roads`, `Condition`, `Melt`, in any order and all but `Area` optional. `****` leaves a field to the next row down. Here a number out of range is brought into it, and a cell that is no number is left out.
+
+Precedence, field by field:
+1. `snow.area.<current_area_resref>`
+2. `snow.ground`, or in single player the area variable `cx.snow.ground`
+3. `cx_snow.2da`: the area's row, the tileset's row, `*`
+4. Automatic
+
+A `cover` from 1, from 2 (not in an interior) or from the area's own row holds that much snow on the ground although none is falling. From a tileset's row or `*` it says only how much settles while it snows. A change eases in; within three seconds of the player's arrival it is taken at once. The player's `weather.snow` strength scales what is drawn, and `weather.enabled` off draws none of it.
 
 ## Nameplates & chat bubbles
 

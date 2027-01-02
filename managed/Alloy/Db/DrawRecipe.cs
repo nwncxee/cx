@@ -1076,6 +1076,37 @@ internal static unsafe partial class DrawRecipe
         return true;
     }
 
+    /// <summary>How much of a mesh's surface is seen from straight above when it is ground at any size, and when it is at least
+    /// <see cref="FloorSpanM"/> metres across, as a hill and its cliff are. Less than that is a boulder or a tuft, which stands on the ground.</summary>
+    private const float FloorAtAnySize = 0.9f, FloorWhenWide = 0.5f, FloorSpanM = 4f;
+
+    /// <summary>Is the mesh ground, and no thing that stands on it? Judged off the triangles and kept on the mesh: blades, trunks and walls show
+    /// next to nothing from straight above.</summary>
+    internal static bool IsFloor(MeshDef mesh)
+    {
+        if (mesh.Floor == 0) mesh.Floor = Floor(mesh) ? (sbyte)1 : (sbyte)-1;
+        return mesh.Floor > 0;
+    }
+
+    private static bool Floor(MeshDef mesh)
+    {
+        ReadOnlySpan<uint> ix = mesh.Indices;
+        ReadOnlySpan<Vector3> p = mesh.Positions;
+        float above = 0f, all = 0f;
+        Vector3 lo = new(float.MaxValue), hi = new(float.MinValue);
+        for (int t = 0; t + 2 < ix.Length; t += 3)
+        {
+            if (ix[t] >= p.Length || ix[t + 1] >= p.Length || ix[t + 2] >= p.Length) return false;
+            Vector3 a = p[(int)ix[t]], b = p[(int)ix[t + 1]], c = p[(int)ix[t + 2]], n = Vector3.Cross(b - a, c - a);
+            above += MathF.Max(n.Z, 0f);
+            all += n.Length();
+            lo = Vector3.Min(lo, Vector3.Min(a, Vector3.Min(b, c)));
+            hi = Vector3.Max(hi, Vector3.Max(a, Vector3.Max(b, c)));
+        }
+        if (!(above > 0f)) return false;
+        return above >= FloorAtAnySize * all || (above >= FloorWhenWide * all && MathF.Max(hi.X - lo.X, hi.Y - lo.Y) >= FloorSpanM);
+    }
+
     /// <summary>Does <paramref name="model"/> carry a ground sheet: a rendered mesh its file hints as see-through
     /// (<c>transparencyhint</c>) that faces up and is a single sheet, which is how a tileset lays a road or a splotch
     /// over its ground? Read off the model alone, so the answer is the same before and after its parts seat, and

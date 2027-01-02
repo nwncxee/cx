@@ -64,7 +64,7 @@ pub struct BindTerms {
     pub has_hl: u32,
 }
 
-/// What a pass's lit binds share past the [`FeatTerms`] (C# mirror `RustAlloyLitTerms`, 400 bytes).
+/// What a pass's lit binds share past the [`FeatTerms`] (C# mirror `RustAlloyLitTerms`, 448 bytes).
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 pub struct LitTerms {
@@ -88,6 +88,10 @@ pub struct LitTerms {
     pub wx_map_xf: [f32; 4],
     pub wx_map_p: [f32; 4],
     pub sky_term: [f32; 4],
+    /// `uSnowArea`, `uSnowMapXf`, `uSnowForm`.
+    pub snow_area: [f32; 4],
+    pub snow_map: [f32; 4],
+    pub snow_form: [f32; 4],
     /// `uDecalZ`, `uLightOcc`.
     pub decal_z: [f32; 2],
     pub light_occ: [f32; 2],
@@ -121,6 +125,9 @@ struct WeatherLocs {
     snow_look: Loc,
     snow_light: Loc,
     snow_pom: Loc,
+    snow_area: Loc,
+    snow_map: Loc,
+    snow_form: Loc,
     cover_vp: Loc,
     cover_layer: Loc,
     edge: Loc,
@@ -192,6 +199,9 @@ impl Locs {
                 snow_look: p.loc("uSnowLook"),
                 snow_light: p.loc("uSnowLight"),
                 snow_pom: p.loc("uSnowPom"),
+                snow_area: p.loc("uSnowArea"),
+                snow_map: p.loc("uSnowMapXf"),
+                snow_form: p.loc("uSnowForm"),
                 cover_vp: p.loc("uCoverVp"),
                 cover_layer: p.loc("uCoverLayer"),
                 edge: p.loc("uWxEdge"),
@@ -289,6 +299,9 @@ impl WeatherLocs {
         b.vec4(self.snow_look, l.snow_look);
         b.vec4(self.snow_light, l.snow_light);
         b.vec4(self.snow_pom, l.snow_pom);
+        b.vec4(self.snow_area, l.snow_area);
+        b.vec4(self.snow_map, l.snow_map);
+        b.vec4(self.snow_form, l.snow_form);
         b.mat4(self.cover_vp, &l.cover_vp);
         b.vec4(self.cover_layer, l.cover_layer);
         b.vec4(self.edge, l.wx_edge);

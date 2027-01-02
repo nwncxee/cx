@@ -280,6 +280,25 @@ fn param_row_bit_packing_and_parse_edge_cases() {
     assert_eq!(param_parse_footprint_value(f32::NEG_INFINITY), FOOTPRINT_OFF);
     assert_eq!(param_parse_footprint_value(f32::NAN), FOOTPRINT_OFF);
 
+    // A material's share of the snow rides beside the opt-outs, and reaches a record without touching what FeatW says already.
+    let snow = |v: f32| {
+        let mut row = ParamRowPod { slot_flags: NO_WET_BIT | (3 << SNOW_LESS_SHIFT) | NO_SNOW_BIT, ..Default::default() };
+        param_row_set(&mut row, PARAM_CX_SNOW_COVER, v);
+        assert_ne!(row.slot_flags & NO_WET_BIT, 0);
+        row.slot_flags & !NO_WET_BIT
+    };
+    assert_eq!([snow(0.0), snow(-1.0)], [NO_SNOW_BIT; 2]);
+    assert_eq!([snow(1.0), snow(9.0), snow(f32::NAN), snow(0.97)], [0; 4]);
+    assert_eq!([snow(0.875), snow(0.5), snow(0.02)], [1 << SNOW_LESS_SHIFT, 4 << SNOW_LESS_SHIFT, 7 << SNOW_LESS_SHIFT]);
+    for (dangly, uvs) in [(false, false), (false, true), (true, false), (true, true)] {
+        for (less, sheet) in (0..=SNOW_LESS_MAX).flat_map(|n| [(n, false), (n, true)]) {
+            let w = feat_w_with_snow(encode_feat_w(dangly, uvs), (less << SNOW_LESS_SHIFT) | NO_WET_BIT | 1, sheet);
+            assert_eq!(decode_feat_w_i32(w as i32), (dangly, uvs));
+            let bits = w.abs() as i32;
+            assert_eq!(((bits / FEAT_W_SNOW_STEP) & SNOW_LESS_MAX, bits & FEAT_W_SHEET_BIT != 0), (less, sheet));
+        }
+    }
+
     // Corrupt Ext2.Y (NaN / invalid mode 7) sanitizes cleanly.
     assert!(!param_ext2_get_orm(f32::NAN));
     assert_eq!(param_ext2_get_footprints(14.0), FOOTPRINT_AUTO); // bits 1..3 = 7 -> Auto(0)

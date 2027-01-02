@@ -82,7 +82,7 @@ macro_rules! effects {
         pub mod kind {
             $( pub const $kind: u32 = $id; )*
             /// A native stage's own pass, whose terms are the stage's frame ([`super::NativeTerms`]).
-            pub const STAGE_PASS: u32 = 29;
+            pub const STAGE_PASS: u32 = 30;
         }
         $(
             $(#[$m])*
@@ -452,12 +452,18 @@ effects! {
 
     /// The grass's scatter: every patch in view, then the clamp of what it counted (`uClamp` the materials it walks).
     GrassScatterTerms = GRASS_SCATTER 23, None {
+        cover_vp: mat4 = "uCoverVp",
         planes: each_vec4 [6] = "uPlanes",
         lod: vec4 = "uLod",
+        cover_esm: vec4 = "uCoverEsmP",
+        snow_area: vec4 = "uSnowArea",
+        snow_map_xf: vec4 = "uSnowMapXf",
+        snow_form: vec4 = "uSnowForm",
         eye: vec3 = "uEyePos",
         push_window: vec3 = "uPushWindow",
         fade: vec2 = "uFade",
         clump: vec2 = "uClump",
+        snow_lies: vec2 = "uSnowLies",
         blade_cap: ivec2 = "uBladeCap",
         snow_thin: f32 = "uSnowThin",
         near: f32 = "uNear",
@@ -525,6 +531,35 @@ effects! {
         sun_media: f32 = "uSunMedia" if 1,
         local_media: f32 = "uLocalMedia" if 1;
         has: u32,
+    }
+
+    /// The near snow surface's vertices: where it lies (`cx_core::alloy::pass::snow_sheet::SheetPlan`, member for member), then
+    /// the weather's terms as the lit stage takes them.
+    SnowSheetTerms = SNOW_SHEET 29, None {
+        grid: each_vec4 [2] = "uSheetGrid",
+        focus: vec4 = "uSheetFocus",
+        area: vec4 = "uSheetArea",
+        water: each_vec4 [4] = "uSheetWaterBox",
+        water_z: vec4 = "uSheetWaterZ",
+        items: each_vec4 [64] = "uSheetItem",
+        item_z: each_vec4 [16] = "uSheetItemZ",
+        count: ivec2 = "uSheetCount",
+        cover_vp: mat4 = "uCoverVp",
+        ground: vec4 = "uSheetGround",
+        weather: vec4 = "uWeather",
+        snow_look: vec4 = "uSnowLook",
+        snow_light: vec4 = "uSnowLight",
+        snow_pom: vec4 = "uSnowPom",
+        cover_layer: vec4 = "uCoverLayer",
+        edge: vec4 = "uWxEdge",
+        run: vec4 = "uWxRun",
+        track_bounds: vec4 = "uTrackBounds",
+        cover_esm: vec4 = "uCoverEsmP",
+        snow_area: vec4 = "uSnowArea",
+        snow_map: vec4 = "uSnowMapXf",
+        snow_form: vec4 = "uSnowForm",
+        eye: vec3 = "uEyePos",
+        cache: f32 = "uWxCache",
     }
 }
 

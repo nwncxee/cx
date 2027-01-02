@@ -62,6 +62,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             Dev = vk, Clamp = OracleSampler(vk, "weather clamp"), NearClamp = OracleSampler(vk, "weather nearest"), CoverDepth = OracleImage(vk, "cover depth"), Esm0 = OracleImage(vk, "snow field 0"),
             Esm1 = OracleImage(vk, "snow field 1"), Map = OracleImage(vk, "wetness map"), ShelTex = OracleImage(vk, "shelter cache"), NoiseTex = OracleImage(vk, "weather noise"), RipTex = OracleImage(vk, "ripples"),
+            SnowClump = OracleImage(vk, "snow lumps"),
         };
     }
 
@@ -196,13 +197,13 @@ public sealed unsafe partial class AlloyRenderer
         if (ok != 0) r.To.Say("bind", name, OracleBinds(r, set.UniformsFilled, set.StorageFilled, set.SampledFilled, set.ImagesFilled));
     }
 
-    private static readonly string[] OracleSurfaceNames = ["cover scatter", "wetness", "shelter", "noise", "ripples", "snow field down", "snow field blur"];
+    private static readonly string[] OracleSurfaceNames = ["cover scatter", "wetness", "shelter", "noise", "ripples", "snow field down", "snow field blur", "snow lumps"];
 
     /// <summary>The weather's surface maps, each step as it is queued for Rust.</summary>
     private static void OracleWeatherSurface(OracleRun r, OracleState st, VkWxSurfState s)
     {
         CommandList cl = r.Cl;
-        (s.NSteps, s.HasCopy, s.NoiseQueued) = (0, false, false);
+        (s.NSteps, s.HasCopy, s.NoiseQueued, s.ClumpQueued) = (0, false, false, false);
         r.To.Taps($"snow field, {st.Name}", () => VkWxFilterRecord(cl, s, st.Full ? CasterPass.VkCascadeMap : OracleImage(r.Vk, "sun cascades"), 3, 1024, 512));
         r.To.Taps($"wetness, {st.Name}", () => VkWxStep(cl, s, RustHost.WxSlotIntegrate, s.Int!, Weather.WetStep(0.25f, clear: !st.Full), s.Map, default, 512, 512));
         r.To.Taps($"cover scatter, {st.Name}", () =>
@@ -217,6 +218,7 @@ public sealed unsafe partial class AlloyRenderer
         });
         r.To.Taps($"noise, {st.Name}", () => VkWxNoiseRecord(cl, s, Weather.NoiseSizeVk));
         r.To.Taps($"ripples, {st.Name}", () => VkWxStep(cl, s, RustHost.WxSlotRipple, s.Rip!, Weather.Ripple(Weather.RippleRateVk), s.RipTex, default, Weather.RippleSizeVk, Weather.RippleSizeVk));
+        r.To.Taps($"snow lumps, {st.Name}", () => VkWxClumpRecord(cl, s, Weather.ClumpSizeVk));
         cl.TakePending();
         for (int k = 0; k < s.NSteps; k++)
         {
@@ -227,11 +229,11 @@ public sealed unsafe partial class AlloyRenderer
             r.To.Say("bind", $"{OracleSurfaceNames[Array.IndexOf(OracleSurfaceSlots, q.Slot)]}, {st.Name}", string.Create(CultureInfo.InvariantCulture, $"{q.W}x{q.H} into {OracleName(q.Target)}: ")
                 + OracleBinds(r, ubo, s.Ssbo.AsSpan(k * (int)SsboSlots.Budget, (int)q.Set.Ns), s.Sampled.AsSpan(k * (int)VkBackend.SampledSlots, (int)q.Set.Nt), s.Images.AsSpan(k * (int)VkBackend.ImageSlots, (int)q.Set.Ni)));
         }
-        (s.NSteps, s.HasCopy, s.NoiseQueued) = (0, false, false);
+        (s.NSteps, s.HasCopy, s.NoiseQueued, s.ClumpQueued) = (0, false, false, false);
     }
 
     private static readonly byte[] OracleSurfaceSlots =
-        [RustHost.WxSlotScatter, RustHost.WxSlotIntegrate, RustHost.WxSlotShelter, RustHost.WxSlotNoise, RustHost.WxSlotRipple, RustHost.WxSlotSnowDown, RustHost.WxSlotSnowBlur];
+        [RustHost.WxSlotScatter, RustHost.WxSlotIntegrate, RustHost.WxSlotShelter, RustHost.WxSlotNoise, RustHost.WxSlotRipple, RustHost.WxSlotSnowDown, RustHost.WxSlotSnowBlur, RustHost.WxSlotClump];
 
     /// <summary>The storm, the particles and their motion, the halos, the highlight's glow and mask, the light shafts and the
     /// movers' velocity.</summary>

@@ -142,6 +142,7 @@ internal static partial class GpuGolden
         AirPassSelfCheck(vk, check, log);
         WaterSnapshotSelfCheck(vk, check, log);
         WaterCoverSelfCheck(vk, check, log);
+        SnowSheetSelfCheck(vk, check, log);
         FluidFxSelfCheck(vk, check, log);
         DisplayBlendSelfCheck(vk, check, log);
         PipelineLibrarySelfCheck(vk, check, log);
@@ -207,6 +208,7 @@ internal static partial class GpuGolden
         ResidencyApprovedSelfCheck(vk, check, log);
         MoveBackFoundSelfCheck(vk, check, log);
         WeatherMapsFoundSelfCheck(vk, check, log);
+        SnowGroundImageSelfCheck(vk, check, log);
         EvictFoundSelfCheck(vk, check, log);
         RefusedRoomFoundSelfCheck(check, log);
         ContentTintApprovedSelfCheck(vk, check, log);

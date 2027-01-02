@@ -136,6 +136,28 @@ internal static unsafe partial class EmitterSim
         return s > 0f ? s : 1f;
     }
 
+    /// <summary>Where the emitter of <paramref name="part"/> stands, and half the side of the square round it that it covers now: what it
+    /// spawns on and, of sprites that lie flat, what they reach past that. False for none, and for one that throws objects or bursts.</summary>
+    internal static bool Covers(int part, out Vector3 at, out float half)
+    {
+        (at, half) = (default, 0f);
+        Emitter e = default;
+        if (!FillDbForRender(part, ref e)) return false;
+        NodeDef nd = SceneDb.PartModel[part]!.Nodes[SceneDb.PartNode[part]];
+        EmitterDef d = nd.Emitter!;
+        if (d.IsChunk || d.UpdateMode is ModeExplosion or ModeLightning) return false;
+        Vector4[] rest = RestOf(nd);
+        int b = DbEmitterChannels.BlockOf(part);
+        half = 0.005f * MathF.Max(Ch1(rest, b, ChXSize), Ch1(rest, b, ChYSize));   // the sides are centimetres
+        if (e.Type == FlatOnWorld) half += 0.5f * MathF.Max(MathF.Max(e.SizeStartX, e.SizeEndX), MathF.Max(e.SizeStartY, e.SizeEndY));
+        half *= e.Scale;
+        at = e.Pos;
+        return true;
+    }
+
+    /// <summary>The render type of sprites that lie level (<c>Billboard_to_World_Z</c>).</summary>
+    private const int FlatOnWorld = 2;
+
     /// <summary>The model <c>classification</c> bit an <c>effect</c>/<c>effects</c> model sets (<c>Model+0x8e</c> bit 0).</summary>
     internal const byte ClassEffect = 1;
 

@@ -154,13 +154,33 @@ fn storm_strength_lightning_color_and_bolts() {
 }
 
 #[test]
+fn snow_on_the_ground_eases_to_its_amount_and_melts_when_nothing_keeps_it() {
+    let at = |snow: f32| SurfaceIntegrators { snow, ..Default::default() };
+    let tick = |from: f32, sec: usize, rain: bool, density: f32, cover: f32, lies: bool, told: bool| {
+        (0..sec).fold(at(from), |s, _| surface_tick_step(s, 1.0, rain, density, 60.0, 180.0, 150.0, 1.0, cover, lies, told)).snow
+    };
+    // a light fall builds slowly, and never past the amount
+    assert!((tick(0.0, 30, false, 0.2, 0.7, true, false) - 0.1).abs() < 1e-4);
+    assert_eq!(tick(0.0, 600, false, 0.2, 0.7, true, false), 0.7);
+    // an amount a server holds is reached at full pace, from above too
+    assert_eq!(tick(0.0, 43, false, 0.2, 0.7, true, true), 0.7);
+    let half_way = tick(0.9, 12, false, 0.2, 0.5, true, true);
+    assert!((half_way - 0.7).abs() < 1e-4, "{half_way}");
+    assert_eq!(tick(0.9, 30, false, 0.0, 0.5, true, true), 0.5);
+    // nothing keeps it: gone within the melt time, three times as fast in rain
+    assert!((tick(0.7, 15, false, 0.0, 0.0, false, false) - 0.6).abs() < 1e-4);
+    assert!((tick(0.7, 15, true, 1.0, 0.0, false, false) - 0.4).abs() < 1e-4);
+    assert_eq!(tick(0.7, 110, false, 0.0, 0.0, false, false), 0.0);
+}
+
+#[test]
 fn weather_surface_tracks_map_splash_and_feet() {
     // Surface integrator + zero-time div-by-zero & NaN dt fixes
-    let s0 = surface_tick_step(SurfaceIntegrators::default(), 0.1, true, false, 1.0, 60.0, 180.0, 900.0, 0.5);
+    let s0 = surface_tick_step(SurfaceIntegrators::default(), 0.1, true, 1.0, 60.0, 180.0, 150.0, 0.5, 0.0, false, false);
     assert!(s0.wet > 0.0 && s0.wet < 0.01 && s0.snow == 0.0);
-    let s_zero = surface_tick_step(s0, 0.1, true, true, 1.0, 0.0, 0.0, 0.0, f32::NAN);
+    let s_zero = surface_tick_step(s0, 0.1, true, 1.0, 0.0, 0.0, 0.0, f32::NAN, f32::NAN, true, false);
     assert!(s_zero.wet.is_finite() && s_zero.snow.is_finite() && s_zero.puddle.is_finite());
-    let s_nan = surface_tick_step(s0, f32::NAN, true, false, 1.0, 60.0, 180.0, 900.0, 0.5);
+    let s_nan = surface_tick_step(s0, f32::NAN, true, 1.0, 60.0, 180.0, 150.0, 0.5, 0.0, false, false);
     assert_eq!(s_nan, s0);
 
     // Exact integer track floor div & texel addressing (including huge coords past 2^24 where f32 lost precision!)

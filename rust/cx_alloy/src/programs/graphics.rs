@@ -81,6 +81,10 @@ fn spec(id: Id) -> Spec {
         Id::SpillMotion => named("spill velocity", Fall::Never),
         Id::LightmapBake => named("lightmap bake", Fall::Never),
         Id::IdView => named("id viz", Fall::Never),
+        Id::SnowSheet => {
+            named("near snow surface", Fall::Said { who: "near snow surface's", note: "near snow surface", to: STAGE })
+        }
+        Id::SnowSheetDepth => named("near snow surface depth", Fall::Never),
         Id::CasterDepth => Spec { by: "CasterPass", ..named("caster layered depth", Fall::Never) },
         Id::CasterMasked => Spec { by: "CasterPass", ..named("caster layered masked depth", Fall::Never) },
         Id::LitDeferredNoSun | Id::LitDeferredNoSoft => named(&format!("{id:?}"), Fall::Silent),

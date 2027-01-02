@@ -98,6 +98,10 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
     /// <summary>The record takes no weather snow cover (<c>CX_SLOT_NOSNOW</c>, bit 21): set by a material's
     /// <c>parameter int CxSnowCover 0</c> or per-object override. Binds nothing; bits 0..21 stay exact in float32.</summary>
     internal const int NoSnowBit = 1 << 21;
+    /// <summary>Beside <see cref="NoSnowBit"/> in <see cref="Db.ParamRow.SlotFlags"/>, how many eighths less snow than open ground a
+    /// material holds (<c>parameter float CxSnowCover 0.5</c> is 4). Above the slot mask: a record carries it in
+    /// <see cref="DrawRecordBlock.FeatW"/>, and <c>cx_wx_snowhold.glsl</c> reads it there.</summary>
+    internal const int SnowLessShift = 24, SnowLessMax = 7;
     /// <summary>The record takes no weather rain wetness or puddles (<c>CX_SLOT_NOWET</c>, bit 22): set by a material's
     /// <c>parameter int CxRainWetness 0</c> or per-object override. Binds nothing; bits 0..22 stay exact in float32.</summary>
     internal const int NoWetBit = 1 << 22;

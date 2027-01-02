@@ -119,6 +119,20 @@ internal static partial class DbSelfCheck
             },
             Indices = new uint[] { 0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7 },
         };
+        // ground as wide as it is long, with a drop along one edge
+        static MeshDef Step(float wide, float drop)
+        {
+            MeshDef m = Quad("t");
+            m.Positions = [new(0, 0, 0), new(wide, 0, 0), new(wide, wide, 0), new(0, wide, 0), new(wide, 0, -drop), new(wide, wide, -drop)];
+            m.Normals = [Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitX, Vector3.UnitX];
+            m.Indices = [0, 1, 2, 0, 2, 3, 1, 4, 5, 1, 5, 2];
+            return m;
+        }
+        MeshDef blade = Quad("t");
+        blade.Positions = [new(0, 0, 0), new(5, 0, 0), new(5, 1, 3), new(0, 1, 3)];
+        blade.Normals = [-Vector3.UnitY, -Vector3.UnitY, -Vector3.UnitY, -Vector3.UnitY];
+        if (!DrawRecipe.IsFloor(Quad("t")) || !DrawRecipe.IsFloor(Step(10f, 4f)) || DrawRecipe.IsFloor(Step(10f, 12f))
+            || DrawRecipe.IsFloor(Step(3f, 1f)) || DrawRecipe.IsFloor(blade) || DrawRecipe.IsFloor(wall)) return false;
         return DrawRecipe.IsSheet(down) && !DrawRecipe.FacesUp(down) && DrawRecipe.IsSheet(under)
             && DrawRecipe.IsSheet(Quad("t")) && DrawRecipe.FacesUp(Quad("t"))
             && DrawRecipe.IsSheet(wall) && !DrawRecipe.IsSheet(crossed) && !DrawRecipe.IsSheet(stacked);

@@ -22,11 +22,13 @@ uniform vec4 uWeatherLook;     // x wet darkening, y snow albedo, z puddle edge,
 // below share them.
 uniform vec4 uSnowLook;        // x sparkle, y mound relief, z drift against walls, w = cos(steepest slope snow holds to)
 uniform vec4 uSnowLight;       // x scatter wrap, y sky in the shade, z drift width in cover uv, w ground variation
-uniform vec4 uSnowPom;         // x relief height in metres (0 = off), y march steps, z = 1 when tileset parts take no cover
+uniform vec4 uSnowPom;         // x relief height in metres (0 = off), y march steps, z = 1 when tileset parts take no cover, w = the prints' fill clock (cx_wx_track)
 // R5, the realism terms the splice reads: x = run-off down walls and the band at their foot,
 // y = the puddle shoreline's rim; zw = the footprint clock and refill rate (cx_wx_track).
 uniform vec4 uWxRun;
 #include "cx_wx_track.glsl"
+#include "cx_wx_snowmap.glsl"
+#include "cx_wx_snowhold.glsl"
 
 /// Up-facing enough to be ground rather than a wall: past this a face takes the even wetting, under it
 /// the run-off streaks.

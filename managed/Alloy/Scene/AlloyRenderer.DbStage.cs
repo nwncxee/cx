@@ -344,9 +344,7 @@ public sealed unsafe partial class AlloyRenderer
         if (DbDecalGround(i)) facts |= StageTable.Fact.Ground;
         if (TileHlod.IsProxySlot(i)) facts |= StageTable.Fact.Proxy;
         // the half of the record that stays is written from nothing, and says what kind of receiver the part is
-        if ((_gate[i].RecGen != _recEpoch || _gate[i].RecEnroll != _gate[i].EnrollGen)
-            && ((SceneDb.PartModel[part]?.Classification ?? 0) & HitTest.ClassEffect) != 0)
-            facts |= StageTable.Fact.Effect;
+        if (_gate[i].RecGen != _recEpoch || _gate[i].RecEnroll != _gate[i].EnrollGen) facts |= DbSnowFacts(part);
         int feat = (int)_oFeat[i * 4];
         bool posed = _oBone[i] >= 0;
         // R1-19: a DB part CASTS. The admission is the engine path's own rule -- a part that writes depth, or
@@ -545,6 +543,30 @@ public sealed unsafe partial class AlloyRenderer
                    + $"lit={_oLit[SceneDb.PartSlot[part] >= 0 ? SceneDb.PartSlot[part] : 0]} "
                    + $"alpha={SceneDb.PartAlpha[part]:F2} fade={SceneDb.PartFade[part]:F2} "
                    + $"count={_cIdx[SceneDb.PartSlot[part] >= 0 ? SceneDb.PartSlot[part] : 0]}");
+    }
+
+    /// <summary>Metres a low plant stands at the least and at the most, and how far over its object's foot its leaves begin at the most: a tree's
+    /// crown does not.</summary>
+    private const float PlantLeastM = 0.03f, PlantMostM = 2.5f, PlantFootM = 0.75f;
+
+    /// <summary>What keeps snow off a part: it is an effect's -- its model says so, or is a marker -- or a low plant's. On leaves that stand in the
+    /// snow it is not seen for what it is, only as white shapes on white. A sheet of a tile's that faces up is no plant, however its texture is cut
+    /// out: it is ground, or lies on it.</summary>
+    private static StageTable.Fact DbSnowFacts(int part)
+    {
+        if (SceneDb.PartModel[part] is { } model && ((model.Classification & HitTest.ClassEffect) != 0 || model.IsMarker)) return StageTable.Fact.Effect;
+        int recipe = SceneDb.PartRecipe[part];
+        if (recipe < 0) return 0;
+        int o = SceneDb.PartObj[part].Index;
+        RecipeFlag flags = DrawRecipe.Flags(recipe);
+        bool leaves = DrawRecipe.Cls(recipe) == (int)AlloyClass.Cutout || (DrawRecipe.Cls(recipe) == (int)AlloyClass.Blended && (flags & RecipeFlag.SoftAlpha) != 0);
+        if (!leaves || ((flags & RecipeFlag.FacesUp) != 0 && (SceneDb.ObjFlags[o] & ObjFlag.Tile) != 0)) return 0;
+        Box box = DrawRecipe.ModelBox(recipe);
+        Matrix4x4 at = SceneDb.PartWorld[part];
+        Vector3 up = new(at.M13, at.M23, at.M33), mid = 0.5f * (box.Min + box.Max);
+        float half = Vector3.Dot(Vector3.Abs(up), 0.5f * (box.Max - box.Min));
+        float foot = Vector3.Dot(up, mid) + at.M43 - half - SceneDb.ObjWorld[o].M43;
+        return 2f * half is >= PlantLeastM and <= PlantMostM && foot <= PlantFootM ? StageTable.Fact.Plant : 0;
     }
 
     /// <summary>Does this DB slot's part declare no diffuse at all (<c>bitmap null</c>)?</summary>

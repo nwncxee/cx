@@ -18,7 +18,8 @@ pub struct PagePush {
     pub page: [f32; 4],
     /// The pixels, from and past.
     pub rect: [i32; 4],
-    /// The way out of the wall it lies on, and 1; all 0 for the ground.
+    /// The way out of the wall it lies on, and 1; 0 for the ground. w is how high snow may stand over the ground with the film
+    /// on top of it.
     pub over: [f32; 4],
 }
 
@@ -31,6 +32,7 @@ pub struct View {
     size: [f32; 2],
     ray: [[f32; 3]; 3],
     depth: [f32; 2],
+    snow: f32,
 }
 
 /// Nearer than this a corner has no place on the screen, m.
@@ -60,7 +62,12 @@ impl View {
         let (sx, sy) = (2.0 / size[0], 2.0 / size[1]);
         let at = |k: usize| (0.5 * sx - 1.0) * inv[0][k] + (0.5 * sy - 1.0) * inv[1][k] + inv[2][k];
         let ray = [[at(0), at(1), at(2)], inv[0].map(|v| v * sx), inv[1].map(|v| v * sy)];
-        Some(Self { clip, eye, size, ray, depth })
+        Some(Self { clip, eye, size, ray, depth, snow: 0.0 })
+    }
+
+    /// The same view with snow standing up to `high` metres over the ground.
+    pub fn snowed(self, high: f32) -> Self {
+        Self { snow: if high.is_finite() { high.max(0.0) } else { 0.0 }, ..self }
     }
 
     /// The dispatch of the page at `corner` of `frame` whose surfaces lie in `span`. None for one that is not on the screen.
@@ -68,8 +75,9 @@ impl View {
         let eye = frame.local(self.eye);
         let low = [corner[0] - eye[0], corner[1] - eye[1], span[0] - eye[2] - 0.02];
         let side = PAGE as f32 * CELL;
-        let high = [low[0] + side, low[1] + side, span[1] - eye[2] + 0.02];
         let wall = frame.over != [0.0; 2];
+        let snow = if wall { 0.0 } else { self.snow };
+        let high = [low[0] + side, low[1] + side, span[1] - eye[2] + 0.02 + snow];
         // from its back it is not to be seen
         if wall && low[2] >= 0.0 {
             return None;
@@ -110,7 +118,7 @@ impl View {
             ray_y: four(self.ray[2], eye[2]),
             page: [low[0], low[1], slot as f32, 0.0],
             rect,
-            over: [frame.over[0], frame.over[1], f32::from(u8::from(wall)), 0.0],
+            over: [frame.over[0], frame.over[1], f32::from(u8::from(wall)), snow],
         })
     }
 }

@@ -14,7 +14,7 @@ use crate::alloy::db::arena::shared::Seen;
 use crate::alloy::db::cut::word;
 use crate::alloy::db::db_table::INDEX_MASK;
 use crate::alloy::db::{glass, recipe_class};
-use crate::alloy::renderer_batches::encode_feat_w;
+use crate::alloy::renderer_batches::{SNOW_LESS_MAX, SNOW_LESS_SHIFT, encode_feat_w, feat_w_with_snow};
 use crate::alloy::renderer_scene::{SceneBox, move_levels, world_box_transform_and_diff};
 use crate::alloy::scene::unseen_slot_mask;
 
@@ -34,6 +34,10 @@ const HIGHLIGHT_ILLUM: u32 = 1 << 19;
 const DANGLY: u16 = 1 << 4;
 const SKINNED: u16 = 1 << 5;
 const MORPHS: u16 = 1 << 6;
+/// A see-through sheet facing up, which is how a tileset lays a road or a splotch over its ground; one that fades with its tile
+/// is a roof.
+const GROUND_SHEET: u16 = 1 << 3 | 1 << 13 | recipe_class::HINT_BLENDED;
+const FADES: u16 = 1 << 9;
 
 /// The bit of a slot mask that keeps shadows off a part.
 const NO_SHADOW_BIT: i32 = 1 << 8;
@@ -82,6 +86,8 @@ pub mod facts {
     pub const CASTS: u32 = 1 << 12;
     /// Its part is gone, and only its seat is still there: it casts nothing.
     pub const GONE: u32 = 1 << 13;
+    /// It is leaves or blades low over the ground, which hold next to no snow.
+    pub const PLANT: u32 = 1 << 14;
 }
 
 /// One part to stage in full. C# writes `why` as 0; back, it has a bit for every reason the record was written ([`why`]), if
@@ -302,7 +308,7 @@ impl Stage {
             let r = &mut *p.record.add(i);
             let (was_wet, was_hidden) = (r.ext[2][1], r.ext[2][3]);
             if stale {
-                self.write_stable(p, c, at, r, has(facts::EFFECT), &mut out.did);
+                self.write_stable(p, c, at, r, todo.facts, &mut out.did);
             }
             // hidden and not revealed: a word nobody wrote is 0, which has to mean explored
             let hidden = 1.0 - self.scene.part_reveal.add(at.part).read();
@@ -421,7 +427,8 @@ impl Stage {
         }
     }
 
-    /// Takes a part of object `o` along with whom it rides, who may rock on the water.
+    /// Takes a part of object `o` along with whom it rides, who may rock on the water. It may be raised itself besides, as a marker
+    /// round somebody's feet is by the snow they stand in.
     ///
     /// # Safety
     /// An object of the scene.
@@ -429,8 +436,11 @@ impl Stage {
         // SAFETY: as said, and one the pass has.
         unsafe {
             let root = self.root(o);
-            if root >= p.objects as usize {
+            if root.max(o) >= p.objects as usize {
                 return;
+            }
+            if o != root && p.bobs.add(o).read() == RISES {
+                m[14] += p.bob_up.add(o).read();
             }
             match p.bobs.add(root).read() {
                 0 => (),
@@ -485,7 +495,8 @@ impl Stage {
     ///
     /// # Safety
     /// As [`Self::write`].
-    unsafe fn write_stable(&self, p: &Pass, c: &Columns, at: At, r: &mut Record, effect: bool, did: &mut Wrote) {
+    unsafe fn write_stable(&self, p: &Pass, c: &Columns, at: At, r: &mut Record, said: u32, did: &mut Wrote) {
+        let (effect, plant) = (said & facts::EFFECT != 0, said & facts::PLANT != 0);
         // SAFETY: as [`Self::frame`].
         unsafe {
             let i = at.slot;
@@ -498,6 +509,9 @@ impl Stage {
             }
             // tileset, object or creature: who receives contact shadows and snow, and how. An effect is no surface for either
             let tile = self.scene.obj_flags.add(at.object).read() & TILE != 0;
+            let sheet = tile && self.flags(at.recipe) & (GROUND_SHEET | FADES) == GROUND_SHEET;
+            let held = (*p.params.add(i)).slot_flags | if plant { SNOW_LESS_MAX << SNOW_LESS_SHIFT } else { 0 };
+            r.feat[3] = feat_w_with_snow(r.feat[3], held, sheet);
             r.emissive[3] = if tile {
                 did.tiles += 1;
                 1.0

@@ -28,6 +28,7 @@ pub mod oit;
 pub mod post;
 pub mod probe;
 pub mod sky_view;
+pub mod snow_sheet;
 pub mod ssao;
 pub mod ssr;
 pub mod water;

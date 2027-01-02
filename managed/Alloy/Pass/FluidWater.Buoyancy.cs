@@ -38,7 +38,33 @@ internal static partial class FluidWater
     internal static bool BuoyancyActive => Active;
 
     /// <summary>True when at least one object currently has a non-zero buoyancy offset or tilt.</summary>
-    internal static bool HasAnyBob => _s.BuoyActiveCount > 0;
+    internal static bool HasAnyBob => _s.BuoyActiveCount > 0 || _s.RaisedCount > 0;
+
+    /// <summary>Draws object <paramref name="o"/> and what rides on it <paramref name="z"/> metres higher than it is, until
+    /// <see cref="Lower"/>: a marker lies on top of the snow. False for what floats, which is the water's to move.</summary>
+    internal static bool Raise(int o, float z)
+    {
+        FluidWaterState s = _s;
+        if ((uint)o >= (uint)SceneDb.MaxObjects || s.BuoySlotByObj[o] >= 0) return false;
+        s.BuoyZByObj[o] = z;
+        if (s.BuoyKindByObj[o] == BuoyKindVertical) return true;
+        s.BuoyKindByObj[o] = BuoyKindVertical;
+        s.RaisedCount++;
+        s.BuoyancyClock++;
+        return true;
+    }
+
+    /// <summary>Metres object <paramref name="o"/> is drawn above where it is.</summary>
+    internal static float RaisedBy(int o) => _s.BuoyKindByObj[o] == BuoyKindNone ? 0f : _s.BuoyZByObj[o];
+
+    /// <summary>Draws object <paramref name="o"/>, which was raised, where it is again.</summary>
+    internal static void Lower(int o)
+    {
+        FluidWaterState s = _s;
+        s.RaisedCount--;
+        s.BuoyancyClock++;
+        if (s.BuoySlotByObj[o] < 0) (s.BuoyKindByObj[o], s.BuoyZByObj[o]) = (BuoyKindNone, 0f);
+    }
 
     /// <summary>Total number of currently tracked buoyancy entries (probed or settling).</summary>
     internal static int BuoyancyCount => _s.BuoyCount;

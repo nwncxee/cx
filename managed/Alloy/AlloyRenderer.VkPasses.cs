@@ -59,6 +59,7 @@ public sealed unsafe partial class AlloyRenderer
         VkColourState s = _vkc;
         s.FrameNow = TexStream.Clock;
         VkArenaRewind();
+        _vkSheet.Live = false;
         s.Drawn = s.Skipped = 0;
         s.Snapshot.BeginFrame();
         cl.BeginLabel("uploads"u8);
@@ -148,6 +149,8 @@ public sealed unsafe partial class AlloyRenderer
         _vkdef.SunGbufActive = sunDeferred || noSunGbuf;
         _vkdef.NoSoftGbufActive = noSoftGbuf;
         VkPrewarm(vk, colour, log);
+        // ahead of the first lit bind, which says whether the ground leaves its prints to the surface
+        VkSheetArm(vk, cl, colour, gbuf && viz == 0);
 
         ref readonly Matrix4x4 surf = ref VkSurfaceCamera(vk, in vp, in vpClean);
         VkIdBegin(vk, w, h, log);
@@ -173,6 +176,7 @@ public sealed unsafe partial class AlloyRenderer
             CullPassVk.RecordColour(cl);
             cl.EndLabel();
         }
+        if (!VkSheetDepth(cl, s, surf, viewport, near, far)) return false;
         // the depth the colour pass's draws may not sample (it is their own attachment) and the AO pass reads,
         // as it stood when the prepass finished -- which is the depth the lit stage's ownership test is against
         cl.BeginLabel("AO"u8);
@@ -647,8 +651,10 @@ public sealed unsafe partial class AlloyRenderer
         if (s.RecCap < cap)
         {
             vk.Destroy(s.Records); vk.Destroy(s.TexH);
-            s.Records = vk.CreateBuffer(new BufferDesc((long)cap * DrawFloats * sizeof(float), BufferUse.Storage, MemoryKind.Upload, "vk draw records"));
-            s.TexH = vk.CreateBuffer(new BufferDesc((long)cap * TexHandles.MaterialSlots * sizeof(uint), BufferUse.Storage, MemoryKind.Upload, "vk handle table"));
+            // a row past the draws' own is the near snow surface's (VkSheetRecord)
+            long rows = cap + 1L;
+            s.Records = vk.CreateBuffer(new BufferDesc(rows * DrawFloats * sizeof(float), BufferUse.Storage, MemoryKind.Upload, "vk draw records"));
+            s.TexH = vk.CreateBuffer(new BufferDesc(rows * TexHandles.MaterialSlots * sizeof(uint), BufferUse.Storage, MemoryKind.Upload, "vk handle table"));
             _sends.Tables++;
             s.RecCap = cap;
             whole = true;
@@ -824,6 +830,7 @@ public sealed unsafe partial class AlloyRenderer
         if (!cover) ok &= VkIssue(ref b, _gA2cStart, _gOpaqueEnd, plain with { MatchDepth = false }, vp, viewport, near, far, indirect);
         if (_gOpaqueEnd < _gBlendEnd) ok &= VkIssue(ref b, _gOpaqueEnd, _gBlendEnd, plain with { Interior = true }, vp, viewport, near, far, indirect);
         if (!ok) { VkWorldAbandon(arena0); return false; }
+        VkSheetColour(s, in vp, viewport, near, far);
         Span<ColorAttachment> colors = stackalloc ColorAttachment[ColourTargets];
         Vector3 c = PostChain.LastClear;
         var clear = new Vector4(MathF.Pow(MathF.Max(c.X, 0f), AlloyLights.SrgbGamma), MathF.Pow(MathF.Max(c.Y, 0f), AlloyLights.SrgbGamma),

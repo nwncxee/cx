@@ -18,8 +18,9 @@ internal static unsafe partial class Weather
     /// <summary>Soft depth transition thickness (metres) around <c>d_top</c> and <c>d_bot</c>, strictly below
     /// <see cref="SnowBaseLiftM"/> so open ground and roof tops read exact 1.0.</summary>
     private const float SnowSoftZM = 0.22f;
-    /// <summary>Vertical bias (metres) lifting sample height slightly above ground/roof surfaces.</summary>
-    private const float SnowBaseLiftM = 0.30f;
+    /// <summary>How far above a surface (metres) the sky over it is asked for: over the grass, the crops and the flowers that stand on the
+    /// ground, which shelter none of it, or each would leave a bare patch the shape of itself.</summary>
+    private const float SnowBaseLiftM = 0.65f;
     /// <summary>Additional vertical slope compensation per tan(slope) proportional to blur sigma.</summary>
     private const float SnowSlopeLiftScale = 1.15f;
     /// <summary>Maps <see cref="CoverSoft"/> (metres feather) to separable Gaussian sigma (metres).</summary>
@@ -39,6 +40,16 @@ internal static unsafe partial class Weather
         bool on = !oit && EsmOk && Cover.V && CasterPass.CoverFresh;
         return new Vector4(_vks.SnowSoftZ, _vks.SnowBaseLift, on ? 1f : 0f, _vks.SnowSlopeLift);
     }
+
+    /// <summary>What the grass's scatter goes by to stand a tuft in the snow: the cover and how uneven it lies, the area's terms
+    /// (<c>cx_wx_snowmap.glsl</c>) with the count of the maps its ground has had, and the shelter field it is open to the sky by. Two equal ones bury a tuft as deep, so the crust
+    /// and the wind, which bury nothing and change all the time, are left out; all nothing while no snow lies.</summary>
+    internal readonly record struct GrassSnow(Vector2 Lies, Vector4 Area, Vector4 MapXf, int Map, Vector4 Form, Vector4 CoverEsm, int Bake, bool Noise);
+
+    internal static GrassSnow GrassSnowNow()
+        => SnowShown <= 0f ? default
+         : new(new Vector2(SnowShown, SnowVary.V), new Vector4(SnowOffset, 0f, 0f), SnowMapXf, _ground.Sent,
+               new Vector4(0f, SnowRoadClear, SnowCoverM, SnowSheetLive ? 1f : 0f), EsmTerms(false), _vks.FilteredBake, _vks.NoiseDone);
 
     /// <summary>The cover map is gone with its bake (area edge, flush failure): so is the snow field.</summary>
     internal static void EsmRelease() { _vks.EsmValid = false; _vks.FilteredBake = -1; ShelterRelease(); }

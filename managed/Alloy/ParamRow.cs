@@ -44,7 +44,8 @@ internal struct ParamRow
 
     /// <summary>The stock PBR terms.</summary>
     public float Specularity, Roughness, Metallicness;
-    /// <summary>Material-driven slot-mask bits ORed into the record's live slot mask (<see cref="AlloyRenderer.NoSnowBit"/>, <see cref="AlloyRenderer.NoWetBit"/>).</summary>
+    /// <summary>Material-driven slot-mask bits ORed into the record's live slot mask (<see cref="AlloyRenderer.NoSnowBit"/>, <see cref="AlloyRenderer.NoWetBit"/>),
+    /// and above the mask the snow the material gives up (<see cref="AlloyRenderer.SnowLessShift"/>).</summary>
     public int SlotFlags;
     /// <summary><c>CustomSpecularColor</c>, then whether it was declared (black is the engine's "none").</summary>
     public float CustomR, CustomG, CustomB, CustomDeclared;

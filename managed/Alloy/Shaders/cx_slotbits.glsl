@@ -14,7 +14,7 @@ const int CX_SLOT_PAL_LAST = CX_SLOT_PAL0 << 3;
 #endif
 // bits 13..20: how far into its silhouette the record is, 255 the whole way. CX_SLOT_SILHOUETTE, the field's lowest
 // bit, is declared in cx_silhouettein.glsl, which a golden compiles on its own. All 24 exact float32 bits (0..23) are claimed.
-// bit 21: no weather snow cover lands on this record (.mtr `parameter int CxSnowCover 0`)
+// bit 21: no weather snow cover lands on this record (.mtr `parameter int CxSnowCover 0`; a share of it rides in feat.w, cx_wx_snowhold.glsl)
 const int CX_SLOT_NOSNOW = 2097152;
 // bit 22: no weather rain wetness or puddles land on this record (.mtr `parameter int CxRainWetness 0`)
 const int CX_SLOT_NOWET = 4194304;

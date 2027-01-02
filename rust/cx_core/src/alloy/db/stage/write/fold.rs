@@ -13,7 +13,7 @@ use crate::alloy::renderer_scene::move_levels;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Seated {
     pub slot: i32,
-    /// [`facts::EFFECT`], [`facts::BARE`], [`facts::DEFORMS`], [`facts::CASTS`] and [`facts::GONE`].
+    /// [`facts::EFFECT`], [`facts::PLANT`], [`facts::BARE`], [`facts::DEFORMS`], [`facts::CASTS`] and [`facts::GONE`].
     pub facts: u32,
     /// The shader feature it draws with, posed or not.
     pub feat: i32,
@@ -68,7 +68,7 @@ impl Stage {
 
             let (was_wet, was_hidden) = (r.ext[2][1], r.ext[2][3]);
             if stale {
-                self.write_stable(p, c, at, r, one.facts & facts::EFFECT != 0, &mut out.did);
+                self.write_stable(p, c, at, r, one.facts, &mut out.did);
             }
             let hidden = 1.0 - s.part_reveal.add(at.part).read();
             r.ext[2][3] = hidden;

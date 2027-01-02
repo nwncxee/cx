@@ -66,6 +66,7 @@ public static partial class TileBuild
     private static void PlaceFlame(int t, ref DbId slot, DbId want, int node, Vector3 nodePos, Quaternion nodeRot)
     {
         if (slot == want) return;
+        _layout.Moves++;
         if (!slot.IsNull) { PublishObject(slot, 1f, 1f); MarkLightsOf(slot); slot = default; }
         if (want.IsNull) return;
         // VANILLA SKIPS, SILENTLY. Scene::SetSingleTileFlame @0x55ef30 guards the whole placement on

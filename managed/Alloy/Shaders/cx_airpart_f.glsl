@@ -163,6 +163,23 @@ void main()
         float facet = 0.86 + 0.14 * sin(atan(q.y, q.x) * 3.0 + vSeed * 19.0);
         alpha *= (1.0 - smoothstep(0.42, 0.96, d)) * facet;
     }
+    else if (vKind == 9)
+    {
+        // Clod of snow: a lump of five uneven broken faces, turning as it flies, lit from above and blue underneath.
+        float d = -1.0;
+        float face = 0.0;
+        for (int i = 0; i < 5; i++)
+        {
+            float k = float(i);
+            float a = vExtra + (k + 0.45 * fract(vSeed * (13.1 + k * 7.7))) * 1.2566371;
+            float e = dot(vUv, vec2(cos(a), sin(a))) - mix(0.50, 0.84, fract(vSeed * (37.3 + k * 11.9)));
+            if (e > d) { d = e; face = sin(a); }
+        }
+        float mask = clamp(0.5 - d / max(fwidth(d), 0.04), 0.0, 1.0);
+        if (mask <= 0.002) discard;
+        rgb *= mix(vec3(0.64, 0.73, 0.88), vec3(1.06), clamp(0.5 + 0.35 * vUv.y + 0.20 * face, 0.0, 1.0));
+        alpha *= mask;
+    }
     else
     {
         // Wispy tapered spindrift filament aligned with the wind velocity.
@@ -176,7 +193,7 @@ void main()
     {
         float sceneZ = CxSceneViewZ(gl_FragCoord.xy / vec2(textureSize(uSceneDepth, 0)));
         float gap = sceneZ - vViewZ;
-        float range = vKind == 8 ? 0.02 : (vKind == 7 ? 0.05 : (vKind == 3 ? 0.08 : (vKind == 5 ? 0.14 : 0.30)));
+        float range = vKind == 9 ? 0.006 : vKind == 8 ? 0.02 : (vKind == 7 ? 0.05 : (vKind == 3 ? 0.08 : (vKind == 5 ? 0.14 : 0.30)));
         float soft = clamp(gap / range, 0.0, 1.0);
         alpha *= soft * soft;
     }

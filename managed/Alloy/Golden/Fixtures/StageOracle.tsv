@@ -58,9 +58,13 @@
 # Changed on purpose: a part that fades before the camera keeps casting, by its own alpha and not by the fade. While it fades the word of
 # its record that says whether it dissolves holds half that alpha (`dissolve_word` in write.rs), _castOk stays, the clocks count no caster
 # on or off, and _recMovedAt goes on when its own alpha changes. The digests hold them; nothing else moved.
+#
+# Changed on purpose: the last lane of a record's features also says how much less snow its material holds than open ground, and whether it
+# is a see-through sheet laid over a tile's ground, which a part may turn into once its picture is read. _dData and the digests that hold it
+# follow; nothing else moved.
 answers	what a part is: eighteen meshes on five kinds of object, frame 1	wrote 85: seated 85 released 0 rewritten 0, static parts 57
 staged	what a part is: eighteen meshes on five kinds of object, frame 1	85 staged, 0 of them settled, 85 unchanged, 0 dissolve
-records	what a part is: eighteen meshes on five kinds of object, frame 1	_dData:b674f9 _dTexH:174b4b _recTid:45eb66 _recTidS:fd7347 _recTexStamp:b87a6f _recSlotMask:ffd225 _oSlots:ffd225 _oCls:a8b30f _oWash:1ae60c _oBone:ed7697 _oDbLevel:ffd225 _cIdx:173b22 _cOff:627284 _cBase:4517ac _oBox:5e3b6a _dBox:296fb9 _dSph:3efac9 _dCastSph:c6c70d _dCastSlack:ffd225 _castOk:c2fb9a _castFaded:ffd225 _oFading:ffd225 _recMovedAt:03a5b2 _mvMovedAt:03a5b2 _recCastModel:fae949 waits for:a2a913 cast key:c70e76 built:17c919 colours:7149dd
+records	what a part is: eighteen meshes on five kinds of object, frame 1	_dData:3f6cac _dTexH:174b4b _recTid:45eb66 _recTidS:fd7347 _recTexStamp:b87a6f _recSlotMask:ffd225 _oSlots:ffd225 _oCls:a8b30f _oWash:1ae60c _oBone:ed7697 _oDbLevel:ffd225 _cIdx:173b22 _cOff:627284 _cBase:4517ac _oBox:5e3b6a _dBox:296fb9 _dSph:3efac9 _dCastSph:c6c70d _dCastSlack:ffd225 _castOk:c2fb9a _castFaded:ffd225 _oFading:ffd225 _recMovedAt:03a5b2 _mvMovedAt:03a5b2 _recCastModel:fae949 waits for:a2a913 cast key:c70e76 built:17c919 colours:7149dd
 batch rows	what a part is: eighteen meshes on five kinds of object, frame 1	85 moved f3a0a7dd
 sent	what a part is: eighteen meshes on five kinds of object, frame 1	(85 9b6290 0 1 .. 84), names too
 order	what a part is: eighteen meshes on five kinds of object, frame 1	(170 c05808 0 1 .. 76)
@@ -68,7 +72,7 @@ casters	what a part is: eighteen meshes on five kinds of object, frame 1	touched
 clocks	what a part is: eighteen meshes on five kinds of object, frame 1	set casters boxes static boxes cast on 44
 answers	what a part is: eighteen meshes on five kinds of object, frame 2	wrote 75: seated 0 released 0 rewritten 75, static parts 45
 staged	what a part is: eighteen meshes on five kinds of object, frame 2	85 staged, 10 of them settled, 85 unchanged, 0 dissolve
-records	what a part is: eighteen meshes on five kinds of object, frame 2	_dTexH:233a98 _recTid:ff2129 _recTexStamp:f2a84b _oCls:d20c72 _oWash:98e0e7 _castOk:e51d2e _recMovedAt:2c1c99 _mvMovedAt:2c1c99 waits for:ffd225 cast key:d6637b
+records	what a part is: eighteen meshes on five kinds of object, frame 2	_dData:06122c _dTexH:233a98 _recTid:ff2129 _recTexStamp:f2a84b _oCls:d20c72 _oWash:98e0e7 _castOk:e51d2e _recMovedAt:2c1c99 _mvMovedAt:2c1c99 waits for:ffd225 cast key:d6637b
 batch rows	what a part is: eighteen meshes on five kinds of object, frame 2	75 moved 840bcbac
 sent	what a part is: eighteen meshes on five kinds of object, frame 2	(75 ca3c8e 0 1 .. 84), names too
 order	what a part is: eighteen meshes on five kinds of object, frame 2	(136 041083 41 24 .. 76)
@@ -84,7 +88,7 @@ staged	what a part is: the same from the other end	85 staged, 80 of them settled
 records	what a part is: the same from the other end	_recMovedAt:a1e428 _mvMovedAt:a1e428
 answers	what a part is: all move and stand, frame 1	wrote 85: seated 0 released 0 rewritten 85, static parts 57
 staged	what a part is: all move and stand, frame 1	85 staged, 0 of them settled, 0 unchanged, 0 dissolve
-records	what a part is: all move and stand, frame 1	_dData:d4410e _oBox:50acd7 _dBox:43a9bc _dSph:fe3463 _dCastSph:4b1389 _recMovedAt:03a5b2 _mvMovedAt:03a5b2 _recCastModel:71800e
+records	what a part is: all move and stand, frame 1	_dData:f0a9ea _oBox:50acd7 _dBox:43a9bc _dSph:fe3463 _dCastSph:4b1389 _recMovedAt:03a5b2 _mvMovedAt:03a5b2 _recCastModel:71800e
 sent	what a part is: all move and stand, frame 1	(85 9b6290 0 1 .. 84)
 order	what a part is: all move and stand, frame 1	(170 fa3212 17 18 .. 76)
 casters	what a part is: all move and stand, frame 1	touched (85 9b6290 0 1 .. 84)
@@ -1194,7 +1198,7 @@ casters	meshes, recipes and rows come late: everything gone	touched -, shadows b
 clocks	meshes, recipes and rows come late: everything gone	set static keys
 answers	content pairs: two pairs nobody built yet, frame 1	"mtr shader: "vs_one/fs_one" TRANSLATED -- it runs in a program of its own, built the first time a part on it draws (grep "Alloy content pair")", "mtr shader: "vs_two/fs_two" TRANSLATED -- it runs in a program of its own, built the first time a part on it draws (grep "Alloy content pair")", wrote 4: seated 4 released 0 rewritten 0, static parts 3
 staged	content pairs: two pairs nobody built yet, frame 1	4 staged, 0 of them settled, 4 unchanged, 0 dissolve
-records	content pairs: two pairs nobody built yet, frame 1	_dData:c4c2a2 _dTexH:06d087 _recTid:62c719 _recTidS:9c3e2f _recTexStamp:8ecdf4 _recSlotMask:3043e7 _oSlots:3043e7 _oCls:a0f9a6 _oWash:d2c394 _oBone:6eb3d0 _oDbLevel:3043e7 _cIdx:ce7543 _cOff:39dd96 _cBase:461338 _oBox:675f9e _dBox:e1b9c4 _dSph:8447d4 _dCastSph:9f154c _dCastSlack:3043e7 _castOk:c2e4a6 _castFaded:3043e7 _oFading:3043e7 _recMovedAt:c2e4a6 _mvMovedAt:c2e4a6 _recCastModel:d82530 waits for:c2e4a6 cast key:34615a built:8f07a5 colours:5dc5cd
+records	content pairs: two pairs nobody built yet, frame 1	_dData:29fb14 _dTexH:06d087 _recTid:62c719 _recTidS:9c3e2f _recTexStamp:8ecdf4 _recSlotMask:3043e7 _oSlots:3043e7 _oCls:a0f9a6 _oWash:d2c394 _oBone:6eb3d0 _oDbLevel:3043e7 _cIdx:ce7543 _cOff:39dd96 _cBase:461338 _oBox:675f9e _dBox:e1b9c4 _dSph:8447d4 _dCastSph:9f154c _dCastSlack:3043e7 _castOk:c2e4a6 _castFaded:3043e7 _oFading:3043e7 _recMovedAt:c2e4a6 _mvMovedAt:c2e4a6 _recCastModel:d82530 waits for:c2e4a6 cast key:34615a built:8f07a5 colours:5dc5cd
 batch rows	content pairs: two pairs nobody built yet, frame 1	0:09b8f5 1:0efdeb 2:6fd638 3:f74b55
 sent	content pairs: two pairs nobody built yet, frame 1	0 1 2 3, names too
 order	content pairs: two pairs nobody built yet, frame 1	0 1 2 3 2 3 1 0
@@ -1217,7 +1221,7 @@ casters	content pairs: as they are	touched 0
 clocks	content pairs: as they are	set casters caster list static keys cast off 1 records else 1
 answers	content pairs: as they are, both move and one fades	wrote 4: seated 0 released 0 rewritten 4, static parts 3
 staged	content pairs: as they are, both move and one fades	4 staged, 0 of them settled, 0 unchanged, 0 dissolve
-records	content pairs: as they are, both move and one fades	_dData:ef8a12 _oBox:43b6e6 _dBox:7865bf _dSph:036f31 _dCastSph:036f31 _recMovedAt:c2e4a6 _mvMovedAt:c2e4a6 _recCastModel:2703b5 cast key:ca8bcb
+records	content pairs: as they are, both move and one fades	_dData:633663 _oBox:43b6e6 _dBox:7865bf _dSph:036f31 _dCastSph:036f31 _recMovedAt:c2e4a6 _mvMovedAt:c2e4a6 _recCastModel:2703b5 cast key:ca8bcb
 batch rows	content pairs: as they are, both move and one fades	3:c11707
 sent	content pairs: as they are, both move and one fades	0 1 2 3
 order	content pairs: as they are, both move and one fades	0 1 2 3 1 3 0 2
@@ -1225,7 +1229,7 @@ casters	content pairs: as they are, both move and one fades	touched 0 1 2 3
 clocks	content pairs: as they are, both move and one fades	boxes static boxes records else 4
 answers	content pairs: as they are, and stand	wrote 1: seated 0 released 0 rewritten 1
 staged	content pairs: as they are, and stand	4 staged, 0 of them settled, 4 unchanged, 0 dissolve
-records	content pairs: as they are, and stand	_dData:a5d480 _recMovedAt:e7799a _mvMovedAt:5c87ae cast key:81338d
+records	content pairs: as they are, and stand	_dData:c3fca5 _recMovedAt:e7799a _mvMovedAt:5c87ae cast key:81338d
 sent	content pairs: as they are, and stand	2
 order	content pairs: as they are, and stand	2
 answers	content pairs: both cut	wrote 0: seated 0 released 0 rewritten 0
@@ -1238,14 +1242,14 @@ casters	content pairs: both cut	touched 0 2
 clocks	content pairs: both cut	set casters caster list static keys cast on 1 records else 2
 answers	content pairs: both cut, both move and one fades	wrote 4: seated 0 released 0 rewritten 4, static parts 3
 staged	content pairs: both cut, both move and one fades	4 staged, 0 of them settled, 0 unchanged, 0 dissolve
-records	content pairs: both cut, both move and one fades	_dData:bcc40d _oBox:c0ec02 _dBox:e48e5b _dSph:54dbc0 _dCastSph:54dbc0 _recMovedAt:c2e4a6 _mvMovedAt:c2e4a6 _recCastModel:1710bb cast key:d53bb4
+records	content pairs: both cut, both move and one fades	_dData:f2c0e1 _oBox:c0ec02 _dBox:e48e5b _dSph:54dbc0 _dCastSph:54dbc0 _recMovedAt:c2e4a6 _mvMovedAt:c2e4a6 _recCastModel:1710bb cast key:d53bb4
 sent	content pairs: both cut, both move and one fades	0 1 2 3
 order	content pairs: both cut, both move and one fades	0 1 2 3 1 3 2 0
 casters	content pairs: both cut, both move and one fades	touched 0 1 2 3
 clocks	content pairs: both cut, both move and one fades	boxes static boxes records else 4
 answers	content pairs: both cut, and stand	wrote 1: seated 0 released 0 rewritten 1
 staged	content pairs: both cut, and stand	4 staged, 0 of them settled, 4 unchanged, 0 dissolve
-records	content pairs: both cut, and stand	_dData:aa9d98 _recMovedAt:e7799a _mvMovedAt:5c87ae cast key:571cce
+records	content pairs: both cut, and stand	_dData:986fd7 _recMovedAt:e7799a _mvMovedAt:5c87ae cast key:571cce
 sent	content pairs: both cut, and stand	2
 order	content pairs: both cut, and stand	2
 answers	content pairs: both write their alpha	wrote 0: seated 0 released 0 rewritten 0
@@ -1254,14 +1258,14 @@ records	content pairs: both write their alpha	_recMovedAt:790507 _mvMovedAt:e252
 clocks	content pairs: both write their alpha	casters caster list
 answers	content pairs: both write their alpha, both move and one fades	wrote 4: seated 0 released 0 rewritten 4, static parts 3
 staged	content pairs: both write their alpha, both move and one fades	4 staged, 0 of them settled, 0 unchanged, 0 dissolve
-records	content pairs: both write their alpha, both move and one fades	_dData:f8ccfb _oBox:b58d4a _dBox:647ba5 _dSph:b8ac89 _dCastSph:b8ac89 _recMovedAt:c2e4a6 _mvMovedAt:c2e4a6 _recCastModel:55bd19 cast key:d53bb4
+records	content pairs: both write their alpha, both move and one fades	_dData:f7c7a5 _oBox:b58d4a _dBox:647ba5 _dSph:b8ac89 _dCastSph:b8ac89 _recMovedAt:c2e4a6 _mvMovedAt:c2e4a6 _recCastModel:55bd19 cast key:d53bb4
 sent	content pairs: both write their alpha, both move and one fades	0 1 2 3
 order	content pairs: both write their alpha, both move and one fades	0 1 2 3 1 3 2 0
 casters	content pairs: both write their alpha, both move and one fades	touched 0 1 2 3
 clocks	content pairs: both write their alpha, both move and one fades	boxes static boxes records else 4
 answers	content pairs: both write their alpha, and stand	wrote 1: seated 0 released 0 rewritten 1
 staged	content pairs: both write their alpha, and stand	4 staged, 0 of them settled, 4 unchanged, 0 dissolve
-records	content pairs: both write their alpha, and stand	_dData:a07607 _recMovedAt:e7799a _mvMovedAt:5c87ae cast key:571cce
+records	content pairs: both write their alpha, and stand	_dData:e09454 _recMovedAt:e7799a _mvMovedAt:5c87ae cast key:571cce
 sent	content pairs: both write their alpha, and stand	2
 order	content pairs: both write their alpha, and stand	2
 answers	content pairs: both move the mesh	wrote 0: seated 0 released 0 rewritten 0
@@ -1274,7 +1278,7 @@ casters	content pairs: both move the mesh	touched 2
 clocks	content pairs: both move the mesh	set casters caster list records else 1
 answers	content pairs: both move the mesh, both move and one fades	wrote 4: seated 0 released 0 rewritten 4, static parts 3
 staged	content pairs: both move the mesh, both move and one fades	4 staged, 0 of them settled, 0 unchanged, 0 dissolve
-records	content pairs: both move the mesh, both move and one fades	_dData:a50e82 _oBox:e8c06a _dBox:bb8f1f _dSph:8447d4 _dCastSph:f650f0 _recMovedAt:c2e4a6 _mvMovedAt:c2e4a6 _recCastModel:d50345 cast key:d53bb4
+records	content pairs: both move the mesh, both move and one fades	_dData:1f0947 _oBox:e8c06a _dBox:bb8f1f _dSph:8447d4 _dCastSph:f650f0 _recMovedAt:c2e4a6 _mvMovedAt:c2e4a6 _recCastModel:d50345 cast key:d53bb4
 batch rows	content pairs: both move the mesh, both move and one fades	3:2af6c0
 sent	content pairs: both move the mesh, both move and one fades	0 1 2 3
 order	content pairs: both move the mesh, both move and one fades	0 1 2 3 1 3 0 2
@@ -1282,7 +1286,7 @@ casters	content pairs: both move the mesh, both move and one fades	touched 0 1 2
 clocks	content pairs: both move the mesh, both move and one fades	boxes static boxes records else 4
 answers	content pairs: both move the mesh, and stand	wrote 1: seated 0 released 0 rewritten 1
 staged	content pairs: both move the mesh, and stand	4 staged, 0 of them settled, 4 unchanged, 0 dissolve
-records	content pairs: both move the mesh, and stand	_dData:94db4a _dBox:b9145c _recMovedAt:e7799a _mvMovedAt:5c87ae cast key:571cce
+records	content pairs: both move the mesh, and stand	_dData:2b63d5 _dBox:b9145c _recMovedAt:e7799a _mvMovedAt:5c87ae cast key:571cce
 sent	content pairs: both move the mesh, and stand	2
 order	content pairs: both move the mesh, and stand	2
 answers	content pairs: both forward only	wrote 0: seated 0 released 0 rewritten 0
@@ -1295,7 +1299,7 @@ casters	content pairs: both forward only	touched 2
 clocks	content pairs: both forward only	set casters caster list records else 1
 answers	content pairs: both forward only, both move and one fades	wrote 4: seated 0 released 0 rewritten 4, static parts 3
 staged	content pairs: both forward only, both move and one fades	4 staged, 0 of them settled, 0 unchanged, 0 dissolve
-records	content pairs: both forward only, both move and one fades	_dData:984d51 _oBox:1f6185 _dBox:74cf54 _dSph:1ed507 _dCastSph:1ed507 _recMovedAt:c2e4a6 _mvMovedAt:c2e4a6 _recCastModel:56a8ea cast key:d53bb4
+records	content pairs: both forward only, both move and one fades	_dData:022583 _oBox:1f6185 _dBox:74cf54 _dSph:1ed507 _dCastSph:1ed507 _recMovedAt:c2e4a6 _mvMovedAt:c2e4a6 _recCastModel:56a8ea cast key:d53bb4
 batch rows	content pairs: both forward only, both move and one fades	3:c11707
 sent	content pairs: both forward only, both move and one fades	0 1 2 3
 order	content pairs: both forward only, both move and one fades	0 1 2 3 1 3 2 0
@@ -1303,7 +1307,7 @@ casters	content pairs: both forward only, both move and one fades	touched 0 1 2 
 clocks	content pairs: both forward only, both move and one fades	boxes static boxes records else 4
 answers	content pairs: both forward only, and stand	wrote 1: seated 0 released 0 rewritten 1
 staged	content pairs: both forward only, and stand	4 staged, 0 of them settled, 4 unchanged, 0 dissolve
-records	content pairs: both forward only, and stand	_dData:bb40f6 _recMovedAt:e7799a _mvMovedAt:5c87ae cast key:571cce
+records	content pairs: both forward only, and stand	_dData:0cd71c _recMovedAt:e7799a _mvMovedAt:5c87ae cast key:571cce
 sent	content pairs: both forward only, and stand	2
 order	content pairs: both forward only, and stand	2
 answers	content pairs: both read the colours	wrote 0: seated 0 released 0 rewritten 0
@@ -1316,14 +1320,14 @@ casters	content pairs: both read the colours	touched 0 2
 clocks	content pairs: both read the colours	set casters caster list static keys cast off 1 colour sends 1 records else 2
 answers	content pairs: both read the colours, both move and one fades	wrote 4: seated 0 released 0 rewritten 4, static parts 3
 staged	content pairs: both read the colours, both move and one fades	4 staged, 0 of them settled, 0 unchanged, 0 dissolve
-records	content pairs: both read the colours, both move and one fades	_dData:97f9d6 _oBox:a9070c _dBox:d68c3e _dSph:44943f _dCastSph:44943f _recMovedAt:c2e4a6 _mvMovedAt:c2e4a6 _recCastModel:315c5d cast key:ca8bcb colours:d06db9
+records	content pairs: both read the colours, both move and one fades	_dData:8332c7 _oBox:a9070c _dBox:d68c3e _dSph:44943f _dCastSph:44943f _recMovedAt:c2e4a6 _mvMovedAt:c2e4a6 _recCastModel:315c5d cast key:ca8bcb colours:d06db9
 sent	content pairs: both read the colours, both move and one fades	0 1 2 3
 order	content pairs: both read the colours, both move and one fades	0 1 2 3 1 3 0 2
 casters	content pairs: both read the colours, both move and one fades	touched 0 1 2 3
 clocks	content pairs: both read the colours, both move and one fades	boxes static boxes colour sends 1 records else 4
 answers	content pairs: both read the colours, and stand	wrote 1: seated 0 released 0 rewritten 1
 staged	content pairs: both read the colours, and stand	4 staged, 0 of them settled, 4 unchanged, 0 dissolve
-records	content pairs: both read the colours, and stand	_dData:6dfca9 _recMovedAt:e7799a _mvMovedAt:5c87ae cast key:81338d
+records	content pairs: both read the colours, and stand	_dData:c159d4 _recMovedAt:e7799a _mvMovedAt:5c87ae cast key:81338d
 sent	content pairs: both read the colours, and stand	2
 order	content pairs: both read the colours, and stand	2
 answers	content pairs: no more	wrote 0: seated 0 released 0 rewritten 0
@@ -1331,14 +1335,14 @@ staged	content pairs: no more	4 staged, 4 of them settled, 4 unchanged, 0 dissol
 records	content pairs: no more	_recMovedAt:790507 _mvMovedAt:e252e5 cast key:3043e7
 answers	content pairs: no more, both move and one fades	wrote 4: seated 0 released 0 rewritten 4, static parts 3
 staged	content pairs: no more, both move and one fades	4 staged, 0 of them settled, 0 unchanged, 0 dissolve
-records	content pairs: no more, both move and one fades	_dData:c13b13 _oBox:fddb4c _dBox:e05bd6 _dSph:0da909 _dCastSph:0da909 _recMovedAt:c2e4a6 _mvMovedAt:c2e4a6 _recCastModel:6a0afa cast key:ca8bcb colours:329850
+records	content pairs: no more, both move and one fades	_dData:4e6a7e _oBox:fddb4c _dBox:e05bd6 _dSph:0da909 _dCastSph:0da909 _recMovedAt:c2e4a6 _mvMovedAt:c2e4a6 _recCastModel:6a0afa cast key:ca8bcb colours:329850
 sent	content pairs: no more, both move and one fades	0 1 2 3
 order	content pairs: no more, both move and one fades	0 1 2 3 1 3 0 2
 casters	content pairs: no more, both move and one fades	touched 0 1 2 3
 clocks	content pairs: no more, both move and one fades	boxes static boxes colour sends 1 records else 4
 answers	content pairs: no more, and stand	wrote 1: seated 0 released 0 rewritten 1
 staged	content pairs: no more, and stand	4 staged, 0 of them settled, 4 unchanged, 0 dissolve
-records	content pairs: no more, and stand	_dData:fd1d4f _recMovedAt:e7799a _mvMovedAt:5c87ae cast key:81338d
+records	content pairs: no more, and stand	_dData:112e4f _recMovedAt:e7799a _mvMovedAt:5c87ae cast key:81338d
 sent	content pairs: no more, and stand	2
 order	content pairs: no more, and stand	2
 answers	content pairs: everything gone	wrote 0: seated 0 released 0 rewritten 0
@@ -2783,30 +2787,30 @@ sent	a long session: frame 10	3 5, names too
 order	a long session: frame 10	5 5 3 3
 casters	a long session: frame 10	touched 3 5
 clocks	a long session: frame 10	set casters static keys colour sends 1 records else 2
-digest	a long session: frame 11	456329d3
+digest	a long session: frame 11	15f28135
 digest	a long session: frame 12	2e007f97
 digest	a long session: frame 13	f100af01
 digest	a long session: frame 14	b2fbb493
 digest	a long session: frame 15	91eef714
-digest	a long session: frame 16	7d0ddfad
-digest	a long session: frame 17	1c59bf1c
+digest	a long session: frame 16	eb0e1412
+digest	a long session: frame 17	df64b2b8
 digest	a long session: frame 18	8415db32
-digest	a long session: frame 19	d32611e3
+digest	a long session: frame 19	8a4c6a28
 answers	a long session: frame 20	wrote 1: seated 0 released 0 rewritten 1, static parts 1
 staged	a long session: frame 20	22 staged, 4 of them settled, 22 unchanged, 0 dissolve
 records	a long session: frame 20	_recMovedAt:688cf1 _mvMovedAt:688cf1
-digest	a long session: frame 21	36db5689
+digest	a long session: frame 21	b3243fda
 digest	a long session: frame 22	b7aa9d90
-digest	a long session: frame 23	595d9295
-digest	a long session: frame 24	d77f7fc7
-digest	a long session: frame 25	723ab8ff
-digest	a long session: frame 26	b2d21ee1
+digest	a long session: frame 23	073cca98
+digest	a long session: frame 24	c9ea5711
+digest	a long session: frame 25	ca756420
+digest	a long session: frame 26	0f7d56f2
 digest	a long session: frame 27	f6cf5368
-digest	a long session: frame 28	ebd34b8a
+digest	a long session: frame 28	856d4b67
 digest	a long session: frame 29	7f3c89ab
 answers	a long session: frame 30	wrote 19: seated 0 released 0 rewritten 19, static parts 19
 staged	a long session: frame 30	23 staged, 3 of them settled, 17 unchanged, 0 dissolve
-records	a long session: frame 30	_dData:8c2e17 _dTexH:fc0cde _recTid:d31fe1 _oCls:e24ecd _oFading:e5fb7d _recMovedAt:934abe _mvMovedAt:934abe cast key:51e91f colours:ce0a92
+records	a long session: frame 30	_dData:ab078f _dTexH:fc0cde _recTid:d31fe1 _oCls:e24ecd _oFading:e5fb7d _recMovedAt:934abe _mvMovedAt:934abe cast key:51e91f colours:ce0a92
 batch rows	a long session: frame 30	1:a7b1d9 8:595178 15:6b3050 16:abce73 17:209d91 18:d8d1b7 19:2e8fc0 24:87d47a 38:88315f
 palettes	a long session: frame 30	2 slots: 0 held now b638dc before b638dc sent ffffffffffffffff|0 fresh ffffffffffffffff second 0
 sent	a long session: frame 30	1 8 15 16 17 18 19 24, names too
@@ -2814,37 +2818,37 @@ order	a long session: frame 30	1 8 8 15 15 17 17 18 18 19 19 24 24 16
 casters	a long session: frame 30	touched 8 15 17 18 19 24
 clocks	a long session: frame 30	set casters static keys colour sends 1 records else 6
 digest	a long session: frame 31	1023eacc
-digest	a long session: frame 32	523ce3b7
-digest	a long session: frame 33	d28550df
-digest	a long session: frame 34	acde8a22
-digest	a long session: frame 35	b032e82c
+digest	a long session: frame 32	55d251d1
+digest	a long session: frame 33	5a8f8d72
+digest	a long session: frame 34	764560ba
+digest	a long session: frame 35	aa2dbfd6
 digest	a long session: frame 36	ca53a610
 digest	a long session: frame 37	bca846eb
-digest	a long session: frame 38	2bfd9cc2
+digest	a long session: frame 38	a5720b4a
 digest	a long session: frame 39	519b12f8
 answers	a long session: frame 40	wrote 0: seated 0 released 0 rewritten 0
 staged	a long session: frame 40	37 staged, 34 of them settled, 37 unchanged, 0 dissolve
 records	a long session: frame 40	_recMovedAt:47067f _mvMovedAt:5e15d0
-digest	a long session: frame 41	ab912265
-digest	a long session: frame 42	d1c8197d
+digest	a long session: frame 41	a1d50b99
+digest	a long session: frame 42	e0aead34
 digest	a long session: frame 43	9f550deb
-digest	a long session: frame 44	2b44e4a3
+digest	a long session: frame 44	3087269d
 digest	a long session: frame 45	013116b2
-digest	a long session: frame 46	1e8c237c
-digest	a long session: frame 47	1ae04953
+digest	a long session: frame 46	503dc8e2
+digest	a long session: frame 47	84ffc2da
 digest	a long session: frame 48	9bb58583
-digest	a long session: frame 49	91b4dfc3
+digest	a long session: frame 49	505b4f4e
 answers	a long session: frame 50	wrote 3: seated 0 released 0 rewritten 3, static parts 3
 staged	a long session: frame 50	20 staged, 15 of them settled, 20 unchanged, 0 dissolve
-records	a long session: frame 50	_dData:648b4a _castFaded:a378b2 _oFading:ac444c _recMovedAt:11aaa3 _mvMovedAt:40dc5e cast key:df4aa1
+records	a long session: frame 50	_dData:a41eaf _castFaded:a378b2 _oFading:ac444c _recMovedAt:11aaa3 _mvMovedAt:40dc5e cast key:df4aa1
 batch rows	a long session: frame 50	24:a64d4d 54:8d15fe
 sent	a long session: frame 50	24 36 54
 order	a long session: frame 50	54 36 24
 clocks	a long session: frame 50	casters
-digest	a long session: frame 51	8ec27d4a
-digest	a long session: frame 52	5d9d58e5
+digest	a long session: frame 51	da82f7ba
+digest	a long session: frame 52	5be78008
 digest	a long session: frame 53	25258c7c
-digest	a long session: frame 54	db854925
+digest	a long session: frame 54	3bca3d3e
 digest	a long session: frame 55	cf5d8b4d
 digest	a long session: frame 56	e5ae4dc3
 digest	a long session: frame 57	bad4fb39
@@ -2853,18 +2857,18 @@ digest	a long session: frame 59	e4f92b5d
 answers	a long session: frame 60	wrote 0: seated 0 released 0 rewritten 0
 staged	a long session: frame 60	20 staged, 19 of them settled, 20 unchanged, 0 dissolve
 records	a long session: frame 60	_recMovedAt:ac7e7b _mvMovedAt:392e5d
-digest	a long session: frame 61	76ad65bc
+digest	a long session: frame 61	7032daa2
 digest	a long session: frame 62	3f76f0bd
-digest	a long session: frame 63	7dbed8ef
-digest	a long session: frame 64	23f05bb4
+digest	a long session: frame 63	593644fc
+digest	a long session: frame 64	63b3b8c0
 digest	a long session: frame 65	7a76b7de
-digest	a long session: frame 66	c35f199f
+digest	a long session: frame 66	92fc9bf1
 digest	a long session: frame 67	08ab8307
 digest	a long session: frame 68	9af5c07b
-digest	a long session: frame 69	71cd3402
+digest	a long session: frame 69	11d71083
 answers	a long session: frame 70	wrote 5: seated 4 released 0 rewritten 1, static parts 5
 staged	a long session: frame 70	27 staged, 0 of them settled, 19 unchanged, 0 dissolve
-records	a long session: frame 70	_dData:129875 _dTexH:6524c0 _recTid:a504da _recTexStamp:c2724c _oCls:59f4c2 _oWash:483db8 _cOff:507a74 _cBase:da5c52 _oBox:6bb902 _dBox:ed1fb1 _dSph:ff0af0 _dCastSph:bd8a20 _castOk:06d76f _castFaded:1234d1 _recMovedAt:da31f8 _mvMovedAt:18d98a _recCastModel:08cdba waits for:5ef79a cast key:19fff1 colours:10bffe
+records	a long session: frame 70	_dData:788094 _dTexH:6524c0 _recTid:a504da _recTexStamp:c2724c _oCls:59f4c2 _oWash:483db8 _cOff:507a74 _cBase:da5c52 _oBox:6bb902 _dBox:ed1fb1 _dSph:ff0af0 _dCastSph:bd8a20 _castOk:06d76f _castFaded:1234d1 _recMovedAt:da31f8 _mvMovedAt:18d98a _recCastModel:08cdba waits for:5ef79a cast key:19fff1 colours:10bffe
 batch rows	a long session: frame 70	11 moved 158537a5
 sent	a long session: frame 70	7 18 19 20 21 23 35 36 40 48 49 52, names too
 order	a long session: frame 70	(24 137eb2 21 20 .. 23)
@@ -2872,55 +2876,55 @@ casters	a long session: frame 70	touched 7 23 35 36 40 48 49 52, shadows baked a
 clocks	a long session: frame 70	set casters caster list static keys boxes static boxes cast on 4 colour sends 1 records else 8
 digest	a long session: frame 71	1c110315
 digest	a long session: frame 72	1a4e1dfb
-digest	a long session: frame 73	e7439975
+digest	a long session: frame 73	f89b4ef0
 digest	a long session: frame 74	9eeccc67
-digest	a long session: frame 75	56fbf81b
+digest	a long session: frame 75	b6be7c64
 digest	a long session: frame 76	80fa57eb
 digest	a long session: frame 77	ef7b03dd
-digest	a long session: frame 78	3d2d689b
-digest	a long session: frame 79	b427edcb
+digest	a long session: frame 78	0b7a0294
+digest	a long session: frame 79	e0673252
 answers	a long session: frame 80	wrote 1: seated 0 released 0 rewritten 1, static parts 1
 staged	a long session: frame 80	8 staged, 4 of them settled, 6 unchanged, 0 dissolve
-records	a long session: frame 80	_dData:7edbe9 _recMovedAt:19ec6f _mvMovedAt:18ed65
+records	a long session: frame 80	_dData:dc4908 _recMovedAt:19ec6f _mvMovedAt:18ed65
 palettes	a long session: frame 80	1 slots: 0 held now 088314 before 088314 sent 0|0 fresh 0 second 0
 sent	a long session: frame 80	18 19
 order	a long session: frame 80	18 19
 casters	a long session: frame 80	touched 18 19
 clocks	a long session: frame 80	records else 2
-digest	a long session: frame 81	0c6f1177
-digest	a long session: frame 82	21e26b90
+digest	a long session: frame 81	f6567ce3
+digest	a long session: frame 82	753d7908
 digest	a long session: frame 83	f2bdca82
 digest	a long session: frame 84	c6ee3672
-digest	a long session: frame 85	e34bff98
+digest	a long session: frame 85	ff2e0a71
 digest	a long session: frame 86	c6f35d83
 digest	a long session: frame 87	c6e72cbb
-digest	a long session: frame 88	0af5f9eb
-digest	a long session: frame 89	731aa7d4
+digest	a long session: frame 88	2c175b5e
+digest	a long session: frame 89	b9bf222a
 answers	a long session: frame 90	wrote 0: seated 0 released 0 rewritten 0
 staged	a long session: frame 90	3 staged, 1 of them settled, 3 unchanged, 0 dissolve
 records	a long session: frame 90	_recMovedAt:ceb966 _mvMovedAt:1d3218
 batch rows	a long session: frame 90	22:645211 24:1fbed9
-digest	a long session: frame 91	3eb1f253
-digest	a long session: frame 92	1774dce3
-digest	a long session: frame 93	1e0dabf8
+digest	a long session: frame 91	3b032ff1
+digest	a long session: frame 92	dc1b42b9
+digest	a long session: frame 93	d34f01f5
 digest	a long session: frame 94	21ee45f3
-digest	a long session: frame 95	39ab6585
+digest	a long session: frame 95	4654c324
 digest	a long session: frame 96	2f5c203c
 digest	a long session: frame 97	fb447252
-digest	a long session: frame 98	6dcdaf8e
-digest	a long session: frame 99	ce480293
+digest	a long session: frame 98	d1500fbd
+digest	a long session: frame 99	1c09d84a
 answers	a long session: frame 100	wrote 3: seated 3 released 0 rewritten 0
 staged	a long session: frame 100	7 staged, 2 of them settled, 7 unchanged, 0 dissolve
-records	a long session: frame 100	_dData:b7e90d _dTexH:a24a99 _recTid:1056bb _recTexStamp:45fbd4 _oCls:fbbe0f _cOff:23e9bf _cBase:bcd2cc _oBox:fdf89e _dBox:f47ab3 _dSph:41ee09 _dCastSph:f0038d _dCastSlack:834b2a _castOk:7fb39a _recMovedAt:6ff5f9 _mvMovedAt:3fc83d _recCastModel:41154f waits for:81fa1e cast key:8a96f1 built:08b66d colours:787a99
+records	a long session: frame 100	_dData:355283 _dTexH:a24a99 _recTid:1056bb _recTexStamp:45fbd4 _oCls:fbbe0f _cOff:23e9bf _cBase:bcd2cc _oBox:fdf89e _dBox:f47ab3 _dSph:41ee09 _dCastSph:f0038d _dCastSlack:834b2a _castOk:7fb39a _recMovedAt:6ff5f9 _mvMovedAt:3fc83d _recCastModel:41154f waits for:81fa1e cast key:8a96f1 built:08b66d colours:787a99
 batch rows	a long session: frame 100	22:0ec600 24:2687b7 36:76579f
 sent	a long session: frame 100	22 23 24 36, names too
 order	a long session: frame 100	23 36 24 36 22 22 24 36
 clocks	a long session: frame 100	set casters boxes cast on 3 colour sends 1
-digest	a long session: frame 101	1cceaabb
-digest	a long session: frame 102	27502db2
-digest	a long session: frame 103	225cea82
+digest	a long session: frame 101	f4eaa221
+digest	a long session: frame 102	9dfc5392
+digest	a long session: frame 103	49832d16
 digest	a long session: frame 104	28c325e4
-digest	a long session: frame 105	d2bc7821
+digest	a long session: frame 105	7b3a5dac
 digest	a long session: frame 106	8b15c7ac
 digest	a long session: frame 107	193cc454
 digest	a long session: frame 108	f2348be2
@@ -3005,33 +3009,33 @@ clocks	a long session: frame 160	boxes static boxes
 digest	a long session: frame 161	d8f6ce80
 digest	a long session: frame 162	ac6d005a
 digest	a long session: frame 163	81ad6afd
-digest	a long session: frame 164	872757fc
-digest	a long session: frame 165	f39e867c
-digest	a long session: frame 166	693d02dc
-digest	a long session: frame 167	f6ca1587
-digest	a long session: frame 168	96c8401d
+digest	a long session: frame 164	34fd2478
+digest	a long session: frame 165	cc49601d
+digest	a long session: frame 166	4b0c4e8f
+digest	a long session: frame 167	cff83d8b
+digest	a long session: frame 168	ab2b62e3
 digest	a long session: frame 169	a2cac07d
 answers	a long session: frame 170	wrote 3: seated 1 released 0 rewritten 2, static parts 4
 staged	a long session: frame 170	34 staged, 30 of them settled, 34 unchanged, 0 dissolve
-records	a long session: frame 170	_dData:856560 _dTexH:f94bbe _recTid:fb3f03 _oCls:9c258c _oWash:3318f7 _oBox:23b18f _dBox:238464 _dSph:49bdc5 _dCastSph:496749 _castOk:ed05ad _recMovedAt:fa1ef9 _mvMovedAt:fb463b _recCastModel:13c550 cast key:f133e5
+records	a long session: frame 170	_dData:6467a8 _dTexH:f94bbe _recTid:fb3f03 _oCls:9c258c _oWash:3318f7 _oBox:23b18f _dBox:238464 _dSph:49bdc5 _dCastSph:496749 _castOk:ed05ad _recMovedAt:fa1ef9 _mvMovedAt:fb463b _recCastModel:13c550 cast key:f133e5
 batch rows	a long session: frame 170	64:39015c
 palettes	a long session: frame 170	4 slots: 1 held now 49fc2f before 49fc2f sent ffffffffffffffff|0 fresh ffffffffffffffff second 0
 sent	a long session: frame 170	64, names too
 order	a long session: frame 170	64 64
 casters	a long session: frame 170	touched -, shadows baked again
 clocks	a long session: frame 170	set casters boxes static boxes cast on 1
-digest	a long session: frame 171	2d75e94c
+digest	a long session: frame 171	1d6b3505
 digest	a long session: frame 172	bae49be4
 digest	a long session: frame 173	5da96d72
 digest	a long session: frame 174	e4f58462
-digest	a long session: frame 175	a1c9d201
-digest	a long session: frame 176	5dd0b374
+digest	a long session: frame 175	4954bae7
+digest	a long session: frame 176	8820a5c9
 digest	a long session: frame 177	ae79733b
-digest	a long session: frame 178	5941577f
-digest	a long session: frame 179	46dfb2c3
+digest	a long session: frame 178	cf56cee6
+digest	a long session: frame 179	c65fc07b
 answers	a long session: frame 180	wrote 5: seated 5 released 0 rewritten 0
 staged	a long session: frame 180	21 staged, 0 of them settled, 18 unchanged, 0 dissolve
-records	a long session: frame 180	_dData:00e3fc _dTexH:74688b _recTid:aefad3 _recTexStamp:be17e4 _oCls:15a922 _oWash:b3dd8a _cOff:a1f9d8 _cBase:069ff4 _oBox:6e01ba _dBox:db610e _dSph:2fb246 _dCastSph:7f02e9 _dCastSlack:c9aa31 _castOk:db23aa _recMovedAt:1e97fa _mvMovedAt:47f3b9 _recCastModel:23064e waits for:105807 cast key:461d1b
+records	a long session: frame 180	_dData:db966b _dTexH:74688b _recTid:aefad3 _recTexStamp:be17e4 _oCls:15a922 _oWash:b3dd8a _cOff:a1f9d8 _cBase:069ff4 _oBox:6e01ba _dBox:db610e _dSph:2fb246 _dCastSph:7f02e9 _dCastSlack:c9aa31 _castOk:db23aa _recMovedAt:1e97fa _mvMovedAt:47f3b9 _recCastModel:23064e waits for:105807 cast key:461d1b
 batch rows	a long session: frame 180	35:598cf5 50:02e0fe 60:004717 66:306b9e 67:63e334 68:630c24 69:adf445 80:b1d8c2
 palettes	a long session: frame 180	5 slots: 4 held now e418e1 before e418e1 sent ffffffffffffffff|0 fresh ffffffffffffffff second 0
 sent	a long session: frame 180	35 50 60 66 67 68 69 80, names too
@@ -3040,13 +3044,13 @@ casters	a long session: frame 180	touched 35 50 80, shadows baked again
 clocks	a long session: frame 180	set casters caster list static keys boxes cast on 5 records else 3
 digest	a long session: frame 181	25d89c02
 digest	a long session: frame 182	7c38d0a5
-digest	a long session: frame 183	7536d013
-digest	a long session: frame 184	351e0f72
+digest	a long session: frame 183	0f64fa8b
+digest	a long session: frame 184	724db63e
 digest	a long session: frame 185	f09e028b
-digest	a long session: frame 186	005f9a18
-digest	a long session: frame 187	0b2e9914
+digest	a long session: frame 186	e27470f4
+digest	a long session: frame 187	162718e5
 digest	a long session: frame 188	7e4dd85d
-digest	a long session: frame 189	fbfba35a
+digest	a long session: frame 189	73364191
 answers	a long session: frame 190	wrote 8: seated 0 released 2 rewritten 6, static parts 6
 staged	a long session: frame 190	27 staged, 19 of them settled, 27 unchanged, 0 dissolve
 records	a long session: frame 190	_dTexH:1f6f8a _recTid:f12895 _recTexStamp:ca3da9 _dBox:15e0df _castOk:b8389e _recMovedAt:b486ca _mvMovedAt:3424bf waits for:c989c3 cast key:f05d74
@@ -3055,10 +3059,10 @@ sent	a long session: frame 190	50 67 77 78 79 80, names too
 order	a long session: frame 190	50 67 77 78 80 79
 casters	a long session: frame 190	touched -, shadows baked again
 clocks	a long session: frame 190	set caster list static keys
-digest	a long session: frame 191	741c9874
-digest	a long session: frame 192	d1606f7b
+digest	a long session: frame 191	64b7b86d
+digest	a long session: frame 192	e4c6ec52
 digest	a long session: frame 193	527ade73
-digest	a long session: frame 194	2308c5ba
+digest	a long session: frame 194	9ee22b0a
 digest	a long session: frame 195	c6b0b7a2
 digest	a long session: frame 196	a7b72dac
 digest	a long session: frame 197	05396efb
@@ -3066,87 +3070,87 @@ digest	a long session: frame 198	cff6bc3e
 digest	a long session: frame 199	8adad3d3
 answers	a long session: frame 200	wrote 19: seated 17 released 0 rewritten 2, recycled 1, static parts 21
 staged	a long session: frame 200	26 staged, 7 of them settled, 26 unchanged, 0 dissolve
-records	a long session: frame 200	_dData:261215 _dTexH:6aa63c _recTid:ec14e5 _recTexStamp:2feb35 _oCls:5be833 _oWash:3d271d _cOff:d2d6f3 _cBase:e46bb9 _oBox:0bab26 _dBox:3d4671 _dSph:4c2f1b _dCastSph:965678 _castOk:1afa14 _recMovedAt:0b6c1a _mvMovedAt:ac57cf _recCastModel:18f00b waits for:c989c3 cast key:98a33e
+records	a long session: frame 200	_dData:53510a _dTexH:6aa63c _recTid:ec14e5 _recTexStamp:2feb35 _oCls:5be833 _oWash:3d271d _cOff:d2d6f3 _cBase:e46bb9 _oBox:0bab26 _dBox:3d4671 _dSph:4c2f1b _dCastSph:965678 _castOk:1afa14 _recMovedAt:0b6c1a _mvMovedAt:ac57cf _recCastModel:18f00b waits for:c989c3 cast key:98a33e
 batch rows	a long session: frame 200	18 moved 5f0dacd3
 sent	a long session: frame 200	(18 242741 25 50 .. 80), names too
 order	a long session: frame 200	(31 246f70 61 25 .. 74)
 casters	a long session: frame 200	touched -, shadows baked again
 clocks	a long session: frame 200	set casters caster list static keys boxes static boxes cast on 15
-digest	a long session: frame 201	25366335
+digest	a long session: frame 201	80842cba
 digest	a long session: frame 202	7b5a577b
 digest	a long session: frame 203	e1499cbd
-digest	a long session: frame 204	2d656c2e
+digest	a long session: frame 204	c868744b
 digest	a long session: frame 205	b536dfbb
 digest	a long session: frame 206	53ddf68e
 digest	a long session: frame 207	c3e76319
 digest	a long session: frame 208	0dadb39b
-digest	a long session: frame 209	e73e5c84
+digest	a long session: frame 209	f8be6975
 answers	a long session: frame 210	wrote 3: seated 2 released 0 rewritten 1, static parts 5
 staged	a long session: frame 210	23 staged, 17 of them settled, 23 unchanged, 0 dissolve
-records	a long session: frame 210	_dData:a89af2 _oBox:84530b _dBox:8101ff _dSph:43bc23 _dCastSph:140ed4 _castFaded:7ba104 _oFading:df82e2 _recMovedAt:45c5e2 _mvMovedAt:ae8254 _recCastModel:f6f760 cast key:bfc951
+records	a long session: frame 210	_dData:a9dcc6 _oBox:84530b _dBox:8101ff _dSph:43bc23 _dCastSph:140ed4 _castFaded:7ba104 _oFading:df82e2 _recMovedAt:45c5e2 _mvMovedAt:ae8254 _recCastModel:f6f760 cast key:bfc951
 batch rows	a long session: frame 210	52:e23289 53:2c72ae
 sent	a long session: frame 210	52 53
 order	a long session: frame 210	52 53
 casters	a long session: frame 210	touched -, shadows baked again
 clocks	a long session: frame 210	set casters static keys boxes static boxes cast on 2
 digest	a long session: frame 211	7c500e14
-digest	a long session: frame 212	a008a4e0
-digest	a long session: frame 213	ba325895
-digest	a long session: frame 214	74999e9c
-digest	a long session: frame 215	a947204e
+digest	a long session: frame 212	4c86e571
+digest	a long session: frame 213	6e4fee3d
+digest	a long session: frame 214	98c88218
+digest	a long session: frame 215	aceb6196
 digest	a long session: frame 216	78c154d7
-digest	a long session: frame 217	08501b59
-digest	a long session: frame 218	4a6649c4
-digest	a long session: frame 219	7a6d4221
+digest	a long session: frame 217	9473d371
+digest	a long session: frame 218	c32e8755
+digest	a long session: frame 219	46ae9389
 answers	a long session: frame 220	wrote 8: seated 0 released 0 rewritten 8, static parts 7
 staged	a long session: frame 220	27 staged, 17 of them settled, 26 unchanged, 0 dissolve
-records	a long session: frame 220	_dData:a0a722 _dTexH:d366d7 _recTid:939c89 _recTexStamp:2feb35 _oCls:675c10 _oWash:590944 _castFaded:b7aa64 _recMovedAt:a2b139 _mvMovedAt:22ef36 waits for:c989c3 cast key:542bb5
+records	a long session: frame 220	_dData:00d4e4 _dTexH:d366d7 _recTid:939c89 _recTexStamp:2feb35 _oCls:675c10 _oWash:590944 _castFaded:b7aa64 _recMovedAt:a2b139 _mvMovedAt:22ef36 waits for:c989c3 cast key:542bb5
 batch rows	a long session: frame 220	18:858952 25:39eab3 50:c1d9c3 66:1f11aa 69:64cee7 70:37d4cf 78:85dfcd 79:200cdd
 sent	a long session: frame 220	18 25 49 50 66 69 70 78 79, names too
 order	a long session: frame 220	78 69 66 50 25 18 49 79 25 50 66 69 70 78 18
 casters	a long session: frame 220	touched 49, shadows baked again
 clocks	a long session: frame 220	set casters caster list static keys records else 1
-digest	a long session: frame 221	0a1f67f7
-digest	a long session: frame 222	61096a87
+digest	a long session: frame 221	8f0715ab
+digest	a long session: frame 222	63af9115
 digest	a long session: frame 223	89c528f7
-digest	a long session: frame 224	a88e2e77
-digest	a long session: frame 225	61302cbb
-digest	a long session: frame 226	97f123c2
-digest	a long session: frame 227	9c665b3e
+digest	a long session: frame 224	216ddce2
+digest	a long session: frame 225	1230ea1d
+digest	a long session: frame 226	e1541b9d
+digest	a long session: frame 227	aba48266
 digest	a long session: frame 228	1c6bd28c
-digest	a long session: frame 229	f2c34e5c
+digest	a long session: frame 229	e95e577e
 answers	a long session: frame 230	wrote 3: seated 3 released 0 rewritten 0, static parts 3
 staged	a long session: frame 230	56 staged, 34 of them settled, 56 unchanged, 0 dissolve
-records	a long session: frame 230	_dData:6ce48e _dTexH:c2879c _recTid:80cb90 _recTexStamp:828824 _oCls:6512e7 _oWash:4e5c0d _cOff:507a2a _cBase:7dec50 _oBox:2120af _dBox:3432f9 _dSph:37edbb _dCastSph:eefb20 _dCastSlack:73a5a9 _castOk:bf35b3 _castFaded:789ed4 _recMovedAt:e27499 _mvMovedAt:21abca _recCastModel:6e3df6 cast key:3d2773 colours:ccd918
+records	a long session: frame 230	_dData:5c701f _dTexH:c2879c _recTid:80cb90 _recTexStamp:828824 _oCls:6512e7 _oWash:4e5c0d _cOff:507a2a _cBase:7dec50 _oBox:2120af _dBox:3432f9 _dSph:37edbb _dCastSph:eefb20 _dCastSlack:73a5a9 _castOk:bf35b3 _castFaded:789ed4 _recMovedAt:e27499 _mvMovedAt:21abca _recCastModel:6e3df6 cast key:3d2773 colours:ccd918
 batch rows	a long session: frame 230	0:90b8d9 1:3fe536 48:3fe5a1
 sent	a long session: frame 230	0 1 48, names too
 order	a long session: frame 230	1 0 48 1 48 0
 casters	a long session: frame 230	touched -, shadows baked again
 clocks	a long session: frame 230	set casters boxes static boxes cast on 3 colour sends 1
-digest	a long session: frame 231	2b200f59
-digest	a long session: frame 232	9afebe59
-digest	a long session: frame 233	df964333
-digest	a long session: frame 234	9d5562fa
-digest	a long session: frame 235	93decf2b
-digest	a long session: frame 236	7cdf4b59
+digest	a long session: frame 231	8b2c6d5e
+digest	a long session: frame 232	99b4d903
+digest	a long session: frame 233	b5df507b
+digest	a long session: frame 234	a4b818e7
+digest	a long session: frame 235	980e7ecd
+digest	a long session: frame 236	f667159f
 digest	a long session: frame 237	6083239f
-digest	a long session: frame 238	9fe7780d
-digest	a long session: frame 239	43aeedb5
+digest	a long session: frame 238	a7712551
+digest	a long session: frame 239	e2de6667
 answers	a long session: frame 240	wrote 18: seated 0 released 0 rewritten 18, static parts 20
 staged	a long session: frame 240	115 staged, 90 of them settled, 98 unchanged, 0 dissolve
-records	a long session: frame 240	_dData:3152ac _oBox:0d0804 _dBox:7aea8f _dSph:686fcb _dCastSph:3c43ea _recMovedAt:cf6f10 _mvMovedAt:750e34 _recCastModel:5b0235
+records	a long session: frame 240	_dData:0da63a _oBox:0d0804 _dBox:7aea8f _dSph:686fcb _dCastSph:3c43ea _recMovedAt:cf6f10 _mvMovedAt:750e34 _recCastModel:5b0235
 sent	a long session: frame 240	(17 8de364 25 60 .. 80)
 order	a long session: frame 240	(34 e8a2e8 68 67 .. 72)
 casters	a long session: frame 240	touched (17 8de364 25 60 .. 80)
 clocks	a long session: frame 240	boxes static boxes records else 17
-digest	a long session: frame 241	87497913
-digest	a long session: frame 242	31b9ae96
+digest	a long session: frame 241	4b6df0ad
+digest	a long session: frame 242	10366e18
 digest	a long session: frame 243	a6fe85e2
 digest	a long session: frame 244	08fc0aa8
-digest	a long session: frame 245	f74c5079
+digest	a long session: frame 245	63c7be3a
 digest	a long session: frame 246	c71519d0
-digest	a long session: frame 247	d1b0ab26
-digest	a long session: frame 248	dae205c0
+digest	a long session: frame 247	e097a3e9
+digest	a long session: frame 248	50176028
 digest	a long session: frame 249	05267a4a
 answers	a long session: frame 250	wrote 3: seated 0 released 0 rewritten 3, static parts 4
 staged	a long session: frame 250	165 staged, 151 of them settled, 165 unchanged, 0 dissolve
@@ -3154,49 +3158,49 @@ records	a long session: frame 250	_recMovedAt:e01fa2 _mvMovedAt:30b356
 palettes	a long session: frame 250	4 slots: 3 held now 69145e before 69145e sent 0|0 fresh 0 second 0
 digest	a long session: frame 251	6788b3ef
 digest	a long session: frame 252	c8caa342
-digest	a long session: frame 253	32fa8110
+digest	a long session: frame 253	9043a237
 digest	a long session: frame 254	49e577ba
-digest	a long session: frame 255	090872c6
+digest	a long session: frame 255	f3f15371
 digest	a long session: frame 256	334fa121
 digest	a long session: frame 257	3f463606
 digest	a long session: frame 258	5c404bd2
-digest	a long session: frame 259	fc43c9ac
+digest	a long session: frame 259	b706c651
 answers	a long session: frame 260	wrote 4: seated 0 released 0 rewritten 4, static parts 6
 staged	a long session: frame 260	171 staged, 156 of them settled, 169 unchanged, 0 dissolve
-records	a long session: frame 260	_dData:f428d2 _oBox:65311e _dBox:ddc93b _dSph:da40df _dCastSph:188706 _recMovedAt:6ff549 _mvMovedAt:9f1104 _recCastModel:48fae7
+records	a long session: frame 260	_dData:1eae20 _oBox:65311e _dBox:ddc93b _dSph:da40df _dCastSph:188706 _recMovedAt:6ff549 _mvMovedAt:9f1104 _recCastModel:48fae7
 sent	a long session: frame 260	23 62
 order	a long session: frame 260	62 23 23 62
 casters	a long session: frame 260	touched 23 62
 clocks	a long session: frame 260	boxes static boxes records else 2
-digest	a long session: frame 261	ff4b29ba
+digest	a long session: frame 261	c19ff95d
 digest	a long session: frame 262	45203dbc
-digest	a long session: frame 263	2896df2e
+digest	a long session: frame 263	47c84833
 digest	a long session: frame 264	0594a6de
-digest	a long session: frame 265	57eb8f34
-digest	a long session: frame 266	4bc3bd17
-digest	a long session: frame 267	3a0335d8
-digest	a long session: frame 268	472e7b51
+digest	a long session: frame 265	942ce5fe
+digest	a long session: frame 266	bfc03540
+digest	a long session: frame 267	6269f7e2
+digest	a long session: frame 268	2c673b3b
 digest	a long session: frame 269	ec596682
 answers	a long session: frame 270	wrote 1: seated 0 released 0 rewritten 1, static parts 1
 staged	a long session: frame 270	152 staged, 0 of them settled, 113 unchanged, 0 dissolve
-records	a long session: frame 270	_dData:cdbb82 _dTexH:17ac75 _recTid:c78c3f _recTexStamp:704945 _oCls:8095f5 _oWash:e34ccd _castFaded:948399 _recMovedAt:b305ab _mvMovedAt:525a81 waits for:aaaf35 cast key:c61f85
+records	a long session: frame 270	_dData:f6db53 _dTexH:17ac75 _recTid:c78c3f _recTexStamp:704945 _oCls:8095f5 _oWash:e34ccd _castFaded:948399 _recMovedAt:b305ab _mvMovedAt:525a81 waits for:aaaf35 cast key:c61f85
 batch rows	a long session: frame 270	43 moved 6881a00d
 sent	a long session: frame 270	(47 9b4336 0 4 .. 170), names too
 order	a long session: frame 270	(82 8c22cc 9 54 .. 138)
 casters	a long session: frame 270	touched (39 b2dfb5 0 4 .. 170), shadows baked again
 clocks	a long session: frame 270	set casters caster list static keys records else 39
 digest	a long session: frame 271	4e8800d8
-digest	a long session: frame 272	49cede1e
-digest	a long session: frame 273	0ecffe37
-digest	a long session: frame 274	4b5284fa
-digest	a long session: frame 275	8f626341
-digest	a long session: frame 276	deb79221
-digest	a long session: frame 277	0c26ebef
+digest	a long session: frame 272	53cb8273
+digest	a long session: frame 273	bf35afa3
+digest	a long session: frame 274	7e7b1ad2
+digest	a long session: frame 275	f6308f6e
+digest	a long session: frame 276	afc5b14d
+digest	a long session: frame 277	89dbe479
 digest	a long session: frame 278	d70d6e41
-digest	a long session: frame 279	558a3944
+digest	a long session: frame 279	21b0ac53
 answers	a long session: frame 280	wrote 7: seated 3 released 3 rewritten 1, static parts 6
 staged	a long session: frame 280	141 staged, 124 of them settled, 140 unchanged, 0 dissolve
-records	a long session: frame 280	_dData:66f079 _cOff:36e7ab _cBase:5f6af6 _oBox:3f0b16 _dBox:423694 _dSph:8f4741 _dCastSph:9ca9d0 _dCastSlack:873e48 _castFaded:7e71f7 _recMovedAt:08a700 _mvMovedAt:2aed33 _recCastModel:a994ea cast key:274757
+records	a long session: frame 280	_dData:174d90 _cOff:36e7ab _cBase:5f6af6 _oBox:3f0b16 _dBox:423694 _dSph:8f4741 _dCastSph:9ca9d0 _dCastSlack:873e48 _castFaded:7e71f7 _recMovedAt:08a700 _mvMovedAt:2aed33 _recCastModel:a994ea cast key:274757
 batch rows	a long session: frame 280	27:3c9feb 28:3695c0 54:159f68
 palettes	a long session: frame 280	6 slots: 2 held now c1d56d before 63a1c4 sent fffff00000000000|0 fresh 0 second fffff00000000000
 sent	a long session: frame 280	8 27 28 54
@@ -3204,33 +3208,33 @@ order	a long session: frame 280	54 28 27 8 8
 casters	a long session: frame 280	touched 8, shadows baked again
 clocks	a long session: frame 280	set casters static keys boxes static boxes cast on 3 records else 1
 digest	a long session: frame 281	f6fb4460
-digest	a long session: frame 282	362527d2
+digest	a long session: frame 282	6f9185e6
 digest	a long session: frame 283	8b00b010
-digest	a long session: frame 284	d51d4d9b
-digest	a long session: frame 285	f53cb5c0
-digest	a long session: frame 286	789dad9f
+digest	a long session: frame 284	6d4c345e
+digest	a long session: frame 285	ab648037
+digest	a long session: frame 286	f8d71adf
 digest	a long session: frame 287	fa155cee
-digest	a long session: frame 288	2f0f8d86
-digest	a long session: frame 289	71995612
+digest	a long session: frame 288	d9ce9048
+digest	a long session: frame 289	c351a99c
 answers	a long session: frame 290	wrote 2: seated 0 released 0 rewritten 2, static parts 2
 staged	a long session: frame 290	143 staged, 93 of them settled, 143 unchanged, 0 dissolve
-records	a long session: frame 290	_dData:435a54 _oFading:26cc5f _recMovedAt:6c5d4e _mvMovedAt:18d58e cast key:b193be
+records	a long session: frame 290	_dData:8647d9 _oFading:26cc5f _recMovedAt:6c5d4e _mvMovedAt:18d58e cast key:b193be
 batch rows	a long session: frame 290	8:d90cfd
 palettes	a long session: frame 290	6 slots: 0 held now e590d4 before e590d4 sent ffffffffffffffff|0 fresh ffffffffffffffff second 0
 sent	a long session: frame 290	8
 order	a long session: frame 290	8
 digest	a long session: frame 291	a573aa55
-digest	a long session: frame 292	1a5990ef
+digest	a long session: frame 292	364f6bcc
 digest	a long session: frame 293	86c09477
-digest	a long session: frame 294	d0404358
+digest	a long session: frame 294	7345f3f7
 digest	a long session: frame 295	a99527ba
 digest	a long session: frame 296	8b82b619
-digest	a long session: frame 297	d49a5303
+digest	a long session: frame 297	96fc804d
 digest	a long session: frame 298	587c4c84
 digest	a long session: frame 299	f6a96261
 answers	a long session: frame 300	wrote 19: seated 2 released 0 rewritten 17
 staged	a long session: frame 300	146 staged, 0 of them settled, 146 unchanged, 0 dissolve
-records	a long session: frame 300	_dData:68238e _dTexH:fb4741 _recTid:060492 _recTexStamp:89a333 _oCls:c6b1fa _cOff:067d01 _cBase:90ec59 _oBox:19aea3 _dBox:bb5cb5 _dSph:00d5f6 _dCastSph:4fcad6 _dCastSlack:d9ae83 _castOk:0082c1 _castFaded:35b9b7 _recMovedAt:36b8df _mvMovedAt:097970 _recCastModel:0f7cba waits for:60ad76 cast key:55c3f5 colours:87ea95
+records	a long session: frame 300	_dData:eeed77 _dTexH:fb4741 _recTid:060492 _recTexStamp:89a333 _oCls:c6b1fa _cOff:067d01 _cBase:90ec59 _oBox:19aea3 _dBox:bb5cb5 _dSph:00d5f6 _dCastSph:4fcad6 _dCastSlack:d9ae83 _castOk:0082c1 _castFaded:35b9b7 _recMovedAt:36b8df _mvMovedAt:097970 _recCastModel:0f7cba waits for:60ad76 cast key:55c3f5 colours:87ea95
 batch rows	a long session: frame 300	53 moved c1674980
 palettes	a long session: frame 300	6 slots: 1 held now 0e9d83 before 0e9d83 sent 0|0 fresh 0 second 0
 sent	a long session: frame 300	(55 2c6e82 0 4 .. 169), names too
@@ -3244,7 +3248,7 @@ casters	a long session: everything gone	touched -, shadows baked again
 clocks	a long session: everything gone	set caster list static keys
 as the game	what a part is: answers	20 rows 9f66af6a
 as the game	what a part is: staged	20 rows 1f2f113a
-as the game	what a part is: records	20 rows 2f865fad
+as the game	what a part is: records	20 rows 2ffb88bf
 as the game	what a part is: batch rows	6 rows 6476f284
 as the game	what a part is: sent	7 rows 9564e52b
 as the game	what a part is: order	7 rows 517324b6
@@ -3301,7 +3305,7 @@ as the game	meshes, recipes and rows come late: casters	4 rows bd167fd6
 as the game	meshes, recipes and rows come late: clocks	10 rows 9d36d744
 as the game	content pairs: answers	24 rows e1c45800
 as the game	content pairs: staged	24 rows be226bd1
-as the game	content pairs: records	24 rows 44bab73b
+as the game	content pairs: records	24 rows 3ac78ab2
 as the game	content pairs: batch rows	21 rows fd02ae86
 as the game	content pairs: sent	21 rows 60408c75
 as the game	content pairs: order	21 rows 0b0d60fb
@@ -3376,10 +3380,10 @@ as the game	many parts: sent	8 rows 09f31380
 as the game	many parts: order	8 rows 4a93f524
 as the game	many parts: casters	5 rows b7b89a0e
 as the game	many parts: clocks	7 rows 36b71b70
-as the game	a long session: digest	270 rows 97910416
+as the game	a long session: digest	270 rows 2effaad1
 as the game	a long session: answers	31 rows 70366d68
 as the game	a long session: staged	31 rows ef412fb8
-as the game	a long session: records	31 rows 254cc83b
+as the game	a long session: records	31 rows f0becd8e
 as the game	a long session: batch rows	25 rows 9cd1af27
 as the game	a long session: palettes	9 rows 78a24f86
 as the game	a long session: sent	23 rows f9aacbda

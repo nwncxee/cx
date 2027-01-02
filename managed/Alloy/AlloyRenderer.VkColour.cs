@@ -193,6 +193,7 @@ public sealed unsafe partial class AlloyRenderer
         VkStormDropPrograms(vk);
         VkSkyViewDropPrograms(vk);
         VkWxsDropPrograms(vk);
+        VkSheetDropPrograms(vk);
         VkProbeDropPrograms(vk);
         VkBeamDropPrograms(vk);
         VkHaloDropPrograms(vk);
@@ -213,6 +214,7 @@ public sealed unsafe partial class AlloyRenderer
         Weather.MapLostVk();
         Weather.ShelterLostVk();
         Weather.NoiseLostVk();
+        Weather.ClumpLostVk();
         SsaoPassVk.DropPrograms(vk);
         SmaaStage.VkDropPrograms(vk);
         PostChainVk.DropPrograms(vk);
@@ -299,6 +301,7 @@ public sealed unsafe partial class AlloyRenderer
             VkGlassDropPrograms(vk, contentEdge: true);
             VkGrassDropPrograms(vk, contentEdge: true);
             VkGlowDropOccluder(vk, contentEdge: true);
+            VkSheetDropPrograms(vk);
             s.Loaded = 0;
             s.Follows = !s.ZeroUbo.IsNull;
             return;
@@ -838,7 +841,7 @@ public sealed unsafe partial class AlloyRenderer
         => (ProgId)id is ProgId.Lit or ProgId.LitDeferred or ProgId.LitDeferredNoSun or ProgId.LitDeferredNoSoft
                              or ProgId.LitBlended or ProgId.LitOitFoliage or ProgId.LitGlow or ProgId.Decal or ProgId.Glass
         || (ProgEffect)id is ProgEffect.Rain or ProgEffect.Snow or ProgEffect.Splashes or ProgEffect.RainMotion
-                                 or ProgEffect.RainMesh or ProgEffect.SnowMesh;
+                                 or ProgEffect.RainMesh or ProgEffect.SnowMesh or ProgEffect.SnowSheet;
 
     /// <summary>What <paramref name="got"/> declares, from the device that holds it; null when there is no program.</summary>
     internal static ProgView? VkProgViewOf(VkBackend vk, ProgGot got)

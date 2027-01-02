@@ -65,7 +65,7 @@ public sealed unsafe partial class AlloyRenderer
                        WorldKindOit = 5, WorldKindBlended = 6, WorldKindWater = 7, WorldKindGlow = 8, WorldKindProbe = 9,
                        WorldKindMirror = 10, WorldKindMover = 11, WorldKindGrass = 12, WorldKindGrassCast = 13, WorldKindGrassMotion = 14,
                        WorldKindParticles = 15, WorldKindParticlesGlow = 16, WorldKindParticleMotion = 17, WorldKindBeams = 18,
-                       WorldKindHalos = 19, WorldKindHighlightGlow = 20, WorldKindHighlightMask = 21;
+                       WorldKindHalos = 19, WorldKindHighlightGlow = 20, WorldKindHighlightMask = 21, WorldKindSnowSheet = 36;
 
     /// <summary>A plain batch's draw (Rust `world::plain`): one of the commands the record is handed, its vertices, or
     /// its instances.</summary>
@@ -380,14 +380,15 @@ public sealed unsafe partial class AlloyRenderer
         var f = new RustAlloyWorldFrame
         {
             DepthClamp = vk.HasDepthClamp ? (byte)1 : (byte)0, Compare = (byte)WorldDepth.NearerOrEqual, Samples = 1,
-            Screen = (byte)screen,
+            Screen = (byte)screen, SsrRecW = (byte)_vkc.SsrRecW,
         };
         var b = new RustAlloyWorldBatch
         {
             Targets = (byte)targets, Blend = (byte)blend, Plain = WorldPlainCommands, Strip = strip ? (byte)1 : (byte)0, Sorted = 1,
             Len = 1, Layout = layout,
         };
-        var got = (WorldPipe)RustHost.cxrs_alloy_world_pipeline(vk.Handle, prog, &f, &b, p.React ? WorldFlagReact : (byte)0, wait ? (byte)1 : (byte)0);
+        int flags = (p.React ? WorldFlagReact : 0) | (p.Deferred ? WorldFlagDeferred : 0) | (p.Refl ? WorldFlagRefl : 0);
+        var got = (WorldPipe)RustHost.cxrs_alloy_world_pipeline(vk.Handle, prog, &f, &b, (byte)flags, wait ? (byte)1 : (byte)0);
         if (got == WorldPipe.Building) vk.WakeLinkerIfQueued();
         return got;
     }
@@ -509,6 +510,8 @@ public sealed unsafe partial class AlloyRenderer
         for (int i = 0; i < n; i++)
         {
             ref RustAlloyWorldBatch x = ref bs[i];
+            // a draw over no mesh (the near snow surface's) is counted in vertices, and is of no group
+            if (k.Kind == WorldKindGbuf && x.Plain != 0) { k.AnyDrawn |= x.Drawn != 0; continue; }
             int len = x.Len;
             if (x.Drawn != 0)
             {

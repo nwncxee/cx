@@ -86,6 +86,7 @@ internal static unsafe partial class Weather
         Puddles = G.Slider("puddles", "Puddle coverage", 0f, 1f, 0.05f, 0.5f, tier: Tier.Advanced,
                            help: "How much standing water pools on flat ground during rain. Lower keeps small dips; higher creates broad puddles.").AllowServer();
         DeclareSurfaceAdvKnobs();
+        DeclareSheetKnob(out SnowSheet);
 
         G.Section("Footsteps");
         DeclareTrackKnobs();
@@ -138,6 +139,7 @@ internal static unsafe partial class Weather
     internal static void Install(ExtenderLog log, HookService hooks)
     {
         _log = log;
+        InstallSnowArea();
         if (!SymbolMap.Require(log, "Weather", SymbolMap.AreaSetWeather, SymbolMap.AppManager, SymbolMap.GetModule))
         { _off = true; return; }
         _origSet = hooks.InstallAreaSetWeather(&OnSetWeather);
@@ -269,7 +271,7 @@ internal static unsafe partial class Weather
             next = slow ? &StubSlowLoad : &StubLoad; _snow = 0.4f; _surfTick = new SurfaceTickState();
             load(one, IntPtr.Zero, IntPtr.Zero); weather(one, 2, 5f);
             _surfTicks = Stopwatch.GetTimestamp() - Stopwatch.Frequency / 10; TickSurface(1);
-            check.Expect(_snow == 1f && _wet == 0f,
+            check.Expect(_snow == SnowTarget && _snow > 0f && _wet == 0f,
               $"a snowy area loaded after another arrives settled, {(slow ? "after a minute-long load" : "after a quick load")} (snow {_snow:F2})");
         }
         IntPtr two = (IntPtr)0x2000;   // not-an-offset: a second stand-in area pointer
@@ -309,8 +311,8 @@ internal static unsafe partial class Weather
         check.Expect(forwarded == 1 && !_arr.AwaitingPlacement && _arr.PlacedTicks != 0,
           $"placement forwards AreaLoaded and arms arrival clock (fwd {forwarded}, await {_arr.AwaitingPlacement})");
         _surfTick.Frame = -1; _surfTicks = Stopwatch.GetTimestamp() - Stopwatch.Frequency / 10; TickSurface(3);
-        check.Expect(_snow == 1f && _wet == 0f && !_arr.PendingArrive,
-          $"snow settles to full cover once placed (snow {_snow:F2})");
+        check.Expect(_snow == SnowTarget && _snow > 0f && _wet == 0f && !_arr.PendingArrive,
+          $"snow lies as deep as the area has it once placed (snow {_snow:F2} of {SnowTarget:F2})");
 
         load(one, IntPtr.Zero, IntPtr.Zero); weather(one, 2, 14f);
         placed((IntPtr)(&forwarded));
@@ -351,8 +353,8 @@ internal static unsafe partial class Weather
         placed((IntPtr)(&forwarded));
         weather(one, 2, 0f); weather(one, 2, 10f);
         _surfTick.Frame = -1; _surfTicks = Stopwatch.GetTimestamp() - Stopwatch.Frequency / 10; TickSurface(11);
-        check.Expect(_snow == 1f,
-          $"weather started after placement following a long load still settles (snow {_snow:F2})");
+        check.Expect(_snow == SnowTarget && _snow > 0f,
+          $"weather started after placement following a long load still settles (snow {_snow:F2} of {SnowTarget:F2})");
 
         next = &StubLoad;
         load(one, IntPtr.Zero, IntPtr.Zero); weather(one, 2, 100f);
@@ -360,7 +362,7 @@ internal static unsafe partial class Weather
         _surfTick.Frame = -1; _surfTicks = Stopwatch.GetTimestamp() - Stopwatch.Frequency / 10; TickSurface(12);
         _arr.PlacedTicks -= Stopwatch.Frequency * 60;
         weather(one, 0, 100f);
-        check.Expect(Type == 2 && CurrentKind == Kind.Snow && _snow == 1f,
+        check.Expect(Type == 2 && CurrentKind == Kind.Snow && _snow == SnowTarget && _snow > 0f,
           $"normal stop long after placement keeps snow for smooth melt (kind {CurrentKind}, row {Type}, snow {_snow:F2})");
 
         _mapArrive = mapArrive; _mapTicksDone = mapTicks;

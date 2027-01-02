@@ -421,6 +421,13 @@ fn a_pixel_finds_the_ground_it_shows() {
     assert!(v.page(0, [102.0, 201.0], [12.0, 12.1], &Frame::default()).is_none(), "a page behind the eye is dispatched");
     assert_eq!(v.page(0, [99.5, 199.5], [9.9, 10.1], &Frame::default()).unwrap().rect, [0, 0, 200, 100], "a page round the eye covers the screen");
     assert!(View::new(&[0.0; 16], eye, [0.0; 2], [1.0; 2]).is_none());
+    // what lies on a metre of snow shows further up and out than what lies on the ground
+    let on = v.snowed(1.0).page(3, [102.0, 201.0], [0.0, 0.01], &Frame::default()).unwrap();
+    assert_eq!((p.over, on.over), ([0.0; 4], [0.0, 0.0, 0.0, 1.0]));
+    assert!(on.rect[2] > p.rect[2] && on.rect[3] > p.rect[3] && on.rect[..2] == p.rect[..2], "{:?} against {:?}", on.rect, p.rect);
+    let wall = Frame { over: [0.0, -1.0], ..Frame::default() };
+    let of = |v: View| v.page(0, [1.0, 1.0], [-0.1, 0.0], &wall).map(|p| p.over[3]);
+    assert!(of(v.snowed(1.0)).is_none_or(|snow| snow == 0.0), "no snow stands out of a wall");
 }
 
 fn stand(x: f32, distance: f32) -> Stand {

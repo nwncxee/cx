@@ -649,7 +649,7 @@ Every program built from a native stage — the stage's own programs and each pa
 images where it declares a uniform of that name. The uniform's **type** decides how:
 
 - `sampler2D` / `sampler3D` → the image's own texture unit. Every image, and its `_prev` half, takes a
-  unit of its own from **33** up (`TextureSlots.ResourceBase`), above every unit Alloy claims, for the whole
+  unit of its own from **36** up (`TextureSlots.ResourceBase`), past any unit the program's own text names, for the whole
   frame, and a sampler is bound to
   it once, when its program is built. So an image reads the same from every pass that draws the program: the
   colour pass, the depth prepass, a shadow caster, a probe face, a reflection. `LINEAR` magnification, `LINEAR`
