@@ -128,6 +128,9 @@ internal static class TextureSlots
     /// argument: the dispatch runs BETWEEN two draw passes, binds no material map of its own, and every draw
     /// program rebinds its whole slot set at the program switch. It still puts texture 0 back on all four.</summary>
     internal const uint Gbuf0 = MapBase, Gbuf1 = MapBase + 1, Gbuf2 = MapBase + 2, GbufDepth = MapBase + 4;
+    /// <summary>The G-buffer's last target, read by the deferred walk and sun on a frame some surface sets its own layers in.
+    /// <see cref="FluidVel"/>'s unit on <see cref="Gbuf0"/>'s argument: no fluid stage runs in those dispatches.</summary>
+    internal const uint Gbuf3 = FluidVel;
     /// <summary>The per-pixel shadow visibility record (<see cref="DeferredShadows"/>), read by
     /// the deferred lighting dispatch alone. The map block's last two units, on <see cref="Gbuf0"/>'s argument
     /// and <see cref="GrassGround"/>'s -- the grass program is a later pass that rebinds its own, and this one
@@ -414,8 +417,9 @@ internal static class TextureSlots
         check.Expect(deferred.Contains($"layout(binding = {Gbuf0}) uniform usampler2D uGb0;")
           && deferred.Contains($"layout(binding = {Gbuf1}) uniform usampler2D uGb1;")
           && deferred.Contains($"layout(binding = {Gbuf2}) uniform usampler2D uGb2;")
+          && deferred.Contains($"layout(binding = {Gbuf3}) uniform usampler2D uGb3;")
           && deferred.Contains($"layout(binding = {GbufDepth}) uniform sampler2D uGbDepth;"),
-          $"{Gbuf0}/{Gbuf1}/{Gbuf2}/{GbufDepth} uGb0 + uGb1 + uGb2 + uGbDepth (deferred program)");
+          $"{Gbuf0}/{Gbuf1}/{Gbuf2}/{Gbuf3}/{GbufDepth} uGb0 + uGb1 + uGb2 + uGb3 + uGbDepth (deferred program)");
         check.Expect(deferred.Contains("uniform samplerCubeArrayShadow uLocalShadow;")
           && deferred.Contains("uniform samplerCubeArrayShadow uLocalDynShadow;"),
           "the deferred program composes the local-shadow receiver whose units it binds at link");

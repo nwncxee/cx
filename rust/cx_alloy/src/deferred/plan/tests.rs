@@ -30,19 +30,21 @@ fn frame() -> DispatchFrame {
     }
     f.binds.stand_in[stand_in::TEX_2D as usize].image = ImageId(300);
     (f.deferred, f.stats) = (BufferId(103), BufferId(214));
-    (f.g0, f.g1, f.g2, f.raw, f.linear) = (ImageId(40), ImageId(41), ImageId(42), SamplerId(1), SamplerId(2));
+    (f.g0, f.g1, f.g2, f.g3) = (ImageId(40), ImageId(41), ImageId(42), ImageId(43));
+    (f.raw, f.linear) = (SamplerId(1), SamplerId(2));
     f
 }
 
 #[test]
 fn a_declaration_is_known_by_its_slot_or_its_name() {
-    let plan: Vec<_> = [3, 4, 5, 6, 7, 8, 9, 28, 28, 14, 3, 40, 12].map(|b| entry(class::SAMPLED, b)).into();
+    let plan: Vec<_> = [3, 4, 5, 6, 7, 8, 9, 28, 28, 14, 3, 40, 12, 23].map(|b| entry(class::SAMPLED, b)).into();
     let names = [
         "uGb0", "uGb1", "uGb2", "uMoverOcc", "uGbDepth", "uVis", "uKey", "uLightVol", "uOther", "uVfHist", "uFolAlbedo", "uFolNormal", "uProbe",
+        "uGb3",
     ];
     // the slot a second declaration sits on is another stage's: a real plan has each binding once
     let p = DispatchPlan::of(&plan, |i| names[i]).unwrap();
-    assert_eq!(p.kinds(), [2, 3, 4, 1, 5, 6, 7, 9, 0, 8, 10, 11, 0]);
+    assert_eq!(p.kinds(), [2, 3, 4, 1, 5, 6, 7, 9, 0, 8, 10, 11, 0, 12]);
     let blocks: Vec<_> = (0..16).map(|b| entry(class::SSBO, b)).collect();
     assert_eq!(DispatchPlan::of(&blocks, |_| "").unwrap().kinds(), [1, 2, 0, 0, 0, 0, 0, 0, 3, 5, 6, 7, 0, 8, 4, 0]);
     let uniforms: Vec<_> = (0..8).map(|b| entry(class::UBO, b)).collect();
@@ -71,6 +73,16 @@ fn blocks_are_the_dispatchs_own_or_the_zero_buffer() {
     let s = bound(&all, &f, &DispatchImages::default(), &[]);
     assert_eq!(ids(&s), (vec![9, 5, 100, 103, 9, 6], vec![206, 207, 200, 200, 202, 203, 204, 211, 200]));
     assert_eq!(s.bindings().uniforms[1].bytes, 144);
+}
+
+/// The pixels' own layers are bound on a frame that wrote them, and read as none on any other.
+#[test]
+fn the_layer_target_is_bound_only_where_it_was_written() {
+    let mut f = frame();
+    let id = |f: &DispatchFrame| bound(&[(class::SAMPLED, 23, "uGb3")], f, &DispatchImages::default(), &[]).bindings().sampled[0];
+    assert_eq!((id(&f).slot, id(&f).image, id(&f).sampler), (23, ImageId(43), SamplerId::default()));
+    f.g3 = ImageId::NULL;
+    assert_eq!(id(&f).image, ImageId(300), "the stand-in, which is zero");
 }
 
 #[test]

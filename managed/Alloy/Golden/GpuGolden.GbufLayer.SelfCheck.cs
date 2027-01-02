@@ -1,0 +1,82 @@
+using System;
+using CX.Framework;
+using CX.Graphics.Rhi;
+using CX.Rhi;
+
+namespace CX.Alloy;
+
+/// <summary>The G-buffer's last word: the standing water beside the pixel's own layer, packed and read back at the precision the
+/// deferred spec states for each.</summary>
+internal static partial class GpuGolden
+{
+    /// <summary>A cloth layer and the water over it. The sheen's colour is linear, its roughness perceptual.</summary>
+    private readonly record struct LayerCase(float R, float G, float B, float Rough, float Water);
+
+    /// <summary>A sheen of its own, one black and mirror-smooth, each at its ceiling, and values no lane can hold.</summary>
+    private static readonly LayerCase[] LayerCases =
+    [
+        new(0.35f, 0.2f, 0.04f, 0.42f, 0.3f), new(0f, 0f, 0f, 0f, 0f), new(1f, 1f, 1f, 1f, 1f), new(4f, -2f, 0.5f, 7f, -3f),
+        new(float.NaN, float.NaN, float.NaN, float.NaN, 0.6f),
+    ];
+
+    /// <summary>The record's sheen the same pixel has: what a word of no kind has to give back to the bit.</summary>
+    private static readonly float[] LayerRecord = [0.123456789f, 0.7f, 3.5f, -1f];
+
+    /// <summary>Floats in and out per case: the layer and the water in; what cloth reads as, its water and kind, then the same
+    /// for a word of the water alone.</summary>
+    private const int LayerIn = 9, LayerOut = 12;
+
+    /// <summary>Oracle: <see cref="LayerCases"/> and <see cref="LayerRecord"/>, hand-written; the subject is the shipped <c>cx_gbuf</c>.</summary>
+    private static void GbufLayerSelfCheck(VkBackend vk, Checker check, ExtenderLog log, string chart)
+    {
+        string src = Version + "layout(local_size_x = 1) in;\n" + chart + ShaderSource.Get("cx_gbuf.glsl")
+                   + CaseBlocks(LayerIn, LayerOut) + """
+                     void main()
+                     {
+                         int b = int(gl_WorkGroupID.x) * CX_GOLD_IN, o = int(gl_WorkGroupID.x) * CX_GOLD_OUT;
+                         vec4 own = vec4(uIn[b + 5], uIn[b + 6], uIn[b + 7], uIn[b + 8]);
+                         uint water = CxGbWaterPack(uIn[b + 4]);
+                         uint w[2] = uint[2](CxGbClothPack(vec3(uIn[b], uIn[b + 1], uIn[b + 2]), uIn[b + 3]) | water, water);
+                         for (int k = 0; k < 2; k++, o += 6)
+                         {
+                             vec4 s = CxGbClothOf(w[k], own);
+                             uOut[o] = s.r; uOut[o + 1] = s.g; uOut[o + 2] = s.b; uOut[o + 3] = s.a;
+                             uOut[o + 4] = CxGbWater(w[k]); uOut[o + 5] = float((w[k] >> 8u) & 3u);
+                         }
+                     }
+                     """;
+        PipelineId pipe = vk.CreateCompute(src, "golden gbuf layer");
+        check.Expect(!pipe.IsNull, "the G-buffer layer golden's stage builds for the device");
+        if (pipe.IsNull) return;
+        int n = LayerCases.Length;
+        var flat = new float[n * LayerIn];
+        for (int k = 0; k < n; k++)
+        {
+            LayerCase c = LayerCases[k];
+            ReadOnlySpan<float> row = [c.R, c.G, c.B, c.Rough, c.Water, .. LayerRecord];
+            row.CopyTo(flat.AsSpan(k * LayerIn));
+        }
+        float[]? got = RunCases(vk, log, pipe, n, flat, n * LayerOut, "golden gbuf layer", []);
+        check.Expect(got != null, "the G-buffer layer golden dispatches and reads back");
+        for (int k = 0; got != null && k < n; k++) LayerJudge(check, $"gbuf layer {k}", LayerCases[k], got.AsSpan(k * LayerOut, LayerOut));
+        vk.Destroy(pipe);
+    }
+
+    private static void LayerJudge(Checker check, string tag, in LayerCase c, ReadOnlySpan<float> r)
+    {
+        static float Held(float v) => Math.Clamp(v, 0f, 1f);
+        check.Expect(r[5] == 1f && r[11] == 0f, $"{tag}: a packed cloth reads as cloth, and the water alone as no layer (got {r[5]:F0}, {r[11]:F0})");
+        foreach (int at in (ReadOnlySpan<int>)[4, 10]) Near(check, $"{tag}: the water", r[at], Held(c.Water), 0.5 / 255 + 1e-6);
+        check.Expect(r[6..10].SequenceEqual(LayerRecord), $"{tag}: a word of no kind leaves the record's sheen as it was (got {r[6]}, {r[7]}, {r[8]}, {r[9]})");
+        if (float.IsNaN(c.R))
+        {
+            check.Expect(r[0] is >= 0f and <= 1f && r[1] is >= 0f and <= 1f && r[2] is >= 0f and <= 1f && r[3] is >= 0f and <= 1f,
+                         $"{tag}: a layer of no number stays inside its own bits (got {r[0]}, {r[1]}, {r[2]}, {r[3]})");
+            return;
+        }
+        ReadOnlySpan<float> want = [c.R, c.G, c.B];
+        for (int i = 0; i < 3; i++)
+            Near(check, $"{tag}: the sheen's root, channel {i}", MathF.Sqrt(r[i]), MathF.Sqrt(Held(want[i])), 0.5 / 31 + 1e-6);
+        Near(check, $"{tag}: the sheen's roughness", r[3], Held(c.Rough), 0.5 / 127 + 1e-6);
+    }
+}

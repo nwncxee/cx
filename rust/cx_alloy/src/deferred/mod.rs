@@ -70,6 +70,8 @@ pub struct DeferredBlock {
     pub sh_size: [i32; 2],
     pub light_count: i32,
     pub sh_res: i32,
+    /// x: 1 when a surface of this frame sets its own layers per pixel ([`DeferredView::layers`]). The rest is unused.
+    pub layers: [i32; 4],
 }
 
 /// The ids the shim's bind plan and the other passes read, refreshed with every answer (C# mirror
@@ -212,7 +214,8 @@ pub struct DeferredView {
     pub proj: [f32; 16],
     pub view: [f32; 16],
     pub eye: [f32; 3],
-    pub _pad: f32,
+    /// 1 on a frame whose G-buffer holds layers of the pixels' own, which the walk and the sun then read.
+    pub layers: i32,
     /// The viewport: x, y, w, h.
     pub rect: [i32; 4],
 }
@@ -595,7 +598,7 @@ impl DeferredState {
             rect: v.rect,
             sh_size: [0, 0],
             light_count: lights,
-            sh_res: 0,
+            ..DeferredBlock::default()
         };
         e.update_buffer(self.block, 0, bytemuck::bytes_of(&blk));
         true
@@ -941,6 +944,7 @@ impl DeferredState {
             sh_size: [f.rw, f.rh],
             light_count: f.lights,
             sh_res: f.sh_res,
+            layers: [v.layers, 0, 0, 0],
         };
         let block = self.block;
         let stats = self.stats;

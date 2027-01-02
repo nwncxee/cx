@@ -55,6 +55,7 @@ pub mod kind {
         pub const LIGHT_VOL: u8 = 9;
         pub const FOL_ALBEDO: u8 = 10;
         pub const FOL_NORMAL: u8 = 11;
+        pub const GBUF3: u8 = 12;
     }
     /// A storage image: the first target, or the second on any slot but 0.
     pub mod image {
@@ -79,7 +80,8 @@ pub struct DispatchFrame {
     /// The samplers a dispatch names itself: nearest, and linear on the edge.
     pub raw: SamplerId,
     pub linear: SamplerId,
-    pub _pad: u32,
+    /// The G-buffer's last target, null on a frame whose surfaces all keep their draw's layers.
+    pub g3: ImageId,
 }
 
 /// What one dispatch reads and writes of its own (C# mirror `RustAlloyDispatchImages`, 40 bytes); a null one is not there.
@@ -131,6 +133,7 @@ fn sampled_at(binding: u32, name: &str) -> u8 {
         ("uMoverOcc", _) => kind::sampled::MOVER_OCC,
         ("uFolAlbedo", _) => kind::sampled::FOL_ALBEDO,
         ("uFolNormal", _) => kind::sampled::FOL_NORMAL,
+        ("uGb3", _) => kind::sampled::GBUF3,
         (_, 3) => kind::sampled::GBUF0,
         (_, 4) => kind::sampled::GBUF1,
         (_, 5) => kind::sampled::GBUF2,
@@ -243,6 +246,7 @@ fn image(slot: u32, k: u8, s: &SetIn<'_>) -> Option<ImageBinding> {
         kind::sampled::GBUF0 => (f.g0, plain),
         kind::sampled::GBUF1 => (f.g1, plain),
         kind::sampled::GBUF2 => (f.g2, plain),
+        kind::sampled::GBUF3 => (f.g3, plain),
         kind::sampled::GBUF_DEPTH => (i.depth, plain),
         kind::sampled::SHADOW_VIS => (i.shadow_vis, plain),
         kind::sampled::SHADOW_KEY => (i.shadow_key, plain),

@@ -76,7 +76,8 @@ internal struct RustAlloyDeferredView
 {
     public Matrix4x4 InvVp, Proj, View;
     public Vector3 Eye;
-    private float _pad;
+    /// <summary>1 on a frame whose G-buffer holds layers of the pixels' own.</summary>
+    public int Layers;
     public int X, Y, W, H;
 }
 

@@ -55,6 +55,7 @@ vec2 cxPixel;
 layout(binding = 3) uniform usampler2D uGb0;
 layout(binding = 4) uniform usampler2D uGb1;
 layout(binding = 5) uniform usampler2D uGb2;
+layout(binding = 23) uniform usampler2D uGb3;
 /// The frame depth AFTER the cutout pass -- the prepass plus any colour-pass write -- which is both the surface
 /// this pass reconstructs and the record's ownership test (cx_gbuf's CX_GB_RECORD).
 layout(binding = 7) uniform sampler2D uGbDepth;
@@ -1149,7 +1150,9 @@ void main()
             cxSpecScale = CxSpecScaleOf(g.specC, max(dot(g.N, V), 0.0), g.rough, g.coat);
             cxF0 = g.specC; cxSpec = g.spec;
             cxCoat = g.coat; cxCoatRough = g.coatRough;
-            CxSheenOf(uDraw[g.slot].ext1, cxSheen, cxSheenRough);
+            vec4 sheen = uDraw[g.slot].ext1;
+            if (uLayers.x != 0) sheen = CxGbClothOf(texelFetch(uGb3, p, 0).r, sheen);
+            CxSheenOf(sheen, cxSheen, cxSheenRough);
             cxFresnel = g.fresnel;
             cxModern = (g.flags & CX_GB_STOCKLOBE) != 0u ? 0.0 : 1.0;
             cxRecvShadow = (g.flags & CX_GB_NOSHADOW) != 0u ? 0.0 : 1.0;

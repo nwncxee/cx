@@ -120,13 +120,15 @@ public sealed unsafe partial class AlloyRenderer
         bool indirect = CullPassVk.Ran;
         int viz = _capturing ? 0 : _lightViz;
         bool gbuf = lightingOn && perspective && Lighting.Deferred.V && (viz == 0 || viz == VizLightFrom);
-        bool wantG3 = gbuf && Weather.WantG3;
+        bool layers = gbuf && VkLayersDrawn();
+        bool wantG3 = gbuf && (Weather.WantG3 || layers);
         bool refl = VkSsrArm(vk, w, h, gbuf, viz);
         VkTargets colour = !gbuf ? VkTargets.Forward
                          : wantG3 ? (refl ? VkTargets.ColourRefl : VkTargets.Colour)
                                   : (refl ? VkTargets.ColourReflDry : VkTargets.ColourDry);
         s.GbufWritten = gbuf;
         s.G3Written = wantG3;
+        s.LayersWritten = layers;
         s.MoverDebt = gbuf && VkMoverDebtActive();
         // Dedicated deferred sun pass on dry/rain outdoor frames with active cascades and non-zero sun diffuse;
         // zero-sun nights (dry, rain, or snow) bind LitDeferredNoSun directly with no cx_defsun_cs dispatch while
@@ -558,6 +560,15 @@ public sealed unsafe partial class AlloyRenderer
         => NeedsDecalRecord(Lighting.LightRec.V, _capturing, _vkDecals.Live,
                             _gOpaqueEnd < _gBlendEnd && _batch[_gOpaqueEnd].Decal);
 
+    /// <summary>Is a batch the G-buffer pass draws a content pair's that sets layers per pixel? The pass then keeps its last
+    /// target, and the deferred dispatches read it.</summary>
+    private static bool VkLayersDrawn()
+    {
+        if (!ContentPrograms.AnyWritesLayer) return false;
+        for (int g = 0; g < _gBlendEnd; g++) if (_batch[g].Lit && ContentPrograms.WritesLayer(_batch[g].Feat)) return true;
+        return false;
+    }
+
     /// <summary>A blended ground decal may need the walk's answer only when the fold layer did not take it.</summary>
     internal static bool NeedsDecalRecord(bool enabled, bool capture, bool folded, bool hasDecal)
         => enabled && !capture && !folded && hasDecal;
@@ -841,7 +852,7 @@ public sealed unsafe partial class AlloyRenderer
         if (gbuf)
         {
             n = wantG3 ? ColourTargets : ColourTargets - 1;
-            // Keep the pipeline and the independent HDR, depth, SSR and standing-water attachments unchanged.
+            // Keep the pipeline and the independent HDR, depth, SSR and G3 attachments unchanged.
             StoreOp store = keep ? StoreOp.Store : StoreOp.DontCare;
             colors[GbufFirst] = new ColorAttachment(s.G0, 0, 0, keep ? LoadOp.Clear : LoadOp.DontCare, store, default);
             colors[GbufFirst + 1] = new ColorAttachment(s.G1, 0, 0, LoadOp.DontCare, store, default);

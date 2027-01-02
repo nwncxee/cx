@@ -59,6 +59,8 @@ internal static unsafe class ContentPrograms
         /// <summary>The fragment half hands back a surface and an alpha alone: nothing it does after its lighting call
         /// lights, adds to or replaces the colour, so <see cref="DecalLayer"/> can take what it made.</summary>
         public bool SurfaceOnly;
+        /// <summary>The fragment half may set the pixel's own layers, which the G-buffer then carries (<c>cx_gbuf</c>'s G3).</summary>
+        public bool WritesLayer;
         /// <summary>Is the vertex half known to add nothing to stock -- off the feed's text at registration, then the
         /// chain's at the build? A pair not known so may move its vertices, so its parts never frustum-cull.</summary>
         public bool VsStock;
@@ -79,6 +81,8 @@ internal static unsafe class ContentPrograms
         public int Count;
         public int SettledSerial;
         public long Spilled, StockPairs;
+        /// <summary>A pair read this session sets layers per pixel: what a frame asks before it looks at its batches.</summary>
+        public bool AnyWritesLayer;
         public ExtenderLog? Log;
     }
 
@@ -320,7 +324,9 @@ internal static unsafe class ContentPrograms
         s.ReadsPlt = (f?.ReadsPlt ?? false) || (v?.ReadsPlt ?? false);
         s.ForwardOnly = f?.ForwardOnly ?? false;
         s.NoKeyhole = f?.NoKeyhole ?? false;
-        s.SurfaceOnly = f == null || (!f.Post || f.AlphaPost) && !f.SelfIllum && !f.ReadsLights;
+        s.SurfaceOnly = f == null || (!f.Post || f.AlphaPost) && !f.SelfIllum && !f.ReadsLights && !f.WritesLayer;
+        s.WritesLayer = f?.WritesLayer ?? false;
+        _reg.AnyWritesLayer |= s.WritesLayer;
         s.Params = f?.Params ?? v!.Params;
         s.FactsRead = true;
         return true;
@@ -468,6 +474,11 @@ internal static unsafe class ContentPrograms
     /// <summary>Does the pair's fragment half switch keyholing off? Its parts then never dissolve, as in the engine.</summary>
     internal static bool NoKeyhole(int feat) => Of(feat) is { P.Fwd: not 0, NoKeyhole: true };
 
+    /// <summary>Does the pair's fragment half set layers of the pixel's own, so the frame keeps the target that holds them?</summary>
+    internal static bool WritesLayer(int feat) => Of(feat) is { P.Def: not 0, WritesLayer: true };
+    /// <summary>Has a pair that does been read this session?</summary>
+    internal static bool AnyWritesLayer => _reg.AnyWritesLayer;
+
     /// <summary>Has this pair a deferred twin to draw its opaque and cutout batches through?</summary>
     internal static bool HasDeferred(int feat) => VerdictOf(feat).HasDeferred != 0;
 
@@ -589,7 +600,7 @@ internal static unsafe class ContentPrograms
         bool hadSetsAlpha = s.SetsAlpha;
         s.P = new ProgramSet();
         s.Failed = false; s.Plain = false; s.Cuts = false; s.Moves = false; s.WritesDepth = false; s.Wanted = false; s.WaterWanted = false; s.BlendWanted = false; s.CoverWanted = false; s.FactsRead = false;
-        s.ReadsPlt = false; s.SetsAlpha = false; s.NoKeyhole = false; s.ForwardOnly = false; s.SurfaceOnly = false;
+        s.ReadsPlt = false; s.SetsAlpha = false; s.NoKeyhole = false; s.ForwardOnly = false; s.SurfaceOnly = false; s.WritesLayer = false;
         DropPair(s);
         s.VsStock = Stock(MtrFeed.ShaderText(s.Vs), false);
         s.HostVs = ""; s.HostFs = "";

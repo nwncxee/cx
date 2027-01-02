@@ -451,8 +451,9 @@ public sealed unsafe partial class AlloyRenderer
         /// <see cref="VkPipeline"/> keys its attachment set on it, so the one answer settles both.</summary>
         public Format SsrRecW;
         public ImageId Hdr, Depth, G0, G1, G2;
-        /// <summary>The standing water the deferred twin records per pixel, read by the rain splash after the walk: its
-        /// own memory, since the splash reads it after the frame's resolve.</summary>
+        /// <summary>What a pixel holds past its draw's record (<c>cx_gbuf</c>'s G3): the standing water, read by the rain
+        /// splash after the walk, and its own layer, read by the walk and the sun. Its own memory, since the splash reads
+        /// it after the frame's resolve.</summary>
         public ImageId G3;
         /// <summary>The reactive mask the beam, particle, halo and weather passes accumulate their coverage into,
         /// beside <see cref="Hdr"/>: its own memory, because it is written from the first of those passes to the last
@@ -535,8 +536,10 @@ public sealed unsafe partial class AlloyRenderer
         public long Drawn, Skipped;
         /// <summary>This frame's colour pass wrote the G-buffer.</summary>
         public bool GbufWritten;
-        /// <summary>This frame's colour pass wrote G-buffer slot 3 (standing water, <see cref="G3"/>).</summary>
+        /// <summary>This frame's colour pass wrote G-buffer slot 3 (<see cref="G3"/>).</summary>
         public bool G3Written;
+        /// <summary>...and a surface in it may hold a layer of its own, so the deferred dispatches read it.</summary>
+        public bool LayersWritten;
         /// <summary>This frame's deferred pass will run mover debt, so baked writers sample <c>uLmC</c>.</summary>
         public bool MoverDebt;
         /// <summary>The blended range is being issued and this frame's deferred walk wrote the light record it reads.</summary>
@@ -656,7 +659,7 @@ public sealed unsafe partial class AlloyRenderer
                 && Made(ref s.G0, Format.Rgba32Ui, "vk g-buffer 0", alias: AliasLanes.Wide)
                 && Made(ref s.G1, Format.Rgba32Ui, "vk g-buffer 1", alias: AliasLanes.Second)
                 && Made(ref s.G2, Format.Rg32Ui, "vk g-buffer 2", alias: AliasLanes.Narrow)
-                && Made(ref s.G3, Format.R8, "vk g-buffer standing water")
+                && Made(ref s.G3, Format.R32Ui, "vk g-buffer 3")
                 // cleared once a frame outside any pass, which is a transfer
                 && Made(ref s.React, Format.R8, "vk reactive mask", ImageUse.CopyDst)
                 && Made(ref s.Glow, Format.Rgba8, "vk glow layer", ImageUse.CopyDst)
@@ -1368,7 +1371,7 @@ public sealed unsafe partial class AlloyRenderer
             d.Targets.Colors[GbufFirst] = Format.Rgba32Ui;
             d.Targets.Colors[GbufFirst + 1] = Format.Rgba32Ui;
             d.Targets.Colors[GbufFirst + 2] = Format.Rg32Ui;
-            if (g3) d.Targets.Colors[GbufFirst + 3] = Format.R8;
+            if (g3) d.Targets.Colors[GbufFirst + 3] = Format.R32Ui;
             bool twin = p.Deferred;
             for (int i = GbufFirst; i < colorCount; i++) d.Blend[i] = new AttachmentBlend(Masked: twin ? ColorMask.None : ColorMask.All);
             if (refl)

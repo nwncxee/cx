@@ -291,7 +291,7 @@ public sealed unsafe partial class AlloyRenderer
         var dv = new RustAlloyDeferredView
         {
             InvVp = invVp, Proj = proj, View = view, Eye = camToWorld.Translation,
-            X = viewport[0], Y = viewport[1], W = w, H = h,
+            X = viewport[0], Y = viewport[1], W = w, H = h, Layers = _vkc.LayersWritten ? 1 : 0,
         };
         RustAlloyDeferredOut o;
         if (RustHost.cxrs_alloy_deferred_head(&dv, sun ? &sunSet : null, &o) != RustHost.PassRecorded) return;

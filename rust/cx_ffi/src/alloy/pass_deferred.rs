@@ -324,6 +324,7 @@ pub extern "C" fn cxrs_alloy_deferred_abi(which: u8) -> usize {
         38 => offset_of!(DeferredBlock, sh_size),
         39 => offset_of!(DeferredBlock, light_count),
         40 => offset_of!(DeferredBlock, sh_res),
+        41 => offset_of!(DeferredBlock, layers),
         _ => usize::MAX,
     }
 }
@@ -399,7 +400,7 @@ mod tests {
     #[test]
     fn the_abi_holds() {
         let sizes: std::vec::Vec<usize> = (0..8u8).map(|w| cxrs_alloy_deferred_abi(w)).collect();
-        assert_eq!(sizes, [48, 308, 20, 32, 80, 224, 32, 240]);
+        assert_eq!(sizes, [48, 308, 20, 32, 80, 224, 32, 256]);
         assert_eq!((cxrs_alloy_deferred_abi(8), cxrs_alloy_deferred_abi(9), cxrs_alloy_deferred_abi(10)), (48, 12, 8));
         assert_eq!(cxrs_alloy_deferred_abi(40), 236);
         assert_eq!(cxrs_alloy_deferred_abi(12), usize::MAX);

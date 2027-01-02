@@ -66,10 +66,10 @@ public sealed unsafe partial class AlloyRenderer
     ];
 
     /// <summary>One pixel's lanes as the readback dispatch writes them: G0's four words, G1's four, G2's two, the vis-ID, then
-    /// G3's standing water as a float's bits (0 on a frame that keeps none).</summary>
+    /// G3, the standing water and the pixel's own layer (0 on a frame that keeps none).</summary>
     [StructLayout(LayoutKind.Sequential)]
     internal readonly record struct WorldFixtureTexel(uint G0X, uint G0Y, uint G0Z, uint G0W, uint G1X, uint G1Y, uint G1Z,
-                                                      uint G1W, uint G2X, uint G2Y, uint Id, uint Water);
+                                                      uint G1W, uint G2X, uint G2Y, uint Id, uint G3);
 
     /// <summary>What one recording of the fixture wrote: the scene depth, the HDR target, each pixel's lanes
     /// (<see cref="WorldFixtureLanes"/> words), the draws the passes counted, and which batches the prepass drew.</summary>
@@ -339,12 +339,12 @@ public sealed unsafe partial class AlloyRenderer
         cl.CopyImageToBuffer(new CopyToBufferCmd(s.Depth, new ImageRegion(0, 0, 0, 0), side, side, rb, 0));
         cl.CopyImageToBuffer(new CopyToBufferCmd(s.Hdr, new ImageRegion(0, 0, 0, 0), side, side, rb, px * sizeof(float)));
         ImageId idImg = ids ? _vkIds.Tex : s.TexU2D;
-        ImageId water = shot.Puddles ? s.G3 : s.Tex2D;
-        ReadOnlySpan<ImageId> read = [s.G0, s.G1, s.G2, idImg, water];
+        ImageId g3 = shot.Puddles ? s.G3 : s.TexU2D;
+        ReadOnlySpan<ImageId> read = [s.G0, s.G1, s.G2, idImg, g3];
         cl.ReadImages(read);
         cl.SetPipeline(lanePipe);
         cl.BindSet(0, new BindSet(default, [new BufferBinding(SsboSlots.GoldenOut, lanes)],
-                                  [new ImageBinding(0, s.G0), new ImageBinding(1, s.G1), new ImageBinding(2, s.G2), new ImageBinding(3, idImg), new ImageBinding(4, water)],
+                                  [new ImageBinding(0, s.G0), new ImageBinding(1, s.G1), new ImageBinding(2, s.G2), new ImageBinding(3, idImg), new ImageBinding(4, g3)],
                                   default));
         cl.Dispatch(side / 8, side / 8);
         if (!io.MaskRb.IsNull && !WorldFixtureMask(vk, cl, s, in vp, viewport, in io)) return false;
@@ -521,7 +521,7 @@ public sealed unsafe partial class AlloyRenderer
         return t;
     }
 
-    /// <summary>Every lane of a pixel into <see cref="SsboSlots.GoldenOut"/>: the G-buffer's three integer targets
+    /// <summary>Every lane of a pixel into <see cref="SsboSlots.GoldenOut"/>: the G-buffer's integer targets
     /// and the vis-ID carry no copy flag (it would cost them compression), so a dispatch reads them.</summary>
     private static readonly string WorldFixtureLaneCs = ShaderStages.Version + $$"""
         layout(local_size_x = 8, local_size_y = 8) in;
@@ -529,7 +529,7 @@ public sealed unsafe partial class AlloyRenderer
         layout(binding = 1) uniform usampler2D uG1;
         layout(binding = 2) uniform usampler2D uG2;
         layout(binding = 3) uniform usampler2D uIds;
-        layout(binding = 4) uniform sampler2D uWater;
+        layout(binding = 4) uniform usampler2D uG3;
         layout(std430, binding = {{SsboSlots.GoldenOut}}) writeonly buffer CxGoldenOut { uint uOut[]; };
         void main()
         {
@@ -541,7 +541,7 @@ public sealed unsafe partial class AlloyRenderer
             uOut[o + 4u] = b.x; uOut[o + 5u] = b.y; uOut[o + 6u] = b.z; uOut[o + 7u] = b.w;
             uOut[o + 8u] = c.x; uOut[o + 9u] = c.y;
             uOut[o + 10u] = texelFetch(uIds, p, 0).x;
-            uOut[o + 11u] = floatBitsToUint(texelFetch(uWater, p, 0).x);
+            uOut[o + 11u] = texelFetch(uG3, p, 0).x;
         }
         """;
 

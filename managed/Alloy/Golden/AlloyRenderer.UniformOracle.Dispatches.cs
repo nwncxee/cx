@@ -17,7 +17,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary><c>cx_alloy::deferred::plan::kind</c>, in order.</summary>
     private enum OracleDefUbo : byte { Zero, Loose, Pass, Deferred, Impulses, ProbeSh }
     private enum OracleDefSsbo : byte { Zero, Draw, DrawIdx, Lights, DeferredStats, ClusterCount, ClusterIdx, Movers, Chart }
-    private enum OracleDefSampled : byte { Colour, MoverOcc, Gbuf0, Gbuf1, Gbuf2, GbufDepth, ShadowVis, ShadowKey, VfHist, LightVol, FolAlbedo, FolNormal }
+    private enum OracleDefSampled : byte { Colour, MoverOcc, Gbuf0, Gbuf1, Gbuf2, GbufDepth, ShadowVis, ShadowKey, VfHist, LightVol, FolAlbedo, FolNormal, Gbuf3 }
 
     /// <summary>What Rust resolved a dispatch's declarations to: each slot's kind, and what a sampler falls back to.</summary>
     private static void OracleDispatchPlan(OracleRun r, string name, VkDefStage st)

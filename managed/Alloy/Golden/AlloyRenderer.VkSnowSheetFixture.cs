@@ -186,11 +186,11 @@ public sealed unsafe partial class AlloyRenderer
         if (!_vkWorld.AnyDrawn) return "the surface was not drawn into the G-buffer";
         cl.CopyImageToBuffer(new CopyToBufferCmd(c.Depth, new ImageRegion(0, 0, 0, 0), side, side, io.Depth, 0));
         ImageId idImg = ids ? _vkIds.Tex : c.TexU2D;
-        ReadOnlySpan<ImageId> read = [c.G0, c.G1, c.G2, idImg, c.Tex2D];
+        ReadOnlySpan<ImageId> read = [c.G0, c.G1, c.G2, idImg, c.TexU2D];
         cl.ReadImages(read);
         cl.SetPipeline(io.LanePipe);
         cl.BindSet(0, new BindSet(default, [new BufferBinding(SsboSlots.GoldenOut, io.Lanes)],
-                                  [new ImageBinding(0, c.G0), new ImageBinding(1, c.G1), new ImageBinding(2, c.G2), new ImageBinding(3, idImg), new ImageBinding(4, c.Tex2D)],
+                                  [new ImageBinding(0, c.G0), new ImageBinding(1, c.G1), new ImageBinding(2, c.G2), new ImageBinding(3, idImg), new ImageBinding(4, c.TexU2D)],
                                   default));
         cl.Dispatch(side / 8, side / 8);
         return vk.Submit(cl) && vk.ReadBack(io.Vertices, MemoryMarshal.AsBytes(f.Vertices.AsSpan())) && vk.ReadBack(io.Depth, MemoryMarshal.AsBytes(f.Depth.AsSpan()))

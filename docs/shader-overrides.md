@@ -1045,6 +1045,19 @@ missing it and all that follow:
 A caller that fills the block itself (the lightmap bake) leaves all of them zero, which is why
 zero has to mean "as before" in each of them.
 
+### Lanes — the G-buffer's last target
+
+**Applies to:** every stage and library an override reaches.
+
+**Rejects:** a text that declares `out float oGb3` (an older `cx_gbuf`) or `sampler2D uWxStand` (an older
+`cx_wx_sphead`). The target held the standing water as a float; it is an integer word now, whose low byte is the
+water and whose rest is the pixel's own layer.
+
+**Why:** a float written to an integer target, or sampled from one, builds and links, and has no defined value.
+
+**You see:** `... declares the G-buffer's water as a float -- using the embedded libraries` (or `building the
+embedded default`, when it is a stage).
+
 ### Not guarded
 
 `cx_post_vs`, `cx_grass_vs`, `cx_cluster_cs`, `cx_defshadow_cs`, `cx_vfog_cs` and `cx_vfogsum_cs` carry no guard.

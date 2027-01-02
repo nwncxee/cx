@@ -204,7 +204,7 @@ fn the_point_lights_frame_makes_its_targets_and_dispatches_in_order() {
     s.head(&DeferredView { rect: [0, 0, 100, 50], ..DeferredView::default() }, None, &mut o);
     assert_eq!(o.status, status::RECORDED);
     let c = seen(o.bytes);
-    assert_eq!(c, vec![Seen::Update(o.ids.block.0, 0, 240)], "the block alone: no sun, no sample");
+    assert_eq!(c, vec![Seen::Update(o.ids.block.0, 0, 256)], "the block alone: no sun, no sample");
     let b = bind();
     s.tail(Some(&b), Some(&b), Some(&b), Some(&b), &mut o);
     assert_eq!((o.status, o.binds, o.wrote, o.stats_gen), (status::RECORDED, 4, 1, 0));
@@ -421,11 +421,12 @@ fn a_new_device_starts_over_and_forget_lets_go() {
 
 #[test]
 fn the_block_is_std140() {
-    assert_eq!(size_of::<DeferredBlock>(), 240);
+    assert_eq!(size_of::<DeferredBlock>(), 256);
     assert_eq!(core::mem::offset_of!(DeferredBlock, eye), 192);
     assert_eq!(core::mem::offset_of!(DeferredBlock, tiles), 204);
     assert_eq!(core::mem::offset_of!(DeferredBlock, rect), 208);
     assert_eq!(core::mem::offset_of!(DeferredBlock, sh_size), 224);
     assert_eq!(core::mem::offset_of!(DeferredBlock, light_count), 232);
     assert_eq!(core::mem::offset_of!(DeferredBlock, sh_res), 236);
+    assert_eq!(core::mem::offset_of!(DeferredBlock, layers), 240);
 }

@@ -814,7 +814,7 @@ pub fn pipe_state(f: &WorldFrame, b: &WorldBatch, prog_flags: u8) -> Option<Pipe
             t.colors[GBUF_FIRST + 1] = Format::Rgba32Ui as u8;
             t.colors[GBUF_FIRST + 2] = Format::Rg32Ui as u8;
             if g3 {
-                t.colors[GBUF_FIRST + 3] = Format::R8 as u8;
+                t.colors[GBUF_FIRST + 3] = Format::R32Ui as u8;
             }
             let gbuf = masked(if prog_flags & flags::DEFERRED != 0 { ColorMask::empty() } else { ColorMask::all() });
             blend[GBUF_FIRST..t.color_count as usize].fill(gbuf);

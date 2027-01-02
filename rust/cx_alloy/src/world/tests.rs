@@ -450,7 +450,7 @@ fn the_colour_targets_write_the_lanes_their_program_does() {
             Format::Rgba32Ui as u8,
             Format::Rgba32Ui as u8,
             Format::Rg32Ui as u8,
-            Format::R8 as u8
+            Format::R32Ui as u8
         ]
     );
     assert_eq!(deferred.blend[4].masked, 0);

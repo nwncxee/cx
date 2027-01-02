@@ -29,6 +29,7 @@ vec2 cxPixel;
 layout(binding = 3) uniform usampler2D uGb0;
 layout(binding = 4) uniform usampler2D uGb1;
 layout(binding = 5) uniform usampler2D uGb2;
+layout(binding = 23) uniform usampler2D uGb3;
 layout(binding = 7) uniform sampler2D uGbDepth;
 layout(rgba16f, binding = 0) uniform image2D uHdr;
 
@@ -78,7 +79,9 @@ void main()
         cxSpecScale = CxSpecScaleOf(g.specC, max(dot(g.N, V), 0.0), g.rough, g.coat);
         cxF0 = g.specC; cxSpec = g.spec;
         cxCoat = g.coat; cxCoatRough = g.coatRough;
-        CxSheenOf(uDraw[g.slot].ext1, cxSheen, cxSheenRough);
+        vec4 sheen = uDraw[g.slot].ext1;
+        if (uLayers.x != 0) sheen = CxGbClothOf(texelFetch(uGb3, p, 0).r, sheen);
+        CxSheenOf(sheen, cxSheen, cxSheenRough);
         sunSpec = sunSpecIn * CxLoopSpec(CxSpecLobe(g.N, V, uAreaDir, g.rough, g.spec), g.N, V, uAreaDir);
     }
 

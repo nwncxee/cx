@@ -169,9 +169,10 @@ resolve:
 the light walk (`DeferredLights`, `cx_deferred_cs`), each with its own GPU term.
 
 - The frame clears G0 to zero before the opaque batches. G1 and G2 are never cleared: G0's flag byte
-  gates every read. G3, the standing water, is cleared to zero too: a pixel no twin covered reads as bare ground.
-- G3 (R8, COLOR7) is not the walk's. The twin records `cxWxStand` there, the water standing over the surface, and the
-  rain splash reads it at each landing point after the walk, so a crown thins where a puddle has formed. It has
+  gates every read. G3 is cleared to zero too: a pixel no twin covered reads as bare ground with no layer of its own.
+- G3 (R32UI, COLOR7) is attached only on a frame something reads it. Bits 0..7 are `cxWxStand`, the water standing over
+  the surface: the rain splash reads it at each landing point after the walk, so a crown thins where a puddle has formed.
+  Bits 8..31 are the pixel's own layer, which the walk and the sun read (see The pixel's own layer). It has
   memory of its own and no alias lane, because the splash may draw after the frame's resolve.
 - `OpaqueOwned` and `CutoutOwned` attach G0..G2 at COLOR4..6, and on Vulkan G3 at COLOR7 (draw buffers `{0, NONE, 2, 3, 4, 5, 6}`
   while Ssr's records are attached, `{0, NONE, NONE, NONE, 4, 5, 6}` otherwise) and detach after
@@ -226,7 +227,7 @@ Known deviations), so the twin writes the derivatives:
 | `rough`, `spec`, `fresnel` | the loop's `rough`, `specularity`, and `cxFresnel` at the call |
 | `coat`, `coatRough` | `cxCoat`, `cxCoatRough` |
 | `specC` | `cxF0` under the modern model, the specular colour under the engine's: the one colour each model's lobe reads. The reader rebuilds `cxSpecScale` from it with the lit stage's own `CxSpecScaleOf(specC, N.V, rough, coat)` instead of storing the product |
-| `slot` | the draw's ownership slot. The reader fetches what is per draw rather than per pixel by it: `cxSheen`/`cxSheenRough` (`CxSheenOf(uDraw[slot].ext1)`), `lmTexel` and `lmPick` (`uChart[slot]`) |
+| `slot` | the draw's ownership slot. The reader fetches what is per draw rather than per pixel by it: `cxSheen`/`cxSheenRough` (`CxSheenOf(uDraw[slot].ext1)`, where the pixel has no cloth layer of its own), `lmTexel` and `lmPick` (`uChart[slot]`) |
 | `flags` | `CX_GB_DEFERRED`; `CX_GB_BAKED` (the loop's `baked`); `CX_GB_ONMOVER` (`onMover`); `CX_GB_FILM` (the `CxFilmStatics` gate: `wxFilm > 0 && baked && cxCoat > 0 && !CxGlossy(rough)`, a glossy base's mirror pass taking every static itself); `CX_GB_NOSHADOW` (`cxRecvShadow == 0`); `CX_GB_STOCKLOBE` (`cxModern == 0`: the engine's grazing forms); `CX_GB_NORMALMAP` (`cxFragNormal`: a normal-mapped fragment, where the softened N.L stops at the terminator) |
 | `diffT` (Wd) | d(final pixel) / d(`point`): albedo x matDiffuse x kd x coatT x wxTransmit x dirOcc, plus the couplings through `diffuse` (the legacy env pattern's `(ambient + diffuse) * pat`, the coat probe's `(ambient + diffuse) * cenv`), x keyhole x fog transmittance (`1 - CxFogRevealFactor`, the ramp the pixel took) |
 | `specT` (P) | d(final pixel) / d(`pointSpec`) = d/d(film): dirOcc x the ghost divide (`1/partA`, the part's own alpha `rot.w`, never the texture's coverage) x keyhole x fog transmittance (`1 - CxFogRevealFactor`, the ramp the pixel took) |
@@ -236,7 +237,25 @@ Known deviations), so the twin writes the derivatives:
 | `viewDepth` | the twin's linear view depth, `1 / gl_FragCoord.w` -- the record's ownership test |
 | `ambT` (Wa, G2.y) | d(final pixel) / d(`cxAmbWalk`), the walk's ambient-class lights: they join `ambient` before matAmbient and the occlusion, so Wa is albedo x matAmbient x occl x kd x coatT x wxTransmit, plus the same couplings as Wd, x keyhole x fog transmittance. No dirOcc and no matDiffuse |
 | `surfFade` (G2.x) | `cxSurfFade`: the geometric normal and stock's per-light surface fade (`fSurfaceFadeModifier`, `inc_lighting.shd:341`), which `CxPointLight` multiplies into each light's wrapped N.L; 0 on a surface with no normal or height map. The reader sets `cxSurfFade` from it before the walk and the mover debt |
-| `water` (G3) | `cxWxStand`: the water standing over the surface, 0 none to 1 the puddle-depth setting. Read by the rain splash, not the walk |
+| `water` (G3, bits 0..7) | `cxWxStand`: the water standing over the surface, 0 none to 1 the puddle-depth setting. Read by the rain splash, not the walk |
+| `cxGbLayer` (G3, bits 8..31) | the pixel's own layer: its kind in two bits, then 22 bits of that kind's (below) |
+
+### The pixel's own layer
+
+A material's layers are its draw's: one record for the whole surface. A content stage may set them for each pixel, and G3
+carries what the record then cannot say. A pixel is **one kind**, which is why the kinds share the word:
+
+| kind | bits 10..31 |
+|---|---|
+| 0 none | the draw record's layers, as ever. A stage that sets none writes this, and a cleared pixel reads as it |
+| 1 cloth | the sheen: linear colour, 5 sqrt-coded bits a channel, then perceptual roughness in 7 (`CxGbClothPack`, `CxGbClothOf`) |
+| 2 skin, 3 strand | reserved |
+
+The clear coat needs no kind: G0 carries `coat` and `coatRough` per pixel already.
+
+The walk, the film pass and the sun fetch the word only while `uLayers.x` (`CxDeferred`) is 1, which a frame sets when the
+G-buffer pass draws a content pair whose fragment half sets a layer (`ContentPrograms.WritesLayer`). G3 is attached on such
+a frame in any weather; on a dry frame without one it stays out of the pass, and `uGb3` binds a zero stand-in.
 
 The compute pass then adds, per pixel:
 
