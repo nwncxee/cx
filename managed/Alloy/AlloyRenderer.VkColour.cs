@@ -538,8 +538,8 @@ public sealed unsafe partial class AlloyRenderer
         public bool GbufWritten;
         /// <summary>This frame's colour pass wrote G-buffer slot 3 (<see cref="G3"/>).</summary>
         public bool G3Written;
-        /// <summary>...and a surface in it may hold a layer of its own, so the deferred dispatches read it.</summary>
-        public bool LayersWritten;
+        /// <summary>...and the kinds of layer a pixel in it may hold of its own, for which the deferred dispatches read it.</summary>
+        public SurfaceKind KindsWritten;
         /// <summary>This frame's deferred pass will run mover debt, so baked writers sample <c>uLmC</c>.</summary>
         public bool MoverDebt;
         /// <summary>The blended range is being issued and this frame's deferred walk wrote the light record it reads.</summary>

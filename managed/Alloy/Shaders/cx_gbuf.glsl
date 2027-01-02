@@ -8,8 +8,9 @@
 // the surface fade the walk and the debt spend per light and the ambient-class lights' weight. What the reader can
 // rebuild is not stored: cxSpecScale (CxSpecScaleOf, off N, V, rough, coat and the one colour each model's lobe
 // reads), and the per-draw sheen and lightmap record, fetched by slot from the same buffers the twin read them from.
-// 4 bytes more, G3 (R32UI), on a frame something reads them: the standing water, and the layer of a surface whose
-// stage sets its own per pixel (CxGbLayer*). A frame with neither leaves the target out of the pass.
+// 4 bytes more, G3 (R32UI), on a frame something reads them: the standing water, and what a pixel is of its own
+// (CX_GB_LAYER_*) -- a stage that sets a layer per pixel writes one, and so does a material marked as skin or strands.
+// A frame with neither leaves the target out of the pass.
 // A pixel no twin draw covered holds G0 = 0, which reads back as flags 0 -- "not mine" -- so the sky, grass and
 // every forward-lit class are left alone by construction.
 // A forward draw that lands on a pixel a twin already wrote (a hosted or viz batch, a non-prepassed LEQUAL batch)
@@ -85,8 +86,12 @@ vec3 CxGbUnpack9e5(uint p)
 /// G3: bits 0..7 the standing water, 8..9 the KIND of the pixel's own layer and 10..31 what that kind says of it. A
 /// pixel is one kind -- cloth, skin or a strand of hair, never two -- which is why they share the word. NONE, which a
 /// cleared pixel reads as and every stage that sets no layer writes, leaves the pixel its draw record's layers.
-const uint CX_GB_LAYER_NONE = 0u, CX_GB_LAYER_CLOTH = 1u;
-const uint CX_GB_LAYER_SKIN = 2u, CX_GB_LAYER_STRAND = 3u;   // reserved: nothing writes or reads them yet
+/// The numbers are cx_core::alloy::db::kind's.
+const uint CX_GB_LAYER_NONE = 0u, CX_GB_LAYER_CLOTH = 1u, CX_GB_LAYER_SKIN = 2u, CX_GB_LAYER_STRAND = 3u;
+
+/// What a draw's material marks it as. The mark is the whole part of its record's ext1.w, past any roughness a sheen has there,
+/// and the rest of ext1 is that kind's own numbers, 0 to 1. Never ask it of glass, whose ext1 is something else.
+uint CxGbMark(vec4 ext1) { return ext1.w >= float(CX_GB_LAYER_SKIN) ? min(uint(ext1.w), CX_GB_LAYER_STRAND) : CX_GB_LAYER_NONE; }
 
 /// The water of a G3 word, 0 none to 1 the puddle-depth setting.
 float CxGbWater(uint g3) { return float(g3 & 255u) / 255.0; }
@@ -101,13 +106,30 @@ uint CxGbClothPack(vec3 sheen, float rough)
     return (CX_GB_LAYER_CLOTH << 8u) | (c.r << 10u) | (c.g << 15u) | (c.b << 20u) | (r << 25u);
 }
 
-/// The sheen a pixel is lit with, as CxSheenOf takes it (linear colour, perceptual roughness): a cloth word's own, else
-/// <paramref name="ext1"/>, its draw record's, untouched.
+/// The sheen a pixel is lit with, as CxSheenOf takes it (linear colour, perceptual roughness): a cloth word's own, none for
+/// skin and strands, else <paramref name="ext1"/>, its draw record's, untouched.
 vec4 CxGbClothOf(uint g3, vec4 ext1)
 {
-    if (((g3 >> 8u) & 3u) != CX_GB_LAYER_CLOTH) return ext1;
+    uint kind = (g3 >> 8u) & 3u;
+    if (kind == CX_GB_LAYER_NONE) return ext1;
+    if (kind != CX_GB_LAYER_CLOTH) return vec4(0.0);
     vec3 c = vec3((uvec3(g3) >> uvec3(10u, 15u, 20u)) & 31u) / 31.0;
     return vec4(c * c, float(g3 >> 25u) / 127.0);
+}
+
+/// Skin and strands: the kind's three numbers, 0 to 1, in 7 bits each.
+uint CxGbMarkPack(uint kind, vec3 own)
+{
+    uvec3 v = uvec3(clamp(ivec3(round(clamp(own, 0.0, 1.0) * 127.0)), 0, 127)) & 127u;
+    return (kind << 8u) | (v.x << 10u) | (v.y << 17u) | (v.z << 24u);
+}
+
+/// Is the pixel skin or a strand, and which: its kind, with the kind's numbers in <paramref name="own"/>. 0 for any other.
+uint CxGbMarkOf(uint g3, out vec3 own)
+{
+    uint kind = (g3 >> 8u) & 3u;
+    own = vec3((uvec3(g3) >> uvec3(10u, 17u, 24u)) & 127u) / 127.0;
+    return kind >= CX_GB_LAYER_SKIN ? kind : 0u;
 }
 
 /// The two words a pixel's record packs into -- the writer's whole half, outside CX_GBUF_OUT so check-shaders.py
@@ -144,7 +166,7 @@ layout(location = 5) out uvec4 oGb1;   // Wd, L, P + lmLum, lmMover
 layout(location = 6) out uvec2 oGb2;   // the geometric normal + the surface fade, Wa
 layout(location = 7) out uint oGb3;    // the standing water a rain splash landing here reads, the pixel's own layer
 
-/// The pixel's own layer (CxGbClothPack), set ahead of CxGbufWrite by a stage that has one.
+/// The pixel's own layer (CxGbClothPack, CxGbMarkPack), set ahead of CxGbufWrite by a stage that has one.
 uint cxGbLayer = CX_GB_LAYER_NONE;
 
 void CxGbufWrite(CxGbuf g) { CxGbufPack(g, oGb0, oGb1, oGb2); oGb3 = cxGbLayer | CxGbWaterPack(g.water); }

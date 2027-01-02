@@ -60,7 +60,9 @@ pub const TILES_TABLE: i32 = 1;
 pub const TILES_ALL: i32 = 2;
 
 /// The program slots (`cx_alloy::deferred::SLOT_*`, the shim's `VkDefSlot*`): the four every deferred frame
-/// needs, the dedicated sun pass, the walk with in-loop taps, and the walk and film pair with wave lockstep.
+/// needs, the dedicated sun pass, the walk with in-loop taps, the walk and film pair with wave lockstep, and the walk that lights
+/// skin and strands of hair (`CX_KIND_WALK`), plain and with wave lockstep. That one is a program of its own because what it does
+/// to those pixels costs all the others registers: a frame that marks nothing keeps the walk it had.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const SLOT_SHADOW: u8 = 0;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -78,20 +80,29 @@ pub const SLOT_WAVE: u8 = 6;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const SLOT_WAVE_FILM: u8 = 7;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const SLOTS: usize = 8;
+pub const SLOT_KIND: u8 = 8;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SLOT_KIND_WAVE: u8 = 9;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SLOTS: usize = 10;
 
 /// The four stages the path stands down without.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const BASE: u8 = 0b1111;
+pub const BASE: u16 = 0b1111;
 /// The in-loop-tap walk's bit.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const INLOOP_BIT: u8 = 0b0010_0000;
+pub const INLOOP_BIT: u16 = 0b0010_0000;
 /// The wave lockstep pair's bits, built and refused together.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const WAVE_PAIR: u8 = 0b1100_0000;
+pub const WAVE_PAIR: u16 = 0b1100_0000;
+/// The bits of the walk that lights skin and strands, plain and with wave lockstep.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const KIND_BIT: u16 = 0b01_0000_0000;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const KIND_WAVE_BIT: u16 = 0b10_0000_0000;
 /// The dedicated sun pass's bit.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const SUN_BIT: u8 = 0b0001_0000;
+pub const SUN_BIT: u16 = 0b0001_0000;
 
 /// Workgroups of [`GROUP`] covering `n` invocations; 0 for none.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
@@ -230,19 +241,32 @@ pub const fn static_slot(code: i32) -> i32 {
 
 /// The walk and film stages a frame binds: the wave lockstep pair while `light.deferredwave` asks on a device with
 /// ballot and the pair is built, else the shipped pair; an "every light" escape swaps the walk for its in-loop-tap
-/// variant when that is built.
+/// variant when that is built, which lights skin and strands as well; and a frame that draws some (`kinds`) has the walk that does,
+/// with lockstep as the other (`kind_ready` is the one of [`frame_wants`]).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
-        r.0 == SLOT_WALK || r.0 == SLOT_INLOOP || r.0 == SLOT_WAVE,
+        r.0 == SLOT_WALK || r.0 == SLOT_INLOOP || r.0 == SLOT_WAVE || r.0 == SLOT_KIND || r.0 == SLOT_KIND_WAVE,
         r.1 == SLOT_FILM || r.1 == SLOT_WAVE_FILM,
         r.0 == SLOT_INLOOP ==> escape && inloop_ready,
+        (r.0 == SLOT_KIND || r.0 == SLOT_KIND_WAVE) ==> kinds && kind_ready,
+        r.0 == SLOT_KIND_WAVE ==> wave_ops && wave_knob,
         r.1 == SLOT_WAVE_FILM ==> wave_ops && wave_knob && wave_ready,
 ))]
-pub const fn pick(wave_ops: bool, wave_knob: bool, wave_ready: bool, escape: bool, inloop_ready: bool) -> (u8, u8) {
+pub const fn pick(
+    wave_ops: bool,
+    wave_knob: bool,
+    wave_ready: bool,
+    escape: bool,
+    inloop_ready: bool,
+    kinds: bool,
+    kind_ready: bool,
+) -> (u8, u8) {
     let wave = wave_ops && wave_knob && wave_ready;
     let film = if wave { SLOT_WAVE_FILM } else { SLOT_FILM };
     let walk = if escape && inloop_ready {
         SLOT_INLOOP
+    } else if kinds && kind_ready {
+        if wave_ops && wave_knob { SLOT_KIND_WAVE } else { SLOT_KIND }
     } else if wave {
         SLOT_WAVE
     } else {
@@ -252,18 +276,21 @@ pub const fn pick(wave_ops: bool, wave_knob: bool, wave_ready: bool, escape: boo
 }
 
 /// The optional stages a frame asks for on top of [`BASE`]: the in-loop variant under an escape, the wave pair
-/// while `light.deferredwave` asks on a device with ballot.
+/// while `light.deferredwave` asks on a device with ballot, and on a frame that draws skin or strands the walk that lights them.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
-        !escape && !(wave_ops && wave_knob) ==> r == BASE,
+        !escape && !(wave_ops && wave_knob) && !kinds ==> r == BASE,
 ))]
-pub const fn frame_wants(escape: bool, wave_ops: bool, wave_knob: bool) -> u8 {
+pub const fn frame_wants(escape: bool, wave_ops: bool, wave_knob: bool, kinds: bool) -> u16 {
     let mut w = BASE;
     if escape {
         w |= INLOOP_BIT;
     }
     if wave_ops && wave_knob {
         w |= WAVE_PAIR;
+    }
+    if kinds && !escape {
+        w |= if wave_ops && wave_knob { KIND_WAVE_BIT } else { KIND_BIT };
     }
     w
 }
@@ -387,17 +414,32 @@ mod tests {
 
     #[test]
     fn picks() {
-        assert_eq!(pick(true, true, true, false, false), (SLOT_WAVE, SLOT_WAVE_FILM));
-        assert_eq!(pick(false, true, true, false, false), (SLOT_WALK, SLOT_FILM));
-        assert_eq!(pick(true, true, false, false, false), (SLOT_WALK, SLOT_FILM));
-        assert_eq!(pick(true, true, true, true, true), (SLOT_INLOOP, SLOT_WAVE_FILM));
-        assert_eq!(pick(true, true, true, true, false), (SLOT_WAVE, SLOT_WAVE_FILM));
-        assert_eq!(frame_wants(false, false, true), BASE);
-        assert_eq!(frame_wants(true, false, false), BASE | INLOOP_BIT);
+        let plain = |ops, knob, ready, escape, inloop| pick(ops, knob, ready, escape, inloop, false, true);
+        assert_eq!(plain(true, true, true, false, false), (SLOT_WAVE, SLOT_WAVE_FILM));
+        assert_eq!(plain(false, true, true, false, false), (SLOT_WALK, SLOT_FILM));
+        assert_eq!(plain(true, true, false, false, false), (SLOT_WALK, SLOT_FILM));
+        assert_eq!(plain(true, true, true, true, true), (SLOT_INLOOP, SLOT_WAVE_FILM));
+        assert_eq!(plain(true, true, true, true, false), (SLOT_WAVE, SLOT_WAVE_FILM));
+        assert_eq!(frame_wants(false, false, true, false), BASE);
+        assert_eq!(frame_wants(true, false, false, false), BASE | INLOOP_BIT);
         assert_eq!(1 << SLOT_INLOOP, INLOOP_BIT);
         assert_eq!(1 << SLOT_SUN, SUN_BIT);
         assert_eq!((1 << SLOT_WAVE) | (1 << SLOT_WAVE_FILM), WAVE_PAIR);
-        assert_eq!(frame_wants(false, true, true), BASE | WAVE_PAIR);
+        assert_eq!(frame_wants(false, true, true, false), BASE | WAVE_PAIR);
+    }
+
+    /// The walk a frame with skin or strands picks is the one it asked for, and until that is built the one without.
+    #[test]
+    fn a_marked_frame_has_a_walk_of_its_own() {
+        assert_eq!([1 << SLOT_KIND, 1 << SLOT_KIND_WAVE], [KIND_BIT, KIND_WAVE_BIT]);
+        for (ops, knob) in [(false, false), (false, true), (true, false), (true, true)] {
+            let (walk, film) = pick(ops, knob, true, false, false, true, true);
+            let stock = pick(ops, knob, true, false, false, true, false);
+            assert_eq!(frame_wants(false, ops, knob, true) & !WAVE_PAIR, BASE | 1 << walk, "{ops} {knob}");
+            assert_eq!((stock, film), (pick(ops, knob, true, false, false, false, true), stock.1), "{ops} {knob}");
+        }
+        assert_eq!(frame_wants(true, true, true, true), BASE | INLOOP_BIT | WAVE_PAIR, "every light in the loop lights them too");
+        assert_eq!(pick(true, true, true, true, true, true, true).0, SLOT_INLOOP);
     }
 
     #[test]

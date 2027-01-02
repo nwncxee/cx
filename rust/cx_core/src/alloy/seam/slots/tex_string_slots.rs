@@ -215,7 +215,7 @@ pub fn tex_seam_parse_txi_attrs(attrs: &[u8]) -> TxiSamplerParse {
     ensures
         out.is_reset == 0 || out.is_reset == 1,
         out.is_content == 0 || out.is_content == 1,
-        out.param_id <= MAT_PARAM_CX_FOOTPRINTS,
+        out.param_id <= MAT_PARAM_CX_STRAND,
         value.len() == 0 ==> (out.is_reset == 1 && out.param_id == MAT_PARAM_NONE && out.is_content == 0),
         (value.len() > 0 && name.len() == 0) ==> (out.is_reset == 0 && out.param_id == MAT_PARAM_NONE && out.is_content == 0),
         out.is_content == 1 ==> out.param_id == MAT_PARAM_NONE,
@@ -268,6 +268,14 @@ pub fn tex_seam_classify_mat_param(name: &[u8], value: &[u8]) -> MatParamKind {
         MAT_PARAM_CX_RAIN_WETNESS
     } else if eq_icase_slice(name, 0, n, b"cxfootprints") {
         MAT_PARAM_CX_FOOTPRINTS
+    } else if eq_icase_slice(name, 0, n, b"cxskin") {
+        MAT_PARAM_CX_SKIN
+    } else if eq_icase_slice(name, 0, n, b"cxskinsoftness") {
+        MAT_PARAM_CX_SKIN_SOFTNESS
+    } else if eq_icase_slice(name, 0, n, b"cxthinness") {
+        MAT_PARAM_CX_THINNESS
+    } else if eq_icase_slice(name, 0, n, b"cxstrand") {
+        MAT_PARAM_CX_STRAND
     } else {
         MAT_PARAM_NONE
     };

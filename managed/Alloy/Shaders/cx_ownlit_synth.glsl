@@ -527,8 +527,9 @@ void main()
 #endif
     // the layers a hosted stage may set (cx_content_f) start as its material has them
 #if defined(CX_CONTENT_SHEEN) && !defined(CX_GLASS)
-    cxSheenColor = d.ext1.rgb;
-    cxSheenRoughness = d.ext1.w >= 0.0 ? d.ext1.w : CX_SHEEN_ROUGH_DEFAULT;
+    // a material marked as skin or strands has none, and its numbers where the others have theirs
+    cxSheenColor = d.ext1.w > 1.0 ? vec3(0.0) : d.ext1.rgb;
+    cxSheenRoughness = d.ext1.w > 1.0 || d.ext1.w < 0.0 ? CX_SHEEN_ROUGH_DEFAULT : d.ext1.w;
     vec4 sheenWas = vec4(cxSheenColor, cxSheenRoughness);
 #endif
 #if defined(CX_CONTENT_COAT) && !defined(CX_GLASS)

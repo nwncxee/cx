@@ -32,6 +32,12 @@ layout(local_size_x = 16, local_size_y = 16) in;
 // CX-188 step 3: ...and its shadows from the per-pixel visibility record cx_defshadow_cs wrote, not from the
 // walk's own per-fragment cap. CxShadowFetch below is what the walk calls.
 #define CX_SHADOW_SOURCE 1
+// The light of skin and strands (cx_lightfrag's CX_KIND_LIGHT) is a program of its own, CX_KIND_WALK, which a frame that may
+// hold either takes in place of the ordinary walk: its registers too would be charged to every pixel. The escape that taps
+// every light in the loop is a slow one already, and has it always.
+#if defined(CX_KIND_WALK) || defined(CX_SH_INLOOP)
+#define CX_KIND_LIGHT 1
+#endif
 
 /// This invocation's pixel CENTRE in window pixels -- the gl_FragCoord.xy of the fragment that wrote the record,
 /// which is what the froxel lookup and the shadow dither are both defined in terms of. Set first in main.
@@ -1151,7 +1157,14 @@ void main()
             cxF0 = g.specC; cxSpec = g.spec;
             cxCoat = g.coat; cxCoatRough = g.coatRough;
             vec4 sheen = uDraw[g.slot].ext1;
-            if (uLayers.x != 0) sheen = CxGbClothOf(texelFetch(uGb3, p, 0).r, sheen);
+            if (uLayers.x != 0)
+            {
+                uint g3 = texelFetch(uGb3, p, 0).r;
+                sheen = CxGbClothOf(g3, sheen);
+#ifdef CX_KIND_LIGHT
+                cxKind = CxGbMarkOf(g3, cxKindOwn);
+#endif
+            }
             CxSheenOf(sheen, cxSheen, cxSheenRough);
             cxFresnel = g.fresnel;
             cxModern = (g.flags & CX_GB_STOCKLOBE) != 0u ? 0.0 : 1.0;

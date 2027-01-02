@@ -354,6 +354,9 @@ pub const PARAM_CX_SNOW_COVER: u8 = 13;
 pub const PARAM_CX_RAIN_WETNESS: u8 = 14;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const PARAM_CX_FOOTPRINTS: u8 = 15;
+/// The words of `cx_core::alloy::db::kind::WORDS` in its order, from this one on.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const PARAM_KIND_FIRST: u8 = 16;
 
 /// `CxPass` std140 UBO size and exact member byte offsets (`AlloyRenderer.PassBytes`, `Pb*`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]

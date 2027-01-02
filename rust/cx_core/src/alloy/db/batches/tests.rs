@@ -355,6 +355,7 @@ fn draws_that_agree_are_one_batch_which_says_what_they_agree_in() {
         coverage: 0,
         decal: 0,
         stained: 0,
+        kinds: 0,
     };
     assert_eq!(one, first);
     assert_eq!(two, Batch { start: 3, len: 1, vao: ARENA_FORMAT | 3, texture: s.rows[i[3]].tid, no_cull: 1, coverage: 1, ..first });
@@ -392,6 +393,23 @@ fn a_batch_says_when_one_of_its_draws_is_wet_or_bloody() {
     }
     assert_eq!(said(false, 1, 16.0), [(3, 0), (1, 0)], "nobody is, and the record is written anew before it is drawn");
     assert!(said(true, 0, 16.0).iter().all(|b| b.1 == 0), "a program that has no light does not read it");
+}
+
+/// A batch holds draws of several kinds, and names each that is among them.
+#[test]
+fn a_batch_names_the_kinds_of_its_draws() {
+    let mut s = Show::new();
+    let i: [usize; 4] = core::array::from_fn(|k| s.sit(k + 1, 0, k as f32));
+    s.w.seated.at.two_sided[i[3]] = 1;
+    s.w.seated.told();
+    let mut named = |kinds: [u8; 4]| {
+        i.iter().zip(kinds).for_each(|(&k, kind)| s.rows[k].kind = kind);
+        s.pass(true).batch.iter().map(|b| (b.len, b.kinds)).collect::<Vec<_>>()
+    };
+    assert_eq!(named([0; 4]), [(3, 0), (1, 0)]);
+    assert_eq!(named([0, 2, 0, 0]), [(3, 2), (1, 0)]);
+    assert_eq!(named([3, 2, 0, 3]), [(3, 6), (1, 4)]);
+    assert_eq!(named([0; 4]), [(3, 0), (1, 0)]);
 }
 
 #[test]

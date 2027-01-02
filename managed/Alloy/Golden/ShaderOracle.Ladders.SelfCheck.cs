@@ -91,6 +91,8 @@ internal static partial class ShaderOracleBehaviour
             (RustHost.PassDeferred, RustHost.DefSlotInLoop, walk, "vk deferred in-loop taps"),
             (RustHost.PassDeferred, RustHost.DefSlotWave, walk, "vk deferred walk with wave lockstep"),
             (RustHost.PassDeferred, RustHost.DefSlotWaveFilm, walk, "vk deferred film with wave lockstep"),
+            (RustHost.PassDeferred, RustHost.DefSlotKind, walk, "vk deferred walk for skin and strands"),
+            (RustHost.PassDeferred, RustHost.DefSlotKindWave, walk, "vk deferred walk for skin and strands with wave lockstep"),
             (RustHost.PassSsao, SsaoPassVk.SlotVisibility, SsaoPass.ShdSsaoFs, "vk SSAO visibility"),
             (RustHost.PassSsao, SsaoPassVk.SlotBlur, SsaoPass.ShdSsaoBlurFs, "vk SSAO blur"),
             (RustHost.PassPrograms, (uint)ProgId.SkyDome, sky, "SkyDome"),

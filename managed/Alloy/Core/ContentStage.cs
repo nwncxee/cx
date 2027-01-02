@@ -72,9 +72,9 @@ internal static partial class ContentStage
         /// <summary>Does the fragment half name <see cref="ContentStage.SelfIllumName"/>, or add light after its own lighting call? Only then does its program zero and add it,
         /// so an environment override that predates the term still compiles every stage that never sets it.</summary>
         public bool SelfIllum;
-        /// <summary>Does the fragment half use a capability that sets the pixel's own layer (<c>cx_core</c>'s <c>CX_CAPS</c>)? The
-        /// G-buffer then carries it per pixel.</summary>
-        public bool WritesLayer;
+        /// <summary>The kinds of layer the fragment half sets per pixel, by the capabilities it uses (<c>cx_core</c>'s <c>CX_CAPS</c>).
+        /// The G-buffer then carries them.</summary>
+        public SurfaceKind Kinds;
         /// <summary>Does the fragment half set more than the surface itself: light of its own, or a layer over it? The decal layer
         /// holds neither, so such a pair's sheets are drawn over the ground.</summary>
         public bool PastSurface;

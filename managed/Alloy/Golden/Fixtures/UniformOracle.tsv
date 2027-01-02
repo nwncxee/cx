@@ -355,6 +355,8 @@ plan	deferred sun	u0=Pass; u1=ProbeSh; u3=Deferred; u4=Loose; s0=Draw; s1=DrawId
 plan	deferred walk in loop	as deferred walk
 plan	deferred walk by wave	as deferred walk
 plan	deferred film by wave	as deferred walk
+plan	deferred walk with kinds	as deferred walk
+plan	deferred walk with kinds by wave	as deferred walk
 plan	foliage light	u0=Pass; u1=ProbeSh; u3=Deferred; u4=Loose; s8=Lights; s9=ClusterCount; s10=ClusterIdx; s11=Movers; Colour t31=SkyMap or Tex2D; Colour t2=LocalShadow or DepthCubeArrayShadow compared; Colour t11=LocalDynShadow or DepthCubeArrayShadow compared; Colour t16=LocalShadow or DepthCubeArray; Colour t17=LocalDynShadow or DepthCubeArray; Colour t1=SunShadow or Depth2DArrayShadow compared; Colour t10=SunDynShadow or Depth2DArrayShadow compared; Colour t29=SunShadow or Tex2DArray; Colour t30=SunDynShadow or Tex2DArray; LightVol t28=LightVol or Tex3D; Colour t32=VFogVol or Tex3D; Colour t18=CustomName uWxMap or Tex2D; Colour t23=CustomName uWxShelter or Tex2D; Colour t14=OitDepthOrCoverEsm or Tex2D; FolAlbedo t3=CustomName uFolAlbedo or Tex2D; FolNormal t4=CustomName uFolNormal or Tex2D; i0=first
 plan	foliage light by wave	as foliage light
 plan	light volume	u0=Pass; u4=Loose; s8=Lights; s9=ClusterCount; s10=ClusterIdx; s11=Movers; Colour t2=LocalShadow or DepthCubeArrayShadow compared; Colour t11=LocalDynShadow or DepthCubeArrayShadow compared; Colour t16=LocalShadow or DepthCubeArray; Colour t17=LocalDynShadow or DepthCubeArray; i0=first
@@ -371,6 +373,8 @@ bind	deferred sun, on	u0=PASS; u1=probe harmonics 0+160; u3=deferred block; u4=L
 bind	deferred walk in loop, on	as deferred walk, on
 bind	deferred walk by wave, on	as deferred walk, on
 bind	deferred film by wave, on	as deferred film, on
+bind	deferred walk with kinds, on	as deferred walk, on
+bind	deferred walk with kinds by wave, on	as deferred walk, on
 bind	foliage light, on	u0=PASS; u1=probe harmonics 0+160; u3=deferred block; u4=LOOSE; s8=light records; s9=froxel counts; s10=froxel lights; s11=mover spheres; t31=sky view map / smp Linear/Linear/None/Clamp; t2=light cubes / smp Linear/Linear/None/Clamp/LessEqual; t11=mover cubes / smp Linear/Linear/None/Clamp/LessEqual; t16=light cubes / smp Nearest/Nearest/None/Clamp; t17=mover cubes / smp Nearest/Nearest/None/Clamp; t1=sun cascades / smp Linear/Linear/None/Clamp/LessEqual; t10=mover cascades / smp Linear/Linear/None/Clamp/LessEqual; t29=sun cascades / smp Nearest/Nearest/None/Clamp; t30=mover cascades / smp Nearest/Nearest/None/Clamp; t28=light volume / smp Linear/Linear/None/Clamp; t32=fog volume / smp Linear/Linear/None/Clamp; t18=wetness map / smp weather clamp; t23=shelter cache / smp weather clamp; t14=snow field 1 / smp weather nearest; t3=foliage albedo / smp Nearest/Nearest/None/Clamp; t4=foliage normal / smp Nearest/Nearest/None/Clamp; i0=blended colour
 bind	foliage light by wave, on	as foliage light, on
 bind	light volume, on	u0=PASS; u4=LOOSE; s8=light records; s9=froxel counts; s10=froxel lights; s11=mover spheres; t2=light cubes / smp Linear/Linear/None/Clamp/LessEqual; t11=mover cubes / smp Linear/Linear/None/Clamp/LessEqual; t16=light cubes / smp Nearest/Nearest/None/Clamp; t17=mover cubes / smp Nearest/Nearest/None/Clamp; i0=light volume
@@ -389,6 +393,8 @@ bind	deferred sun, off	u0=PASS; u1=vk zero block; u3=deferred block; u4=LOOSE; s
 bind	deferred walk in loop, off	as deferred walk, off
 bind	deferred walk by wave, off	as deferred walk, off
 bind	deferred film by wave, off	as deferred film, off
+bind	deferred walk with kinds, off	as deferred walk, off
+bind	deferred walk with kinds by wave, off	as deferred walk, off
 bind	foliage light, off	u0=PASS; u1=vk zero block; u3=deferred block; u4=LOOSE; s8=vk zero storage; s9=vk zero storage; s10=vk zero storage; s11=vk zero storage; t31=vk stand-in 2D / smp Linear/Linear/None/Clamp; t2=vk stand-in shadow cube array / smp Linear/Linear/None/Clamp/LessEqual; t11=vk stand-in shadow cube array / smp Linear/Linear/None/Clamp/LessEqual; t16=vk stand-in shadow cube array / smp Linear/Linear/None/Clamp; t17=vk stand-in shadow cube array / smp Linear/Linear/None/Clamp; t1=vk stand-in shadow array / smp Linear/Linear/None/Clamp/LessEqual; t10=vk stand-in shadow array / smp Linear/Linear/None/Clamp/LessEqual; t29=vk stand-in 2D array / smp Linear/Linear/None/Clamp; t30=vk stand-in 2D array / smp Linear/Linear/None/Clamp; t28=vk stand-in 3D / smp Linear/Linear/None/Clamp; t32=vk stand-in 3D / smp Linear/Linear/None/Clamp; t18=vk stand-in 2D / smp Linear/Linear/None/Clamp; t23=vk stand-in 2D / smp Linear/Linear/None/Clamp; t14=vk stand-in 2D / smp Linear/Linear/None/Clamp; t3=foliage albedo / smp Nearest/Nearest/None/Clamp; t4=foliage normal / smp Nearest/Nearest/None/Clamp; i0=blended colour
 bind	foliage light by wave, off	as foliage light, off
 bind	light volume, off	u0=PASS; u4=LOOSE; s8=vk zero storage; s9=vk zero storage; s10=vk zero storage; s11=vk zero storage; t2=vk stand-in shadow cube array / smp Linear/Linear/None/Clamp/LessEqual; t11=vk stand-in shadow cube array / smp Linear/Linear/None/Clamp/LessEqual; t16=vk stand-in shadow cube array / smp Linear/Linear/None/Clamp; t17=vk stand-in shadow cube array / smp Linear/Linear/None/Clamp; i0=light volume
@@ -407,6 +413,8 @@ bind	deferred sun, oit	as deferred sun, on
 bind	deferred walk in loop, oit	as deferred walk, on
 bind	deferred walk by wave, oit	as deferred walk, on
 bind	deferred film by wave, oit	as deferred film, on
+bind	deferred walk with kinds, oit	as deferred walk, on
+bind	deferred walk with kinds by wave, oit	as deferred walk, on
 bind	foliage light, oit	u0=PASS; u1=probe harmonics 0+160; u3=deferred block; u4=LOOSE; s8=light records; s9=froxel counts; s10=froxel lights; s11=mover spheres; t31=sky view map / smp Linear/Linear/None/Clamp; t2=light cubes / smp Linear/Linear/None/Clamp/LessEqual; t11=mover cubes / smp Linear/Linear/None/Clamp/LessEqual; t16=light cubes / smp Nearest/Nearest/None/Clamp; t17=mover cubes / smp Nearest/Nearest/None/Clamp; t1=sun cascades / smp Linear/Linear/None/Clamp/LessEqual; t10=mover cascades / smp Linear/Linear/None/Clamp/LessEqual; t29=sun cascades / smp Nearest/Nearest/None/Clamp; t30=mover cascades / smp Nearest/Nearest/None/Clamp; t28=light volume / smp Linear/Linear/None/Clamp; t32=fog volume / smp Linear/Linear/None/Clamp; t18=wetness map / smp weather clamp; t23=shelter cache / smp weather clamp; t14=blended front depth / smp Nearest/Nearest/None/Clamp; t3=foliage albedo / smp Nearest/Nearest/None/Clamp; t4=foliage normal / smp Nearest/Nearest/None/Clamp; i0=blended colour
 bind	foliage light by wave, oit	as foliage light, oit
 bind	light volume, oit	as light volume, on
@@ -425,6 +433,8 @@ bind	deferred sun, indoors	as deferred sun, on
 bind	deferred walk in loop, indoors	as deferred walk, indoors
 bind	deferred walk by wave, indoors	as deferred walk, indoors
 bind	deferred film by wave, indoors	as deferred film, on
+bind	deferred walk with kinds, indoors	as deferred walk, indoors
+bind	deferred walk with kinds by wave, indoors	as deferred walk, indoors
 bind	foliage light, indoors	as foliage light, on
 bind	foliage light by wave, indoors	as foliage light, on
 bind	light volume, indoors	as light volume, on
@@ -1363,6 +1373,8 @@ fill	deferred sun, on	64 725e26a0e07c6148	64 725e26a0e07c6148	deferred sun, on	0
 fill	deferred walk in loop, on	96 c1092163eab52679	96 c1092163eab52679	deferred walk, on	0 2594 0 0 1831 e2fb 67ab 0 bfab 67ab ad49
 fill	deferred walk by wave, on	96 c1092163eab52679	96 c1092163eab52679	deferred walk, on	0 2594 0 0 1831 e2fb 67ab 0 bfab 67ab ad49
 fill	deferred film by wave, on	96 fa5ae53d79f41552	96 fa5ae53d79f41552	deferred walk, on	0 2594 0 0 1831 e2fb 67ab 0 0 0 ad49
+fill	deferred walk with kinds, on	96 c1092163eab52679	96 c1092163eab52679	deferred walk, on	0 2594 0 0 1831 e2fb 67ab 0 bfab 67ab ad49
+fill	deferred walk with kinds by wave, on	96 c1092163eab52679	96 c1092163eab52679	deferred walk, on	0 2594 0 0 1831 e2fb 67ab 0 bfab 67ab ad49
 members	foliage light, on	uSkyVp uSkyTerm uLocalCubes uLocalSoftWorld uLocalMedia uSunMedia uLightVolMap uLightVolLive uLightOcc uMaterial uLmMovers uFogParams uFogColor uFogSky uFogSkyColor uFogSun uFogSunColor uFogOrigin uVFog uVFogVp uWxMapXf uWxMapP uCoverVp uCoverLayer uWxEdge uWxCache uCoverEsmP uWeather uWeatherLook uDisplayBlend
 fill	foliage light, on	560 414866ca4bf604d7	560 414866ca4bf604d7	foliage light, on	5ba0 d18c 2594 0 0 0 fa42 2594 1831 e2fb 0 f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 fc7d b40e 3d13 3989 5fe7 0 0 03d4 1962 0
 fill	foliage light by wave, on	560 414866ca4bf604d7	560 414866ca4bf604d7	foliage light, on	5ba0 d18c 2594 0 0 0 fa42 2594 1831 e2fb 0 f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 fc7d b40e 3d13 3989 5fe7 0 0 03d4 1962 0
@@ -1388,6 +1400,8 @@ fill	deferred sun, off	64 a2e249a3dfbe04ae	64 a2e249a3dfbe04ae	deferred sun, on	
 fill	deferred walk in loop, off	96 51ad11b5ea9883a7	96 51ad11b5ea9883a7	deferred walk, on	0 0 0 0 4d5b 7ab8 0 0 0 0 f59d
 fill	deferred walk by wave, off	96 51ad11b5ea9883a7	96 51ad11b5ea9883a7	deferred walk, on	0 0 0 0 4d5b 7ab8 0 0 0 0 f59d
 fill	deferred film by wave, off	96 51ad11b5ea9883a7	96 51ad11b5ea9883a7	deferred walk, on	0 0 0 0 4d5b 7ab8 0 0 0 0 f59d
+fill	deferred walk with kinds, off	96 51ad11b5ea9883a7	96 51ad11b5ea9883a7	deferred walk, on	0 0 0 0 4d5b 7ab8 0 0 0 0 f59d
+fill	deferred walk with kinds by wave, off	96 51ad11b5ea9883a7	96 51ad11b5ea9883a7	deferred walk, on	0 0 0 0 4d5b 7ab8 0 0 0 0 f59d
 fill	foliage light, off	560 4f7a61d00e6f3741	560 4f7a61d00e6f3741	foliage light, on	0 e9d7 0 0 0 0 0 0 4d5b 7ab8 0 5e1e aab9 565a 9280 43b2 0 fd9f a597 0 04b8 2518 0 833a 12cd 0 0 0 a29c 0
 fill	foliage light by wave, off	560 4f7a61d00e6f3741	560 4f7a61d00e6f3741	foliage light, on	0 e9d7 0 0 0 0 0 0 4d5b 7ab8 0 5e1e aab9 565a 9280 43b2 0 fd9f a597 0 04b8 2518 0 833a 12cd 0 0 0 a29c 0
 fill	light volume, off	96 d9586d77a7ba146c	96 d9586d77a7ba146c	light volume, on	0 0 0 0 0 0 21d3 a44c
@@ -1405,6 +1419,8 @@ fill	deferred sun, oit	64 725e26a0e07c6148	64 725e26a0e07c6148	deferred sun, on	
 fill	deferred walk in loop, oit	96 c1092163eab52679	96 c1092163eab52679	deferred walk, on	0 2594 0 0 1831 e2fb 67ab 0 bfab 67ab ad49
 fill	deferred walk by wave, oit	96 c1092163eab52679	96 c1092163eab52679	deferred walk, on	0 2594 0 0 1831 e2fb 67ab 0 bfab 67ab ad49
 fill	deferred film by wave, oit	96 fa5ae53d79f41552	96 fa5ae53d79f41552	deferred walk, on	0 2594 0 0 1831 e2fb 67ab 0 0 0 ad49
+fill	deferred walk with kinds, oit	96 c1092163eab52679	96 c1092163eab52679	deferred walk, on	0 2594 0 0 1831 e2fb 67ab 0 bfab 67ab ad49
+fill	deferred walk with kinds by wave, oit	96 c1092163eab52679	96 c1092163eab52679	deferred walk, on	0 2594 0 0 1831 e2fb 67ab 0 bfab 67ab ad49
 fill	foliage light, oit	560 c8da1a6a5995cff1	560 c8da1a6a5995cff1	foliage light, on	5ba0 d18c 2594 0 0 0 fa42 2594 1831 e2fb 0 f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 fc7d b40e 3d13 3989 5fe7 0 0 03d4 1962 67ab
 fill	foliage light by wave, oit	560 c8da1a6a5995cff1	560 c8da1a6a5995cff1	foliage light, on	5ba0 d18c 2594 0 0 0 fa42 2594 1831 e2fb 0 f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 fc7d b40e 3d13 3989 5fe7 0 0 03d4 1962 67ab
 fill	light volume, oit	96 f9d570105d3dcf62	96 f9d570105d3dcf62	light volume, on	2594 0 0 0 0 0 21d3 c394
@@ -1421,6 +1437,8 @@ fill	deferred sun, indoors	64 725e26a0e07c6148	64 725e26a0e07c6148	deferred sun,
 fill	deferred walk in loop, indoors	96 efe2ea10117d7bb3	96 efe2ea10117d7bb3	deferred walk, on	0 2594 0 0 1831 e2fb 67ab 67ab bfab 67ab ad49
 fill	deferred walk by wave, indoors	96 efe2ea10117d7bb3	96 efe2ea10117d7bb3	deferred walk, on	0 2594 0 0 1831 e2fb 67ab 67ab bfab 67ab ad49
 fill	deferred film by wave, indoors	96 fa5ae53d79f41552	96 fa5ae53d79f41552	deferred walk, on	0 2594 0 0 1831 e2fb 67ab 0 0 0 ad49
+fill	deferred walk with kinds, indoors	96 efe2ea10117d7bb3	96 efe2ea10117d7bb3	deferred walk, on	0 2594 0 0 1831 e2fb 67ab 67ab bfab 67ab ad49
+fill	deferred walk with kinds by wave, indoors	96 efe2ea10117d7bb3	96 efe2ea10117d7bb3	deferred walk, on	0 2594 0 0 1831 e2fb 67ab 67ab bfab 67ab ad49
 fill	foliage light, indoors	560 ca07b7d7516e41ae	560 ca07b7d7516e41ae	foliage light, on	0 e9d7 2594 0 0 0 fa42 2594 1831 e2fb 0 747f c3a3 05ff 2c0d 2bec 374b bb08 453a 1441 fc7d b40e 3d13 3989 5fe7 0 0 03d4 1962 0
 fill	foliage light by wave, indoors	560 ca07b7d7516e41ae	560 ca07b7d7516e41ae	foliage light, on	0 e9d7 2594 0 0 0 fa42 2594 1831 e2fb 0 747f c3a3 05ff 2c0d 2bec 374b bb08 453a 1441 fc7d b40e 3d13 3989 5fe7 0 0 03d4 1962 0
 fill	light volume, indoors	96 f9d570105d3dcf62	96 f9d570105d3dcf62	light volume, on	2594 0 0 0 0 0 21d3 c394

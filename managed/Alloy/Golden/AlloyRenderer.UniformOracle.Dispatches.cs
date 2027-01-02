@@ -75,7 +75,8 @@ public sealed unsafe partial class AlloyRenderer
         r.To.Say("bind", name, OracleBinds(r, set.UniformsFilled, set.StorageFilled, set.SampledFilled, set.ImagesFilled));
     }
 
-    private static readonly string[] OracleDefNames = ["shadow record", "walk", "film", "mover debt", "sun", "walk in loop", "walk by wave", "film by wave"];
+    private static readonly string[] OracleDefNames = ["shadow record", "walk", "film", "mover debt", "sun", "walk in loop", "walk by wave", "film by wave",
+                                                      "walk with kinds", "walk with kinds by wave"];
 
     private static void OracleDispatches(OracleRun r)
     {
@@ -84,7 +85,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             uint slot = (uint)k;
             string name = "deferred " + OracleDefNames[k];
-            if (OracleDispatch(r, name, () => VkDefReflection(SlotPrograms.Dispatch(r.Vk, RustHost.PassDeferred, slot, new ProgAt(Wave: slot >= 6)))) is { } st) def.Add((k, name, st));
+            if (OracleDispatch(r, name, () => VkDefReflection(SlotPrograms.Dispatch(r.Vk, RustHost.PassDeferred, slot, new ProgAt(Wave: slot is RustHost.DefSlotWave or RustHost.DefSlotWaveFilm or RustHost.DefSlotKindWave)))) is { } st) def.Add((k, name, st));
         }
         VkDefStage?[] foliage =
         [
@@ -135,7 +136,7 @@ public sealed unsafe partial class AlloyRenderer
     private static void OracleDeferred(OracleRun r, OracleState st, int slot, string name, VkDefStage s)
     {
         r.To.Check.Expect(Matrix4x4.Invert(r.Vp, out Matrix4x4 inv), "the view inverts");
-        bool walk = slot is RustHost.DefSlotWalk or RustHost.DefSlotInLoop or RustHost.DefSlotWave, film = slot is RustHost.DefSlotFilm or RustHost.DefSlotWaveFilm;
+        bool walk = slot is RustHost.DefSlotWalk or RustHost.DefSlotInLoop or RustHost.DefSlotWave or RustHost.DefSlotKind or RustHost.DefSlotKindWave, film = slot is RustHost.DefSlotFilm or RustHost.DefSlotWaveFilm;
         bool vol = st.Full && (walk || film);
         var g = new VkDefShare
         {

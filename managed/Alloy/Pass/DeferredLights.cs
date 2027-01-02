@@ -19,7 +19,7 @@ internal struct DeferredBlock
     public Int4 Rect;
     public Int2 ShSize;
     public int LightCount, ShRes;
-    /// <summary>X: 1 when a surface of this frame sets its own layers per pixel. The rest is unused.</summary>
+    /// <summary>What a pixel of this frame may be of its own: X 1 for anything, Y 1 for skin, Z 1 for a strand of hair. W is unused.</summary>
     public Int4 Layers;
 
     /// <summary>The GLSL against this struct. A member moved in either file stages every term after it into

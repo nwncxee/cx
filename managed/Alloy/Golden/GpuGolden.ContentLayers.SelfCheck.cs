@@ -70,8 +70,8 @@ internal static partial class GpuGolden
                 return true;
             });
             check.Expect(built, "content layers: each of the four stages has the program it asks for");
-            check.Expect(ContentPrograms.WritesLayer(pairs[(true, false)]) && !ContentPrograms.WritesLayer(pairs[(false, false)])
-                         && !ContentPrograms.WritesLayer(pairs[(true, true)]),
+            check.Expect(ContentPrograms.Kinds(pairs[(true, false)]) == SurfaceKind.Cloth && ContentPrograms.Kinds(pairs[(false, false)]) == 0
+                         && ContentPrograms.Kinds(pairs[(true, true)]) == 0,
                          "content layers: a frame keeps the G-buffer's last target for a pair that fills it, and for no other");
             if (built) LayeredWorld(vk, check, log, pairs);
         }
@@ -95,9 +95,14 @@ internal static partial class GpuGolden
                 asks.Add(($"{(forward ? "forward" : "deferred")} in {lies}", forward, shots.Count));
                 shots.AddRange([bare with { Feat = pairs[(true, forward)] }, bare with { Coat = LayerCoat, Sheen = LayerSheen }, bare]);
             }
+        int unmarked = shots.Count;
+        WorldFixtureShot stock = new() { Prog = ProgId.LitDeferredNoSun };
+        shots.Add(stock);
+        foreach (float mark in (ReadOnlySpan<float>)[2f, 3f]) shots.Add(stock with { Sheen = new Vector4(MarkOwn, mark + 0.5f) });
         AlloyRenderer.WorldFixtureFrame?[]? rs = AlloyRenderer.VkWorldFixture(vk, log, shots.ToArray(), out string why);
         check.Expect(rs != null, $"content layers: the fixture recorded ({why})");
         if (rs == null) return;
+        MarkedWorld(check, rs[unmarked]!, [rs[unmarked + 1]!, rs[unmarked + 2]!]);
         foreach ((string name, bool forward, int at) in asks)
         {
             (AlloyRenderer.WorldFixtureFrame set, AlloyRenderer.WorldFixtureFrame all, AlloyRenderer.WorldFixtureFrame none) = (rs[at]!, rs[at + 1]!, rs[at + 2]!);
@@ -121,6 +126,28 @@ internal static partial class GpuGolden
             check.Expect(seen > 1000 && shows > 200, $"content layers: {name}: the layers show ({shows} of {seen} pixels)");
             check.Expect(off == 0, $"content layers: {name}: one half is the coated cloth and the other the bare one ({off} of {seen} pixels are not; first at {first})");
             check.Expect(lanes == 0 && kinds == 0, $"content layers: {name}: the G-buffer holds them ({lanes} pixels of other lanes, {kinds} of the wrong kind)");
+        }
+    }
+
+    /// <summary>A mark's three numbers: 127ths, as the G-buffer's word holds them.</summary>
+    private static readonly Vector3 MarkOwn = new(1f, 32f / 127f, 101f / 127f);
+
+    /// <summary>The same scene with no content stage and no weather, each draw's record marked as skin, then as strands. Oracle: the scene
+    /// unmarked, whose every word but the last is theirs.</summary>
+    private static void MarkedWorld(Checker check, AlloyRenderer.WorldFixtureFrame bare, AlloyRenderer.WorldFixtureFrame[] marked)
+    {
+        for (uint kind = 2; kind <= 3; kind++)
+        {
+            AlloyRenderer.WorldFixtureFrame got = marked[kind - 2];
+            uint want = kind << 8 | 127u << 10 | 32u << 17 | 101u << 24;
+            int seen = 0, off = 0;
+            for (int i = 0; i < got.Depth.Length; i++)
+            {
+                if (AlloyRenderer.WorldFixtureHalf(i) < 0 || got.Depth[i] <= WorldDepth.Clear || got.Lanes[i].G0X == 0) continue;
+                seen++;
+                if (got.Lanes[i].G3 != want || got.Lanes[i] with { G3 = 0 } != bare.Lanes[i] with { G3 = 0 } || !HdrNear(got.Hdr[i], bare.Hdr[i])) off++;
+            }
+            check.Expect(seen > 1000 && off == 0, $"marked materials: kind {kind} and its numbers stand in the G-buffer's last word, and nothing else moves ({off} of {seen} pixels)");
         }
     }
 
@@ -165,5 +192,30 @@ internal static partial class GpuGolden
         }
         log.Info($"GpuGolden: {What}, {off} of {set.Length / 4 * 3} channels off, the two sheens differ in {shows}");
         check.Expect(shows > 1000 && off == 0, $"{What}: a pixel's own sheen lights it as its record's would, and only it ({off} channels off; the sheens differ in {shows})");
+
+        // the walk of a frame that has marked pixels lights all others as the ordinary one does, and the marked ones have no sheen
+        DeferredRigScene by = Scene(plain, [no, LayerSheen]);
+        by.KindWalk = true;
+        if (DwFrame(vk, check, log, by, What) is { } kindWalk)
+            check.Expect(DwOff(kindWalk, set) == 0, $"{What}: the walk for skin and strands lights a frame with neither as the ordinary one ({DwOff(kindWalk, set)} channels off)");
+        if (DwFrame(vk, check, log, Scene(new Vector4(0f, 0f, 0f, -1f), []), What) is not { } unsheened) return;
+        foreach (float mark in (ReadOnlySpan<float>)[2f, 3f])
+        {
+            if (DwFrame(vk, check, log, Scene(plain, [no, new Vector4(0f, 0f, 0f, mark)]), What) is not { } marked) return;
+            int wrong = 0;
+            for (int i = 0; i < marked.Length; i++)
+                if ((i & 3) != 3 && !DwNear(marked[i], i / 4 % DwW < DwW / 2 ? unsheened[i] : bare[i])) wrong++;
+            check.Expect(wrong == 0, $"{What}: pixels marked {mark:F0} have no sheen, and their neighbours keep theirs ({wrong} channels off)");
+        }
+    }
+
+    private static bool DwNear(float a, float b) => MathF.Abs(a - b) <= DwRel * MathF.Max(MathF.Abs(a), MathF.Abs(b)) + DwAbs;
+
+    /// <summary>The colour channels of two frames that are not one picture out of two programs.</summary>
+    private static int DwOff(float[] a, float[] b)
+    {
+        int off = 0;
+        for (int i = 0; i < a.Length; i++) if ((i & 3) != 3 && !DwNear(a[i], b[i])) off++;
+        return off;
     }
 }

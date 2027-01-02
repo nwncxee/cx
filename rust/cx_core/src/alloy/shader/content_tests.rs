@@ -4,6 +4,7 @@ use alloc::vec::Vec;
 
 use super::content::{Half, Stage, translate};
 use crate::alloy::core::types::BuildVersion;
+use crate::alloy::db::kind;
 
 type Lines = Vec<(bool, String)>;
 
@@ -56,12 +57,12 @@ fn a_stage_says_which_layers_it_sets() {
     const SET: &str = "#ifdef CX_LAYERS\n    cxSheenColor = vec3(1.0);\n#else\n    FragmentColor.r = 0.5;\n#endif\n";
     let sheen = half_in(ENV, SET, "");
     assert!(sheen.host.contains("#define CX_CONTENT_SHEEN 1\n") && !sheen.host.contains("CX_CONTENT_COAT"), "{}", sheen.host);
-    assert!(sheen.writes_layer() && !sheen.forward_only() && !sheen.host.contains("FragmentColor.r = 0.5;"), "{}", sheen.host);
+    assert!(sheen.kinds() == kind::bit(kind::CLOTH) && !sheen.forward_only() && !sheen.host.contains("FragmentColor.r = 0.5;"), "{}", sheen.host);
     let coat = half_in(ENV, "    cxClearcoat = 1.0;\n", "");
-    assert!(coat.host.contains("#define CX_CONTENT_COAT 1\n") && coat.caps != 0 && !coat.writes_layer(), "{}", coat.host);
+    assert!(coat.host.contains("#define CX_CONTENT_COAT 1\n") && coat.caps != 0 && coat.kinds() == 0, "{}", coat.host);
     for (env, ahead) in [("", SET), (ENV, "")] {
         let h = half_in(env, ahead, "");
-        assert!(h.caps == 0 && !h.writes_layer() && !h.host.contains("CX_CONTENT_SHEEN"), "{}", h.host);
+        assert!(h.caps == 0 && h.kinds() == 0 && !h.host.contains("CX_CONTENT_SHEEN"), "{}", h.host);
     }
     assert!(half_in("", SET, "").host.contains("FragmentColor.r = 0.5;"), "an older environment takes the stock branch");
 }

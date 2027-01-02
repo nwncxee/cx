@@ -76,7 +76,7 @@ public sealed unsafe partial class AlloyRenderer
         VkColourState s = _vkc;
         VkDeferredState d = _vkdef;
         f = new RustAlloyDispatchFrame { Deferred = d.Block, Stats = d.Stats, G0 = s.G0, G1 = s.G1, G2 = s.G2,
-                                          G3 = s.LayersWritten ? s.G3 : default, Raw = s.Raw, Linear = s.Linear };
+                                          G3 = s.KindsWritten != 0 ? s.G3 : default, Raw = s.Raw, Linear = s.Linear };
         ref RustAlloyFrameBinds t = ref f.Binds;
         t.Ubo[(int)VkUboKind.Zero] = new BufferBinding(RustAnySlot, s.ZeroUbo);
         t.Ubo[(int)VkUboKind.Impulses] = new BufferBinding(RustAnySlot, s.Impulses);

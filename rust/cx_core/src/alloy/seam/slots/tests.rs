@@ -193,6 +193,10 @@ fn tex_string_slots_txi_mat_param_and_line_ring() {
     // Material param classifier + 16-byte resref compare.
     assert_eq!(tex_seam_classify_mat_param(b"CxRoughness", b"0.25").param_id, MAT_PARAM_CX_ROUGHNESS);
     assert_eq!(tex_seam_classify_mat_param(b"CxFootprints", b"3").param_id, MAT_PARAM_CX_FOOTPRINTS);
+    for (k, w) in crate::alloy::db::kind::WORDS.iter().enumerate() {
+        assert_eq!(tex_seam_classify_mat_param(w.name, b"1").param_id, MAT_PARAM_CX_SKIN + k as u8, "{k}");
+    }
+    assert_eq!(MAT_PARAM_CX_SKIN, crate::alloy::renderer_batches::types::PARAM_KIND_FIRST);
     assert_eq!(tex_seam_classify_mat_param(b"fRamboScale", b"12.0").is_content, 1);
     assert_eq!(tex_seam_classify_mat_param(b"CxRoughness", b"").is_reset, 1);
     assert!(tex_seam_same_material(b"0123456789abcdef_extra1", b"0123456789ABCDEF_extra2"));

@@ -91,6 +91,13 @@ pub fn find(pass: u8, slot: u32) -> Option<Dispatch> {
         (PASS_DEFERRED, deferred::SLOT_WAVE_FILM) => {
             Dispatch::defined("vk deferred film with wave lockstep", WALK, "CX_FILM_PASS 1\nCX_WALK_WAVE 1", "")
         }
+        (PASS_DEFERRED, deferred::SLOT_KIND) => {
+            Dispatch::defined("vk deferred walk for skin and strands", WALK, "CX_KIND_WALK 1", "")
+        }
+        (PASS_DEFERRED, deferred::SLOT_KIND_WAVE) => {
+            let label = "vk deferred walk for skin and strands with wave lockstep";
+            Dispatch::defined(label, WALK, "CX_KIND_WALK 1\nCX_WALK_WAVE 1", "")
+        }
         (PASS_LIGHT_GRID, light_grid::SLOT_CLUSTER) => Dispatch::held("vk froxel build", "cx_cluster_cs"),
         (PASS_LIGHT_GRID, light_grid::SLOT_VOLUME) => Dispatch::held("vk light volume fill", "cx_lightvol_c"),
         (PASS_OIT, oit::SLOT_COMPOSITE) => {

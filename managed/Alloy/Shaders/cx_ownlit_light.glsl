@@ -20,6 +20,7 @@
     cxSheen = vec3(0.0); cxSheenRough = 0.0;   // glass has neither layer: their words of the record are its own
 #elif defined(CX_CONTENT_SHEEN)
     vec4 ownSheen = clamp(vec4(cxSheenColor, cxSheenRoughness), 0.0, 1.0);
+    if (d.ext1.w > 1.0) ownSheen = sheenWas;   // a pixel is one kind: one marked as skin or a strand is not cloth as well
     CxSheenOf(ownSheen, cxSheen, cxSheenRough);
 #else
     CxSheenOf(d.ext1, cxSheen, cxSheenRough);

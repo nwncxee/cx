@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 use crate::alloy::assets::tables::plt_mtr::{
     mtr_clamp_emissive, mtr_clamp_ext_unit, mtr_extract_render_hint, mtr_parse_flag, mtr_sanitize_int_param,
 };
-use crate::alloy::db::glass;
+use crate::alloy::db::{glass, kind};
 use crate::alloy::renderer_batches::pack::{
     param_ext2_set_footprints, param_ext2_set_orm, param_parse_footprint_value, param_snow_cover_flags,
 };
@@ -67,6 +67,8 @@ pub mod bit {
     pub const TEXTURE: u32 = 1 << 11;
     pub const SURFACE: u32 = 1 << 12;
     pub const ENABLE: u32 = 1 << 13;
+    /// It states more than one [kind](crate::alloy::db::kind) of surface, and the words of all but one are not read.
+    pub const TWO_KINDS: u32 = 1 << 14;
 }
 
 /// What a file says once, whatever line said it last.
@@ -142,6 +144,9 @@ impl Material {
         if let Some(x) = m.float(b"femissive") {
             m.facts.emissive = x;
         }
+        if m.kinds().count_ones() > 1 {
+            m.facts.bits |= bit::TWO_KINDS;
+        }
         Some(m)
     }
 
@@ -162,6 +167,21 @@ impl Material {
     fn float(&self, name: &[u8]) -> Option<f32> {
         let of = |p: &&Param| p.int == 0 && p.count != 0 && self.word(p.name).eq_ignore_ascii_case(name);
         self.params.iter().rfind(of).and_then(|p| self.values_of(p).first().copied())
+    }
+
+    /// The [kinds](kind) of surface its lines state, a bit for each.
+    fn kinds(&self) -> u8 {
+        let stated = |p: &Param| {
+            let name = self.word(p.name);
+            if p.int != 0 || p.count == 0 {
+                kind::NONE
+            } else if name.eq_ignore_ascii_case(b"cxsheencolor") {
+                if p.count > 2 { kind::CLOTH } else { kind::NONE }
+            } else {
+                kind::named(name).map_or(kind::NONE, |w| w.kind)
+            }
+        };
+        self.params.iter().fold(0, |all, p| all | kind::bit(stated(p)))
     }
 
     /// What the `parameter` lines say of a draw, into its record's row: the stock PBR words and CX's extension words, in the
@@ -200,8 +220,12 @@ impl Material {
                 row.ext0[2] = unit(x);
             } else if is(b"cxclearcoatroughness") {
                 row.ext0[3] = unit(x);
+            } else if let Some(w) = kind::named(name) {
+                kind::state(&mut row.ext1, w, x);
             } else if is(b"cxsheenroughness") {
-                row.ext1[3] = unit(x);
+                if kind::of(&row.ext1) == kind::NONE {
+                    row.ext1[3] = unit(x);
+                }
             } else if is(b"cxemissivestrength") {
                 row.ext2[0] = mtr_clamp_emissive(x);
             } else if is(b"cxtransmission") {
@@ -230,6 +254,9 @@ impl Material {
                 row.displacement_multiplier = x;
             } else if let &[r, g, b, ..] = v {
                 if is(b"cxsheencolor") {
+                    if kind::of(&row.ext1) != kind::NONE {
+                        continue;
+                    }
                     (row.ext1[0], row.ext1[1], row.ext1[2]) = (unit(r), unit(g), unit(b));
                 } else if is(b"cxattenuationcolor") {
                     row.glass[1] = [unit(r), unit(g), unit(b), 1.0];

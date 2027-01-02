@@ -39,6 +39,7 @@ pub mod emitters;
 #[cfg(not(verus_keep_ghost))]
 pub mod fold;
 pub mod glass;
+pub mod kind;
 pub mod hit_grid;
 #[cfg(not(verus_keep_ghost))]
 pub mod kept;

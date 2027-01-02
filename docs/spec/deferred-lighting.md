@@ -227,7 +227,7 @@ Known deviations), so the twin writes the derivatives:
 | `rough`, `spec`, `fresnel` | the loop's `rough`, `specularity`, and `cxFresnel` at the call |
 | `coat`, `coatRough` | `cxCoat`, `cxCoatRough` |
 | `specC` | `cxF0` under the modern model, the specular colour under the engine's: the one colour each model's lobe reads. The reader rebuilds `cxSpecScale` from it with the lit stage's own `CxSpecScaleOf(specC, N.V, rough, coat)` instead of storing the product |
-| `slot` | the draw's ownership slot. The reader fetches what is per draw rather than per pixel by it: `cxSheen`/`cxSheenRough` (`CxSheenOf(uDraw[slot].ext1)`, where the pixel has no cloth layer of its own), `lmTexel` and `lmPick` (`uChart[slot]`) |
+| `slot` | the draw's ownership slot. The reader fetches what is per draw rather than per pixel by it: `cxSheen`/`cxSheenRough` (`CxSheenOf(uDraw[slot].ext1)`, where the pixel has no layer of its own), `lmTexel` and `lmPick` (`uChart[slot]`) |
 | `flags` | `CX_GB_DEFERRED`; `CX_GB_BAKED` (the loop's `baked`); `CX_GB_ONMOVER` (`onMover`); `CX_GB_FILM` (the `CxFilmStatics` gate: `wxFilm > 0 && baked && cxCoat > 0 && !CxGlossy(rough)`, a glossy base's mirror pass taking every static itself); `CX_GB_NOSHADOW` (`cxRecvShadow == 0`); `CX_GB_STOCKLOBE` (`cxModern == 0`: the engine's grazing forms); `CX_GB_NORMALMAP` (`cxFragNormal`: a normal-mapped fragment, where the softened N.L stops at the terminator) |
 | `diffT` (Wd) | d(final pixel) / d(`point`): albedo x matDiffuse x kd x coatT x wxTransmit x dirOcc, plus the couplings through `diffuse` (the legacy env pattern's `(ambient + diffuse) * pat`, the coat probe's `(ambient + diffuse) * cenv`), x keyhole x fog transmittance (`1 - CxFogRevealFactor`, the ramp the pixel took) |
 | `specT` (P) | d(final pixel) / d(`pointSpec`) = d/d(film): dirOcc x the ghost divide (`1/partA`, the part's own alpha `rot.w`, never the texture's coverage) x keyhole x fog transmittance (`1 - CxFogRevealFactor`, the ramp the pixel took) |
@@ -243,21 +243,33 @@ Known deviations), so the twin writes the derivatives:
 ### The pixel's own layer
 
 A material's layers are its draw's: one record for the whole surface. A content stage may set them for each pixel, and G3
-carries what the record then cannot say. A pixel is **one kind**, which is why the kinds share the word:
+carries what the record then cannot say. It also carries what a material is marked as, skin or strands of hair, whether its
+words say so or its stage does. A pixel is **one kind**, which is why the kinds share the word:
 
 | kind | bits 10..31 |
 |---|---|
 | 0 none | the draw record's layers, as ever. A stage that sets none writes this, and a cleared pixel reads as it |
 | 1 cloth | the sheen: linear colour, 5 sqrt-coded bits a channel, then perceptual roughness in 7 (`CxGbClothPack`, `CxGbClothOf`) |
-| 2 skin, 3 strand | reserved |
+| 2 skin, 3 strand | three numbers of the kind's own, 7 bits each (`CxGbMarkPack`, `CxGbMarkOf`). Neither has a sheen, whatever its record says |
 
 The clear coat needs no kind: G0 carries `coat` and `coatRough` per pixel already. A content stage sets either layer under
 `CX_LAYERS` (`docs/shader-overrides.md`); its program is then built with `CX_CONTENT_SHEEN` or `CX_CONTENT_COAT`, and the
 twin writes kind 1 only where the stage changed the sheen its material has.
 
+A material's own mark is in its draw record, in the four numbers that are the sheen's for cloth (`ext1`): the whole part of the
+last is the kind, 2 or 3, which no sheen's roughness reaches, and the rest is the kind's numbers
+(`cx_core::alloy::db::kind`, `CxGbMark`). `CxSheenOf` answers none for such a record. A material with the words of two kinds is
+strands before skin and skin before cloth, and `cx.log` says so once.
+
 The walk, the film pass and the sun fetch the word only while `uLayers.x` (`CxDeferred`) is 1, which a frame sets when the
-G-buffer pass draws a content pair whose fragment half sets a layer (`ContentPrograms.WritesLayer`). G3 is attached on such
-a frame in any weather; on a dry frame without one it stays out of the pass, and `uGb3` binds a zero stand-in.
+G-buffer pass draws a marked material (`Batch.Kinds`) or a content pair whose fragment half sets a layer
+(`ContentPrograms.Kinds`). `uLayers.y` is 1 when one of them may be skin and `uLayers.z` when one may be a strand. G3 is
+attached on such a frame in any weather; on a dry frame without one it stays out of the pass, and `uGb3` binds a zero stand-in.
+
+The light of skin and strands is not in the ordinary walk, whose registers every pixel of a frame pays for. `cx_deferred_cs`
+compiled with `CX_KIND_WALK` has it, and a frame with `uLayers.y` or `.z` runs that program in the walk's place
+(`cx_core::alloy::pass::deferred::pick`). It is asked for on the first such frame. Should it not build, the surfaces keep the
+light they have without a mark. The in-loop escape (`CX_SH_INLOOP`) is slow already and always has both.
 
 The compute pass then adds, per pixel:
 

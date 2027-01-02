@@ -26,8 +26,12 @@ internal sealed class DeferredRigScene
     /// <summary>One <c>ext1</c> per ownership slot: rgb the sheen colour, w its roughness.</summary>
     internal Vector4[] Sheen = [];
     /// <summary>The sheen one ownership slot's pixels hold of their own on the frame's left half, each as <see cref="Sheen"/> has it;
-    /// a roughness below 0 is none. Empty = a frame that keeps no such target.</summary>
+    /// a roughness below 0 is none, one past 2 a mark as skin and past 3 as a strand, whose numbers the rest then is. Empty = a frame
+    /// that keeps no such target.</summary>
     internal Vector4[] Cloth = [];
+    /// <summary>The walk is the one that lights skin and strands, whether or not the scene has any. With a mark it always is.</summary>
+    internal bool KindWalk;
+    internal bool Marked(float from) => Array.Exists(Cloth, c => c.W >= from && c.W < from + 1f);
     /// <summary>Shadow-casting cube slots in use, each at its light's position.</summary>
     internal CubeCaster[] Cubes = [];
     /// <summary>A content author's <c>cx_deferred_cs</c> text standing in for the shipped walk; null = the shipped one.</summary>
@@ -145,7 +149,8 @@ public sealed unsafe partial class AlloyRenderer
                imageStore(uG1, p, w1);
                imageStore(uG2, p, uvec4(w2, 0u, 0u));
                vec4 cloth = g.slot < uCloth.length() && p.x < uW / 2 ? uCloth[g.slot] : vec4(-1.0);
-               imageStore(uG3, p, uvec4(CxGbWaterPack(0.4) | (cloth.w >= 0.0 ? CxGbClothPack(cloth.rgb, cloth.w) : CX_GB_LAYER_NONE)));
+               imageStore(uG3, p, uvec4(CxGbWaterPack(0.4) | (CxGbMark(cloth) != 0u ? CxGbMarkPack(CxGbMark(cloth), cloth.xyz)
+                                                               : cloth.w >= 0.0 ? CxGbClothPack(cloth.rgb, cloth.w) : CX_GB_LAYER_NONE)));
                float d = g.viewDepth > 0.0 ? uPzw / (g.viewDepth * (1.0 + r.skew)) - uPzz : 0.0;
                imageStore(uDepthOut, p, vec4(d));
                if ((p.x & 1) == 0 && (p.y & 1) == 0)
@@ -198,7 +203,8 @@ public sealed unsafe partial class AlloyRenderer
     internal static float[]? DeferredRig(VkBackend vk, DeferredRigScene sc, ExtenderLog log)
     {
         bool wave = sc.Wave && !sc.NoWave && vk.WaveOps;
-        VkDefStage? walk = RigWalk(vk, wave ? RustHost.DefSlotWave : RustHost.DefSlotWalk, sc);
+        bool kinds = sc.KindWalk || sc.Marked(2f) || sc.Marked(3f);
+        VkDefStage? walk = RigWalk(vk, kinds ? wave ? RustHost.DefSlotKindWave : RustHost.DefSlotKind : wave ? RustHost.DefSlotWave : RustHost.DefSlotWalk, sc);
         VkDefStage? film = VkDefOwned(vk, RustHost.PassDeferred, wave ? RustHost.DefSlotWaveFilm : RustHost.DefSlotFilm);
         VkDefStage? build = VkDefOwned(vk, RustHost.PassLightGrid, RustHost.LightGridSlotCluster);
         PipelineId fill = vk.CreateCompute(RigFillText(), "rig fill");
@@ -423,7 +429,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             InvVp = invVp, Proj = sc.Proj, View = sc.View, EyePos = sc.Eye, Tiles = VkDefTiles(true, true, lights),
             Rect = new Int4(0, 0, w, h), ShSize = new Int2((w + 1) / 2, (h + 1) / 2), LightCount = lights, ShRes = 2,
-            Layers = new Int4(sc.Cloth.Length > 0 ? 1 : 0, 0, 0, 0),
+            Layers = new Int4(sc.Cloth.Length > 0 ? 1 : 0, sc.Marked(2f) ? 1 : 0, sc.Marked(3f) ? 1 : 0, 0),
         };
         def = new byte[Std140.BlockBytes<DeferredBlock>()];
         MemoryMarshal.Write(def, in b);

@@ -21,6 +21,11 @@ internal static class MtrParams
         if (mtr is { CutShort: true } && log != null)
             lock (_pairSeen)
                 if (_pairSeen.Add(mtr.Name)) log.Always($"mtr \"{mtr.Name}\" has more parameters than a material can: the rest is not read");
+        if (mtr is { TwoKinds: true } && log != null)
+            lock (_pairSeen)
+                if (_pairSeen.Add(mtr.Name + "\nkinds"))
+                    log.Always($"mtr \"{mtr.Name}\" has words for more than one of cloth (CxSheen*), skin (CxSkin*, CxThinness) and strands (CxStrand*), and a "
+                             + "surface is one of them: strands are taken over skin and skin over cloth, and the other words are not read");
         if (mtr == null || log == null || (mtr.ShaderVs.Length == 0 && mtr.ShaderFs.Length == 0)) return;
         string pair = mtr.ShaderVs + "/" + mtr.ShaderFs;
         lock (_pairSeen)

@@ -13,7 +13,7 @@ use crate::alloy::db::arena::layout::sqrt;
 use crate::alloy::db::arena::shared::Seen;
 use crate::alloy::db::cut::word;
 use crate::alloy::db::db_table::INDEX_MASK;
-use crate::alloy::db::{glass, recipe_class};
+use crate::alloy::db::{glass, kind, recipe_class};
 use crate::alloy::renderer_batches::{SNOW_LESS_MAX, SNOW_LESS_SHIFT, encode_feat_w, feat_w_with_snow};
 use crate::alloy::renderer_scene::{SceneBox, move_levels, world_box_transform_and_diff};
 use crate::alloy::scene::unseen_slot_mask;
@@ -827,6 +827,8 @@ impl Stage {
                 bakeable: bakeable.into(),
                 joins: (moved && has(facts::JOINS)).into(),
                 cuts: (moved && has(facts::JOINS) && has(facts::CUTS)).into(),
+                // the words of glass are its own, and say nothing of a kind
+                kind: if at.lit && c.cls.add(i).read() != recipe_class::GLASS { kind::of(&(*p.params.add(i)).ext[1]) } else { 0 },
                 ..Row::default()
             };
             if range >= 0 && !whole {

@@ -46,7 +46,7 @@ internal static partial class GpuGolden
                 {
                     // its text is the hosted chain's
                     if (pass == RustHost.PassStack && slot == PostStack.OracleSlot(FbPostStage.ShdFs)) continue;
-                    if (!vk.WaveOps && (pass == RustHost.PassDeferred && slot is RustHost.DefSlotWave or RustHost.DefSlotWaveFilm
+                    if (!vk.WaveOps && (pass == RustHost.PassDeferred && slot is RustHost.DefSlotWave or RustHost.DefSlotWaveFilm or RustHost.DefSlotKindWave
                                         || pass == RustHost.PassOit && slot == RustHost.OitSlotFoliageWave)) continue;
                     bool sided = pass is RustHost.PassHdrSpace or RustHost.PassBloom || pass == RustHost.PassOit && slot == RustHost.OitSlotComposite
                               || pass == RustHost.PassSsr && slot == RustHost.SsrSlotDry;
@@ -59,8 +59,8 @@ internal static partial class GpuGolden
         }
         finally { RustHost.ProgTaker = null; }
         AlloyRenderer.DispatchWaveSelfCheck(vk, check);
-        const int Programs = 56, Dispatches = 71, Stages = 42;
-        int want = Programs - (vk.MeshShaders ? 0 : 2) + Dispatches - (vk.WaveOps ? 0 : 3) + Stages;
+        const int Programs = 56, Dispatches = 73, Stages = 42;
+        int want = Programs - (vk.MeshShaders ? 0 : 2) + Dispatches - (vk.WaveOps ? 0 : 4) + Stages;
         check.Expect(asked == want, $"warm-up: {asked} programs were loaded, not {want}");
         check.Expect(late.Length == 0, $"warm-up: compiled where it was loaded:{late}");
         log.Info($"GpuGolden: warm-up, {asked} programs, {VulkanToolchain.FreshCompiles - before} compiled at their load");

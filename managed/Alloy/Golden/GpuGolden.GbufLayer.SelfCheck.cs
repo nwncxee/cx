@@ -23,8 +23,13 @@ internal static partial class GpuGolden
     private static readonly float[] LayerRecord = [0.123456789f, 0.7f, 3.5f, -1f];
 
     /// <summary>Floats in and out per case: the layer and the water in; what cloth reads as, its water and kind, then the same
-    /// for a word of the water alone.</summary>
-    private const int LayerIn = 9, LayerOut = 12;
+    /// for a word of the water alone; then what skin and a strand with the same numbers read as, their water and the sheen left to
+    /// them; last the marks of <see cref="MarkDigits"/>.</summary>
+    private const int LayerIn = 9, LayerOut = 12 + 2 * 6 + 1;
+
+    /// <summary>What a record's last number marks its draw as, a digit for each of -1, 0.5, 1, 2, 2.99, 3 and 3.99: sheens, skin,
+    /// strands.</summary>
+    private const float MarkDigits = 2233f;
 
     /// <summary>Oracle: <see cref="LayerCases"/> and <see cref="LayerRecord"/>, hand-written; the subject is the shipped <c>cx_gbuf</c>.</summary>
     private static void GbufLayerSelfCheck(VkBackend vk, Checker check, ExtenderLog log, string chart)
@@ -43,6 +48,20 @@ internal static partial class GpuGolden
                              uOut[o] = s.r; uOut[o + 1] = s.g; uOut[o + 2] = s.b; uOut[o + 3] = s.a;
                              uOut[o + 4] = CxGbWater(w[k]); uOut[o + 5] = float((w[k] >> 8u) & 3u);
                          }
+                         for (uint k = CX_GB_LAYER_SKIN; k <= CX_GB_LAYER_STRAND; k++, o += 6)
+                         {
+                             uint m = CxGbMarkPack(k, vec3(uIn[b], uIn[b + 1], uIn[b + 2])) | water;
+                             vec3 v;
+                             vec4 s = CxGbClothOf(m, own);
+                             uOut[o] = float(CxGbMarkOf(m, v)) - 10.0 * float(CxGbMarkOf(w[0], v) + CxGbMarkOf(w[1], v));
+                             CxGbMarkOf(m, v);
+                             uOut[o + 1] = v.x; uOut[o + 2] = v.y; uOut[o + 3] = v.z;
+                             uOut[o + 4] = CxGbWater(m); uOut[o + 5] = max(s.r, max(s.g, s.b));
+                         }
+                         float says[7] = float[7](-1.0, 0.5, 1.0, 2.0, 2.99, 3.0, 3.99);
+                         float digits = 0.0;
+                         for (int k = 0; k < 7; k++) digits = digits * 10.0 + float(CxGbMark(vec4(own.rgb, says[k])));
+                         uOut[o] = digits;
                      }
                      """;
         PipelineId pipe = vk.CreateCompute(src, "golden gbuf layer");
@@ -67,6 +86,19 @@ internal static partial class GpuGolden
         static float Held(float v) => Math.Clamp(v, 0f, 1f);
         check.Expect(r[5] == 1f && r[11] == 0f, $"{tag}: a packed cloth reads as cloth, and the water alone as no layer (got {r[5]:F0}, {r[11]:F0})");
         foreach (int at in (ReadOnlySpan<int>)[4, 10]) Near(check, $"{tag}: the water", r[at], Held(c.Water), 0.5 / 255 + 1e-6);
+        for (int k = 0; k < 2; k++)
+        {
+            ReadOnlySpan<float> mark = r.Slice(12 + 6 * k, 6);
+            check.Expect(mark[0] == 2 + k && mark[5] == 0f, $"{tag}: a marked pixel reads as its kind and has no sheen (got {mark[0]:F0}, {mark[5]})");
+            Near(check, $"{tag}: a marked pixel's water", mark[4], Held(c.Water), 0.5 / 255 + 1e-6);
+            ReadOnlySpan<float> says = [c.R, c.G, c.B];
+            for (int i = 0; i < 3; i++)
+            {
+                bool any = float.IsNaN(says[i]);
+                Near(check, $"{tag}: kind {2 + k}, number {i}", mark[1 + i], any ? 0.5 : Held(says[i]), any ? 0.5 : 0.5 / 127 + 1e-6);
+            }
+        }
+        check.Expect(r[24] == MarkDigits, $"{tag}: a record's last number says what marks it (got {r[24]:F0})");
         check.Expect(r[6..10].SequenceEqual(LayerRecord), $"{tag}: a word of no kind leaves the record's sheen as it was (got {r[6]}, {r[7]}, {r[8]}, {r[9]})");
         if (float.IsNaN(c.R))
         {

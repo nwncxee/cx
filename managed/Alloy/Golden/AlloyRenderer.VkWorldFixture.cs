@@ -446,6 +446,7 @@ public sealed unsafe partial class AlloyRenderer
         _gPrepassed[g] = false;
         _batch[g].NoCull = g == 1;
         _batch[g].Decal = _batch[g].Stained = false;
+        _batch[g].Kinds = SurfaceKind.None;
         _batch[g].Src = Issue.AuroraSrcAlpha;
         _batch[g].Dst = Issue.AuroraOneMinusSrcAlpha;
         _batch[g].Wash = g == WorldFixtureOpaqueEnd ? WashSplit : (byte)0;

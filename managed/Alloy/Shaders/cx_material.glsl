@@ -70,11 +70,12 @@ vec3 CxSpecScaleOf(vec3 c, float NoV, float rough, float coat)
 }
 
 /// The sheen layer a draw record's ext1 declares (linear colour, perceptual roughness, -1 = the default) under
-/// the modern model; none under the engine's, and none where the colour is black. Alpha 0 = no sheen.
+/// the modern model; none under the engine's, none where the colour is black, and none where the record is that of skin or
+/// strands, whose numbers ext1 then holds (cx_gbuf's CxGbMark). Alpha 0 = no sheen.
 void CxSheenOf(vec4 ext1, out vec3 sheen, out float sheenRough)
 {
     sheen = vec3(0.0); sheenRough = 0.0;
-    if (uMaterial.x <= 0.5 || max(ext1.r, max(ext1.g, ext1.b)) <= 0.0) return;
+    if (uMaterial.x <= 0.5 || ext1.w > 1.0 || max(ext1.r, max(ext1.g, ext1.b)) <= 0.0) return;
     sheen = ext1.rgb;
     float sp = ext1.w >= 0.0 ? ext1.w : CX_SHEEN_ROUGH_DEFAULT;
     sheenRough = max(sp * sp, CX_ALPHA_MIN);

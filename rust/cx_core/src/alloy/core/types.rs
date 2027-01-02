@@ -1,6 +1,8 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+use crate::alloy::db::kind;
+
 // ===========================================================================
 // Constants (Verus-verified)
 // ===========================================================================
@@ -62,19 +64,19 @@ pub struct CxCap {
     pub define: &'static str,
     /// What sets those globals ahead of the half's body, a statement in the environment's own names; empty where its host does.
     pub seed: &'static str,
-    /// A half that uses it writes the pixel's own layer into the G-buffer (`cx_gbuf`'s kinds).
-    pub layer: bool,
+    /// The kind of layer a half that uses it writes into the G-buffer, the pixel's own ([`crate::alloy::db::kind`]).
+    pub kind: u8,
 }
 
 /// The capabilities, a row each, or a row for every group of globals a host is told of apart under one macro.
 /// `tools/content_stage.py`'s `CX_CAPS` holds the same rows in the same order.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub const CX_CAPS: &[CxCap] = &[
-    CxCap { name: "CX_ALLOY", globals: &[], define: "", seed: "", layer: false },
-    CxCap { name: "CX_SELFILLUM", globals: &["cxSelfIllum"], define: "SELFILLUM", seed: "cxSelfIllum = vec3(0.0);", layer: false },
-    CxCap { name: "CX_AO", globals: &["cxAo"], define: "AO", seed: "cxAo = CxHostAo;", layer: false },
-    CxCap { name: "CX_LAYERS", globals: &["cxSheenColor", "cxSheenRoughness"], define: "SHEEN", seed: "", layer: true },
-    CxCap { name: "CX_LAYERS", globals: &["cxClearcoat", "cxClearcoatRoughness"], define: "COAT", seed: "", layer: false },
+    CxCap { name: "CX_ALLOY", globals: &[], define: "", seed: "", kind: kind::NONE },
+    CxCap { name: "CX_SELFILLUM", globals: &["cxSelfIllum"], define: "SELFILLUM", seed: "cxSelfIllum = vec3(0.0);", kind: kind::NONE },
+    CxCap { name: "CX_AO", globals: &["cxAo"], define: "AO", seed: "cxAo = CxHostAo;", kind: kind::NONE },
+    CxCap { name: "CX_LAYERS", globals: &["cxSheenColor", "cxSheenRoughness"], define: "SHEEN", seed: "", kind: kind::CLOTH },
+    CxCap { name: "CX_LAYERS", globals: &["cxClearcoat", "cxClearcoatRoughness"], define: "COAT", seed: "", kind: kind::NONE },
 ];
 
 /// The bits of [`CX_CAPS`]' first rows, which code names.

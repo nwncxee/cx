@@ -14,8 +14,9 @@
 use alloc::format;
 
 use bytemuck::{Pod, Zeroable};
+use cx_core::alloy::db::kind;
 use cx_core::alloy::pass::deferred::{
-    BASE, MAX_CUBES, SLOT_DEBT, SLOT_INLOOP, SLOT_SHADOW, SLOT_SUN, SLOT_WAVE, SLOT_WAVE_FILM,
+    BASE, MAX_CUBES, SLOT_DEBT, SLOT_INLOOP, SLOT_KIND, SLOT_KIND_WAVE, SLOT_SHADOW, SLOT_SUN, SLOT_WAVE, SLOT_WAVE_FILM,
     SLOTS, STATS_WORDS, WALK_WORD, WAVE_NOTE, debt_owed, frame_wants, full_light_record, groups, half_side,
     lights_want, needs_surface_records, pick, record_side, sampled, sh_groups, shadow_on, slot_lights, tiles,
     upload_due, wave_note_due,
@@ -49,12 +50,16 @@ const LABELS: [&str; SLOTS] = [
     "vk deferred in-loop taps",
     "vk deferred walk with wave lockstep",
     "vk deferred film with wave lockstep",
+    "vk deferred walk for skin and strands",
+    "vk deferred walk for skin and strands with wave lockstep",
 ];
 
-/// The failure lines said once until a shader reload: the base set, the sun, the in-loop taps, the wave pair.
+/// The failure lines said once until a shader reload: the base set, the sun, the in-loop taps, the wave pair, the walk for skin and
+/// strands.
 const SAID_SUN: u8 = 1;
 const SAID_INLOOP: u8 = 2;
 const SAID_WAVE: u8 = 4;
+const SAID_KIND: u8 = 8;
 
 /// `DeferredBlock` (`cx_defblk.glsl`'s `CxDeferred`) as std140 lays it out: matrices row-major in
 /// `System.Numerics` order, as the C# struct wrote them.
@@ -70,7 +75,8 @@ pub struct DeferredBlock {
     pub sh_size: [i32; 2],
     pub light_count: i32,
     pub sh_res: i32,
-    /// x: 1 when a surface of this frame sets its own layers per pixel ([`DeferredView::layers`]). The rest is unused.
+    /// x: 1 when a pixel of this frame may have a layer of its own ([`DeferredView::kinds`]), y: when one may be skin, z: a strand.
+    /// w is unused.
     pub layers: [i32; 4],
 }
 
@@ -96,10 +102,11 @@ pub struct DeferredIds {
 #[repr(C)]
 pub struct DeferredOut {
     pub status: u8,
-    pub need: u8,
-    pub ready: u8,
     /// The walk wrote the light record this frame (the tail's answer).
     pub wrote: u8,
+    pub need: u16,
+    pub ready: u16,
+    pub _pad: u16,
     pub bytes: i32,
     pub binds: i32,
     /// The sample whose counters the tail's copy carries, 0 for none: the shim's completion hands it back to
@@ -128,7 +135,9 @@ pub struct DeferredFrame {
     /// `CasterPass.CubesFresh`.
     pub cubes_fresh: u8,
     pub last_try: u8,
-    pub _pad: [u8; 3],
+    /// The kinds of surface the G-buffer may hold this frame, a [bit](kind::bit) for each.
+    pub kinds: u8,
+    pub _pad: [u8; 2],
 }
 
 /// [`DeferredState::begin`]'s answer (C# mirror `RustAlloyDeferredBegin`): the walk and film slots whose reflection
@@ -214,8 +223,9 @@ pub struct DeferredView {
     pub proj: [f32; 16],
     pub view: [f32; 16],
     pub eye: [f32; 3],
-    /// 1 on a frame whose G-buffer holds layers of the pixels' own, which the walk and the sun then read.
-    pub layers: i32,
+    /// The kinds of layer of their own that the pixels of this frame's G-buffer may hold, a [bit](kind::bit) for each, 0 on a frame
+    /// that wrote none.
+    pub kinds: i32,
     /// The viewport: x, y, w, h.
     pub rect: [i32; 4],
 }
@@ -297,6 +307,11 @@ fn staged<'b, 'c>(on: bool, b: Option<&'b Bindings<'c>>, p: Option<PipelineId>) 
         (true, Some(b), Some(p)) => Ok(Some((p, b))),
         _ => Err(()),
     }
+}
+
+/// Whether a frame with these kinds of surface has one that only a walk of its own lights.
+fn marked(kinds: u8) -> bool {
+    kinds & (kind::bit(kind::SKIN) | kind::bit(kind::STRAND)) != 0
 }
 
 fn made(r: Refusal, last_try: bool) -> u8 {
@@ -390,8 +405,8 @@ impl DeferredState {
         }
     }
 
-    fn ready(&self) -> u8 {
-        let mut r = 0u8;
+    fn ready(&self) -> u16 {
+        let mut r = 0u16;
         for (i, p) in self.progs.iter().enumerate() {
             if p.id().is_some() {
                 r |= 1 << i;
@@ -401,8 +416,8 @@ impl DeferredState {
     }
 
     /// The slots of `want` still to load.
-    fn need(&self, want: u8) -> u8 {
-        let mut need = 0u8;
+    fn need(&self, want: u16) -> u16 {
+        let mut need = 0u16;
         for (i, p) in self.progs.iter().enumerate() {
             if want & (1 << i) != 0 && *p == Program::Wanted {
                 need |= 1 << i;
@@ -467,6 +482,11 @@ impl DeferredState {
                      light.deferredwave 1 keeps the shipped walk",
                 );
             }
+            SLOT_KIND | SLOT_KIND_WAVE => self.say(
+                SAID_KIND,
+                "AlloyRenderer: the Vulkan deferred walk for skin and strands did not build (logged above) -- materials marked \
+                 as either take the plain light of point lights",
+            ),
             _ => self.fail(dev),
         }
         code
@@ -515,7 +535,7 @@ impl DeferredState {
 
     /// The stages of `want` (base and sun bits, and the frame's optional ones) and the device's counters and block.
     /// `READY` with the ready slots; the slots to load; room; or `FAILED` on a path stood down.
-    pub fn ensure(&mut self, dev: &impl PassDevice, want: u8, wave_ops: bool, last_try: bool) -> DeferredOut {
+    pub fn ensure(&mut self, dev: &impl PassDevice, want: u16, wave_ops: bool, last_try: bool) -> DeferredOut {
         self.adopt(dev.key());
         if self.failed {
             return self.out(status::FAILED);
@@ -701,7 +721,8 @@ impl DeferredState {
         self.f.step = 0;
         let (wave_ops, wave_knob, escape) = (fr.wave_ops != 0, fr.wave_knob != 0, fr.escape != 0);
         let last_try = fr.last_try != 0;
-        out.out = self.ensure(dev, frame_wants(escape, wave_ops, wave_knob), wave_ops, last_try);
+        let kinds = marked(fr.kinds);
+        out.out = self.ensure(dev, frame_wants(escape, wave_ops, wave_knob, kinds), wave_ops, last_try);
         if out.out.status != status::READY {
             return;
         }
@@ -734,7 +755,9 @@ impl DeferredState {
         let sample = sampled(self.frames, self.stats_gen);
         let wave_ready = self.progs[SLOT_WAVE as usize].id().is_some() && self.progs[SLOT_WAVE_FILM as usize].id().is_some();
         let inloop_ready = self.progs[SLOT_INLOOP as usize].id().is_some();
-        let (walk, film_slot) = pick(wave_ops, wave_knob, wave_ready, escape, inloop_ready);
+        let kind_slot = if wave_ops && wave_knob { SLOT_KIND_WAVE } else { SLOT_KIND };
+        let kind_ready = self.progs[kind_slot as usize].id().is_some();
+        let (walk, film_slot) = pick(wave_ops, wave_knob, wave_ready, escape, inloop_ready, kinds, kind_ready);
         self.f = Frame {
             step: 1,
             walk,
@@ -944,7 +967,10 @@ impl DeferredState {
             sh_size: [f.rw, f.rh],
             light_count: f.lights,
             sh_res: f.sh_res,
-            layers: [v.layers, 0, 0, 0],
+            layers: {
+                let has = |bits: i32| i32::from(v.kinds & bits != 0);
+                [has(!0), has(kind::bit(kind::SKIN).into()), has(kind::bit(kind::STRAND).into()), 0]
+            },
         };
         let block = self.block;
         let stats = self.stats;

@@ -125,6 +125,8 @@ pub struct Row {
     pub bakeable: u8,
     pub joins: u8,
     pub cuts: u8,
+    /// What its material marks it as ([`super::kind`]), [`super::kind::NONE`] for glass and for one no light falls on.
+    pub kind: u8,
 }
 
 /// What a slot's last stage that rewrote nothing was asked with, and the row it wrote. The question is in a cache line of its own.

@@ -28,7 +28,7 @@ internal sealed record WorldFixtureShot(bool Indirect = false)
     /// <summary>The surfaces the G-buffer pass is told the frame has.</summary>
     public Surfaces On { get; init; }
     /// <summary>The coat (strength, roughness) and the sheen every draw's record has, as <see cref="MtrParams.ResetExt"/> leaves them
-    /// where a material declares neither.</summary>
+    /// where a material declares neither. Past 2 the sheen's last number marks them as skin and past 3 as strands.</summary>
     public Vector2 Coat { get; init; } = new(0f, -1f);
     public Vector4 Sheen { get; init; } = new(0f, 0f, 0f, -1f);
 }
@@ -39,7 +39,7 @@ public sealed unsafe partial class AlloyRenderer
     private static VkTargets WorldFixtureTargets(WorldFixtureShot shot) => WorldFixtureG3(shot) ? VkTargets.Colour : VkTargets.ColourDry;
 
     /// <summary>Does it keep the G-buffer's last target? For its puddles, or for a layer its batches' pair sets, as a frame does.</summary>
-    private static bool WorldFixtureG3(WorldFixtureShot shot) => shot.Puddles || VkLayersDrawn();
+    private static bool WorldFixtureG3(WorldFixtureShot shot) => shot.Puddles || VkKindsDrawn() != 0;
 
     /// <summary>Which half of its strip's width pixel <paramref name="i"/> shows, 0 or 1; -1 where no strip lies, or two do and the
     /// nearer may have a hole.</summary>
@@ -73,7 +73,8 @@ public sealed unsafe partial class AlloyRenderer
         p.Hold(_vkSpill.LiveAt, v => _vkSpill.LiveAt = v, -1);
         p.Hold(_vkWxs, v => _vkWxs = v, new VkWxSurfState { Dev = vk, NoiseTex = checker, SnowClump = checker, Tile = s.Raw });
         Weather.WorldFixturePins(p, shot.Weather);
-        for (int g = 0; g < WorldFixtureGroups; g++) (_batch[g].Feat, _batch[g].Stained) = (shot.Feat, shot.Stained);
+        SurfaceKind marked = shot.Sheen.W switch { >= 3f => SurfaceKind.Strand, >= 2f => SurfaceKind.Skin, _ => SurfaceKind.None };
+        for (int g = 0; g < WorldFixtureGroups; g++) (_batch[g].Feat, _batch[g].Stained, _batch[g].Kinds) = (shot.Feat, shot.Stained, marked);
         for (int i = WorldFixtureSlot; i < WorldFixtureSlot + WorldFixtureDrawN; i++)
         {
             (_dData[i].FeatX, _dData[i].Ext.Ext2.Y, _dData[i].Ext.Ext1) = (shot.Feat, shot.Word, shot.Sheen);

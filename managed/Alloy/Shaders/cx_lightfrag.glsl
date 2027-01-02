@@ -101,6 +101,12 @@ float CxWrap(float ndl, float w)
     return min(smoothstep(0.0, 2.0, t * (1.0 / (1.0 + CX_SOFTEN)) + CX_SOFTEN / (1.0 + CX_SOFTEN)) * 2.0, 1.0);
 }
 
+#ifdef CX_KIND_LIGHT
+/// What the pixel is marked as, cx_gbuf's CX_GB_LAYER_SKIN or _STRAND, and that kind's own three numbers, 0 to 1. 0 = neither.
+uint cxKind = 0u;
+vec3 cxKindOwn = vec3(0.0);
+#endif
+
 // 1 - the part's own opacity (rot.w), never the texel's: what inc_lighting.shd:305-319 lets through from behind
 float cxTransl = 0.0;
 // True when the fragment carries a clear-coat or sheen layer (cx_ownlit_light sets it ahead of the walk).

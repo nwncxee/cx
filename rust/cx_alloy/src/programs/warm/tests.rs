@@ -31,7 +31,7 @@ fn the_list_is_the_tables() {
         let of = |f: fn(&Entry) -> bool| l.iter().filter(|e| f(e)).count();
         (of(|e| matches!(e, Entry::Program(_))), of(|e| matches!(e, Entry::Dispatch(..))), of(|e| matches!(e, Entry::Slot(_))))
     };
-    assert_eq!(count(&all), (56, 71, 42));
+    assert_eq!(count(&all), (56, 73, 42));
     let names: Vec<String> = none.iter().map(name).collect();
     let left: Vec<String> = all.iter().map(name).filter(|n| !names.contains(n)).collect();
     assert_eq!(left, [
@@ -39,6 +39,7 @@ fn the_list_is_the_tables() {
         "SnowMesh",
         "vk deferred walk with wave lockstep",
         "vk deferred film with wave lockstep",
+        "vk deferred walk for skin and strands with wave lockstep",
         "vk oit foliage light (wave)",
     ]);
     assert!(!all.contains(&Entry::Program(Id::ContentLit)));

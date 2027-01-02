@@ -22,6 +22,7 @@ use crate::alloy::core::content_stage::{
     ac_own_copies, ac_split_main, ac_stage_branch, ac_stage_facts, ac_strip_comments_to_space, ac_strip_directives,
     ac_strip_line_comments, ac_to_working_colour, ac_used_cx_mask, parse_cond_line,
 };
+use crate::alloy::db::kind;
 use crate::alloy::core::types::{AC_MAX_LANES, BuildVersion, CX_CAPS, CX_DEF_SELFILLUM, CxCap, MAIN_OUT, StageFacts};
 use crate::alloy::core::vanilla_shader::{ac_gl_depth, ac_has_main_out, ac_parse_include_line};
 
@@ -112,9 +113,9 @@ impl Half {
         CX_CAPS.iter().enumerate().filter(|(i, _)| self.caps >> i & 1 != 0).map(|(_, c)| c)
     }
 
-    /// It may write the pixel's own layer into the G-buffer.
-    pub fn writes_layer(&self) -> bool {
-        self.used().any(|c| c.layer)
+    /// The [kinds](kind) of layer of a pixel's own that it may write into the G-buffer, a bit for each.
+    pub fn kinds(&self) -> u8 {
+        self.used().fold(0, |all, c| all | kind::bit(c.kind))
     }
 
     /// The pair draws forward, with no deferred twin.

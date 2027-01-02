@@ -151,3 +151,28 @@ fn the_last_line_of_a_word_is_what_a_draw_hears() {
     assert_eq!(fold("parameter float CxSolid 2\n").look[3], [2.0, 0.0, 0.0, 0.0]);
     assert_eq!(read("parameter float a 1\nparameter float A 2\nparameter int a 3\nparameter float a\n").float(b"a"), Some(2.0));
 }
+
+/// Cloth, skin or strands: one of them, whatever the order of the lines, and the file says when it stated more.
+#[test]
+fn a_material_is_one_kind_of_surface() {
+    let of = |text: &str| {
+        let m = read(text);
+        let mut row = ParamRowPod { ext1: [0.0, 0.0, 0.0, -1.0], ..Default::default() };
+        m.fold(&mut row);
+        (row.ext1, m.facts.bits & bit::TWO_KINDS != 0)
+    };
+    const SHEEN: &str = "parameter float CxSheenColor 0.5 0.25 1\nparameter float CxSheenRoughness 0.75\n";
+    const SKIN: &str = "parameter float CxThinness 0.25\nparameter float CxSkin 1\n";
+    const STRAND: &str = "parameter float CxStrand 0.5\n";
+    assert_eq!(of(SHEEN), ([0.5, 0.25, 1.0, 0.75], false));
+    assert_eq!(of(SKIN), ([1.0, 0.5, 0.25, 2.0], false));
+    assert_eq!(of(STRAND), ([0.5, 0.0, 0.0, 3.0], false));
+    assert_eq!(of(&format!("{SHEEN}{SKIN}")), of(&format!("{SKIN}{SHEEN}")));
+    assert_eq!(of(&format!("{SHEEN}{SKIN}")), ([1.0, 0.5, 0.25, 2.0], true));
+    assert_eq!(of(&format!("{STRAND}{SHEEN}{SKIN}")), ([0.5, 0.0, 0.0, 3.0], true));
+    // neither a sheen's roughness alone nor a line that is not read is a kind
+    assert_eq!(of(&format!("parameter float CxSheenRoughness 0.75\n{SKIN}")).1, false);
+    assert_eq!(of(&format!("parameter int CxStrand 1\nparameter float CxSheenColor 1 1\n{SKIN}")), of(SKIN));
+    // a wild value is held to what the word can say
+    assert_eq!(of("parameter float CxSkin 50\nparameter float CxSkinSoftness nan\n").0, [1.0, 0.0, 0.0, 2.0]);
+}

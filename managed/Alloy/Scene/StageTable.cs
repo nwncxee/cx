@@ -23,6 +23,8 @@ internal struct BatchRow
     public byte Cls, Src, Dst, Wash;
     public bool Lit, Dis, NoCull, HasGob, Moved, Posed, Dangly, Decal;
     public bool Precomputed, BaseRunOnly, Bakeable, MoverJoin, MoverCuts;
+    /// <summary>What its material marks it as, by its number: 0 for nothing, 2 skin, 3 strands (<c>cx_core::alloy::db::kind</c>).</summary>
+    public byte Kind;
 }
 
 /// <summary>What a part's last stage that rewrote nothing produced: the row it wrote and what it was asked with, in a cache line
@@ -237,7 +239,7 @@ internal static unsafe class StageTable
             At(&r, &r.IdxCount2), At(&r, &r.Gain1), At(&r, &r.Gain2), At(&r, &r.IdxOff), At(&r, &r.IdxOff1), At(&r, &r.IdxOff2),
             At(&r, &r.Mode), At(&r, &r.GobKey), At(&r, &r.Cls), At(&r, &r.Src), At(&r, &r.Dst), At(&r, &r.Wash), At(&r, &r.Lit),
             At(&r, &r.Dis), At(&r, &r.NoCull), At(&r, &r.HasGob), At(&r, &r.Moved), At(&r, &r.Posed), At(&r, &r.Dangly), At(&r, &r.Decal),
-            At(&r, &r.Precomputed), At(&r, &r.BaseRunOnly), At(&r, &r.Bakeable), At(&r, &r.MoverJoin), At(&r, &r.MoverCuts),
+            At(&r, &r.Precomputed), At(&r, &r.BaseRunOnly), At(&r, &r.Bakeable), At(&r, &r.MoverJoin), At(&r, &r.MoverCuts), At(&r, &r.Kind),
             sizeof(SettledStage), At(&s, &s.PartClock), At(&s, &s.ObjClock), At(&s, &s.RecGen), At(&s, &s.Enroll), At(&s, &s.Part),
             At(&s, &s.ComposeGen), At(&s, &s.LodEpoch), At(&s, &s.Valid), At(&s, &s.Cls), At(&s, &s.Dis), At(&s, &s.Ground), At(&s, &s.Word), At(&s, &s.Row),
             sizeof(Shared), At(&d, &d.From), At(&d, &d.Left), At(&d, &d.Settled),
