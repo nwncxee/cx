@@ -532,6 +532,12 @@ void main()
     cxSheenRoughness = d.ext1.w > 1.0 || d.ext1.w < 0.0 ? CX_SHEEN_ROUGH_DEFAULT : d.ext1.w;
     vec4 sheenWas = vec4(cxSheenColor, cxSheenRoughness);
 #endif
+#if defined(CX_CONTENT_STRAND) && !defined(CX_GLASS)
+    if (CxGbMark(d.ext1) == CX_GB_LAYER_STRAND)
+    {
+        cxStrandStrength = d.ext1.x; cxStrandRoughness = d.ext1.y; cxStrandAngle = d.ext1.z * 360.0; cxStrandSecond = d.ext1.w - 3.0;
+    }
+#endif
 #if defined(CX_CONTENT_COAT) && !defined(CX_GLASS)
     cxClearcoat = CxPaneCoat(d.ext0.z, cxPaneTexel, slots, uv, tapDx, tapDy);
     cxClearcoatRoughness = d.ext0.w >= 0.0 ? d.ext0.w : CX_COAT_ROUGH_DEFAULT;

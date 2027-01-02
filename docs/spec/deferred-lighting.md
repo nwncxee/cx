@@ -260,7 +260,9 @@ twin writes kind 1 only where the stage changed the sheen its material has.
 A material's own mark is in its draw record, in the four numbers that are the sheen's for cloth (`ext1`): the whole part of the
 last is the kind, 2 or 3, which no sheen's roughness reaches, and the rest is the kind's numbers
 (`cx_core::alloy::db::kind`, `CxGbMark`). `CxSheenOf` answers none for such a record. A material with the words of two kinds is
-strands before skin and skin before cloth, and `cx.log` says so once.
+strands before skin and skin before cloth, and `cx.log` says so once. Strands keep strength, perceptual roughness and the angle as
+a share of a turn in the first three and the second band past the 3. A stage that sets strands goes before the mark, and a pixel
+whose strands have no strength, or no texture coordinates to run along, is kind 0.
 
 Strands (`CX_STRANDS`, `CX_CONTENT_STRAND`) are lit by `cx_strand`: two bands across them, which take the round lobe's place by
 their strength. The direction is an angle in the plane of `N`, on two axes worked out from G0's own normal word
@@ -280,7 +282,9 @@ attached on such a frame in any weather; on a dry frame without one it stays out
 The light of skin and strands is not in the ordinary walk, whose registers every pixel of a frame pays for. `cx_deferred_cs`
 compiled with `CX_KIND_WALK` has it, and a frame with `uLayers.y` or `.z` runs that program in the walk's place
 (`cx_core::alloy::pass::deferred::pick`). It is asked for on the first such frame. Should it not build, the surfaces keep the
-light they have without a mark. The in-loop escape (`CX_SH_INLOOP`) is slow already and always has both.
+light they have without a mark. The in-loop escape (`CX_SH_INLOOP`) is slow already and always has both. The sun pass and the
+forward stages have no such program: they carry the strands behind a branch in every frame. What the branch costs a frame without
+strands, and what strands cost one with them, is not measured.
 
 The compute pass then adds, per pixel:
 

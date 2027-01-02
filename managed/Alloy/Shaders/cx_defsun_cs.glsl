@@ -77,14 +77,24 @@ void main()
         vec3 V = normalize(uEyePos - worldPos);
         cxModern = (g.flags & CX_GB_STOCKLOBE) != 0u ? 0.0 : 1.0;
         cxFresnel = g.fresnel;
-        uint own = uLayers.x != 0 ? texelFetch(uGb3, p, 0).r : CX_GB_LAYER_NONE;
-        vec3 tint = CxGbStrandTint(own, g.spec, g.specC);
+        vec4 sheen = uDraw[g.slot].ext1;
+        uint g3 = CX_GB_LAYER_NONE;
+        vec3 tint = vec3(0.0);
+        if (uLayers.x != 0)
+        {
+            g3 = texelFetch(uGb3, p, 0).r;
+            sheen = CxGbClothOf(g3, sheen);
+            tint = CxGbStrandTint(g3, g.spec, g.specC);   // before g.specC is read as the pixel's F0
+        }
         cxSpecScale = CxSpecScaleOf(g.specC, max(dot(g.N, V), 0.0), g.rough, g.coat);
         cxF0 = g.specC; cxSpec = g.spec;
         cxCoat = g.coat; cxCoatRough = g.coatRough;
-        CxSheenOf(CxGbClothOf(own, uDraw[g.slot].ext1), cxSheen, cxSheenRough);
-        CxGbStrand strand = CxGbStrandOf(own, g0.x);
-        if (strand.strength > 0.0) CxStrandSet(strand.dir, strand.strength, strand.rough, tint, max(dot(g.N, V), 0.0));
+        CxSheenOf(sheen, cxSheen, cxSheenRough);
+        if (uLayers.z != 0)
+        {
+            CxGbStrand strand = CxGbStrandOf(g3, g0.x);
+            CxStrandSet(strand.dir, strand.strength, strand.rough, tint, max(dot(g.N, V), 0.0));
+        }
         sunSpec = sunSpecIn * CxLoopSpec(CxSpecLobe(g.N, V, uAreaDir, g.rough, g.spec), g.N, V, uAreaDir);
     }
 

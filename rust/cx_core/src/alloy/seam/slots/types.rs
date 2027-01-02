@@ -149,6 +149,12 @@ pub const MAT_PARAM_CX_SKIN_SOFTNESS: u8 = 17;
 pub const MAT_PARAM_CX_THINNESS: u8 = 18;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MAT_PARAM_CX_STRAND: u8 = 19;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MAT_PARAM_CX_STRAND_ROUGHNESS: u8 = 20;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MAT_PARAM_CX_STRAND_ANGLE: u8 = 21;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MAT_PARAM_CX_STRAND_SECOND: u8 = 22;
 
 // ===========================================================================
 // `#[repr(C)]` FFI-Safe Structs

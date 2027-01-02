@@ -3,8 +3,6 @@
 // that Scheuermann 2004 takes from Marschner et al. 2003. Composed into cx_material where CX_STRANDS_LIT is defined; the
 // stage that has strands calls CxStrandSet before its first light, and until it does there are none.
 
-/// The perceptual roughness across the strands a surface gets that names none.
-const float CX_STRAND_ROUGH_DEFAULT = 0.35;
 /// How far the second band lies from the first, as the tangent of the angle the normal turns between them (14 degrees): the
 /// scales of a hair tilt toward its tip, and light that went through it comes out the other way.
 const float CX_STRAND_SHIFT = 0.25;

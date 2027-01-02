@@ -1154,16 +1154,28 @@ void main()
             // g.rough is a unorm8 round-trip, so a fragment whose roughness sits within 1/255 of the light.hidden
             // ceiling can land on the other side of CxGlossy/CxGlossW here than it did forward. A lane's precision,
             // stated in the spec; not for this stage to paper over.
-            uint own = uLayers.x != 0 ? texelFetch(uGb3, p, 0).r : CX_GB_LAYER_NONE;
-            vec3 tint = CxGbStrandTint(own, g.spec, g.specC);
+            vec4 sheen = uDraw[g.slot].ext1;
+            uint g3 = CX_GB_LAYER_NONE;
+            vec3 tint = vec3(0.0);
+            if (uLayers.x != 0)
+            {
+                g3 = texelFetch(uGb3, p, 0).r;
+                sheen = CxGbClothOf(g3, sheen);
+                tint = CxGbStrandTint(g3, g.spec, g.specC);   // before g.specC is read as the pixel's F0
+#ifdef CX_KIND_LIGHT
+                cxKind = CxGbMarkOf(g3, cxKindOwn);
+#endif
+            }
             cxSpecScale = CxSpecScaleOf(g.specC, max(dot(g.N, V), 0.0), g.rough, g.coat);
             cxF0 = g.specC; cxSpec = g.spec;
             cxCoat = g.coat; cxCoatRough = g.coatRough;
-            CxSheenOf(CxGbClothOf(own, uDraw[g.slot].ext1), cxSheen, cxSheenRough);
+            CxSheenOf(sheen, cxSheen, cxSheenRough);
 #ifdef CX_KIND_LIGHT
-            cxKind = CxGbMarkOf(own, cxKindOwn);
-            CxGbStrand strand = CxGbStrandOf(own, CxGbNormalPack(g.N));
-            if (strand.strength > 0.0) CxStrandSet(strand.dir, strand.strength, strand.rough, tint, max(dot(g.N, V), 0.0));
+            if (uLayers.z != 0)
+            {
+                CxGbStrand strand = CxGbStrandOf(g3, CxGbNormalPack(g.N));
+                CxStrandSet(strand.dir, strand.strength, strand.rough, tint, max(dot(g.N, V), 0.0));
+            }
 #endif
             cxFresnel = g.fresnel;
             cxModern = (g.flags & CX_GB_STOCKLOBE) != 0u ? 0.0 : 1.0;

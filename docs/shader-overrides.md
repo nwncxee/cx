@@ -535,9 +535,11 @@ parameter's default, so a stage changes the pixels it means to and leaves the re
 - A stage that names none of the four compiles to the program it had before.
 
 **Strands.** Hair, satin and brushed thread do not shine in a round spot but in bands across their strands. A fragment half
-gives the pixels it picks such a highlight under `#ifdef CX_STRANDS`, ahead of `ApplyStandardShader()`:
+gives the pixels it picks such a highlight under `#ifdef CX_STRANDS`, ahead of `ApplyStandardShader()`. Each global starts as
+the material's own `CxStrand`, `CxStrandRoughness`, `CxStrandAngle` or `CxStrandSecond`, which need no shader, or as that
+parameter's default:
 
-| Global | Range | Starts at | What it is |
+| Global | Range | Default | What it is |
 | --- | --- | --- | --- |
 | `float cxStrandStrength` | 0..1 | 0 | how far the bands take the round highlight's place; 0 is the highlight the surface has today |
 | `float cxStrandRoughness` | 0.25..1, perceptual | 0.35 | how wide the bands are |
@@ -560,8 +562,8 @@ gives the pixels it picks such a highlight under `#ifdef CX_STRANDS`, ahead of `
 - A normal map that tips the surface along its strands moves the bands, which breaks them up as real hair does.
 - The direction comes from the mesh's tangents, or from its texture coordinates where it has none. A surface with no texture
   coordinates keeps its round highlight.
-- A pixel has strands or a sheen, not both: strands of any strength switch its sheen off. The clear coat and standing water
-  lie over either.
+- A pixel has strands or a sheen, not both: strands of any strength switch its sheen off. A material with `CxStrand` in its
+  `.mtr` has no sheen anywhere. The clear coat and standing water lie over either.
 - It is the lights' highlight alone: what the surface reflects of its surroundings stays as it was. Strands need the modern
   lighting model (`light.brdf`). Glass and GUI parts, the character sheet's figure among them, have none and keep the round highlight.
 - It works on opaque, cut out, blended and `NWN_ALPHA_MODE 2` surfaces, and on both sides of a two-sided one. Deferred, the

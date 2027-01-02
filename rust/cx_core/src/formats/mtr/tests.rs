@@ -166,10 +166,13 @@ fn a_material_is_one_kind_of_surface() {
     const STRAND: &str = "parameter float CxStrand 0.5\n";
     assert_eq!(of(SHEEN), ([0.5, 0.25, 1.0, 0.75], false));
     assert_eq!(of(SKIN), ([1.0, 0.5, 0.25, 2.0], false));
-    assert_eq!(of(STRAND), ([0.5, 0.0, 0.0, 3.0], false));
+    assert_eq!(of(STRAND), ([0.5, 0.35, 0.0, 3.0], false));
     assert_eq!(of(&format!("{SHEEN}{SKIN}")), of(&format!("{SKIN}{SHEEN}")));
     assert_eq!(of(&format!("{SHEEN}{SKIN}")), ([1.0, 0.5, 0.25, 2.0], true));
-    assert_eq!(of(&format!("{STRAND}{SHEEN}{SKIN}")), ([0.5, 0.0, 0.0, 3.0], true));
+    assert_eq!(of(&format!("{STRAND}{SHEEN}{SKIN}")), ([0.5, 0.35, 0.0, 3.0], true));
+    const HAIR: &str = "parameter float CxStrandSecond 0\nparameter float CxStrandAngle 270\nparameter float CxStrandRoughness 0.5\n";
+    assert_eq!(of(&format!("{HAIR}{STRAND}")), ([0.5, 0.5, 0.75, 3.0], false));
+    assert_eq!(of(&format!("{STRAND}{SKIN}{HAIR}")), ([0.5, 0.5, 0.75, 3.0], true));
     // neither a sheen's roughness alone nor a line that is not read is a kind
     assert_eq!(of(&format!("parameter float CxSheenRoughness 0.75\n{SKIN}")).1, false);
     assert_eq!(of(&format!("parameter int CxStrand 1\nparameter float CxSheenColor 1 1\n{SKIN}")), of(SKIN));

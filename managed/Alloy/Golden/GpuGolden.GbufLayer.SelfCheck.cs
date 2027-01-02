@@ -105,7 +105,7 @@ internal static partial class GpuGolden
                          CxGbStrand s = CxGbStrandOf(w, CxGbNormalPack(CxGbNormalOf(n)));
                          uOut[o] = s.dir.x; uOut[o + 1] = s.dir.y; uOut[o + 2] = s.dir.z; uOut[o + 3] = s.strength; uOut[o + 4] = s.rough; uOut[o + 5] = s.second;
                          uOut[o + 6] = CxGbWater(w);
-                         uOut[o + 7] = CxGbStrandOf(CxGbClothPack(vec3(1.0), 1.0), n).strength + CxGbStrandOf(0u, n).strength + CxGbClothOf(w, vec4(0.0, 0.0, 0.0, -1.0)).a;
+                         uOut[o + 7] = CxGbStrandOf(CxGbClothPack(vec3(1.0), 1.0), n).strength + CxGbStrandOf(0u, n).strength + dot(CxGbClothOf(w, vec4(1.0)), vec4(1.0));
                      }
                      """;
         PipelineId pipe = vk.CreateCompute(src, "golden gbuf strand");
@@ -136,7 +136,7 @@ internal static partial class GpuGolden
             Near(check, $"{tag}: the roughness", Math.Sqrt(r[4]), Math.Max(share, 0.25), 0.75 * 0.5 / 63 + 1e-5);
             Near(check, $"{tag}: the second band", r[5], 1 - share, 0.5 / 7 + 1e-6);
             Near(check, $"{tag}: the water", r[6], share, 0.5 / 255 + 1e-6);
-            check.Expect(r[7] == -1f, $"{tag}: a word of another kind has no strands, and strands no sheen (got {r[7]})");
+            check.Expect(r[7] == 0f, $"{tag}: a word of another kind has no strands, and strands no sheen (got {r[7]})");
         }
         log.Info($"GpuGolden: gbuf strands, {cases} cases, direction within {worst:F3} degrees");
         vk.Destroy(pipe);

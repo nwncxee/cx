@@ -600,6 +600,9 @@ internal static class MaterialParams
             "cxskinsoftness" => ParamName.CxSkinSoftness,
             "cxthinness" => ParamName.CxThinness,
             "cxstrand" => ParamName.CxStrand,
+            "cxstrandroughness" => ParamName.CxStrandRoughness,
+            "cxstrandangle" => ParamName.CxStrandAngle,
+            "cxstrandsecond" => ParamName.CxStrandSecond,
             _ => ParamName.None,
         };
 
@@ -636,7 +639,9 @@ internal static class MaterialParams
         Expect(ParamOf("CxFootprints") == ParamName.CxFootprints && ParamOf("cxfootprints") == ParamName.CxFootprints,
             "CxFootprints is not mapped to its ParamName, case-insensitively");
         Expect(ParamOf("CxSkin") == ParamName.CxSkin && ParamOf("cxskinsoftness") == ParamName.CxSkinSoftness
-               && ParamOf("CXTHINNESS") == ParamName.CxThinness && ParamOf("CxStrand") == ParamName.CxStrand,
+               && ParamOf("CXTHINNESS") == ParamName.CxThinness && ParamOf("CxStrand") == ParamName.CxStrand
+               && ParamOf("CxStrandRoughness") == ParamName.CxStrandRoughness && ParamOf("cxstrandangle") == ParamName.CxStrandAngle
+               && ParamOf("CXSTRANDSECOND") == ParamName.CxStrandSecond,
             "the words of skin and strands are not mapped to their ParamNames, case-insensitively");
         Expect(ParamOf("NotAParam") == ParamName.None, "an unknown parameter name resolved to a parameter");
 

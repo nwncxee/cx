@@ -31,7 +31,7 @@ internal enum ParamName : byte
     CxMetallic, CxRoughness, CxClearcoat, CxClearcoatRoughness, CxSheenColor, CxSheenRoughness, CxEmissiveStrength, CxOrm,
     CxSnowCover, CxRainWetness, CxFootprints,
     /// <summary>The words that mark a surface as skin or strands, in the order of <c>cx_core::alloy::db::kind::WORDS</c>.</summary>
-    CxSkin, CxSkinSoftness, CxThinness, CxStrand,
+    CxSkin, CxSkinSoftness, CxThinness, CxStrand, CxStrandRoughness, CxStrandAngle, CxStrandSecond,
 }
 
 /// <summary>The material terms a recipe stages verbatim into its draw record: the two stock PBR vec4s, then

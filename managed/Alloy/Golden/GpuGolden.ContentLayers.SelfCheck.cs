@@ -98,7 +98,7 @@ internal static partial class GpuGolden
         int unmarked = shots.Count;
         WorldFixtureShot stock = new() { Prog = ProgId.LitDeferredNoSun };
         shots.Add(stock);
-        foreach (float mark in (ReadOnlySpan<float>)[2f, 3f]) shots.Add(stock with { Sheen = new Vector4(MarkOwn, mark + 0.5f) });
+        shots.AddRange([stock with { Sheen = new Vector4(MarkOwn, 2.5f) }, stock with { Sheen = new Vector4(MarkOwn with { X = 0f }, 3.5f) }]);
         AlloyRenderer.WorldFixtureFrame?[]? rs = AlloyRenderer.VkWorldFixture(vk, log, shots.ToArray(), out string why);
         check.Expect(rs != null, $"content layers: the fixture recorded ({why})");
         if (rs == null) return;
@@ -132,14 +132,13 @@ internal static partial class GpuGolden
     /// <summary>A mark's three numbers: 127ths, as the G-buffer's word holds them.</summary>
     private static readonly Vector3 MarkOwn = new(1f, 32f / 127f, 101f / 127f);
 
-    /// <summary>The same scene with no content stage and no weather, each draw's record marked as skin, then as strands. Oracle: the scene
-    /// unmarked, whose every word but the last is theirs.</summary>
+    /// <summary>The same scene with no content stage and no weather, each draw's record marked as skin, then as strands of no strength. Oracle:
+    /// the scene unmarked, whose every word but the last is theirs.</summary>
     private static void MarkedWorld(Checker check, AlloyRenderer.WorldFixtureFrame bare, AlloyRenderer.WorldFixtureFrame[] marked)
     {
-        for (uint kind = 2; kind <= 3; kind++)
+        foreach ((string what, int at, uint want) in new[] { ("skin and its numbers stand", 0, 2u << 8 | 127u << 10 | 32u << 17 | 101u << 24), ("strands of no strength do not stand", 1, 0u) })
         {
-            AlloyRenderer.WorldFixtureFrame got = marked[kind - 2];
-            uint want = kind << 8 | 127u << 10 | 32u << 17 | 101u << 24;
+            AlloyRenderer.WorldFixtureFrame got = marked[at];
             int seen = 0, off = 0;
             for (int i = 0; i < got.Depth.Length; i++)
             {
@@ -147,7 +146,7 @@ internal static partial class GpuGolden
                 seen++;
                 if (got.Lanes[i].G3 != want || got.Lanes[i] with { G3 = 0 } != bare.Lanes[i] with { G3 = 0 } || !HdrNear(got.Hdr[i], bare.Hdr[i])) off++;
             }
-            check.Expect(seen > 1000 && off == 0, $"marked materials: kind {kind} and its numbers stand in the G-buffer's last word, and nothing else moves ({off} of {seen} pixels)");
+            check.Expect(seen > 1000 && off == 0, $"marked materials: {what} in the G-buffer's last word, and nothing else moves ({off} of {seen} pixels)");
         }
     }
 

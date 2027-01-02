@@ -6,6 +6,8 @@
 //!
 //! A material that states two kinds is the later one of this list, whatever the order of its lines.
 
+use crate::math::scalar::floor_f32;
+
 pub const NONE: u8 = 0;
 /// A sheen. It is no mark: a record without one reads as a sheen, black for none.
 pub const CLOTH: u8 = 1;
@@ -17,21 +19,30 @@ pub struct Word {
     pub name: &'static [u8],
     pub kind: u8,
     pub lane: u8,
+    /// It is stated in degrees, and kept as the share of a whole turn they are past the last one. The others are shares already.
+    pub degrees: bool,
 }
 
 const fn word(name: &'static [u8], kind: u8, lane: u8) -> Word {
-    Word { name, kind, lane }
+    Word { name, kind, lane, degrees: false }
 }
 
-/// The words that mark a surface: each is a share, 0 to 1. The sheen's are none of them.
-pub const WORDS: [Word; 4] =
-    [word(b"cxskin", SKIN, 0), word(b"cxskinsoftness", SKIN, 1), word(b"cxthinness", SKIN, 2), word(b"cxstrand", STRAND, 0)];
+/// The words that mark a surface: each is kept as a share, 0 to 1. The sheen's are none of them.
+pub const WORDS: [Word; 7] = [
+    word(b"cxskin", SKIN, 0),
+    word(b"cxskinsoftness", SKIN, 1),
+    word(b"cxthinness", SKIN, 2),
+    word(b"cxstrand", STRAND, 0),
+    word(b"cxstrandroughness", STRAND, 1),
+    Word { degrees: true, ..word(b"cxstrandangle", STRAND, 2) },
+    word(b"cxstrandsecond", STRAND, 3),
+];
 
 /// What a surface of `kind` has for the numbers nobody stated.
 const fn unstated(kind: u8) -> [f32; 4] {
     match kind {
         SKIN => [0.0, 0.5, 0.0, 2.0],
-        _ => [0.0, 0.0, 0.0, 3.0],
+        _ => [0.0, 0.35, 0.0, 3.0],
     }
 }
 
@@ -64,6 +75,7 @@ pub fn state(ext1: &mut [f32; 4], w: &Word, v: f32) {
     if was != w.kind {
         *ext1 = unstated(w.kind);
     }
+    let v = if w.degrees { v / 360.0 - floor_f32(v / 360.0) } else { v };
     let v = if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) };
     match ext1.get_mut(w.lane as usize) {
         Some(x) if w.lane < 3 => *x = v,
@@ -97,7 +109,19 @@ mod tests {
         assert_eq!(stated(PLAIN, &[("CxSkin", 0.75)]), [0.75, 0.5, 0.0, 2.0]);
         assert_eq!(stated(SHEEN, &[("cxskin", 1.0)]), [1.0, 0.5, 0.0, 2.0]);
         assert_eq!(stated(SHEEN, &[("CXTHINNESS", 0.25)]), [0.0, 0.5, 0.25, 2.0]);
-        assert_eq!(stated(SHEEN, &[("cxstrand", 0.5)]), [0.5, 0.0, 0.0, 3.0]);
+        assert_eq!(stated(SHEEN, &[("cxstrand", 0.5)]), [0.5, 0.35, 0.0, 3.0]);
+        assert_eq!(stated(SHEEN, &[("CxStrandRoughness", 0.25)]), [0.0, 0.25, 0.0, 3.0]);
+    }
+
+    #[test]
+    fn strands_say_their_way_in_degrees_and_their_second_band_past_the_mark() {
+        for (degrees, turn) in [(0.0, 0.0), (90.0, 0.25), (270.0, 0.75), (-90.0, 0.75), (360.0, 0.0), (450.0, 0.25), (f32::INFINITY, 0.0)] {
+            assert_eq!(stated(PLAIN, &[("cxstrand", 1.0), ("cxstrandangle", degrees)]), [1.0, 0.35, turn, 3.0], "{degrees}");
+        }
+        for (said, kept) in [(0.0, 0.0), (0.5, 0.5), (1.0, 1.0), (9.0, 1.0)] {
+            let at = stated(PLAIN, &[("cxstrandsecond", said), ("cxstrand", 1.0)]);
+            assert!(of(&at) == STRAND && (at[3] - 3.0 - kept).abs() < 1.0 / 512.0, "{said}: {at:?}");
+        }
     }
 
     #[test]
@@ -108,7 +132,7 @@ mod tests {
             assert_eq!(stated(PLAIN, &turned), [1.0, 0.25, 0.5, 2.0], "{k}");
         }
         for lines in [[("cxskin", 1.0), ("cxstrand", 0.5)], [("cxstrand", 0.5), ("cxskin", 1.0)]] {
-            assert_eq!(stated(PLAIN, &lines), [0.5, 0.0, 0.0, 3.0], "strands before skin");
+            assert_eq!(stated(PLAIN, &lines), [0.5, 0.35, 0.0, 3.0], "strands before skin");
         }
     }
 

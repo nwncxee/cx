@@ -19,19 +19,23 @@
     // hair or thread: bands across the strands take the round highlight's place by this much (cx_strand)
     CxGbStrand strand = CxGbStrand(vec3(0.0), 0.0, 1.0, 0.0);
 #ifdef CX_CONTENT_STRAND
-    if (uMaterial.x > 0.5) strand.strength = CxGbStrandShare(cxStrandStrength, CX_GB_STRAND_SHARE);
+    vec4 hair = vec4(cxStrandStrength, cxStrandRoughness, cxStrandAngle / 360.0, cxStrandSecond);
+#else
+    vec4 hair = CxGbMark(d.ext1) == CX_GB_LAYER_STRAND ? vec4(d.ext1.xyz, d.ext1.w - 3.0) : vec4(0.0);
+#endif
+    if (uMaterial.x > 0.5) strand.strength = CxGbStrandShare(hair.x, CX_GB_STRAND_SHARE);
     if (strand.strength > 0.0)
     {
-        strand.dir = CxStrandAlong(N, CxFaceNormal(vNrm, true), vTan, dp1, dp2, du1, du2, radians(cxStrandAngle));
+        strand.dir = CxStrandAlong(N, CxFaceNormal(vNrm, true), vTan, dp1, dp2, du1, du2, hair.z * 6.2831853);
         if (strand.dir == vec3(0.0)) strand.strength = 0.0;   // a surface with no texture coordinates has no way for them to run
     }
     if (strand.strength > 0.0)
     {
-        float sp = clamp(cxStrandRoughness, CX_GB_STRAND_SMOOTH, 1.0);
+        float sp = clamp(hair.y, CX_GB_STRAND_SMOOTH, 1.0);
         strand.rough = sp * sp;
         // a band is as thin as any highlight: it takes the same specular AA
         if (uMaterial.z > 0.5) strand.rough = sqrt(min(strand.rough * strand.rough + aaKernel, 1.0));
-        strand.second = CxGbStrandShare(cxStrandSecond, CX_GB_STRAND_SECOND);
+        strand.second = CxGbStrandShare(hair.w, CX_GB_STRAND_SECOND);
         if (strand.second > 0.0)
         {
             // a strand light goes through is no metal: its reflectance is one number, which leaves the G-buffer's colour
@@ -41,7 +45,6 @@
         // strands smear what they mirror along their bands, so no lamp's mirror image is left in them (CxGlossy)
         rough = mix(rough, max(rough, uLightOcc.y), strand.strength);
     }
-#endif
 #endif
     cxCoat = 0.0; cxCoatRough = 0.0;
 #ifdef CX_GLASS

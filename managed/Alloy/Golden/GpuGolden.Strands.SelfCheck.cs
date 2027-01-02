@@ -146,28 +146,32 @@ internal static partial class GpuGolden
         }
         Vector4 hair = StrandRig with { W = 3f + 4f / 7f }, turned = StrandRig with { Z = StrandRig.Z + 0.5f };
         if (DwFrame(vk, check, log, Scene([-Vector4.One]), What) is not { } bare || DwFrame(vk, check, log, Scene([hair]), What) is not { } set
-            || DwFrame(vk, check, log, Scene([hair], tiles: false), What) is not { } loop || DwFrame(vk, check, log, Scene([StrandRig]), What) is not { } satin
+            || DwFrame(vk, check, log, Scene([hair], tiles: false), What) is not { } loop
+            || DwFrame(vk, check, log, Scene([-Vector4.One], tiles: false), What) is not { } bareLoop || DwFrame(vk, check, log, Scene([StrandRig]), What) is not { } satin
             || DwFrame(vk, check, log, Scene([turned]), What) is not { } back || DwFrame(vk, check, log, Scene([hair with { Z = turned.Z }]), What) is not { } other
             || DwFrame(vk, check, log, Scene([StrandRig with { X = 0f }]), What) is not { } idle)
             return;
-        // the tiles' lists hold each light in half floats, which the froxels' do not: a part in 200 covers what that rounds
+        // the tiles' lists hold each light in half floats, which the froxels' do not: a part in 200 covers what that rounds, but for a pixel at a
+        // lamp's very edge or one it all but touches, and there the round highlight differs between the two loops as well
         float Apart(float a, float b) => MathF.Max(MathF.Abs(a - b) - DwAbs, 0f) / MathF.Max(MathF.Max(MathF.Abs(a), MathF.Abs(b)), DwAbs);
+        bool Moves(float a, float b) => MathF.Abs(a - b) > DwRel * MathF.Max(MathF.Abs(a), MathF.Abs(b));
         float worst = 0f;
-        int shows = 0, outside = 0, second = 0, apart = 0, signs = 0, sides = 0;
+        int shows = 0, outside = 0, second = 0, apart = 0, signs = 0, sides = 0, edge = 0;
         for (int i = 0; i < set.Length; i++)
         {
             if ((i & 3) == 3) continue;
             if (i / 4 % DwW >= DwW / 2) { if (set[i] != bare[i]) outside++; continue; }
             if (MathF.Abs(set[i] - bare[i]) > 0.01f) shows++;
             if (MathF.Abs(set[i] - satin[i]) > 0.01f) second++;
-            worst = MathF.Max(worst, Apart(set[i], loop[i]));
-            if (Apart(set[i], loop[i]) > 5e-3f) apart++;
+            float off = Apart(set[i], loop[i]);
+            if (off > 5e-3f && Moves(bare[i], bareLoop[i])) edge++;
+            else { worst = MathF.Max(worst, off); if (off > 5e-3f) apart++; }
             if (Apart(satin[i], back[i]) > DwRel) signs++;
             if (MathF.Abs(set[i] - other[i]) > 0.01f) sides++;
         }
-        log.Info($"GpuGolden: {What}, {shows} channels show strands and {second} a second band, {worst:P2} off the forward walk's at worst");
+        log.Info($"GpuGolden: {What}, {shows} channels show strands and {second} a second band, {worst:P2} off the forward walk's at worst, {edge} at a lamp's edge");
         check.Expect(shows > 1000 && outside == 0, $"{What}: strands light their own half and no pixel past it ({shows} there, {outside} past it)");
-        check.Expect(apart == 0, $"{What}: the forward stages' walk lights the same strands alike ({apart} channels do not, {worst:P2} at worst)");
+        check.Expect(apart == 0 && edge < shows / 100, $"{What}: the forward stages' walk lights the same strands alike ({apart} channels do not, {worst:P2} at worst)");
         check.Expect(second > 500 && sides > 500, $"{What}: the second band shows, and lies on the other side where the strands run the other way ({second}, {sides})");
         check.Expect(signs == 0, $"{What}: one band lies the same whichever way its strands run ({signs} channels do not)");
         check.Expect(idle.AsSpan().SequenceEqual(bare), $"{What}: strands of no strength leave the round highlight to the bit");
@@ -178,6 +182,10 @@ internal static partial class GpuGolden
     /// <summary>What a stage does with its strands: names none, sets them to no strength, on its left half, everywhere, or on its left half
     /// in a program that draws forward alone.</summary>
     private enum Strands { None, Idle, Left, All, Forward }
+
+    /// <summary>The numbers <see cref="StrandStage"/> sets, as <c>CxStrand 1</c>, <c>CxStrandRoughness 0.5</c>, <c>CxStrandAngle 45</c> and
+    /// <c>CxStrandSecond 1</c> leave them in a draw's record.</summary>
+    private static readonly Vector4 StrandMark = new(1f, 0.5f, 0.125f, 4f - 1f / 1024f);
 
     /// <summary>A stage; an edit of the lit colour, though it changes nothing, is what keeps one forward. Each darkens its surface, or the bare
     /// one would be the stock pair, which Alloy draws with no program of its own.</summary>
@@ -246,6 +254,11 @@ internal static partial class GpuGolden
                 if (sets != Strands.Forward || lies == Surfaces.Dry)   // the two programs draw a wet surface apart with no strands on it too
                     shots.Add(new WorldFixtureShot { Feat = feats[(int)sets], Weather = CutLies(lies), Sun = new Vector3(0.3f, 0.2f, 1f) });
         }
+        // the same numbers from the material: under a stage that names no strands, under one that sets a half of them itself, and under none
+        WorldFixtureShot none = shots[(int)Strands.None];
+        int marked = shots.Count;
+        shots.AddRange([none with { Sheen = StrandMark }, shots[(int)Strands.Left] with { Sheen = StrandMark with { X = 0f } },
+                        new WorldFixtureShot { Prog = ProgId.LitDeferredNoSun, Sun = none.Sun, Sheen = StrandMark }]);
         AlloyRenderer.WorldFixtureFrame?[]? rs = AlloyRenderer.VkWorldFixture(vk, log, shots.ToArray(), out string why);
         check.Expect(rs != null, $"{what}: the fixture recorded ({why})");
         if (rs == null) return;
@@ -276,5 +289,33 @@ internal static partial class GpuGolden
             check.Expect(apart == 0, $"{what}: {lies}: the forward program draws what the deferred one does ({apart} pixels differ)");
             check.Expect(kinds == 0 && words == 0, $"{what}: {lies}: the G-buffer holds them where they are ({kinds} pixels of the wrong kind, {words} of another word)");
         }
+        (int lit, int mixed, int stock, int of) = (0, 0, 0, 0);
+        string first = "";
+        for (int i = 0; i < rs[marked]!.Depth.Length; i++)
+        {
+            if (AlloyRenderer.WorldFixtureHalf(i) < 0 || rs[marked]!.Depth[i] <= WorldDepth.Clear || rs[marked]!.Lanes[i].G0X == 0) continue;
+            of++;
+            // two programs: a lane or the colour may round another way, the strands' own word may not
+            bool Is(int shot, Strands s)
+            {
+                if (rs[shot]!.Lanes[i].G3 == rs[(int)s]!.Lanes[i].G3 && HalfSteps(rs[shot]!.Hdr[i], rs[(int)s]!.Hdr[i]) <= 2) return true;
+                if (first.Length == 0) first = $", first pixel {i}: {rs[shot]!.Lanes[i].G3:X8} {rs[shot]!.Hdr[i]:X16} for {rs[(int)s]!.Lanes[i].G3:X8} {rs[(int)s]!.Hdr[i]:X16}";
+                return false;
+            }
+            if (!Is(marked, Strands.All)) lit++;
+            if (!Is(marked + 1, Strands.Left)) mixed++;
+            if ((rs[marked + 2]!.Lanes[i].G3 & ~255u) != StrandWord) stock++;
+        }
+        check.Expect(of > 1000 && lit == 0, $"{what}: a material's own words light it as a stage that sets the same ({lit} of {of} pixels do not{first})");
+        check.Expect(mixed == 0, $"{what}: a stage that sets strands of its own goes before its material's ({mixed} pixels are not)");
+        check.Expect(stock == 0, $"{what}: a marked material with no stage of its own writes the same word ({stock} pixels do not)");
+    }
+
+    /// <summary>How many steps of a half float two RGBA pixels lie apart, in the channel where they do most.</summary>
+    private static int HalfSteps(ulong a, ulong b)
+    {
+        int most = 0;
+        for (int k = 0; k < 64; k += 16) most = Math.Max(most, Math.Abs((short)(a >> k) - (short)(b >> k)));
+        return most;
     }
 }

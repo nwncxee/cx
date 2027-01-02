@@ -215,7 +215,7 @@ pub fn tex_seam_parse_txi_attrs(attrs: &[u8]) -> TxiSamplerParse {
     ensures
         out.is_reset == 0 || out.is_reset == 1,
         out.is_content == 0 || out.is_content == 1,
-        out.param_id <= MAT_PARAM_CX_STRAND,
+        out.param_id <= MAT_PARAM_CX_STRAND_SECOND,
         value.len() == 0 ==> (out.is_reset == 1 && out.param_id == MAT_PARAM_NONE && out.is_content == 0),
         (value.len() > 0 && name.len() == 0) ==> (out.is_reset == 0 && out.param_id == MAT_PARAM_NONE && out.is_content == 0),
         out.is_content == 1 ==> out.param_id == MAT_PARAM_NONE,
@@ -276,6 +276,12 @@ pub fn tex_seam_classify_mat_param(name: &[u8], value: &[u8]) -> MatParamKind {
         MAT_PARAM_CX_THINNESS
     } else if eq_icase_slice(name, 0, n, b"cxstrand") {
         MAT_PARAM_CX_STRAND
+    } else if eq_icase_slice(name, 0, n, b"cxstrandroughness") {
+        MAT_PARAM_CX_STRAND_ROUGHNESS
+    } else if eq_icase_slice(name, 0, n, b"cxstrandangle") {
+        MAT_PARAM_CX_STRAND_ANGLE
+    } else if eq_icase_slice(name, 0, n, b"cxstrandsecond") {
+        MAT_PARAM_CX_STRAND_SECOND
     } else {
         MAT_PARAM_NONE
     };
