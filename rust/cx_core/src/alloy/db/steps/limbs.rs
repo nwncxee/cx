@@ -1,0 +1,75 @@
+//! The limbs of whoever wears something that swings, from bone to bone of the skeleton: what is in the way of a cloak (docs/spec/dangly-motions.md,
+//! section 5d), and of a strand on somebody whose own meshes do not say where a limb is (section 5c).
+
+use super::World;
+use crate::alloy::db::skins::{Need, bone};
+use crate::alloy::db::transforms::math;
+use crate::alloy::sims::cloak::{CAPSULES, Capsule};
+use crate::math::{v3_add, v3_len, v3_scale, v3_sub};
+
+/// The limbs of a body from bone to bone, how thick each is by how long it is, how much longer it goes on, and whether the cloth is out of it
+/// whatever the animation does. (From the bones of the game's own man: a thigh of 0.45 m is 0.18 m thick, and so are all of them on whoever is smaller
+/// or larger.)
+const LIMBS: [(usize, usize, f32, f32, bool); 9] = [
+    (LTHIGH, LSHIN, 0.2, 0.0, true), (LSHIN, LFOOT, 0.16, 0.0, true), (RTHIGH, RSHIN, 0.2, 0.0, true), (RSHIN, RFOOT, 0.16, 0.0, true),
+    (PELVIS, NECK, 0.2, 0.0, false), (LARM, LFOREARM, 0.16, 0.0, false), (RARM, RFOREARM, 0.16, 0.0, false),
+    (LFOREARM, LHAND, 0.16, 0.45, false), (RFOREARM, RHAND, 0.16, 0.45, false),
+];
+const _: () = assert!(LIMBS.len() <= CAPSULES);
+
+const NAMES: [u32; 14] = [
+    bone::LTHIGH, bone::LSHIN, bone::LFOOT, bone::RTHIGH, bone::RSHIN, bone::RFOOT, bone::PELVIS, bone::NECK, bone::LBICEP, bone::LFOREARM, bone::RBICEP, bone::RFOREARM,
+    bone::LHAND, bone::RHAND,
+];
+const LTHIGH: usize = 0;
+const LSHIN: usize = 1;
+const LFOOT: usize = 2;
+const RTHIGH: usize = 3;
+const RSHIN: usize = 4;
+const RFOOT: usize = 5;
+const PELVIS: usize = 6;
+const NECK: usize = 7;
+const LARM: usize = 8;
+const LFOREARM: usize = 9;
+const RARM: usize = 10;
+const RFOREARM: usize = 11;
+/// (From here on they may be missing.)
+const LHAND: usize = 12;
+const RHAND: usize = 13;
+
+/// The parts that are somebody's bones, below 0 for one they have not.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Skeleton([i32; NAMES.len()]);
+
+impl Default for Skeleton {
+    fn default() -> Self {
+        Self([-1; NAMES.len()])
+    }
+}
+
+impl Skeleton {
+    pub(super) fn of(w: &World, id: u32) -> Result<Self, Need> {
+        let mut found = Self::default();
+        w.skin().parts_named(w, id, &NAMES, &mut found.0)?;
+        Ok(found)
+    }
+
+    /// It is one that the game's own cloaks are made for: nothing but the hands is missing.
+    pub(super) fn whole(&self) -> bool {
+        self.0[..LHAND].iter().all(|&p| p >= 0)
+    }
+
+    /// Its limbs as it is posed now, and how many there are.
+    pub(super) fn limbs(&self, w: &World) -> ([Capsule; CAPSULES], usize) {
+        let place = |k: usize| usize::try_from(self.0[k]).ok().map(|p| math::place_of(&w.x.part_world(p)));
+        let (mut limbs, mut n) = ([Capsule::default(); CAPSULES], 0);
+        for &(a, b, thick, past, firm) in &LIMBS {
+            if let (Some(a), Some(b)) = (place(a), place(b)) {
+                let goes = v3_sub(b, a);
+                limbs[n] = Capsule { a, b: v3_add(b, v3_scale(goes, past)), r: thick * v3_len(goes), firm };
+                n += 1;
+            }
+        }
+        (limbs, n)
+    }
+}
