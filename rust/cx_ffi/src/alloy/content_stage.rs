@@ -70,6 +70,7 @@ fn facts(h: &Half) -> u32 {
         h.writes_depth,
         h.self_illum,
         h.no_keyhole,
+        h.ao,
     ];
     bits.iter().enumerate().fold(0, |all, (at, &on)| all | u32::from(on) << at)
 }

@@ -490,6 +490,21 @@ A write after the call comes too late to be added, and is itself an edit after t
 those stages, and a stage guarded on `CX_SELFILLUM` takes its stock branch under it: Alloy settles a capability only
 when the environment in use defines it.
 
+**Ambient occlusion.** A fragment half also has `float cxAo`, a CX name the stock client does not declare. Write it
+under `#ifdef CX_AO`, the macro defined beside it, not `CX_ALLOY`. Before your `main()` runs, Alloy seeds `cxAo` from
+the material's AO map (`texture11` R, or `1.0` when unbound); after `ApplyStandardShader()` returns, the clamped
+`[0, 1]` value replaces the map AO term in the ambient-only occlusion factor (deferred and forward alike), leaving
+screen-space GTAO and direct light separate (ADR 0061) and `/ao map 0` able to turn it off cleanly. A write after the
+call comes too late. Under an override of `cx_content_f.shd` that predates `CX_AO`, Alloy neither settles the guard
+nor emits `cxAo` wiring, so guarded stages keep their stock branch.
+
+```glsl
+#ifdef CX_AO
+    cxAo = mix(cxAo, layerAo, reveal);
+#endif
+    ApplyStandardShader();
+```
+
 "View space" is world space with the eye at the origin, so `normalize(vPosView)` is the view direction and
 `m_view_inv * vPosView` is the world position, as they are in the engine. The full map is `cx_content_f.glsl`,
 and like every library it is overridable as `cx_content_f.shd`. `cx_constd_f.glsl` is the stand-in for

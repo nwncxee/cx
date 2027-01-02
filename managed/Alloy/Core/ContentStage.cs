@@ -74,6 +74,9 @@ internal static partial class ContentStage
         public bool SelfIllum;
         /// <summary>Does the fragment half switch keyholing off (<c>#define KEYHOLING 0</c>)? Its parts never dissolve.</summary>
         public bool NoKeyhole;
+        /// <summary>Does the fragment half name <see cref="ContentStage.AoName"/> under an environment defining <c>CX_AO</c>?
+        /// Only then does its program seed and apply it, so an older environment override compiles every stage cleanly.</summary>
+        public bool Ao;
         /// <summary>The varyings a vertex half declares of its own, by name: the fragment half reads them as written.</summary>
         public readonly HashSet<string> Outputs = new(StringComparer.Ordinal);
         /// <summary>What the translation could only approximate, one clause each, for the log.</summary>
@@ -84,6 +87,10 @@ internal static partial class ContentStage
     /// <summary>The content environment's self-illumination term: linear light a stage sets ahead of its
     /// <c>ApplyStandardShader()</c>, zeroed before the stage runs and added where the illumination map's is.</summary>
     internal const string SelfIllumName = "cxSelfIllum";
+
+    /// <summary>The content environment's ambient-only occlusion term: seeded from <c>texture11</c> R (1.0 when unbound)
+    /// ahead of the stage and applied after it runs, disabled by <c>/ao map 0</c> (ADR 0061).</summary>
+    internal const string AoName = "cxAo";
 
     /// <summary>The name a stage's own local or parameter <c>FragmentColor</c> takes, so it no longer hides the global.</summary>
     internal const string ShadowName = "cxOwnFragmentColor";

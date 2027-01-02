@@ -522,6 +522,9 @@ void main()
         SpecularColor = sc;
     }
     CxHostMat = vec4(specTexel, roughTexel, envLevel, physical ? 1.0 : 0.0);
+#ifdef CX_CONTENT_AO
+    CxHostAo = orm.r;
+#endif
 #if defined(CX_CONTENT_UNLIT_POST) && defined(CX_DEFERRED)
     vec4 cxUnlitPost = vec4(0.0);
     bool cxHasUnlitPost = false;
@@ -534,6 +537,12 @@ void main()
         float hL2 = dot(vFragmentNormal, vFragmentNormal);
         if (hL2 > 1e-12) N = vFragmentNormal * inversesqrt(hL2);
         pbr = vec3(fSpecularity, fRoughness, fMetallicness);
+#ifdef CX_CONTENT_AO
+        // ADR 0061: ambient-only map/shader AO term; screenAo and direct light stay separate, /ao map 0 turns it off
+        float aoVal = clamp(cxAo, 0.0, 1.0);
+        orm.r = aoVal;
+        occl = screenAo * surfAo * mix(aoVal, 1.0, uAoMapOff);
+#endif
 #ifdef CX_CONTENT_PROGRAM
         // the reflectivity is the stage's to set, as its colour is: the legacy reflection follows what it left
         envLevel = fEnvMapLevel;

@@ -132,6 +132,10 @@ internal static partial class ContentStage
                            + "#elif LIGHTING == 1\n    FragmentColor.a = 1.0;\n#endif\n"
                            + "#ifdef CX_ALLOY\n    FragmentColor.a = clamp(FragmentColor.a, 0.0, 1.0);\n#else\n    FragmentColor.rgb *= 2.0;\n#endif\n"
                            + "    gl_FragColor = FragmentColor;\n}\n",
+        ["cx_fixao"] = "#define SHADER_TYPE 2\n#define LIGHTING 1\n#include \"inc_standard\"\nuniform float aoBlend;\nvoid main()\n{\n"
+                     + "    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n"
+                     + "#ifdef CX_AO\n    cxAo = mix(cxAo, 0.25, aoBlend);\n#endif\n"
+                     + "    ApplyStandardShader();\n    gl_FragColor = FragmentColor;\n}\n",
         ["cx_fixskyinc"] = "#ifndef FIX_SKY_INC\n#define FIX_SKY_INC\n"
                          + "vec3 FixSkySun() { return max(dot(lightAreaDiffuseDirection, vec3(0.0, 0.0, 1.0)), 0.0) * lightAreaDiffuse + lightAreaAmbient; }\n"
                          + "#endif\n",
@@ -393,6 +397,21 @@ internal static partial class ContentStage
                      && other.Host.Contains("#if LIGHTING == 1\n    FragmentColor.a = 1.0;")
                      && other.Host.Contains("FragmentColor.a = clamp(FragmentColor.a, 0.0, 1.0);"),
                      $"#else, #elif and nested CX_ALLOY branches: '{other.RouteNote}' ({other.Refused})");
+        Result ao = Plain("cx_fixao");
+        check.Expect(ao.Refused == null && !ao.ForwardOnly && ao.Ao
+                     && ao.Host.Contains("#define CX_CONTENT_AO 1")
+                     && ao.Host.Contains("    cxAo = CxHostAo;\n    fEnvMapLevel")
+                     && ao.Host.Contains("cxAo = mix(cxAo, 0.25, aoBlend);"),
+                     $"a stage writing cxAo under CX_AO must stay deferred and seed cxAo from CxHostAo ({ao.Refused})");
+        check.Expect(!unguarded.Ao && !unguarded.Host.Contains("CX_CONTENT_AO") && !unguarded.Host.Contains("cxAo = CxHostAo;"),
+                     "a stage that never names cxAo gets CX_CONTENT_AO wiring");
+        const string AoDefine = "#define CX_AO 1\n";
+        string staleAoEnv = AlloyRenderer.ContentEnvFs.Replace(AoDefine, "");
+        Result staleAo = Translate("cx_fixao", true, FixtureText, staleAoEnv, AlloyRenderer.VanillaEnvDefs, "", 8193, 37);
+        check.Expect(staleAoEnv.Length < AlloyRenderer.ContentEnvFs.Length && staleAo.Refused == null && !staleAo.Ao
+                     && !staleAo.Host.Contains("CX_CONTENT_AO") && !staleAo.Host.Contains("cxAo = CxHostAo;")
+                     && staleAo.Host.Contains("#ifdef CX_AO"),
+                     "under an environment override with no CX_AO, a stage guarded on it must not emit cxAo wiring or strip the guard");
         check.Expect(StockShaped(Stock.Vs, false) && StockShaped(Stock.Fs, true) && !StockShaped(Fixture["cx_fixvs"], false)
                      && !StockShaped(Stock.Fs.Replace("#include \"inc_standard\"", "#include \"my_inc\""), true)
                      && !StockShaped(Stock.Fs.Replace("ApplyStandardShader();", "ApplyStandardShader();\n    FragmentColor.r = 1.0;"), true),

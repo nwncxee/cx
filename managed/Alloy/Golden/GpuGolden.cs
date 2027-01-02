@@ -213,6 +213,7 @@ internal static partial class GpuGolden
         RefusedRoomFoundSelfCheck(check, log);
         ContentTintApprovedSelfCheck(vk, check, log);
         ContentSelfIllumSelfCheck(vk, check, log);
+        ContentAoSelfCheck(vk, check, log);
         ContentInlineSelfCheck(vk, check, log);
         RainRingSelfCheck(vk, check, log);
         WeatherImpulseSelfCheck(vk, check, log);

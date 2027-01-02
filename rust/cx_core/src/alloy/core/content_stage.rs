@@ -774,14 +774,15 @@ pub fn ac_map_slot_bits(flat: &[u8]) -> u32 {
     bits
 }
 
-/// Bitmask of `CX_ALLOY` (bit 0) and `CX_SELFILLUM` (bit 1) `#define`d in `defs`.
+/// Bitmask of `CX_ALLOY` (bit 0), `CX_SELFILLUM` (bit 1), and `CX_AO` (bit 2) `#define`d in `defs`.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(mask =>
-    ensures mask <= 3u32,
+    ensures mask <= 7u32,
 ))]
 pub fn ac_defined_cx_mask(defs: &[u8]) -> u32 {
     let n = defs.len();
     let mut has_alloy = false;
     let mut has_selfillum = false;
+    let mut has_ao = false;
     let mut i: usize = 0;
     while i < n {
         #[cfg(verus_keep_ghost)]
@@ -804,6 +805,9 @@ pub fn ac_defined_cx_mask(defs: &[u8]) -> u32 {
         if range_defines_macro(defs, start, i, b"CX_SELFILLUM") {
             has_selfillum = true;
         }
+        if range_defines_macro(defs, start, i, b"CX_AO") {
+            has_ao = true;
+        }
         if i < n {
             i += 1;
         }
@@ -814,6 +818,9 @@ pub fn ac_defined_cx_mask(defs: &[u8]) -> u32 {
     }
     if has_selfillum {
         mask += CX_DEF_SELFILLUM;
+    }
+    if has_ao {
+        mask += CX_DEF_AO;
     }
     mask
 }
@@ -1748,7 +1755,7 @@ pub fn ac_has_live_frag_depth(text: &[u8], flat: &[u8]) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         r.map_slot_bits <= 31u32,
-        !fragment ==> (r.reads_lights == 0 && r.cuts == 0 && r.no_keyhole == 0 && r.self_illum == 0 && r.writes_depth == 0),
+        !fragment ==> (r.reads_lights == 0 && r.cuts == 0 && r.no_keyhole == 0 && r.self_illum == 0 && r.ao == 0 && r.writes_depth == 0),
         sky ==> r.writes_depth == 0,
 ))]
 pub fn ac_stage_facts(text: &[u8], flat: &[u8], fragment: bool, sky: bool) -> StageFacts {
@@ -1797,6 +1804,11 @@ pub fn ac_stage_facts(text: &[u8], flat: &[u8], fragment: bool, sky: bool) -> St
     } else {
         0u8
     };
+    let ao = if fragment && ac_has_ident(flat, b"cxAo") {
+        1u8
+    } else {
+        0u8
+    };
     let writes_depth = if fragment && !sky && ac_has_live_frag_depth(text, flat) {
         1u8
     } else {
@@ -1818,7 +1830,7 @@ pub fn ac_stage_facts(text: &[u8], flat: &[u8], fragment: bool, sky: bool) -> St
         self_illum,
         writes_depth,
         env_stage,
-        _pad0: 0,
+        ao,
         _pad1: 0,
         _pad2: 0,
         map_slot_bits,
@@ -2329,6 +2341,7 @@ fn eval_alloy_if(rest: &str, cx_mask: u32) -> Option<bool> {
     let known = match name {
         "CX_ALLOY" => (cx_mask & CX_DEF_ALLOY) != 0,
         "CX_SELFILLUM" => (cx_mask & CX_DEF_SELFILLUM) != 0,
+        "CX_AO" => (cx_mask & CX_DEF_AO) != 0,
         _ => false,
     };
     if known {
@@ -2346,6 +2359,7 @@ fn eval_alloy_ifdef(word: &str, rest: &str, cx_mask: u32) -> Option<bool> {
     let known = match name {
         "CX_ALLOY" => (cx_mask & CX_DEF_ALLOY) != 0,
         "CX_SELFILLUM" => (cx_mask & CX_DEF_SELFILLUM) != 0,
+        "CX_AO" => (cx_mask & CX_DEF_AO) != 0,
         _ => false,
     };
     if known {
@@ -2355,12 +2369,13 @@ fn eval_alloy_ifdef(word: &str, rest: &str, cx_mask: u32) -> Option<bool> {
     }
 }
 
-/// Settle conditionals on `CX_ALLOY` / `CX_SELFILLUM` (`cx_mask`) as defined.
+/// Settle conditionals on `CX_ALLOY` / `CX_SELFILLUM` / `CX_AO` (`cx_mask`) as defined.
 /// Also settles `#elif [!]defined(CX_*)` when a preceding CX branch was skipped (fixing a C# omission).
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn ac_alloy_branch(text: &str, cx_mask: u32) -> String {
     let has_any = ((cx_mask & CX_DEF_ALLOY) != 0 && text.contains("CX_ALLOY"))
-        || ((cx_mask & CX_DEF_SELFILLUM) != 0 && text.contains("CX_SELFILLUM"));
+        || ((cx_mask & CX_DEF_SELFILLUM) != 0 && text.contains("CX_SELFILLUM"))
+        || ((cx_mask & CX_DEF_AO) != 0 && text.contains("CX_AO"));
     if !has_any {
         return text.to_string();
     }
