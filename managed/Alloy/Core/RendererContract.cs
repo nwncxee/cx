@@ -94,6 +94,13 @@ internal static class RendererContract
            && AlloyLights.FragmentLib.Split("CxGroundShare(N, baked < 0.5)").Length == 3
            && OwnedLitFsMain.Contains("CxGroundShare(N, !baked)");
 
+    /// <summary>...and skin's own light, which takes the place of a part of the grey soft term: where the lamps are walked and where the
+    /// sun is lit, deferred and forward.</summary>
+    private static bool SkinLit
+        => ShaderSource.Get("cx_deferred_cs.glsl").Contains("if (CxSkinOn()) acc += CxSkinLamps(")
+           && ShaderSource.Get("cx_defsun_cs.glsl").Contains("sunSss = CxSkinSun(sunSss, ")
+           && OwnedLitFsMain.Contains("if (CxSkinOn()) point += CxSkinLamps(") && OwnedLitFsMain.Contains("if (CxSkinOn()) sunSss = CxSkinSun(sunSss, ");
+
     /// <summary>The <c>CxPass</c> contract, off-device. <see cref="AlloyRenderer"/>'s <c>Pb*</c> offsets
     /// against a std140 layout computed from the GLSL declaration itself -- a member moved in the file and not
     /// in C# stages every term after it into its neighbour, silently -- then every embedded stage through
@@ -330,7 +337,7 @@ internal static class RendererContract
                   // ambient is flat, so a constant here darkens the shade side of every character for everyone.
                   && AmbientFlat
                   // ...and what the ground sends back up reaches a surface however it is drawn
-                  && BounceWalked
+                  && BounceWalked && SkinLit
                   // ...and the fullbright stage must DECODE for the scene: #132 made the target linear,
                   // so a stage that passed its display-space texel through would be wrong by a gamma
                   // wherever the engine is not drawing beside it.

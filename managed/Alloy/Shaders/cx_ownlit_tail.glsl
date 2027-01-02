@@ -260,9 +260,8 @@
         // a sheen the stage left alone stays the draw record's, which holds it whole
         if (ownSheen != sheenWas) cxGbLayer = CxGbClothPack(ownSheen.rgb, ownSheen.a);
 #endif
-        uint mark = CxGbMark(d.ext1);
-        if (mark == CX_GB_LAYER_SKIN) cxGbLayer = CxGbMarkPack(mark, d.ext1.xyz);
-        if (strand.strength > 0.0) cxGbLayer = CxGbStrandPack(CxGbNormalPack(g.N), strand);   // strands go before skin, and skin before cloth
+        if (cxKind == CX_GB_LAYER_SKIN) cxGbLayer = CxGbMarkPack(cxKind, cxKindOwn);
+        else if (strand.strength > 0.0) cxGbLayer = CxGbStrandPack(CxGbNormalPack(g.N), strand);
 #endif
         CxGbufWrite(g);
     }

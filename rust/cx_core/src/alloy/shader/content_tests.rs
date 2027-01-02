@@ -63,6 +63,8 @@ fn a_stage_says_which_layers_it_sets() {
     let strand = half_in(ENV, "    cxStrandSecond = 1.0;\n", "");
     assert!(strand.host.contains("#define CX_CONTENT_STRAND 1\n") && strand.kinds() == kind::bit(kind::STRAND), "{}", strand.host);
     assert!(!strand.host.contains("CX_CONTENT_SHEEN") && !strand.host.contains("CX_CONTENT_COAT"), "{}", strand.host);
+    let skin = half_in("float cxSkin;\nfloat cxThinness;\n#define CX_SKIN 1\n", "#ifdef CX_SKIN\n    cxSkin = 1.0;\n#endif\n", "");
+    assert!(skin.host.contains("#define CX_CONTENT_SKIN 1\n") && skin.kinds() == kind::bit(kind::SKIN) && !skin.forward_only(), "{}", skin.host);
     for (env, ahead) in [("", SET), (ENV, "")] {
         let h = half_in(env, ahead, "");
         assert!(h.caps == 0 && h.kinds() == 0 && !h.host.contains("CX_CONTENT_SHEEN"), "{}", h.host);

@@ -47,12 +47,26 @@
     }
 #endif
     cxCoat = 0.0; cxCoatRough = 0.0;
+#ifdef CX_KIND_LIGHT
+    // what the pixel is: its material's mark, or the stage's own word. One kind, a strand over skin over cloth
+#ifdef CX_CONTENT_SKIN
+    cxKindOwn = clamp(vec3(cxSkin, cxSkinSoftness, cxThinness), 0.0, 1.0);
+#else
+    cxKindOwn = CxGbMark(d.ext1) == CX_GB_LAYER_SKIN ? d.ext1.xyz : vec3(0.0);
+#endif
+    cxKind = strand.strength > 0.0 ? CX_GB_LAYER_STRAND : cxKindOwn.x > 0.0 ? CX_GB_LAYER_SKIN : CX_GB_LAYER_NONE;
+    if (CxSkinOn()) cxLeak = 1.0 - cxKindOwn.x;
+#endif
 #ifdef CX_GLASS
     cxSheen = vec3(0.0); cxSheenRough = 0.0;   // glass has neither layer: their words of the record are its own
 #elif defined(CX_CONTENT_SHEEN)
     vec4 ownSheen = clamp(vec4(cxSheenColor, cxSheenRoughness), 0.0, 1.0);
-    if (d.ext1.w > 1.0) ownSheen = sheenWas;   // a pixel is one kind: one marked as skin or a strand is not cloth as well
+#ifdef CX_KIND_LIGHT
+    if (cxKind != CX_GB_LAYER_NONE) ownSheen = vec4(0.0);
+#endif
     CxSheenOf(ownSheen, cxSheen, cxSheenRough);
+#elif defined(CX_CONTENT_SKIN) && defined(CX_KIND_LIGHT)
+    CxSheenOf(cxKind != CX_GB_LAYER_NONE ? vec4(0.0) : d.ext1, cxSheen, cxSheenRough);
 #else
     CxSheenOf(d.ext1, cxSheen, cxSheenRough);
 #endif
@@ -115,6 +129,9 @@
 #else
     vec3 sun = CxSunLight(N, sunVis, sunFade, sunSpec);
     vec3 sunSss = uAreaDiffuse * (sunVis * max(dot(N, uAreaDir) + uSss.x, 0.0) * uSss.y);
+#ifdef CX_KIND_LIGHT
+    if (CxSkinOn()) sunSss = CxSkinSun(sunSss, vWorld, N, dot(N, uAreaDir), sunVis);
+#endif
 #endif
     vec3 pointSpec;
     // #308 follow-up: 1 on a creature fragment (skinmesh, or the dangly marker in feat.w) -- the
@@ -166,6 +183,9 @@
         point = CxClusteredLightLm(vWorld, N, V, vDepth, onMover, rough, spec, baked ? 1.0 : 0.0, CxLmTexelWorld(chart.rec),
                                    baked ? CxLightmapMover(chart.rec, vChart) : vec4(0.0), chart.pick, pointSpec, lmSub);
         point -= cxAmbWalk;   // the ambient class joins `ambient` below, as stock's AmbientLight does
+#ifdef CX_KIND_LIGHT
+        if (CxSkinOn()) point += CxSkinLamps(vWorld, N, vDepth, onMover, baked ? 1.0 : 0.0);
+#endif
     }
 #endif
     vec3 lm = vec3(0.0);

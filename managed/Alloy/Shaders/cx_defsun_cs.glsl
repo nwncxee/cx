@@ -9,6 +9,7 @@ layout(local_size_x = 16, local_size_y = 16) in;
 #define CX_LIT_MATERIAL 1
 #define CX_STRANDS_LIT 1
 #define CX_SUN_SOFT 1
+#define CX_KIND_LIGHT 1
 
 vec2 cxPixel;
 #define CX_PIXEL cxPixel
@@ -23,6 +24,7 @@ vec2 cxPixel;
 #include "cx_localshadow.glsl"
 #include "cx_sunshadow.glsl"
 #include "cx_lightfrag.glsl"
+#include "cx_skinsun.glsl"
 #include "cx_material.glsl"
 #include "cx_defblk.glsl"
 #include "cx_defface.glsl"
@@ -57,11 +59,15 @@ void main()
     float sunRaw = clamp(sunDot, 0.0, 1.0);
     float sunNdl = CxWrap(sunDot, uWrapN);
     float sunGate = CxSunShadowGate(sunNdl, sunDot, uSss, 0.0);
-    if (!(sunGate > 0.0)) return;
+    uint g3 = uLayers.x != 0 ? texelFetch(uGb3, p, 0).r : 0u;
+    if (uLayers.y != 0) cxKind = CxGbMarkOf(g3, cxKindOwn);
+    bool skin = CxSkinOn();   // its red and what comes through a thin part lie outside the gate, with a lookup of their own
+    if (!(sunGate > 0.0) && !skin) return;
 
     cxShadowNg = CxPlaneNormal(CxDefFace(uGbDepth, p, ndcZ, worldPos), g.N);
+    cxRecvShadow = (g.flags & CX_GB_NOSHADOW) != 0u ? 0.0 : 1.0;
     float sunVis = (g.flags & CX_GB_NOSHADOW) != 0u ? 1.0 : CxSunShadow(worldPos, g.N, sunGate, sunRaw);
-    if (!(sunVis > 0.0)) return;
+    if (!(sunVis > 0.0) && !skin) return;
 
     CxGbufFade(texelFetch(uGb2, p, 0).r, g);
     cxSurfFade = g.surfFade;
@@ -69,6 +75,7 @@ void main()
 
     vec3 sun = uAreaDiffuse * (sunNdl * sunVis * sunFade);
     vec3 sunSss = uAreaDiffuse * (sunVis * max(sunDot + uSss.x, 0.0) * uSss.y);
+    if (skin) sunSss = CxSkinSun(sunSss, worldPos, g.N, sunDot, sunVis);
     vec3 sunSpecIn = uAreaDiffuse * (CxWrap(sunDot, 0.0) * sunVis * sunFade);
 
     vec3 sunSpec = vec3(0.0);
@@ -78,11 +85,9 @@ void main()
         cxModern = (g.flags & CX_GB_STOCKLOBE) != 0u ? 0.0 : 1.0;
         cxFresnel = g.fresnel;
         vec4 sheen = uDraw[g.slot].ext1;
-        uint g3 = CX_GB_LAYER_NONE;
         vec3 tint = vec3(0.0);
         if (uLayers.x != 0)
         {
-            g3 = texelFetch(uGb3, p, 0).r;
             sheen = CxGbClothOf(g3, sheen);
             tint = CxGbStrandTint(g3, g.spec, g.specC);   // before g.specC is read as the pixel's F0
         }

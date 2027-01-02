@@ -8,10 +8,10 @@ using CX.Graphics.Rhi;
 namespace CX.Alloy;
 
 /// <summary>
-/// A content stage that sets a sheen and a clear coat on the left half of its surfaces (<c>CX_LAYERS</c>), over the world golden's
-/// scene, dry and in the rain, through its G-buffer program and through a forward one. Oracle: the same stage without those lines,
-/// whose material declares the same two layers for the left half, and none for the right. The walk, which lights the G-buffer
-/// afterwards, is asked the same over a scene of its own.
+/// A content stage that sets a sheen and a clear coat on the left half of its surfaces (<c>CX_LAYERS</c>), and one that makes that half
+/// skin (<c>CX_SKIN</c>), over the world golden's scene, dry and in the rain, through a G-buffer program and through a forward one.
+/// Oracle: the same stage without those lines, whose material declares the same for the left half, and nothing for the right. The
+/// walk, which lights the G-buffer afterwards, is asked the same over a scene of its own.
 /// </summary>
 internal static partial class GpuGolden
 {
@@ -21,11 +21,23 @@ internal static partial class GpuGolden
     private static readonly Vector4 LayerSheen = new(625f / 961f, 100f / 961f, 16f / 961f, 89f / 127f);
     private static readonly Vector2 LayerCoat = new(0.8f, 0.2f);
 
-    /// <summary>A stage: with the layers or bare, and lit deferred or, for an edit of the lit colour, forward alone. Each darkens its
-    /// surface, or the bare one would be the stock pair, which Alloy draws with no program of its own.</summary>
-    private static string LayerStage(bool sets, bool forward)
+    /// <summary>What a stage of this golden sets for the left half of its surfaces.</summary>
+    private enum LayerSets { Nothing, Cloth, Skin }
+
+    private static readonly LayerSets[] LayerKinds = [LayerSets.Nothing, LayerSets.Cloth, LayerSets.Skin];
+
+    /// <summary>A stage: with layers, with skin or bare, and lit deferred or, for an edit of the lit colour, forward alone. Each darkens
+    /// its surface, or the bare one would be the stock pair, which Alloy draws with no program of its own.</summary>
+    private static string LayerStage(LayerSets sets, bool forward)
         => "#define SHADER_TYPE 2\n#define LIGHTING 1\n#include \"inc_standard\"\nvoid main()\n{\n    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n"
-         + (sets ? FormattableString.Invariant($"""
+         + (sets == LayerSets.Skin ? FormattableString.Invariant($"""
+            #ifdef CX_SKIN
+                cxSkin = vTexCoords.x < 0.5 ? {MarkOwn.X:R} : 0.0;
+                cxSkinSoftness = {MarkOwn.Y:R};
+                cxThinness = {MarkOwn.Z:R};
+            #endif
+
+            """) : sets == LayerSets.Cloth ? FormattableString.Invariant($"""
             #ifdef CX_LAYERS
                 if (vTexCoords.x < 0.5)
                 {"{"}
@@ -43,20 +55,20 @@ internal static partial class GpuGolden
     {
         LayeredWalk(vk, check, log);
         object had = ContentPrograms.TakeForCheck();
-        var pairs = new Dictionary<(bool Sets, bool Forward), int>();
+        var pairs = new Dictionary<(LayerSets Sets, bool Forward), int>();
         try
         {
             string? Text(string name)
             {
                 if (name == LayerStageVs) return ContentStage.Stock.Vs;
-                foreach (bool sets in (ReadOnlySpan<bool>)[false, true])
+                foreach (LayerSets sets in LayerKinds)
                     foreach (bool forward in (ReadOnlySpan<bool>)[false, true])
                         if (name == LayerStageFs(sets, forward)) return LayerStage(sets, forward);
                 return null;
             }
             bool built = HostedFixture.Over(Text, () =>
             {
-                foreach (bool sets in (ReadOnlySpan<bool>)[false, true])
+                foreach (LayerSets sets in LayerKinds)
                     foreach (bool forward in (ReadOnlySpan<bool>)[false, true])
                     {
                         string mtr = $"customshadervs {LayerStageVs}\ncustomshaderfs {LayerStageFs(sets, forward)}\n";
@@ -65,13 +77,14 @@ internal static partial class GpuGolden
                         ContentPrograms.Want(feat);
                     }
                 ContentPrograms.EnsureWanted();
-                foreach (((bool _, bool forward), int feat) in pairs)
+                foreach (((LayerSets _, bool forward), int feat) in pairs)
                     if (forward ? !ContentPrograms.IsForwardOnly(feat) : !ContentPrograms.HasDeferred(feat)) return false;
                 return true;
             });
-            check.Expect(built, "content layers: each of the four stages has the program it asks for");
-            check.Expect(ContentPrograms.Kinds(pairs[(true, false)]) == SurfaceKind.Cloth && ContentPrograms.Kinds(pairs[(false, false)]) == 0
-                         && ContentPrograms.Kinds(pairs[(true, true)]) == 0,
+            check.Expect(built, "content layers: each of the six stages has the program it asks for");
+            check.Expect(ContentPrograms.Kinds(pairs[(LayerSets.Cloth, false)]) == SurfaceKind.Cloth && ContentPrograms.Kinds(pairs[(LayerSets.Skin, false)]) == SurfaceKind.Skin
+                         && ContentPrograms.Kinds(pairs[(LayerSets.Nothing, false)]) == 0
+                         && ContentPrograms.Kinds(pairs[(LayerSets.Cloth, true)]) == 0 && ContentPrograms.Kinds(pairs[(LayerSets.Skin, true)]) == 0,
                          "content layers: a frame keeps the G-buffer's last target for a pair that fills it, and for no other");
             if (built) LayeredWorld(vk, check, log, pairs);
         }
@@ -82,19 +95,27 @@ internal static partial class GpuGolden
         }
     }
 
-    private static string LayerStageFs(bool sets, bool forward) => $"cx_sc_lay{(sets ? 1 : 0)}{(forward ? 1 : 0)}_fs";
+    private static string LayerStageFs(LayerSets sets, bool forward) => $"cx_sc_lay{(int)sets}{(forward ? 1 : 0)}_fs";
 
-    private static void LayeredWorld(VkBackend vk, Checker check, ExtenderLog log, Dictionary<(bool Sets, bool Forward), int> pairs)
+    private static void LayeredWorld(VkBackend vk, Checker check, ExtenderLog log, Dictionary<(LayerSets Sets, bool Forward), int> pairs)
     {
         var shots = new List<WorldFixtureShot>();
-        var asks = new List<(string Name, bool Forward, int At)>();
+        var asks = new List<(string Name, bool Forward, uint Kind, int At)>();
         foreach (bool forward in (ReadOnlySpan<bool>)[false, true])
             foreach (Surfaces lies in (ReadOnlySpan<Surfaces>)[Surfaces.Dry, Surfaces.Rain])
             {
-                var bare = new WorldFixtureShot { Prog = ProgId.LitDeferredNoSun, Feat = pairs[(false, forward)], Weather = CutLies(lies) };
-                asks.Add(($"{(forward ? "forward" : "deferred")} in {lies}", forward, shots.Count));
-                shots.AddRange([bare with { Feat = pairs[(true, forward)] }, bare with { Coat = LayerCoat, Sheen = LayerSheen }, bare]);
+                string how = $"{(forward ? "forward" : "deferred")} in {lies}";
+                var bare = new WorldFixtureShot { Prog = ProgId.LitDeferredNoSun, Feat = pairs[(LayerSets.Nothing, forward)], Weather = CutLies(lies) };
+                asks.Add((how, forward, 1u, shots.Count));
+                shots.AddRange([bare with { Feat = pairs[(LayerSets.Cloth, forward)] }, bare with { Coat = LayerCoat, Sheen = LayerSheen }, bare]);
+                bare = bare with { Prog = ProgId.LitDeferred, Sun = LowSun };   // the G-buffer program that lights the sun itself: skin changes that light
+                asks.Add(($"skin, {how}", forward, 2u, shots.Count));
+                shots.AddRange([bare with { Feat = pairs[(LayerSets.Skin, forward)] }, bare with { Sheen = new Vector4(MarkOwn, 2.5f) }, bare]);
             }
+        // a material marked as skin of no strength, under the same program
+        int unskinned = shots.Count;
+        WorldFixtureShot sunlit = new() { Prog = ProgId.LitDeferred, Sun = LowSun };
+        shots.AddRange([sunlit, sunlit with { Sheen = new Vector4(0f, MarkOwn.Y, MarkOwn.Z, 2f) }]);
         int unmarked = shots.Count;
         WorldFixtureShot stock = new() { Prog = ProgId.LitDeferredNoSun };
         shots.Add(stock);
@@ -103,7 +124,8 @@ internal static partial class GpuGolden
         check.Expect(rs != null, $"content layers: the fixture recorded ({why})");
         if (rs == null) return;
         MarkedWorld(check, rs[unmarked]!, [rs[unmarked + 1]!, rs[unmarked + 2]!]);
-        foreach ((string name, bool forward, int at) in asks)
+        check.Expect(rs[unskinned]!.Hdr.AsSpan().SequenceEqual(rs[unskinned + 1]!.Hdr), "content layers: skin of strength 0 is the unmarked surface, to the bit");
+        foreach ((string name, bool forward, uint kind, int at) in asks)
         {
             (AlloyRenderer.WorldFixtureFrame set, AlloyRenderer.WorldFixtureFrame all, AlloyRenderer.WorldFixtureFrame none) = (rs[at]!, rs[at + 1]!, rs[at + 2]!);
             int seen = 0, off = 0, lanes = 0, kinds = 0, shows = 0, first = -1;
@@ -120,14 +142,18 @@ internal static partial class GpuGolden
                 if (forward) continue;
                 // the record's layers are in no word of the G-buffer but the coat's; the stage's sheen is, and only on its half
                 if (set.Lanes[i] with { G3 = 0 } != want.Lanes[i] with { G3 = 0 } || (set.Lanes[i].G3 & 255u) != (want.Lanes[i].G3 & 255u)) lanes++;
-                if ((set.Lanes[i].G3 >> 8 & 3u) != (half == 0 && set.Lanes[i].G0X != 0 ? 1u : 0u)) kinds++;
+                if ((set.Lanes[i].G3 >> 8 & 3u) != (half == 0 && set.Lanes[i].G0X != 0 ? kind : 0u)) kinds++;
+                if (kind == 2 && half == 0 && set.Lanes[i].G3 != all.Lanes[i].G3) kinds++;   // a marked material's word holds the numbers as well
             }
             log.Info($"GpuGolden: content layers {name}: {seen} pixels, {shows} show a layer, {off} differ from the material that declares it");
             check.Expect(seen > 1000 && shows > 200, $"content layers: {name}: the layers show ({shows} of {seen} pixels)");
-            check.Expect(off == 0, $"content layers: {name}: one half is the coated cloth and the other the bare one ({off} of {seen} pixels are not; first at {first})");
+            check.Expect(off == 0, $"content layers: {name}: one half is the material that declares it and the other the bare one ({off} of {seen} pixels are not; first at {first})");
             check.Expect(lanes == 0 && kinds == 0, $"content layers: {name}: the G-buffer holds them ({lanes} pixels of other lanes, {kinds} of the wrong kind)");
         }
     }
+
+    /// <summary>A sun that stands a tenth over the surfaces, which face up: where skin's light and the grey one are furthest apart.</summary>
+    private static readonly Vector3 LowSun = Vector3.Normalize(new(1f, 0f, 0.1f));
 
     /// <summary>A mark's three numbers: 127ths, as the G-buffer's word holds them.</summary>
     private static readonly Vector3 MarkOwn = new(1f, 32f / 127f, 101f / 127f);
@@ -206,6 +232,39 @@ internal static partial class GpuGolden
                 if ((i & 3) != 3 && !DwNear(marked[i], i / 4 % DwW < DwW / 2 ? unsheened[i] : bare[i])) wrong++;
             check.Expect(wrong == 0, $"{What}: pixels marked {mark:F0} have no sheen, and their neighbours keep theirs ({wrong} channels off)");
         }
+        SkinWalk(vk, check, log, strength =>
+        {
+            DeferredRigScene sc = strength is { } s ? Scene(plain, [no, new Vector4(s, 0.5f, 0.5f, 2f)]) : Scene(new Vector4(0f, 0f, 0f, -1f), []);
+            // bright lamps close behind the wall, by the frame's left edge: the wall has turned from them, and they outdo those before it
+            sc.Lights = [.. sc.Lights, -4.5f, 1f, -0.6f, 2.5f, 8f, 8f, 8f, -1f, -4.5f, 3f, -0.6f, 2.5f, 8f, 8f, 8f, -1f];
+            return sc;
+        });
+    }
+
+    /// <summary>The same scene with its left half as skin. Oracle: the half unmarked and without a sheen (a strength of null), from which
+    /// the light moves in proportion to the strength; and red, which reaches further round than blue, so that it gains where a surface
+    /// has turned from its lamps and loses where it faces them.</summary>
+    private static void SkinWalk(VkBackend vk, Checker check, ExtenderLog log, Func<float?, DeferredRigScene> scene)
+    {
+        const string What = "content layers: the walk over skin";
+        if (DwFrame(vk, check, log, scene(null), What) is not { } bare || DwFrame(vk, check, log, scene(64f / 127f), What) is not { } some || DwFrame(vk, check, log, scene(1f), What) is not { } whole) return;
+        int off = 0, moved = 0, redder = 0, bluer = 0;
+        for (int i = 0; i < whole.Length; i += 4)
+        {
+            if (i / 4 % DwW >= DwW / 2) continue;
+            for (int k = 0; k < 3; k++)
+            {
+                float want = bare[i + k] + (whole[i + k] - bare[i + k]) * (64f / 127f);
+                if (MathF.Abs(some[i + k] - want) > 2f * (DwRel * MathF.Max(MathF.Abs(some[i + k]), MathF.Abs(want)) + DwAbs)) off++;
+            }
+            float red = whole[i] - bare[i], blue = whole[i + 2] - bare[i + 2];
+            if (MathF.Abs(red) + MathF.Abs(blue) > 0.01f) moved++;
+            if (red > 0.01f && red > blue) redder++;
+            if (red < -0.01f && red < blue) bluer++;
+        }
+        log.Info($"GpuGolden: {What}: {moved} pixels lit otherwise, {redder} of them redder and {bluer} bluer, {off} channels off the strength's share");
+        check.Expect(moved > 500 && redder > 100 && bluer > 50, $"{What}: red goes round the terminator and is taken from the lit side ({moved} pixels lit otherwise, {redder} redder, {bluer} bluer)");
+        check.Expect(off == 0, $"{What}: half the strength is half the way ({off} channels off)");
     }
 
     private static bool DwNear(float a, float b) => MathF.Abs(a - b) <= DwRel * MathF.Max(MathF.Abs(a), MathF.Abs(b)) + DwAbs;

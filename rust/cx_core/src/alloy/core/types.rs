@@ -84,6 +84,7 @@ pub const CX_CAPS: &[CxCap] = &[
         seed: "",
         kind: kind::STRAND,
     },
+    CxCap { name: "CX_SKIN", globals: &["cxSkin", "cxSkinSoftness", "cxThinness"], define: "SKIN", seed: "", kind: kind::SKIN },
 ];
 
 /// The bits of [`CX_CAPS`]' first rows, which code names.

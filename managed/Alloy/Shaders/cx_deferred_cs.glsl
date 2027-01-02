@@ -1164,6 +1164,7 @@ void main()
                 tint = CxGbStrandTint(g3, g.spec, g.specC);   // before g.specC is read as the pixel's F0
 #ifdef CX_KIND_LIGHT
                 cxKind = CxGbMarkOf(g3, cxKindOwn);
+                if (CxSkinOn()) cxLeak = 1.0 - cxKindOwn.x;
 #endif
             }
             cxSpecScale = CxSpecScaleOf(g.specC, max(dot(g.N, V), 0.0), g.rough, g.coat);
@@ -1225,6 +1226,9 @@ void main()
                 ? CxClusteredLightLmCached(worldPos, g.N, V, viewDepth, onMover, g.rough, g.spec, baked, spec, lmSub)
                 : CxClusteredLightLm(worldPos, g.N, V, viewDepth, onMover, g.rough, g.spec, baked,
                                      g.lmTexel, g.lmMover, g.lmPick, spec, lmSub);
+#ifdef CX_KIND_LIGHT
+            if (CxSkinOn()) acc += CxSkinLamps(worldPos, g.N, viewDepth, onMover, baked);
+#endif
             walking = true;
             walked = cxWalkN;
             vec3 vol = CxLightVolume(worldPos);

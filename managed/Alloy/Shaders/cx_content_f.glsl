@@ -248,6 +248,12 @@ float cxStrandRoughness = 0.35;
 float cxStrandAngle = 0.0;
 float cxStrandSecond = 0.0;
 #define CX_STRANDS 1
+// ...and how much of a pixel is skin, under #ifdef CX_SKIN ahead of the same call: 0 none of it to 1, how far light spreads in
+// it, and how thin the part is there, which lets a light behind it through. They start as the .mtr's too, and a GUI part has none.
+float cxSkin = 0.0;
+float cxSkinSoftness = 0.5;
+float cxThinness = 0.0;
+#define CX_SKIN 1
 
 // ---- helpers the macros above use
 int CxConBound(int bit) { return (int(uDraw[vDraw].pbr.w) & bit) != 0 ? 1 : 0; }

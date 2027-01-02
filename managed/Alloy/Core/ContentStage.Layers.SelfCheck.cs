@@ -9,9 +9,10 @@ internal static partial class ContentStage
     /// what of a stage that sets one, or none. <paramref name="none"/> is a stage that sets none.</summary>
     private static void LayersCheck(Checker check, Result none)
     {
-        const string Name = "cx_fixlayers", Define = "#define CX_LAYERS 1\n", Sheen = "#define CX_CONTENT_SHEEN 1\n", Coat = "#define CX_CONTENT_COAT 1\n";
-        Result On(string env, string? text = null)
-            => Translate(Name, true, n => n == Name && text != null ? text : FixtureText(n), env, AlloyRenderer.VanillaEnvDefs, "", 8193, 37);
+        const string Name = "cx_fixlayers", Define = "#define CX_LAYERS 1\n", Sheen = "#define CX_CONTENT_SHEEN 1\n", Coat = "#define CX_CONTENT_COAT 1\n",
+                     Skin = "#define CX_CONTENT_SKIN 1\n";
+        Result On(string env, string? text = null, string name = Name)
+            => Translate(name, true, n => n == name && text != null ? text : FixtureText(n), env, AlloyRenderer.VanillaEnvDefs, "", 8193, 37);
         string env = AlloyRenderer.ContentEnvFs;
         Result both = On(env);
         check.Expect(both.Refused == null && !both.ForwardOnly && both.Kinds == SurfaceKind.Cloth && both.PastSurface && !both.SelfIllum
@@ -22,7 +23,11 @@ internal static partial class ContentStage
         Result coat = On(env, text.Replace("        cxSheenColor = vec3(1.0, 0.25, 0.0);\n        cxSheenRoughness = 0.5;\n", ""));
         check.Expect(coat.Refused == null && coat.PastSurface && coat.Kinds == 0 && coat.Host.Contains(Coat) && !coat.Host.Contains(Sheen),
                      $"a stage that sets a coat alone makes a frame keep the target that only a sheen needs ({coat.Refused})");
-        check.Expect(none.Kinds == 0 && !none.Host.Contains(Sheen) && !none.Host.Contains(Coat), "a stage that names no layer has its program read one");
+        check.Expect(none.Kinds == 0 && !none.Host.Contains(Sheen) && !none.Host.Contains(Coat) && !none.Host.Contains(Skin), "a stage that names no layer has its program read one");
+        Result skin = On(env, name: "cx_fixskin");
+        check.Expect(skin.Refused == null && !skin.ForwardOnly && skin.PastSurface && skin.Kinds == SurfaceKind.Skin && skin.Host.Contains(Skin)
+                     && !skin.Host.Contains(Sheen) && !skin.Host.Contains("FragmentColor.rgb *= 0.5;"),
+                     $"a stage that sets skin under CX_SKIN does not draw it deferred as skin, or takes its stock branch too ({skin.Refused})");
         int at = env.IndexOf("vec3 cxSheenColor", StringComparison.Ordinal), end = env.IndexOf(Define, StringComparison.Ordinal);
         check.Expect(at >= 0 && end > at, "the content environment lost its layers, or the macro that says it has them");
         if (at < 0 || end < at) return;

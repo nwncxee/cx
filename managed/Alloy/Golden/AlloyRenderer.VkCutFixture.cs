@@ -31,7 +31,7 @@ internal sealed record WorldFixtureShot(bool Indirect = false)
     /// where a material declares neither. Past 2 the sheen's last number marks them as skin and past 3 as strands.</summary>
     public Vector2 Coat { get; init; } = new(0f, -1f);
     public Vector4 Sheen { get; init; } = new(0f, 0f, 0f, -1f);
-    /// <summary>The way to a white sun, zero for a frame without one.</summary>
+    /// <summary>The way to a white sun that casts no shadow, zero for a frame without one.</summary>
     public Vector3 Sun { get; init; }
 }
 

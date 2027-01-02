@@ -6,6 +6,9 @@
 #endif
 #define CX_SUN_SOFT 1   // CX-49: the LIT surface is the one sun receiver that takes the blocker search + disc
 #define CX_SKY_VIEW 1   // CX-290: ...and the one that scales the area ambient by the sky its point can see
+#if !defined(CX_GLOW_WRITE) && !defined(CX_GLASS) && !defined(CX_OIT_FOLIAGE) && !defined(CX_DEPTH_ONLY) && !defined(CX_DECAL_WRITE)
+#define CX_KIND_LIGHT 1   // a pixel may be skin or a strand of hair (cx_lightfrag's cxKind), with a light of its own
+#endif
 in vec2 vUV;
 in vec3 vWorld;
 in vec3 vNrm;

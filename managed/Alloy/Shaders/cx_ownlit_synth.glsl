@@ -538,6 +538,10 @@ void main()
         cxStrandStrength = d.ext1.x; cxStrandRoughness = d.ext1.y; cxStrandAngle = d.ext1.z * 360.0; cxStrandSecond = d.ext1.w - 3.0;
     }
 #endif
+#if defined(CX_CONTENT_SKIN) && !defined(CX_GLASS)
+    bool skinWas = CxGbMark(d.ext1) == CX_GB_LAYER_SKIN;
+    cxSkin = skinWas ? d.ext1.x : 0.0; cxSkinSoftness = skinWas ? d.ext1.y : 0.5; cxThinness = skinWas ? d.ext1.z : 0.0;
+#endif
 #if defined(CX_CONTENT_COAT) && !defined(CX_GLASS)
     cxClearcoat = CxPaneCoat(d.ext0.z, cxPaneTexel, slots, uv, tapDx, tapDy);
     cxClearcoatRoughness = d.ext0.w >= 0.0 ? d.ext0.w : CX_COAT_ROUGH_DEFAULT;

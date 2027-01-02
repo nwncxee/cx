@@ -102,9 +102,18 @@ float CxWrap(float ndl, float w)
 }
 
 #ifdef CX_KIND_LIGHT
-/// What the pixel is marked as, cx_gbuf's CX_GB_LAYER_SKIN or _STRAND, and that kind's own three numbers, 0 to 1. 0 = neither.
+/// What the pixel is marked as, cx_gbuf's CX_GB_LAYER_SKIN or _STRAND; 0 = neither. And skin's own three numbers, 0 to 1, which
+/// say nothing on a pixel of any other kind: ask CxSkinOn first.
 uint cxKind = 0u;
 vec3 cxKindOwn = vec3(0.0);
+/// The share of the grey soft term (uSss) the walk adds: skin has its own in place of the rest (CxSkinLamps).
+float cxLeak = 1.0;
+#ifndef CX_SHADOW_SOURCE
+/// The lights the walk tapped a cube for and what each answered, distance fade and all; cxWalkAll where it tapped every one.
+ivec2 cxWalkSlot = ivec2(-1);
+vec2 cxWalkSh = vec2(1.0);
+bool cxWalkAll = false;
+#endif
 #endif
 
 // 1 - the part's own opacity (rot.w), never the texel's: what inc_lighting.shd:305-319 lets through from behind
@@ -419,7 +428,11 @@ float CxGroundShare(vec3 N, bool on) { float g = on ? uBounce * (0.5 - 0.5 * N.z
 vec3 CxPointDiffuse(vec3 c, float att, float ndlRaw, float ndl)
 {
     // the leak is the second of light.fullmodel's three refinements (cxLod; 1 everywhere but the walk's tail)
+#ifdef CX_KIND_LIGHT
+    return c * (att * ndl) + c * (att * max(ndlRaw + uSss.x, 0.0) * uSss.y * cxLod) * cxLeak;
+#else
     return c * (att * ndl) + c * (att * max(ndlRaw + uSss.x, 0.0) * uSss.y * cxLod);
+#endif
 }
 
 // #674: a static light's record carries its cube slot PLUS this when it is in the lightmap pages
@@ -888,6 +901,9 @@ vec3 CxClusteredLightLm(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float on
     {
         float sh = mix(1.0, CxLocalShadowQ(aSlot, worldPos, N, aNdl, onMover, viewDepth, false), dfade);
         acc += aLit * mix(uLocalFloor, 1.0, sh); spec += aSpc * sh;
+#ifdef CX_KIND_LIGHT
+        cxWalkSlot.x = aSlot; cxWalkSh.x = sh;
+#endif
     }
     // a creature that fades is rigid parts as well as skin, so onMover would light its head and not its back
     float gnd = CxGroundShare(N, baked < 0.5);
@@ -929,6 +945,9 @@ vec3 CxClusteredLightLm(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float on
     // CX-188 budget: this walk's TWO named slots are its structural ceiling, so shadow.perpixel can only ever
     // tighten the cap here -- the deferred record is where a budget of four lives.
     int capN = min(int(min(uLocalSoft.w, float(CX_CAP_MAX))), CxShadowBudget(CX_CAP_MAX));
+#if defined(CX_KIND_LIGHT) && !defined(CX_SHADOW_SOURCE)
+    cxWalkAll = capN <= 0;
+#endif
     // shadow.cubedist: a far fragment pays no cube fetch at all (the old pipeline's distance cut), the
     // last quarter fades so the cut has no edge; uLocalPcss.w = 0 is every fragment
     float dfade = (uLocalPcss.w > 0.0 ? 1.0 - smoothstep(uLocalPcss.w * 0.75, uLocalPcss.w, viewDepth) : 1.0) * cxRecvShadow;
@@ -1161,11 +1180,17 @@ vec3 CxClusteredLightLm(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float on
     {
         float sh = mix(1.0, CxLocalShadow(aSlot, worldPos, N, aNdl, onMover, viewDepth), dfade);
         acc += aLit * mix(uLocalFloor, 1.0, sh); spec += aSpc * sh;
+#ifdef CX_KIND_LIGHT
+        cxWalkSlot.x = aSlot; cxWalkSh.x = sh;
+#endif
     }
     if (bSlot >= 0)
     {
         float sh = mix(1.0, CxLocalShadow(bSlot, worldPos, N, bNdl, onMover, viewDepth), dfade);
         acc += bLit * mix(uLocalFloor, 1.0, sh); spec += bSpc * sh;
+#ifdef CX_KIND_LIGHT
+        cxWalkSlot.y = bSlot; cxWalkSh.y = sh;
+#endif
     }
 #endif
 #ifndef CX_NO_HOT
@@ -1198,6 +1223,24 @@ vec3 CxClusteredLightLm(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float on
     cxAmbWalk *= uDayDim;
     return acc * uDayDim;
 }
+#endif
+#ifdef CX_KIND_LIGHT
+/// The brightest light of the surface's list at the point, which light.relevance and light.fullmodel weigh the others against.
+float CxListBrightest(uint cl, vec3 worldPos)
+{
+    float top = 0.0;
+#ifdef CX_CLUSTER_FRAG
+    if (uBounds > 0.5)
+    {
+        for (uint k = 0u, e = CxListLiveCand(cl); k < e; k++) top = max(top, CxLightImportance(CxListIdx(cl, k), worldPos));
+        for (uint k = CxListLive(cl), e = CxListColdCand(cl); k < e; k++) top = max(top, CxLightImportance(CxListIdx(cl, k), worldPos));
+        return top;
+    }
+#endif
+    for (uint k = 0u, n = CxListN(cl); k < n; k++) top = max(top, CxLightImportance(CxListIdx(cl, k), worldPos));
+    return top;
+}
+#include "cx_skin.glsl"
 #endif
 // The pre-#674 signature: an unbaked receiver, every light live.
 vec3 CxClusteredLight(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float onMover,

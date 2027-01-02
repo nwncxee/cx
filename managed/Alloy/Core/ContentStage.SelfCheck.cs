@@ -127,6 +127,11 @@ internal static partial class ContentStage
                           + "        cxStrandStrength = 1.0;\n        cxStrandRoughness = 0.4;\n"
                           + "        cxStrandAngle = 90.0;\n        cxStrandSecond = 0.5;\n    }\n#else\n    FragmentColor.rgb *= 0.5;\n#endif\n"
                           + "    ApplyStandardShader();\n    gl_FragColor = FragmentColor;\n}\n",
+        // skin where the texture says so, thinnest at one edge, and the colour stock has where a build knows no skin
+        ["cx_fixskin"] = "#define SHADER_TYPE 2\n#define LIGHTING 1\n#include \"inc_standard\"\nvoid main()\n{\n    FragmentColor = vec4(1.0);\n"
+                       + "    SetupStandardShaderInputs();\n#ifdef CX_SKIN\n    cxSkin = FragmentColor.a;\n    cxSkinSoftness = 0.6;\n"
+                       + "    cxThinness = 1.0 - vTexCoords.x;\n#else\n    FragmentColor.rgb *= 0.5;\n#endif\n"
+                       + "    ApplyStandardShader();\n    gl_FragColor = FragmentColor;\n}\n",
         ["cx_fixglowpost"] = "#include \"inc_standard\"\nuniform vec4 slotM;\nvoid main()\n{\n    FragmentColor = vec4(1.0);\n"
                            + "    SetupStandardShaderInputs();\n    vec3 display = RevertColorSpace(FragmentColor.rgb);\n    ApplyStandardShader();\n"
                            + "    FragmentColor.a = 1.0;\n    FragmentColor.rgb += display * max(slotM.w, 0.0);\n    gl_FragColor = FragmentColor;\n}\n",
