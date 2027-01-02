@@ -2263,6 +2263,7 @@ impl RustEditBuffer {
             && self.text[self.cursor] == c
             && self.try_step_over_closer(c)
         {
+            self.drop_empty_selection();
             self.cursor += 1;
             self.end_group();
             return true;
@@ -2505,6 +2506,7 @@ impl RustEditBuffer {
 
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn begin(&mut self, kind: EditGroup, fresh: bool) {
+        self.drop_empty_selection();
         if fresh
             || kind == EditGroup::None
             || kind != self.group
@@ -2515,6 +2517,15 @@ impl RustEditBuffer {
             self.redo.clear();
         }
         self.group = kind;
+    }
+
+    /// A selection of nothing ends where an edit starts: the caret moves with the edit and its anchor does not, so the
+    /// two would select text nobody selected, or text past the end of the line.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn drop_empty_selection(&mut self) {
+        if !self.has_selection() {
+            self.anchor = -1;
+        }
     }
 
     #[cfg_attr(verus_keep_ghost, verifier::external)]
@@ -3005,6 +3016,50 @@ mod tests {
         e.set_caret(3, false);
         e.history_prev(true);
         assert_eq!(from_u16(e.text()), "\"he\"");
+    }
+
+    /// A click whose mouse moves while the button is down selects nothing, and so does Shift+End at the end of the line.
+    /// Every edit after it is the edit without it; Backspace twice at the end of the line used to panic.
+    #[test]
+    fn a_selection_of_nothing_changes_no_edit() {
+        type Edit = fn(&mut RustEditBuffer);
+        let edits: [(&str, Edit); 9] = [
+            ("Backspace", |e| e.backspace()),
+            ("Delete", |e| e.delete()),
+            ("Ctrl+Backspace", |e| e.delete_word_left()),
+            ("Ctrl+Delete", |e| e.delete_word_right()),
+            ("a letter", |e| type_each(e, "a", true)),
+            ("a closing mark", |e| type_each(e, ")", true)),
+            ("a paste", |e| e.insert(&u16s("xy"))),
+            ("a shortcut", |e| {
+                if let Some((a, _)) = e.expand_candidate_range() {
+                    e.commit_expand(a, &u16s("hi"));
+                }
+            }),
+            ("undo", |e| {
+                e.undo();
+            }),
+        ];
+        let line = |caret: i32| {
+            let mut e = RustEditBuffer::new();
+            type_each(&mut e, "one (two", true);
+            e.set_caret(caret, false);
+            e
+        };
+        let state = |e: &RustEditBuffer| (from_u16(e.text()), e.cursor(), e.selection());
+        for caret in 0..=line(0).length() as i32 {
+            for (first, one) in &edits {
+                for (second, two) in &edits {
+                    let (mut plain, mut clicked) = (line(caret), line(caret));
+                    clicked.set_caret(caret, true);
+                    for edit in [one, two, two] {
+                        edit(&mut plain);
+                        edit(&mut clicked);
+                        assert_eq!(state(&clicked), state(&plain), "{first}, then {second}, caret at {caret}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
