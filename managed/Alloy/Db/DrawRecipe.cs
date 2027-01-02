@@ -1126,6 +1126,28 @@ internal static unsafe partial class DrawRecipe
         return any;
     }
 
+    /// <summary>Does <paramref name="model"/> carry a non-horizontal sheet whose material opts into decals
+    /// (<c>parameter int CxWallDecal 1</c>)? Not cached on the model: a material can arrive after the model
+    /// loads, change on <c>MtrDef.Forget()</c>, or be replaced through <see cref="MaterialRows.Drawn"/>.</summary>
+    internal static bool CarriesWallDecal(ModelDef model)
+    {
+        foreach (NodeDef nd in model.Nodes)
+        {
+            MeshDef? m = nd.Mesh;
+            if (nd.Kind != NodeKind.TriMesh || m == null || !m.Render || m.TransparencyHint == 0) continue;
+            if (FacesUp(m) || !IsSheet(m)) continue;
+            MtrDef? mtr = MaterialRows.Drawn(model, nd, m, MtrDef.NameOf(m), MtrDef.Of(m));
+            if (mtr == null) continue;
+            ParamRow p = default;
+            MtrParams.ResetExt(ref p.Ext);
+            Span<float> featF = stackalloc float[4];
+            featF.Clear();
+            MtrParams.Fold(mtr, ref p, featF);
+            if ((p.SlotFlags & AlloyRenderer.WallDecalBit) != 0) return true;
+        }
+        return false;
+    }
+
     /// <summary>A single sheet laid over another surface, judged off the triangles whatever their authored normals say:
     /// every triangle within <see cref="UpCos"/> of horizontal, or of the first triangle's plane, and not stacked in
     /// vertical layers as a tree crown is.</summary>

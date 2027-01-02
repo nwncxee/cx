@@ -86,7 +86,8 @@ internal static unsafe partial class DecalLayer
           && head.Contains($"layout(rgba8, binding = {ImgPbr}) readonly uniform image2D uDecalPbr;"),
           "the decals' normal and material image units are the ones cx_ownlit_head declares");
         check.Expect(synth.Contains("oDecalSurf = vec2(z, vDepth);")
-          && synth.Contains("CxDecalOn(gl_FragCoord.z, imageLoad(uDecalSurf, dp).g, ")
+          && synth.Contains("vec2 ds = imageLoad(uDecalSurf, dp).rg;")
+          && synth.Contains("CxDecalOn(gl_FragCoord.z, ds.g, dip, above)")
           && synth.Contains("uDecal == 2 && CxDecalOn(imageLoad(uDecalSurf, ivec2(gl_FragCoord.xy)).r, vDepth, "),
           "the writer stores (prepass depth, decal depth); the blended skip reads the first and a folding surface the second");
         check.Expect(synth.Contains("!CxDecalOn(z, vDepth, CX_DECAL_DIP, d.emi.w > 0.5 ? CX_DECAL_TILE_M : CX_DECAL_TOL_M)) discard;")
@@ -94,8 +95,12 @@ internal static unsafe partial class DecalLayer
           "the writer and the blended pass split decal fragments on the same test");
         check.Expect(synth.Contains($"uDecal != {ModeFold} && uDecal != {ModeFoldOwn} && uDecal != {ModeFoldSpill}") && synth.Contains($"uDecal == {ModeSkip}")
           && synth.Contains($"(uDecal == {ModeFoldOwn} || uDecal == {ModeFoldSpill}) && cxDecalCover > 0.0")
+          && synth.Contains("(int(abs(d.feat.w)) & 64) != 0")
+          && synth.Contains("dp = CxSpillPixelD(sunk, du1, du2, dDepth, surfZ);")
+          && synth.Contains("CxDecalOnView(surfZ, ds.g, dip, above)")
+          && !synth.Contains("#ifdef CX_CONTENT_PROGRAM\n/// CX-273: where a decal wrote")
           && ShaderSource.Get("cx_spill_lit.glsl").Contains($"uDecal >= {ModeSpill}"),
-          "the fold and skip modes are the values the stage tests");
+          "the fold, skip, wall-decal bit, parallax lookup/depth test and stock material fold modes match the stage");
         check.Expect(ShaderSource.Get("cx_ownlit_v.glsl").Contains("invariant gl_Position;")
           && synth.Contains("|| CxSolidCut(coverage, alpha);"),
           "a split wash's interior and edge draws lay one depth, so GL_LESS drops exactly what the interior drew");
@@ -119,7 +124,10 @@ internal static unsafe partial class DecalLayer
           && head.Contains("return h > -max(dip, CX_DECAL_TOL) * s && h < above + eps;"),
           "cx_ownlit_head declares the dip a decal may lie under tileset ground, and CxDecalOn enforces both bounds");
         check.Expect(synth.Contains("bool tileSurf = own > 0.5;")
-          && synth.Contains("CxDecalOn(gl_FragCoord.z, imageLoad(uDecalSurf, dp).g, tileSurf ? CX_DECAL_DIP : CX_DECAL_TOL, tileSurf ? CX_DECAL_TILE_M : CX_DECAL_TOL_M))"),
+          && synth.Contains("float dip = tileSurf ? CX_DECAL_DIP : CX_DECAL_TOL;")
+          && synth.Contains("float above = tileSurf ? CX_DECAL_TILE_M : CX_DECAL_TOL_M;")
+          && synth.Contains("CxDecalOn(gl_FragCoord.z, ds.g, dip, above)")
+          && synth.Contains("CxDecalOnView(surfZ, ds.g, dip, above)"),
           "only a tileset's own surface (emi.w = 1) folds a dipping or slope-bridging decal; an object or a creature keeps tight bounds");
         static bool EvalDecalOn(float s, float h, float under, float above)
         {

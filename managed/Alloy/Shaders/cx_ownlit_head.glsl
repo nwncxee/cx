@@ -139,7 +139,8 @@ uniform int uLmMoverOff;
 // uDecalNrm and uDecalPbr take the shading normal and (spec, rough, metal) of a decal its content pair's own body
 // drew, weighted alike (alpha = the share they leave to the surface); a stock decal leaves both alone.
 uniform int uDecal;      // 1 = fold the layer into this surface; 2 = a decal batch whose on-surface fragments the layer took;
-                         // 4 = as 1, and a content pair's own body drew some of the layer: uDecalNrm and uDecalPbr hold it
+                         // 3 = decal writer (per-draw feat.w bit 6 marks CxWallDecal normal/material output);
+                         // 4 = as 1, and a decal wrote uDecalNrm/uDecalPbr;
                          // 5 = a free fluid lies in uDecalNrm and uDecalPbr (cx_spill_lit); 6 = 4 and 5
 uniform vec2 uDecalZ;    // the folded projection's (M33, M43), as CxDepthViewZ takes them
 #if !defined(CX_GLOW_WRITE) && !defined(CX_OIT_FOLIAGE)
@@ -171,13 +172,16 @@ const float CX_DECAL_UNWRITTEN = 1.0;
 /// own <c>d.emi.w</c> height cap. A surface folding the layer asks it of the nearest decal and knows what it is: tileset
 /// ground folds a dipping or slope-bridging decal, anything else keeps the tight margins.
 #if !defined(CX_GLOW_WRITE) && !defined(CX_OIT_FOLIAGE)
-bool CxDecalOn(float z, float d, float dip, float above)
+bool CxDecalOnView(float s, float d, float dip, float above)
 {
-    if (!(z > 0.0 && z < CX_DECAL_UNWRITTEN)) return false;
-    float s = CxDepthViewZ(z, uDecalZ);
     float h = (s - d) / max(d, 1e-4) * abs(dot(vWorld - uEyePos, normalize(vNrm)));
     float eps = CX_DECAL_TOL * s;
     return h > -max(dip, CX_DECAL_TOL) * s && h < above + eps;
+}
+bool CxDecalOn(float z, float d, float dip, float above)
+{
+    if (!(z > 0.0 && z < CX_DECAL_UNWRITTEN)) return false;
+    return CxDecalOnView(CxDepthViewZ(z, uDecalZ), d, dip, above);
 }
 #endif
 #include "cx_oitout.glsl"

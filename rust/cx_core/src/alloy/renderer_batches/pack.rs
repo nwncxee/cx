@@ -12,7 +12,7 @@ use super::keys::pow_pos_f32;
 use super::types::{
     AMB_FLOAT, DIF_FLOAT, DRAW_BYTES, DRAW_FLOATS, DRAW_STD430_ALIGN, DirtySpanPod, DrawRecordPod,
     EMI_FLOAT, EXT_FLOAT, EXT2_EXACT_F32_MAX, EXT2_FOOTPRINTS_MOD, EXT2_ORM_BIT, EXT2_UPPER_MUL,
-    FEAT_FLOAT, FEAT_W_SHEET_BIT, FEAT_W_SNOW_STEP, FEAT_W_UVS_BIT, FOOTPRINT_DIRT, FOOTPRINT_MAX, FOOTPRINT_MUD, FOOTPRINT_OFF,
+    FEAT_FLOAT, FEAT_W_SHEET_BIT, FEAT_W_SNOW_STEP, FEAT_W_UVS_BIT, FEAT_W_WALL_DECAL_BIT, FOOTPRINT_DIRT, FOOTPRINT_MAX, FOOTPRINT_MUD, FOOTPRINT_OFF,
     FOOTPRINT_ON, FOOTPRINT_SAND, FOOTPRINT_SNOW, MODEL_FLOAT, NO_SNOW_BIT, NO_WET_BIT,
     PARAM_CUSTOM_SPECULAR_COLOR, PARAM_CX_CLEARCOAT, PARAM_CX_CLEARCOAT_ROUGHNESS,
     PARAM_CX_EMISSIVE_STRENGTH, PARAM_CX_FOOTPRINTS, PARAM_CX_METALLIC, PARAM_CX_ORM,
@@ -27,6 +27,7 @@ use super::types::{
     PBR_FLOAT, PREV_FLOAT, ParamRowPod, PassBlockFillIn, RECORD_WHOLE_COUNT, RECORD_WHOLE_GREW,
     RECORD_WHOLE_NONE, REVEAL_FLOAT, ROT_FLOAT, RecordFrameStatePod, RecordUploadTrackerPod,
     SHADE_SIDE, SHADE_TEXELS, SNOW_LESS_MAX, SNOW_LESS_SHIFT, SPC_FLOAT, UploadPlanOut, Vec3Pod, Vec4Pod,
+    WALL_DECAL_BIT,
 };
 
 #[cfg(verus_keep_ghost)]
@@ -836,7 +837,8 @@ pub fn param_snow_cover_flags(flags: i32, cover: f32) -> i32 {
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn feat_w_with_snow(feat_w: f32, slot_flags: i32, sheet: bool) -> f32 {
     let less = ((slot_flags >> SNOW_LESS_SHIFT) & SNOW_LESS_MAX) * FEAT_W_SNOW_STEP;
-    let more = (less + if sheet { FEAT_W_SHEET_BIT } else { 0 }) as f32;
+    let wall = if (slot_flags & WALL_DECAL_BIT) != 0 { FEAT_W_WALL_DECAL_BIT } else { 0 };
+    let more = (less + if sheet { FEAT_W_SHEET_BIT } else { 0 } + wall) as f32;
     if feat_w < 0.0 { feat_w - more } else { feat_w + more }
 }
 

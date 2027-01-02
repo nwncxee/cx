@@ -170,7 +170,7 @@ public sealed unsafe partial class AlloyRenderer
             if (!VkWorldBatch(ref b, p, g, VkTargets.Decal, 0, depth, VkRaster(g), slots, p.TexBound ? _batch[g].Tex : 0, in push,
                               in vp, viewport, near, far, indirect, WorldTagCounted | WorldTagUntallied)) continue;
             d.Left[g] = false;
-            d.Own |= writer == DecalWriter.Own;
+            d.Own |= writer == DecalWriter.Own || VkBatchHasWallDecal(g);
             Counters._batches++;
             Counters._draws += _batch[g].Len;
         }
@@ -197,6 +197,19 @@ public sealed unsafe partial class AlloyRenderer
                      + "the surfaces under them and drop out of the blended pass");
         }
         return true;
+    }
+
+    /// <summary>True when any draw in decal batch <paramref name="g"/> carries <see cref="WallDecalBit"/>
+    /// (<c>parameter int CxWallDecal 1</c>), so the writer records its normal and material into the decal layer.</summary>
+    private static bool VkBatchHasWallDecal(int g)
+    {
+        int start = _batch[g].Start, end = start + _batch[g].Len;
+        for (int k = start; k < end; k++)
+        {
+            int slot = BatchTable.Slots[k];
+            if ((uint)slot < (uint)_oParam.Length && (_oParam[slot].SlotFlags & WallDecalBit) != 0) return true;
+        }
+        return false;
     }
 
     /// <summary>The layer's state on <paramref name="vk"/>, replaced whole when the device is another.</summary>

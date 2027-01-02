@@ -1207,10 +1207,22 @@ internal static partial class DbSelfCheck
                           : n == "cx_sc_allowwet" ? Encoding.ASCII.GetBytes("parameter int CxRainWetness 1\n")
                           : n == "cx_sc_nofp" ? Encoding.ASCII.GetBytes("parameter int CxFootprints 0\n")
                           : n == "cx_sc_forcefp" ? Encoding.ASCII.GetBytes("parameter int CxFootprints 1\n")
+                          : n == "cx_sc_walldecal" ? Encoding.ASCII.GetBytes("parameter int CxWallDecal 1\n")
+                          : n == "cx_sc_walldecal_off" ? Encoding.ASCII.GetBytes("parameter int CxWallDecal 0\n")
                           : n == "cx_sc_con_decal" ? Encoding.ASCII.GetBytes("customShaderVS cx_sc_hd_vs\ncustomShaderFS cx_sc_hd_fs\n") : null;
         int MtrSheet(string name, string mat, out ModelDef model)
         {
             MeshDef mesh = Quad("cx_sc_hintdecal");
+            mesh.TransparencyHint = 1;
+            mesh.MaterialName = mat;
+            model = Model(name, new[] { -1, 0 }, new[] { NodeKind.Dummy, NodeKind.TriMesh }, new MeshDef?[] { null, mesh });
+            return DrawRecipe.Intern(model, 1, plan: false);
+        }
+        int WallSheet(string name, string mat, out ModelDef model)
+        {
+            MeshDef mesh = Quad("cx_sc_walltex");
+            mesh.Positions = new[] { new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(1, 0, 1), new Vector3(0, 0, 1) };
+            mesh.Normals = new[] { -Vector3.UnitY, -Vector3.UnitY, -Vector3.UnitY, -Vector3.UnitY };
             mesh.TransparencyHint = 1;
             mesh.MaterialName = mat;
             model = Model(name, new[] { -1, 0 }, new[] { NodeKind.Dummy, NodeKind.TriMesh }, new MeshDef?[] { null, mesh });
@@ -1222,6 +1234,9 @@ internal static partial class DbSelfCheck
         int allowWet = MtrSheet("cx_sc_hintdecal_aw", "cx_sc_allowwet", out ModelDef awm);
         int noFp = MtrSheet("cx_sc_hintdecal_nf", "cx_sc_nofp", out ModelDef nfm);
         int forceFp = MtrSheet("cx_sc_hintdecal_ff", "cx_sc_forcefp", out ModelDef ffm);
+        int wallPlain = WallSheet("cx_sc_walldecal_p", "", out ModelDef wpm);
+        int wallOn = WallSheet("cx_sc_walldecal_on", "cx_sc_walldecal", out ModelDef wonm);
+        int wallOff = WallSheet("cx_sc_walldecal_off", "cx_sc_walldecal_off", out ModelDef woffm);
         int conDecal = MtrSheet("cx_sc_hintdecal_con", "cx_sc_con_decal", out ModelDef conm);
         int conFeat = conDecal >= 0 ? DrawRecipe.Feat(conDecal) : 0;
         bool conUnsettledRefused = conDecal >= 0 && ShaderFeatures.IsContent(conFeat)
@@ -1249,7 +1264,13 @@ internal static partial class DbSelfCheck
                && !AlloyRenderer.DbDecal(noWet, DrawRecipe.Flags(noWet), ObjFlag.Static, env: false)
                && AlloyRenderer.DbDecal(allowWet, DrawRecipe.Flags(allowWet), ObjFlag.Static, env: false)
                && !AlloyRenderer.DbDecal(noFp, DrawRecipe.Flags(noFp), ObjFlag.Static, env: false)
-               && !AlloyRenderer.DbDecal(forceFp, DrawRecipe.Flags(forceFp), ObjFlag.Static, env: false);
+               && !AlloyRenderer.DbDecal(forceFp, DrawRecipe.Flags(forceFp), ObjFlag.Static, env: false)
+               && wallPlain >= 0 && wallOn >= 0 && wallOff >= 0
+               && !AlloyRenderer.DbDecal(wallPlain, DrawRecipe.Flags(wallPlain), ObjFlag.Static, env: false)
+               && !AlloyRenderer.DbDecal(wallOff, DrawRecipe.Flags(wallOff), ObjFlag.Static, env: false)
+               && AlloyRenderer.DbDecal(wallOn, DrawRecipe.Flags(wallOn), ObjFlag.Static, env: false)
+               && !DrawRecipe.CarriesGroundSheet(wpm) && !DrawRecipe.CarriesGroundSheet(woffm) && !DrawRecipe.CarriesGroundSheet(wonm)
+               && !DrawRecipe.CarriesWallDecal(wpm) && !DrawRecipe.CarriesWallDecal(woffm) && DrawRecipe.CarriesWallDecal(wonm);
         DrawRecipe.Forget(hm);
         DrawRecipe.Forget(pm);
         DrawRecipe.Forget(fm);
@@ -1259,6 +1280,9 @@ internal static partial class DbSelfCheck
         DrawRecipe.Forget(awm);
         DrawRecipe.Forget(nfm);
         DrawRecipe.Forget(ffm);
+        DrawRecipe.Forget(wpm);
+        DrawRecipe.Forget(wonm);
+        DrawRecipe.Forget(woffm);
         DrawRecipe.Forget(conm);
         MtrDef.Forget();
         MtrDef.Bytes = _ => null;
