@@ -23,7 +23,6 @@ public static unsafe partial class DbAnim
             check.Expect(AnimMathCheck.SelfCheck(log), "the animation arithmetic suite (key search, slerp, morph frames) passes");
             Playing(check);
             Blocks(check);
-            DynListGrowth(check);
             UvMorph(check);
             ThumbHit(check);
             Composition(check);
@@ -1461,40 +1460,9 @@ public static unsafe partial class DbAnim
         SceneDb.Scenes.Free(scene);
     }
 
-    /// <summary>The dynamic-buffer list grows cleanly past its initial capacity without dropping geometry.</summary>
-    private static void DynListGrowth(Checker check)
-    {
-        int want = InitialDynParts + 64, beforeFull = _dynFull;
-        var parts = new DbId[want];
-        var rest = new[] { Vector3.Zero, Vector3.UnitX, Vector3.UnitY };
-        int took = 0;
-        try
-        {
-            for (int i = 0; i < want; i++)
-            {
-                parts[i] = SceneDb.Parts.Alloc();
-                if (parts[i].IsNull) break;
-                SceneDb.PartModel[parts[i].Index] = null;
-                if (!DynTake(parts[i].Index, rest).IsEmpty) took++;
-            }
-            check.Expect(took == want && _dynFull == beforeFull && _dynList.Parts.Length >= want && _dynList.Count >= want,
-                         $"dynamic part list did not grow past {InitialDynParts} ({took}/{want}, cap {_dynList.Parts.Length})");
-        }
-        finally
-        {
-            for (int i = 0; i < want; i++)
-            {
-                if (parts[i].IsNull) continue;
-                DynDrop(parts[i].Index);
-                SceneDb.Parts.Free(parts[i]);
-            }
-            SceneDb.Parts.TakeDirty();
-        }
-    }
-
     /// <summary>Vertex 0 of a part's dynamic UV buffer, re-read each time so a morph that re-took the buffer
     /// is not read through a stale span.</summary>
-    private static Vector2 Uv0(int part) => _dynUv[part].Span[0];
+    private static Vector2 Uv0(int part) => SeenOf(part).FormUv.Of<Vector2>()[0];
 
     /// <summary>An animmesh whose <c>animtverts</c> pool is its ONLY pool scrolls its UVs: the frame index,
     /// the lerp between two frames and the weight blend, over a node with no position frames at all -- which
@@ -1509,8 +1477,8 @@ public static unsafe partial class DbAnim
         PlayAnimation(obj, "smoke", 1f, RunFlags.NoFadeIn, 0f);
         _rTime[Slot(obj.Index, 0)] = 0f;
         Pose(obj, 1f);
-        check.Expect(_dynUv[part].Length != 0, "an animmesh with UV frames and no position frames still morphs");
-        if (_dynUv[part].Length != 0)
+        check.Expect(SeenOf(part).FormUv.N != 0, "an animmesh with UV frames and no position frames still morphs");
+        if (SeenOf(part).FormUv.N != 0)
         {
             check.Expect(MathF.Abs(Uv0(part).X - 0f) < 1e-4f && MathF.Abs(Uv0(part).Y - 0f) < 1e-4f,
                          "...frame 0 of the UV pool at t=0");
@@ -1526,7 +1494,7 @@ public static unsafe partial class DbAnim
         }
 
         Drop(obj);
-        check.Expect(_dynUv[part].Length == 0, "the UV buffer goes back with the part's dynamic state");
+        check.Expect(SeenOf(part).FormUv.N == 0, "the UV buffer goes back with the part's dynamic state");
         SceneDb.Scenes.Free(scene);
     }
 

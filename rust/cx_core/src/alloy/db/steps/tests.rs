@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 use super::*;
 use crate::alloy::db::posing::tests::{Stage as PoseStage, Std, node, track};
 use crate::alloy::db::anim::CTL_POSITION;
+use crate::alloy::db::cloths;
 use crate::alloy::db::posing;
 use crate::alloy::db::transforms::tests::Stage as MoveStage;
 use crate::alloy::db::transforms::{CREATURE, WIND};
@@ -71,6 +72,8 @@ pub(in crate::alloy::db) struct Said {
 pub(in crate::alloy::db) struct Town {
     pub(in crate::alloy::db) s: Steps,
     pub(in crate::alloy::db) skins: Box<Skins>,
+    /// The cloth, and the scene as it needs it.
+    pub(in crate::alloy::db) air: cloths::tests::Air,
     pub(in crate::alloy::db) poses: Box<Poses>,
     /// By part whether it is there to be seen, and where its palette is.
     pub(in crate::alloy::db) seen: Vec<u8>,
@@ -99,6 +102,8 @@ pub(in crate::alloy::db) struct Town {
     /// There is no room for what is sewn.
     pub(in crate::alloy::db) full: bool,
     threw: bool,
+    /// Whose cloth went on, and how often that had been composed then.
+    pub(in crate::alloy::db) hung: Vec<(usize, i32)>,
     /// How often it came back for nothing but what it told.
     pub(in crate::alloy::db) stops: usize,
     // the game of long sessions
@@ -116,8 +121,8 @@ impl Town {
             obj_flags: w.obj_flags, part_obj: w.part_obj, part_pos: w.part_pos.cast_mut(), part_rot: w.part_rot.cast_mut(), part_scale: w.part_scale.cast_mut(), ..own
         };
         Self {
-            s: Steps::new(objects, w.scene_count, || 0), skins: Box::new(Skins::new(objects, parts)), poses: Box::default(), seen: vec![1; parts], base: vec![-1; parts], bones: BTreeMap::new(), sewn: BTreeMap::new(), x, p, own, scene_on: Box::new([1; 4]), said: vec![], row_of: BTreeMap::new(), clip_at: BTreeMap::new(), heard: vec![], acts: vec![],
-            game: None, events: 0, corrects: (false, false), aim: None, full: false, threw: false, stops: 0,
+            s: Steps::new(objects, w.scene_count, || 0), skins: Box::new(Skins::new(objects, parts)), air: cloths::tests::Air::new(objects, parts), poses: Box::default(), seen: vec![1; parts], base: vec![-1; parts], bones: BTreeMap::new(), sewn: BTreeMap::new(), x, p, own, scene_on: Box::new([1; 4]), said: vec![], row_of: BTreeMap::new(), clip_at: BTreeMap::new(), heard: vec![], acts: vec![],
+            game: None, events: 0, corrects: (false, false), aim: None, full: false, threw: false, hung: vec![], stops: 0,
             seed: 0, who: vec![], deep: 0,
         }
     }
@@ -127,7 +132,7 @@ impl Town {
         let x = self.x.w;
         World {
             x, p: self.p.w, scene_anim_on: self.scene_on.as_ptr(), seam_prev: x.obj_seam_prev.cast_mut(), mist_prev: x.obj_mist_prev.cast_mut(), xforms: &raw mut self.x.x,
-            posing: &raw mut self.p.p, part_enabled: self.seen.as_ptr(), part_bone_base: self.base.as_mut_ptr(), skins: &raw mut *self.skins, poses: &raw mut *self.poses,
+            posing: &raw mut self.p.p, part_enabled: self.seen.as_ptr(), part_bone_base: self.base.as_mut_ptr(), skins: &raw mut *self.skins, cloths: &raw mut *self.air.cloths, poses: &raw mut *self.poses,
         }
     }
 
@@ -337,6 +342,9 @@ impl Town {
             for t in self.s.told.clone() {
                 self.heard.push(Heard::Told(t.what, t.obj as usize));
             }
+            self.hung.extend_from_slice(&self.air.cloths.done);
+            self.heard.extend(self.air.cloths.done.drain(..).map(|(i, _)| Heard::Cloth(self.x.w.objects().id_at(i))));
+            self.air.hears();
             self.heard.extend(self.skins.done.drain(..).map(|(i, sewn)| if sewn { Heard::Stitch(self.x.w.objects().id_at(i)) } else { Heard::Told(LAID, i) }));
             self.skins.heard();
             let out = self.s.head.out;
@@ -367,7 +375,6 @@ impl Town {
             ask::BEHAVIOUR => Heard::Behaviour(a.id, a.dt),
             ask::BEFORE => Heard::Before(a.id),
             ask::AFTER => Heard::After(a.id),
-            ask::CLOTH => Heard::Cloth(a.id),
             ask::AIM if a.which < 0 => Heard::Finds(a.id),
             ask::AIM => Heard::Aim(a.id),
             ask::LINES => Heard::Lines(a.id),
@@ -377,6 +384,7 @@ impl Town {
             }
             // nobody here has any, but for those a check gave some
             ask::BONES => {
+                self.air.state(a.id);
                 return match self.bones.get(&a.id) {
                     Some(m) => m.state(&mut self.skins, a.id),
                     None => Worn::default().state(&mut self.skins, a.id),

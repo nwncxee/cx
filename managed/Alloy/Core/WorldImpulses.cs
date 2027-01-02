@@ -62,14 +62,21 @@ internal enum ImpulseWakeKind : byte
     Combat = 2,
 }
 
-/// <summary>Lifetime owner for global world shockwaves and continuous wakes; replaced whole on area reset.</summary>
-internal sealed class WorldImpulsesState
+/// <summary>Lifetime owner for global world shockwaves and continuous wakes, which lie where the cloth reads them in Rust; begun anew on area
+/// reset.</summary>
+internal sealed unsafe class WorldImpulsesState
 {
-    public RustP17AcImpCore Core;
+    internal readonly RustP17AcImpCore* At = (RustP17AcImpCore*)NativeMemory.Alloc((nuint)sizeof(RustP17AcImpCore));
 
-    public WorldImpulsesState()
+    public ref RustP17AcImpCore Core => ref *At;
+
+    internal WorldImpulsesState() => Core = Fresh();
+
+    internal static RustP17AcImpCore Fresh()
     {
-        RustHost.P17AcImpInit(ref Core);
+        RustP17AcImpCore none = default;
+        RustHost.P17AcImpInit(ref none);
+        return none;
     }
 }
 
@@ -94,7 +101,10 @@ internal static partial class WorldImpulses
     /// <summary>Peak particle push speed (m/s) along a unit-strength wake.</summary>
     private const float PartWakeSpeed = 4.5f;
 
-    private static WorldImpulsesState _s = new();
+    private static readonly WorldImpulsesState _s = new();
+
+    /// <summary>Where the field lies for as long as the process.</summary>
+    internal static unsafe RustP17AcImpCore* At => _s.At;
 
     /// <summary>True when impulses are enabled with non-zero master strength and at least one wave or wake is live.</summary>
     internal static bool HasActive
@@ -110,7 +120,7 @@ internal static partial class WorldImpulses
     internal static int ActiveWakeCount => Enabled.V ? RustHost.P17AcImpCountLive(ref _s.Core, wakes: true) : 0;
 
     /// <summary>Drop all active shockwaves and wakes (area change or test reset).</summary>
-    internal static void Reset() => _s = new WorldImpulsesState();
+    internal static void Reset() => _s.Core = WorldImpulsesState.Fresh();
 
     /// <summary>Advance once per scene frame; clears cleanly on area/scene change.</summary>
     internal static void Frame(DbId scene, int frame, float dt)
@@ -216,6 +226,14 @@ internal static partial class WorldImpulses
             ref _s.Core, Enabled.V, Strength.V, Grass.V, Water.V, Weather.V, AirScene.On() && !Air.Still, out b);
 
     // ---- CPU physics samplers (cloth/dangly & particles) ------------------------------------------------
+
+    /// <summary>What the cloth in Rust goes by: whether blasts are felt and walkers leave wakes, and how much cloth feels of a blast.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static unsafe void SayTo(DbAnim.ClothView* v)
+    {
+        (v->Blasts, v->Wakes) = (Enabled.V && Strength.V > 0f, Enabled.V);
+        v->ClothGain = Enabled.V ? Strength.V * Cloth.V : 0f;
+    }
 
     /// <summary>Evaluate transient air velocity (world m/s) at <paramref name="at"/> for cloth, banners, hair,
     /// and swaying plants (<see cref="DbAnim"/>). Fast single-branch exit when no impulses are live.</summary>

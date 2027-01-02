@@ -1,5 +1,6 @@
 //! The scene as the step has it: what the pose step and the transform step have of it, and those two.
 
+use crate::alloy::db::cloths::Cloths;
 use crate::alloy::db::poses::Poses;
 use crate::alloy::db::posing::{self, Posing};
 use crate::alloy::db::skins::Skins;
@@ -9,7 +10,8 @@ pub(in crate::alloy::db) use posing::index;
 pub(super) use transforms::CREATURE;
 
 /// Whoever makes one says of [`Self::x`] and [`Self::p`] what each of them wants said, that both are of one scene, that the columns beside them
-/// have as many rows, and that nobody else is in a call of [`Self::xforms`], [`Self::posing`], [`Self::skins`] or [`Self::poses`] while this is used.
+/// have as many rows, and that nobody else is in a call of [`Self::xforms`], [`Self::posing`], [`Self::skins`], [`Self::cloths`] or
+/// [`Self::poses`] while this is used.
 #[derive(Clone, Copy)]
 pub struct World {
     pub x: transforms::World,
@@ -24,6 +26,7 @@ pub struct World {
     /// The first of a part's matrices among all there are, below 0 when it has none.
     pub part_bone_base: *mut i32,
     pub skins: *mut Skins,
+    pub cloths: *mut Cloths,
     pub poses: *mut Poses,
 }
 
@@ -33,7 +36,7 @@ const TREE_DEEP: usize = 8;
 impl World {
     // SAFETY of all of these: whoever made it says that it lies there; what is made of a pointer here is used up before the next is.
     #[inline(always)]
-    pub(super) fn xf(&self) -> &mut Xforms {
+    pub(in crate::alloy::db) fn xf(&self) -> &mut Xforms {
         unsafe { &mut *self.xforms }
     }
 
@@ -43,8 +46,13 @@ impl World {
     }
 
     #[inline(always)]
-    pub(super) fn skin(&self) -> &mut Skins {
+    pub(in crate::alloy::db) fn skin(&self) -> &mut Skins {
         unsafe { &mut *self.skins }
+    }
+
+    #[inline(always)]
+    pub(in crate::alloy::db) fn cloth(&self) -> &mut Cloths {
+        unsafe { &mut *self.cloths }
     }
 
     #[inline(always)]

@@ -14,6 +14,7 @@ use core::mem::size_of;
 use super::sample::{Keys, UNASKED};
 use crate::alloy::db::anim::anim_build_inverse_binding;
 use crate::alloy::db::emitters::Block;
+use crate::alloy::db::transforms::V3;
 
 /// How much the store holds of animations and fits. A pass is one walk over the objects of a scene, of which a frame has some eight.
 #[derive(Clone, Copy, Debug)]
@@ -65,12 +66,44 @@ pub struct TrackIn {
     pub pad: [u8; 6],
 }
 
-/// A node of an animation: so many tracks, behind those of the node before it, and whether it has the shapes of a mesh as well.
+/// A node of an animation: so many tracks, and so many shapes of a mesh, first those of where its vertices are and then those of where on their picture;
+/// both lie behind those of the node before it.
 #[derive(Clone, Copy, Debug, Default)]
 #[repr(C)]
 pub struct NodeIn {
     pub tracks: i32,
+    /// It gives a mesh its shape, even if it has none to give: then that is a part which counts by nothing while the animation does.
     pub morphs: i32,
+    pub places: i32,
+    pub uv: i32,
+    /// The time from one shape to the next.
+    pub period: f32,
+}
+
+/// One shape: three numbers to a vertex, or two.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct ShapeIn {
+    pub at: *const f32,
+    pub n: i32,
+    pub pad: i32,
+}
+
+/// The shapes that a node gives a mesh, one after the other.
+#[derive(Debug, Default)]
+pub struct Shapes {
+    pub node: u32,
+    pub places: Box<[Box<[V3]>]>,
+    pub uv: Box<[Box<[[f32; 2]]>]>,
+    pub period: f32,
+}
+
+impl Shapes {
+    fn bytes(&self) -> usize {
+        size_of::<Self>()
+            + self.places.iter().map(|s| size_of::<Box<[V3]>>() + size_of_val(&**s)).sum::<usize>()
+            + self.uv.iter().map(|s| size_of::<Box<[[f32; 2]]>>() + size_of_val(&**s)).sum::<usize>()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -83,6 +116,8 @@ pub struct Node {
 pub struct Anim {
     pub nodes: Box<[Node]>,
     pub keys: Keys,
+    /// Of the nodes that have any, in their order.
+    pub shapes: Box<[Shapes]>,
     /// The first of its fits, which are linked by [`Link::mate`].
     fits: u32,
 }
@@ -118,10 +153,27 @@ pub struct Fit {
     pub rests: Box<[Rest]>,
 }
 
+impl Anim {
+    pub fn shapes(&self, node: i32) -> Option<&Shapes> {
+        let node = u32::try_from(node).ok()?;
+        self.shapes.binary_search_by_key(&node, |s| s.node).ok().map(|k| &self.shapes[k])
+    }
+}
+
 impl Fit {
     pub fn rest(&self, node: i32) -> &Rest {
         self.rests.iter().find(|r| r.node == node).unwrap_or(&NO_REST)
     }
+}
+
+/// The vertices of a shape.
+///
+/// # Safety
+/// They are as many as it says.
+unsafe fn copied<const N: usize>(s: &ShapeIn) -> Box<[[f32; N]]> {
+    let n = if s.at.is_null() { 0 } else { usize::try_from(s.n).unwrap_or(0) };
+    // SAFETY: the caller's.
+    if n == 0 { Box::default() } else { unsafe { core::slice::from_raw_parts(s.at.cast::<[f32; N]>(), n) }.into() }
 }
 
 const INDEX_BITS: u32 = 20;
@@ -303,21 +355,38 @@ impl Tracks {
         }
     }
 
-    /// The animation of `nodes`, whose `tracks` lie one node's behind the other's. 0 when it does not add up.
+    /// The animation of `nodes`, whose `tracks` and `shapes` lie one node's behind the other's. 0 when it does not add up.
     ///
     /// # Safety
-    /// Each track's times and values are as many as it says.
-    pub unsafe fn state(&mut self, nodes: &[NodeIn], tracks: &[TrackIn]) -> u64 {
+    /// Each track's times and values are as many as it says, and each shape's vertices.
+    pub unsafe fn state(&mut self, nodes: &[NodeIn], tracks: &[TrackIn], shapes: &[ShapeIn]) -> u64 {
         let mut had = Vec::with_capacity(nodes.len());
-        let mut first = 0u32;
+        let (mut first, mut shape) = (0u32, 0usize);
+        let many = |n: i32| usize::try_from(n).unwrap_or(0);
         for node in nodes {
             let n = u32::try_from(node.tracks).unwrap_or(0);
+            let has = many(node.places).saturating_add(many(node.uv));
             had.push(Node { first, n, morphs: node.morphs != 0 });
             first = first.saturating_add(n);
+            shape = shape.saturating_add(has);
         }
-        if first as usize != tracks.len() {
+        if first as usize != tracks.len() || shape != shapes.len() {
             return 0;
         }
+        let mut left = shapes;
+        let shapes: Box<[Shapes]> = nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, node)| many(node.places) + many(node.uv) != 0)
+            .map(|(k, node)| {
+                let (places, rest) = left.split_at(many(node.places));
+                let (uv, rest) = rest.split_at(many(node.uv));
+                left = rest;
+                // SAFETY: the caller's.
+                let (places, uv) = unsafe { (places.iter().map(|s| copied(s)).collect(), uv.iter().map(|s| copied(s)).collect()) };
+                Shapes { node: k as u32, places, uv, period: node.period }
+            })
+            .collect();
         let of = |at: *const f32, n: i32| -> &[f32] {
             let n = if at.is_null() { 0 } else { usize::try_from(n).unwrap_or(0) };
             // SAFETY: the caller's.
@@ -337,8 +406,8 @@ impl Tracks {
             keys.floats.extend_from_slice(times);
             keys.floats.extend_from_slice(values);
         }
-        let anim = Anim { nodes: had.into_boxed_slice(), keys, fits: NONE };
-        let cost = size_of::<Row<Anim>>() + size_of::<Link>() + size_of_val(&*anim.nodes) + anim.keys.bytes();
+        let anim = Anim { nodes: had.into_boxed_slice(), keys, shapes, fits: NONE };
+        let cost = size_of::<Row<Anim>>() + size_of::<Link>() + size_of_val(&*anim.nodes) + anim.keys.bytes() + anim.shapes.iter().map(Shapes::bytes).sum::<usize>();
         self.make_room(cost, false);
         self.stated += 1;
         let id = self.anims.add(anim, cost, self.now);

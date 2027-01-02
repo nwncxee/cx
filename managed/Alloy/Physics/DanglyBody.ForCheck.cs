@@ -8,12 +8,10 @@ namespace CX.Alloy.Physics;
 /// refilled every frame from the parts' own boxes, backed by <c>cx_core::alloy_sims_core</c>.</summary>
 public sealed class DanglyBody
 {
-    public const int MaxCapsules = 32;
-
-    internal readonly Vector3[] A = new Vector3[MaxCapsules], B = new Vector3[MaxCapsules];
-    internal readonly float[] R = new float[MaxCapsules];
+    internal readonly Vector3[] A = new Vector3[DanglyRig.MaxCapsules], B = new Vector3[DanglyRig.MaxCapsules];
+    internal readonly float[] R = new float[DanglyRig.MaxCapsules];
     public int Count;
-    /// <summary>Parts offered past <see cref="MaxCapsules"/> since the last <see cref="Clear"/>.</summary>
+    /// <summary>Parts offered past <see cref="DanglyRig.MaxCapsules"/> since the last <see cref="Clear"/>.</summary>
     public int Dropped;
 
     public void Clear() { Count = 0; Dropped = 0; }

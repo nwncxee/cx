@@ -4,7 +4,7 @@ namespace CX.Alloy;
 
 /// <summary>The <c>dangly</c> group (docs/spec/dangly-motions.md section 7): what the dangly dispatch reads
 /// once per part per frame. <see cref="Motion"/> chooses between each node's generated rig and the stock
-/// solve; a kind toggle stands one class down to stock. The master is ChatOnly (ADR 0030) and off means rigid
+/// solve; with the toggle of its kind off a node moves the stock way. The master is ChatOnly (ADR 0030) and off means rigid
 /// parts. Touched from <see cref="RenderCommands.Register"/> so it declares on the main thread.</summary>
 internal static class Dangly
 {

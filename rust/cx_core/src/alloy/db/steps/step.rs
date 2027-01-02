@@ -7,7 +7,9 @@ use super::world::index;
 use super::{EVENT_DONE, EVENT_KEY, EVENT_LOOP, EVENT_START, Steps, World, ask, layer, light, told};
 use crate::alloy::db::anim::{
     AnimAdvancePhase, PART_KIND_LIGHT, anim_advance_fade_decrement, anim_advance_phase1, anim_gates_allow, anim_ramp_step, anim_weight_ramp, event_collect_window,
+    rate_rests_dangly,
 };
+use crate::alloy::db::cloths::Far;
 use crate::alloy::db::posing::{Maths, Request, dirty};
 use crate::alloy::db::transforms::{cause, flag, how, mark};
 use crate::anim::curves::crossfade_ease;
@@ -16,6 +18,8 @@ use crate::anim::curves::crossfade_ease;
 const NO_PREV: f32 = -1e7;
 /// `ObjAnim.Sync`: it goes as fast as whoever it is attached to.
 const SYNC: u32 = 1 << 3;
+/// The share of the nearest band's reach within which walls hold cloth.
+const WALLS: f32 = 0.5;
 /// `SceneDb.PartLitAnim`: an animation changes the light for good.
 const LIT_KEYED: u8 = 1 << 3;
 
@@ -167,7 +171,7 @@ impl Steps {
                         // cloth goes on in every second walk, and settles in the one in which it stops
                         if (self.rows[i].band <= 1 || was <= 1) && self.rows[i].dangly != 0 {
                             j.at = At::Deferred;
-                            return self.asks(j.id, ask::CLOTH);
+                            continue;
                         }
                         return Flow::Done(1);
                     }
@@ -180,7 +184,10 @@ impl Steps {
                         return self.asks(j.id, ask::BEHAVIOUR);
                     }
                 }
-                At::Deferred => return Flow::Done(1),
+                At::Deferred => {
+                    on!(self.cloth(w, i));
+                    return Flow::Done(1);
+                }
                 At::Behaved => {
                     if self.head.ask.yes == 0 || !w.x.lives(j.id) {
                         return Flow::Done(0);
@@ -303,10 +310,10 @@ impl Steps {
                     j.at = At::Cloth;
                 }
                 At::Cloth => {
-                    j.at = At::Tail;
                     if self.rows[i].dangly != 0 {
-                        return self.asks(j.id, ask::CLOTH);
+                        on!(self.cloth(w, i));
                     }
+                    j.at = At::Tail;
                 }
                 At::Tail => {
                     let f = w.p.flags(i);
@@ -380,15 +387,32 @@ impl Steps {
             let (now, was) = (w.place(i), w.seam_prev(i));
             w.put_seam_prev(i, now);
             if was[0] != NO_PREV && was != now {
-                self.tell(told::GUST, i, was, now);
+                w.cloth().stirs(w, i, was, now);
             }
         }
         if w.x.walks(i) {
             let (now, was) = (w.place(i), w.mist_prev(i));
             w.put_mist_prev(i, now);
             if was != now {
+                w.cloth().wakes(was, now);
                 self.tell(told::MIST, i, was, now);
             }
+        }
+    }
+
+    /// The cloth of object `i` goes on. Beyond so many times the distance within which everybody is stepped in every walk it hangs still, and nearer than
+    /// that no wall holds it any more: a whole swing is a pixel there.
+    fn cloth(&mut self, w: &World, i: usize) -> Result<(), i32> {
+        let r = &*self.rate;
+        let far = Far { rests: rate_rests_dangly(r.on != 0, self.rows[i].band), no_walls: r.on != 0 && !self.is_near(w, i, r.dist * r.crowd_scale * WALLS) };
+        match w.cloth().walk(w, i, self.head.frame, far) {
+            Ok(did) => {
+                let r = &mut *self.rate;
+                (r.rigid, r.walls) = (r.rigid + did.rigid, r.walls + did.walls);
+                self.airs(w);
+                Ok(())
+            }
+            Err(need) => Err(self.wants_cloth(w, need)),
         }
     }
 
@@ -579,7 +603,7 @@ impl Steps {
                     j.at = RunAt::Posed;
                     self.head.ask.clip = j.clip;
                     let asks = w.pose().pose_by::<M>(&w.p, request);
-                    on!(self.posed(asks));
+                    on!(self.posed::<M>(w, asks));
                 }
                 RunAt::Posed => {
                     let done = w.pose().done();

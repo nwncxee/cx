@@ -104,7 +104,9 @@ public static class MdlParser
         if (copies.Length != 0)
         {
             int verts = md.Positions.Length;
-            Split(ref md.Positions, verts, copies);
+            Kept<Vector3> positions = md.Positions;
+            Split(ref positions, verts, copies);
+            md.Positions = positions;
             Split(ref md.Normals, verts, copies);
             for (int s = 0; s < md.Uv.Length; s++) Split(ref md.Uv[s], verts, copies);
             Split(ref md.Colors, verts, copies);

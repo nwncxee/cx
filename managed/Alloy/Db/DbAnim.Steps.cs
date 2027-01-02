@@ -87,9 +87,6 @@ public static unsafe partial class DbAnim
         public byte Pad0, Pad1;
         public StepAsk Ask;
         public int Objects, Skipped, Idle, RunsDone, Crossfades, Dropped, LookAts, QueueFull, NoBlock, Traced, SkinOnly, WorldWalks, PanelWalks, WorldSteps, WorldHeld, ClipsN, CloaksSwung;
-        /// <summary>The area's wind in metres a second and the time its gusts go by, for the cloaks of the world.</summary>
-        public Vector3 Air;
-        public float AirClock;
     }
 
     /// <summary>Whether somebody corrects poses: nobody, somebody who has nothing to correct, somebody who is asked.</summary>
@@ -169,7 +166,7 @@ public static unsafe partial class DbAnim
     }
 
     /// <summary>What a call comes back for. From <see cref="Pose"/> and <see cref="Xform"/> on it is a <see cref="PoseAsk"/> and an <see cref="Asked"/>.</summary>
-    private enum StepAsks { Nothing, Event, Behaviour, Before, After, Cloth, Aim, Sewn, Lines, Told, Bones, Pose = 16, Xform = 32 }
+    private enum StepAsks { Nothing, Event, Behaviour, Before, After, Aim, Sewn, Lines, Told, Bones, Pose = 16, Xform = 32 }
 
     /// <summary>Which share of a step <see cref="cxrs_steps_part"/> does.</summary>
     private enum StepPart { Advance, Look, Finish, Pose, Marks }
@@ -177,7 +174,7 @@ public static unsafe partial class DbAnim
     /// <summary><see cref="StepAsk.Which"/> of an event from which on it is one of the animation's own.</summary>
     private const int EventKey = 3;
 
-    [DllImport("cxrs")] private static extern IntPtr cxrs_steps_new(IntPtr xforms, IntPtr poser, IntPtr skins, IntPtr poses, StepView* view, int* layout, int n);
+    [DllImport("cxrs")] private static extern IntPtr cxrs_steps_new(IntPtr xforms, IntPtr poser, IntPtr skins, IntPtr cloths, IntPtr poses, StepView* view, int* layout, int n);
     [DllImport("cxrs")] private static extern StepAsks cxrs_steps_animate(IntPtr t, StepInput* by);
     [DllImport("cxrs")] private static extern StepAsks cxrs_steps_answered(IntPtr t);
     [DllImport("cxrs")] private static extern void cxrs_steps_drop_to(IntPtr t, int depth);
@@ -206,7 +203,7 @@ public static unsafe partial class DbAnim
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_steps_look_begin(IntPtr t, int i, DbId target, DbId head, DbId at, float yaw, float pitch, float dist);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_steps_look_end(IntPtr t, int i);
 
-    private static IntPtr OpenSteps(IntPtr xforms, IntPtr poser, IntPtr skins, IntPtr poses, out StepView view)
+    private static IntPtr OpenSteps(IntPtr xforms, IntPtr poser, IntPtr skins, IntPtr cloths, IntPtr poses, out StepView view)
     {
         StepRow r; StepAsk a; StepTold t; StepHead h; StepRun n; StepLook l; StepRate e; StepInput i; StepPlay p; StepView v;
         ReadOnlySpan<int> layout =
@@ -220,7 +217,7 @@ public static unsafe partial class DbAnim
             Lies(&h, &h.Layer), Lies(&h, &h.Curved), Lies(&h, &h.Eased), Lies(&h, &h.Driven), Lies(&h, &h.Cloaks), Lies(&h, &h.Pad0), Lies(&h, &h.Ask), Lies(&h, &h.Objects), Lies(&h, &h.Skipped), Lies(&h,
             &h.Idle), Lies(&h, &h.RunsDone), Lies(&h, &h.Crossfades), Lies(&h, &h.Dropped), Lies(&h, &h.LookAts), Lies(&h, &h.QueueFull), Lies(&h, &h.NoBlock), Lies(&h, &h.Traced), Lies(&h,
             &h.SkinOnly), Lies(&h, &h.WorldWalks), Lies(&h, &h.PanelWalks), Lies(&h, &h.WorldSteps), Lies(&h, &h.WorldHeld), Lies(&h, &h.ClipsN), Lies(&h,
-            &h.CloaksSwung), Lies(&h, &h.Air), Lies(&h, &h.AirClock),
+            &h.CloaksSwung),
             sizeof(StepRun), Lies(&n, &n.Clip), Lies(&n, &n.Flags), Lies(&n, &n.Rate), Lies(&n, &n.Prev), Lies(&n, &n.Time), Lies(&n, &n.Blend), Lies(&n, &n.Fade), Lies(&n, &n.PosScale),
             Lies(&n, &n.Done), Lies(&n, &n.Pad0),
             sizeof(StepLook), Lies(&l, &l.Target), Lies(&l, &l.At), Lies(&l, &l.Head), Lies(&l, &l.YawLimit), Lies(&l, &l.PitchLimit), Lies(&l, &l.MaxDist), Lies(&l, &l.Rot), Lies(&l,
@@ -237,7 +234,7 @@ public static unsafe partial class DbAnim
         ];
         static int Lies(void* whole, void* field) => StructPlace.At(whole, field);
         IntPtr made;
-        fixed (StepView* to = &view) fixed (int* at = layout) made = cxrs_steps_new(xforms, poser, skins, poses, to, at, layout.Length);
+        fixed (StepView* to = &view) fixed (int* at = layout) made = cxrs_steps_new(xforms, poser, skins, cloths, poses, to, at, layout.Length);
         if (made == IntPtr.Zero) throw new InvalidOperationException("the step's structs are not Rust's");
         return made;
     }
@@ -255,12 +252,8 @@ public static unsafe partial class DbAnim
         h->Eased = AnimKnobs.Crossfade.V;
         h->Driven = ChannelSink != null;
         h->Cloaks = Dangly.Cloak.V && Dangly.Enabled.V;
-        if (h->Cloaks)
-        {
-            (h->AirClock, Vector3 mean) = DanglyHoistedWind(windy: true);
-            h->Air = mean * Dangly.WindGain.V;
-        }
         _skinView->Quiet = StagePool.Quiet;
+        SayAir();
     }
 
     /// <summary>Goes through with a call that came back with <paramref name="what"/> and was begun with <paramref name="depth"/> jobs under way. What
@@ -276,6 +269,7 @@ public static unsafe partial class DbAnim
                 int said = h->Out;
                 for (int k = 0; k < h->ToldN; k++) Do(in h->Told[k]);
                 if (_skinView->ToldN != 0) HearSkins();
+                if (_clothView->ToldN != 0) HearCloths();
                 if ((h->QueueFull | h->NoBlock) != 0) SayFull();
                 if (what == StepAsks.Nothing) { done = true; return said; }
                 Answer(what, h->Ask);
@@ -297,7 +291,6 @@ public static unsafe partial class DbAnim
             case StepAsks.Behaviour: yes = BehaviorControl(obj, a.Dt, a.Which); break;
             case StepAsks.Before: yes = PoseBefore != null && PoseBefore(obj, a.Dt); break;
             case StepAsks.After: yes = PoseAfter != null && PoseAfter(obj, a.Dt); break;
-            case StepAsks.Cloth: PartWalk(obj); break;
             case StepAsks.Aim:
                 yes = Aims(obj.Index, a.Clip, a.Which, out float yaw, out float pitch);
                 (to.Yaw, to.Pitch) = (yaw, pitch);
@@ -317,7 +310,6 @@ public static unsafe partial class DbAnim
         int i = e.Obj;
         switch (e.What)
         {
-            case Told.Gust: Gust(i, e.Was, e.Now); break;
             case Told.Mist: Wakes(e.Was, e.Now); break;
             // Asked again here: the one before may have been the same object's, and left it without a box to carry (or with one that is no number).
             case Told.Carried: if (HitFeed.Armed && SceneDb.HitObjSphereR[i] > 0f) HitFeed.RefreshCarried(i); break;
@@ -441,7 +433,6 @@ public static unsafe partial class DbAnim
     private readonly struct SpeedRates { public ref float this[int i] => ref _stepRows[i].SpeedRate; }
     private readonly struct VisScalesTo { public ref float this[int i] => ref _stepRows[i].VisTo; }
     private readonly struct VisScaleRates { public ref float this[int i] => ref _stepRows[i].VisRate; }
-    private readonly struct DanglyTrees { public ref bool this[int i] => ref _stepRows[i].Dangly; }
     private readonly struct SkinTrees { public ref bool this[int i] => ref _stepRows[i].Skin; }
     private readonly struct Stitches { public ref bool this[int i] => ref _stepRows[i].Stitch; }
     private static readonly RunCounts _runN = default;
@@ -452,7 +443,6 @@ public static unsafe partial class DbAnim
     private static readonly SpeedRates _speedRate = default;
     private static readonly VisScalesTo _visScaleTo = default;
     private static readonly VisScaleRates _visScaleRate = default;
-    private static readonly DanglyTrees _hasDangly = default;
     private static readonly SkinTrees _hasSkin = default;
 
     private static ref int _frame => ref _steps.Head->Frame;

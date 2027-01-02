@@ -90,6 +90,18 @@ fn alloy_branch_and_stage_branch_match_selfcheck_fixtures() {
     let nest = "a\n#ifndef CX_ALLOY\n#ifdef CX_ALLOY\nb\n#else\nc\n#endif\n#if X\nd\n#endif\n#else\ne\n#ifndef CX_ALLOY\nf\n#elif Y\ng\n#else\nh\n#endif\n#endif\ni";
     let kept = "a\n\n\n\n\n\n\n\n\n\n\ne\n\n\n#if Y\ng\n#else\nh\n#endif\n\ni";
     assert_eq!(ac_alloy_branch(nest, CX_DEF_ALLOY | CX_DEF_SELFILLUM), kept);
+    assert_eq!(ac_defined_cx_mask(b"#define CX_ALLOY 1\n#define CX_AO 1\n"), CX_DEF_ALLOY | CX_DEF_AO);
+    assert_eq!(
+        ac_alloy_branch("#ifdef CX_AO\ncxAo = 0.5;\n#else\ncxAo = 1.0;\n#endif\n", CX_DEF_ALLOY | CX_DEF_AO),
+        "\ncxAo = 0.5;\n\n\n\n"
+    );
+    assert_eq!(
+        ac_alloy_branch("#ifdef CX_AO\ncxAo = 0.5;\n#endif\n", CX_DEF_ALLOY),
+        "#ifdef CX_AO\ncxAo = 0.5;\n#endif\n"
+    );
+    let ao_src = b"void main() { cxAo = 0.4; }";
+    assert_eq!(ac_stage_facts(ao_src, ao_src, true, false).ao, 1);
+    assert_eq!(ac_stage_facts(ao_src, ao_src, false, false).ao, 0);
     assert_eq!(
         ac_alloy_branch("#if defined(CX_ALLOY) && FOO\nx\n#endif\n", CX_DEF_ALLOY),
         "#if defined(CX_ALLOY) && FOO\nx\n#endif\n"

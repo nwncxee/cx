@@ -193,8 +193,10 @@ public static unsafe partial class DbAnim
     private static readonly PoseHead* _posing;
     private static readonly IntPtr _skins = OpenSkins(out _skinView);
     private static readonly SkinView* _skinView;
+    private static readonly IntPtr _cloths = OpenCloths(out _clothView);
+    private static readonly ClothView* _clothView;
     // and the step goes over all of them
-    private static readonly IntPtr _stepper = OpenSteps(_xforms, _poser, _skins, PoseTable.Handle, out _steps);
+    private static readonly IntPtr _stepper = OpenSteps(_xforms, _poser, _skins, _cloths, PoseTable.Handle, out _steps);
     private static readonly StepView _steps;
     private static readonly Col<XformRow> _rows = new(_place.Rows, SceneDb.MaxObjects);
     private static readonly Col<XformLevel> _levels = new(_place.Levels, SceneDb.MaxObjects);

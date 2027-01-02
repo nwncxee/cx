@@ -35,13 +35,13 @@ public sealed unsafe partial class AlloyRenderer
     /// compare can infer motion for it. Captured at enrollment, as the caster pass captured it before.</summary>
     private static readonly bool[] _oDangly = StageTable.Pinned<bool>(MaxOwned);
     /// <summary>The frame the dangly solve last DISPLACED this slot's vertices past its still threshold
-    /// (<see cref="NoteDanglyMoved"/>). Alloy owns the solve, so "is this banner moving" is a measurement
+    /// (<see cref="DbAnim.NoteDanglyMoved"/>). Alloy owns the solve, so "is this banner moving" is a measurement
     /// and not a declaration: a settled cloak is a caster, not a mover. Stamp 0 = never moved.</summary>
     private static readonly int[] _oDanglyMovedAt = StageTable.Pinned<int>(MaxOwned);
     /// <summary>Path length the solve has displaced this slot's vertices since its last reported move. A
     /// one-frame test would miss slow continuous deformation (a banner's lean following the wandering breeze
     /// at well under the threshold per frame) and freeze its static shadow at the pose it was baked in.</summary>
-    private static readonly float[] _oDanglyAcc = new float[MaxOwned];
+    private static readonly float[] _oDanglyAcc = StageTable.Pinned<float>(MaxOwned);
     /// <summary>Frames a dangly slot stays a mover after its last measured displacement. Two covers either
     /// order of the Animate hook against the frame edge; the caster pass's own 8-frame hold sits on top.</summary>
     private const int DanglyMoveHold = 2;
@@ -184,38 +184,11 @@ public sealed unsafe partial class AlloyRenderer
     internal static bool SlotDangly(int slot)
         => (uint)slot < (uint)MaxOwned && _oDangly[slot] && _frameSeq - _oDanglyMovedAt[slot] <= DanglyMoveHold;
 
-    /// <summary>The dangly solve's report for <paramref name="part"/>: this frame's largest per-vertex
-    /// displacement, accumulated against <paramref name="still"/> (infinity forces a move). True when the
-    /// slot became a mover. Hot (per dangly part per frame), allocation-free. A part not (yet) seated is not a
-    /// caster and needs no stamp.</summary>
-    internal static bool NoteDanglyMoved(int part, float dist, float still)
-    {
-        int i = SlotOfPart(part);
-        if (i < 0 || !Accumulate(ref _oDanglyAcc[i], dist, still)) return false;
-        _oDanglyMovedAt[i] = _frameSeq;
-        return true;
-    }
-
     /// <summary>The ownership slot database part <paramref name="part"/> is seated in, or -1.</summary>
     private static int SlotOfPart(int part)
     {
         int i = (uint)part < SceneDb.MaxParts ? SceneDb.PartSlot[part] : -1;
         return i >= 0 && _oDbPart[i] == part ? i : -1;
-    }
-
-    /// <summary>The mover verdict: the displacement path length since the last report crosses the threshold.
-    /// A <paramref name="still"/> of 0 reports every frame with any motion.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static bool Accumulate(ref float acc, float dist, float still)
-    {
-        if (!float.IsFinite(acc) || acc < 0f) acc = 0f;
-        if (float.IsNaN(dist) || dist <= 0f) return false;
-        if (float.IsInfinity(dist)) { acc = 0f; return true; }
-        float thresh = float.IsNaN(still) || still < 0f ? 0f : still;
-        acc += dist;
-        if (!(acc > thresh)) return false;
-        acc = 0f;
-        return true;
     }
 
     /// <summary>Entries in the draw order -- the caster walk's own bound.</summary>

@@ -6,7 +6,7 @@
 use alloc::boxed::Box;
 
 use cx_core::alloy::db::emitters::{Block, Emitters};
-use cx_core::alloy::db::posing::{Head, Held, Maths, NodeIn, Posing, Question, Request, Rest, TrackIn, World, ask};
+use cx_core::alloy::db::posing::{Head, Held, Maths, NodeIn, Posing, Question, Request, Rest, ShapeIn, TrackIn, World, ask};
 use cx_core::alloy::db::transforms::Row;
 use cx_host::services::alloy::posing::live;
 
@@ -63,12 +63,13 @@ pub struct Poser {
 }
 
 /// Every struct of this ABI, as `DbAnim.OpenPosing` measures it.
-const LAYOUT: [usize; 63] = layout! {
+const LAYOUT: [usize; 70] = layout! {
     Request { anim obj far t scale w pass curved driven pad }
     Question { fit obj part node far model pad }
     Head { request question moved moved_n wrote placed posed controllers pieces unbound beziers untaken lit unlit crammed }
     TrackIn { times values times_n values_n kind columns bezier varies pad }
-    NodeIn { tracks morphs }
+    NodeIn { tracks morphs places uv period }
+    ShapeIn { at n pad }
     Rest { node burst colour radius mul pad block }
     Held { anims fits bytes stated gone }
     Block { }
@@ -109,11 +110,13 @@ unsafe fn many<'a, T>(at: *const T, n: i32) -> &'a [T] {
 /// States an animation: see [`cx_core::alloy::db::posing::Tracks::state`]. Its id.
 ///
 /// # Safety
-/// `nodes` and `tracks` are as many as is said, and so are the times and values of each track.
+/// `nodes`, `tracks` and `shapes` are as many as is said, and so are the times and values of each track and the vertices of each shape.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_posing_state(t: *mut Poser, nodes: *const NodeIn, nodes_n: i32, tracks: *const TrackIn, tracks_n: i32) -> u64 {
+pub unsafe extern "C" fn cxrs_posing_state(
+    t: *mut Poser, nodes: *const NodeIn, nodes_n: i32, tracks: *const TrackIn, tracks_n: i32, shapes: *const ShapeIn, shapes_n: i32,
+) -> u64 {
     // SAFETY: the caller's.
-    unsafe { (*t).of.tracks.state(many(nodes, nodes_n), many(tracks, tracks_n)) }
+    unsafe { (*t).of.tracks.state(many(nodes, nodes_n), many(tracks, tracks_n), many(shapes, shapes_n)) }
 }
 
 /// Whether animation `id` is still what was stated.
@@ -194,6 +197,10 @@ mod tests {
         }
     }
 
+    fn node(tracks: i32) -> NodeIn {
+        NodeIn { tracks, morphs: 0, places: 0, uv: 0, period: 0.0 }
+    }
+
     // what the step of an animated object calls
 
     unsafe fn pose(t: *mut Poser) -> i32 {
@@ -263,14 +270,14 @@ mod tests {
             let tracks = [
                 track(CTL_POSITION, 3, &times, &[0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 2.0, 4.0, 6.0]), track(CTL_ORIENTATION, 4, &times, &turns), track(CTL_LIGHT_RADIUS, 1, &times[..1], &[8.0]),
             ];
-            let nodes = [NodeIn { tracks: 1, morphs: 0 }, NodeIn { tracks: 2, morphs: 0 }];
-            assert_eq!((cxrs_posing_state(t, null(), 2, tracks.as_ptr(), 3), cxrs_posing_state(t, nodes.as_ptr(), 2, tracks.as_ptr(), -3)), (0, 0));
+            let nodes = [node(1), node(2)];
+            assert_eq!((cxrs_posing_state(t, null(), 2, tracks.as_ptr(), 3, null(), 0), cxrs_posing_state(t, nodes.as_ptr(), 2, tracks.as_ptr(), -3, null(), 0)), (0, 0));
 
             let request = Request { obj: m as i32, t: 0.5, scale: 1.0, w: 1.0, curved: 1, driven: 1, ..Request::default() };
             (*head).request = request;
             assert_eq!(pose(t), ask::FIT);
             assert_eq!(((*head).question.obj, (*head).question.model), (m as i32, 7));
-            let anim = cxrs_posing_state(t, nodes.as_ptr(), 2, tracks.as_ptr(), 3);
+            let anim = cxrs_posing_state(t, nodes.as_ptr(), 2, tracks.as_ptr(), 3, null(), 0);
             assert_eq!((cxrs_posing_knows(t, anim), cxrs_posing_knows(t, 0), cxrs_posing_knows(t, anim + 1)), (1, 0, 0));
             let mut rest: Rest = zeroed();
             (rest.node, rest.radius) = (1, 4.0);
@@ -300,7 +307,7 @@ mod tests {
             assert_eq!((held.anims, held.fits, held.stated, held.gone), (1, 1, 1, 0));
             cxrs_posing_forget(t, anim);
             assert_eq!(cxrs_posing_knows(t, anim), 0);
-            cxrs_posing_state(t, nodes.as_ptr(), 2, tracks.as_ptr(), 3);
+            cxrs_posing_state(t, nodes.as_ptr(), 2, tracks.as_ptr(), 3, null(), 0);
             cxrs_posing_forget(t, 0);
             cxrs_posing_held(t, &raw mut held);
             assert_eq!(held, Held { anims: 0, fits: 0, bytes: 0, stated: 2, gone: 2 });

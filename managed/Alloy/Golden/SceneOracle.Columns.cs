@@ -36,13 +36,14 @@ internal sealed class SceneTables : IDisposable
     ];
 
     /// <summary>One column: <paramref name="Stride"/> elements a row, <paramref name="Size"/> bytes each. A column of
-    /// references is an array and has no <paramref name="Lent"/> memory; its size is 0. One of <paramref name="Models"/> is written by
-    /// the column alone, which files their ids as well.</summary>
-    private sealed record Column(string Name, object?[]? Refs, ModelColumn? Models, ILentColumn? Lent, Table Of, int Stride, int Size)
+    /// references is an array and has no <paramref name="Lent"/> memory; its size is 0. One of <paramref name="Models"/> or
+    /// <paramref name="Meshes"/> is written by the column alone, which files what Rust has of them as well.</summary>
+    private sealed record Column(string Name, object?[]? Refs, ModelColumn? Models, MeshColumn? Meshes, ILentColumn? Lent, Table Of, int Stride, int Size)
     {
         internal void Refer(int at, object? to)
         {
             if (Models is { } models) models[at] = (ModelDef?)to;
+            else if (Meshes is { } meshes) meshes[at] = (MeshDef?)to;
             else Refs![at] = to;
         }
 
@@ -63,6 +64,10 @@ internal sealed class SceneTables : IDisposable
     /// <summary>What the mesh arena was held by before the script.</summary>
     private readonly long _holders = MeshArena.Holders;
 
+    /// <summary>Whose the part rows past the window were: the script hands all of them out once, and the marks of those whose object went
+    /// without a fold would hang on which checks ran before.</summary>
+    private readonly List<(int Row, DbId Obj)> _leftOver = [];
+
     /// <summary>With it set, every row a step changes is written out here as well as hashed.</summary>
     internal StringBuilder? Said;
 
@@ -71,13 +76,13 @@ internal sealed class SceneTables : IDisposable
         foreach (FieldInfo f in typeof(SceneDb).GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic).OrderBy(f => f.Name, StringComparer.Ordinal))
         {
             object? held = f.GetValue(null);
-            (ModelColumn? models, ILentColumn? lent) = (held as ModelColumn?, held as ILentColumn);
-            object?[]? refs = models?.AllForCheck ?? held as object?[];
+            (ModelColumn? models, MeshColumn? meshes, ILentColumn? lent) = (held as ModelColumn?, held as MeshColumn?, held as ILentColumn);
+            object?[]? refs = models?.AllForCheck ?? meshes?.AllForCheck ?? held as object?[];
             if (refs == null && lent == null) { if (held is Array) Unclaimed.Add(f.Name); continue; }
             int length = refs?.Length ?? lent!.Length;
             Table? of = Tables.FirstOrDefault(t => t.Prefixes.Any(p => f.Name.StartsWith(p, StringComparison.Ordinal)) && length % t.T.Capacity == 0);
             if (of == null || length == 0) { Unclaimed.Add(f.Name); continue; }
-            _columns.Add(new Column(f.Name, refs, models, lent, of, length / of.T.Capacity, lent == null ? 0 : lent.Bytes.Length / length));
+            _columns.Add(new Column(f.Name, refs, models, meshes, lent, of, length / of.T.Capacity, lent == null ? 0 : lent.Bytes.Length / length));
         }
         foreach (Column c in _columns)
         {
@@ -96,6 +101,12 @@ internal sealed class SceneTables : IDisposable
             byte[] row = made.ToArray();
             for (int at = 0; at < head.Length; at += row.Length) row.CopyTo(head[at..]);
         }
+        for (int p = Window; p < SceneDb.MaxParts; p++)
+        {
+            if (SceneDb.PartObj[p].IsNull) continue;
+            _leftOver.Add((p, SceneDb.PartObj[p]));
+            SceneDb.PartObj[p] = default;
+        }
         foreach (Table t in Tables)
         {
             _tables[t.T] = t.T.FreshForCheck();
@@ -109,6 +120,7 @@ internal sealed class SceneTables : IDisposable
         foreach ((Column c, byte[]? bytes, object?[]? refs) in _aside)
             if (bytes != null) bytes.CopyTo(Head(c));
             else for (int i = 0; i < refs!.Length; i++) c.Refer(i, refs[i]);
+        foreach ((int p, DbId obj) in _leftOver) SceneDb.PartObj[p] = obj;
     }
 
     private static Span<byte> Head(Column c) => Bytes(c, 0, Math.Min(c.Length, Window * c.Stride));

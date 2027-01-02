@@ -22,9 +22,11 @@ enum Kind {
     Left,
     Slots,
     Bones,
+    Cloth,
+    Cells,
 }
 
-pub const KINDS: usize = 10;
+pub const KINDS: usize = 12;
 
 /// What a report calls each count, in the order of [`Kind`].
 pub const NAMES: [&str; KINDS] = [
@@ -38,6 +40,8 @@ pub const NAMES: [&str; KINDS] = [
     "parts that are gone and still have a palette or a seam",
     "parts whose palette is another's",
     "parts that hang on another's bones",
+    "parts that are gone and still have cloth or a mesh of their own",
+    "parts whose cloth is moved by another's matrices, or listed where it is not",
 ];
 
 #[derive(Default)]
@@ -94,8 +98,8 @@ impl Steps {
             self.audit_row(w, i, |kind, is| found[kind as usize] += i32::from(is));
         }
         for p in parts.start..parts.end.min(w.p.part_count) {
-            let [left, slot, bones] = w.skin().amiss(w, p);
-            for (kind, is) in [(Kind::Left, left), (Kind::Slots, slot), (Kind::Bones, bones)] {
+            let ([left, slot, bones], [cloth, cells]) = (w.skin().amiss(w, p), w.cloth().amiss(w, p));
+            for (kind, is) in [(Kind::Left, left), (Kind::Slots, slot), (Kind::Bones, bones), (Kind::Cloth, cloth), (Kind::Cells, cells)] {
                 found[kind as usize] += i32::from(is);
             }
         }

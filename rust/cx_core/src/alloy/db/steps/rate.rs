@@ -140,9 +140,8 @@ impl Steps {
         let near = r.dist * r.crowd_scale;
         let creature = w.x.obj_flags(root) & super::world::CREATURE != 0;
         let rank = if creature { apart(w.place(root), r.origin) } else { 0.0 };
-        let [x, y, z, reach] = w.x.obj_sphere(root);
-        // one that was not composed yet is near
-        let far = if reach > 0.0 { sqrt_f32(apart([x, y, z], r.eye)) - reach } else { 0.0 };
+        let far = self.distance(w, root);
+        let r = &mut *self.rate;
         let row = self.rows[i];
         let band = rate_choose_effective_band(far, near, near * FAR, near * VERY_FAR, rank, r.rank[0], r.rank[1], r.rank[2], creature, false, i32::from(row.band));
         match band {
@@ -166,6 +165,20 @@ impl Steps {
         row.held = 0.0;
         row.due = r.pass.wrapping_add(1);
         to.step_dt
+    }
+
+    /// Whether object `i` is the player's, or not further from the eye than `reach`.
+    pub(super) fn is_near(&self, w: &World, i: usize, reach: f32) -> bool {
+        let root = w.x.obj_run_root(i);
+        let root = if w.x.lives(root) { super::world::index(root) } else { i };
+        let r = &*self.rate;
+        r.player != 0 && root as i32 == r.player || self.distance(w, root) <= reach
+    }
+
+    /// How far object `i` is from the eye; one that was not composed yet is near.
+    fn distance(&self, w: &World, i: usize) -> f32 {
+        let [x, y, z, reach] = w.x.obj_sphere(i);
+        if reach > 0.0 { sqrt_f32(apart([x, y, z], self.rate.eye)) - reach } else { 0.0 }
     }
 
     /// Object `i` is stepped in the next walk, and held back by nothing.

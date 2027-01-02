@@ -49,11 +49,13 @@ pub const MAP_BIT_HEIGHT: u32 = 8;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MAP_BIT_SELFILLUM: u32 = 16;
 
-/// `DefinedCx` bit flags (`CX_ALLOY`, `CX_SELFILLUM`).
+/// `DefinedCx` bit flags (`CX_ALLOY`, `CX_SELFILLUM`, `CX_AO`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const CX_DEF_ALLOY: u32 = 1;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const CX_DEF_SELFILLUM: u32 = 2;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const CX_DEF_AO: u32 = 4;
 
 /// `VanillaShader` splice marker kinds.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -202,6 +204,7 @@ pub const SHADOW_NAME: &str = "cxOwnFragmentColor";
 pub const SHADOWED_NAME: &str = "FragmentColor";
 pub const OWN_PREFIX: &str = "CxConOwn_";
 pub const SELF_ILLUM_NAME: &str = "cxSelfIllum";
+pub const AO_NAME: &str = "cxAo";
 pub const GL_FRAG_Z: &str = "cxGlFragZ";
 pub const PRE_FN: &str = "CxContentMain";
 pub const POST_FN: &str = "CxContentPost";
@@ -302,7 +305,7 @@ pub struct StageFacts {
     pub self_illum: u8,
     pub writes_depth: u8,
     pub env_stage: u8,
-    pub _pad0: u8,
+    pub ao: u8,
     pub _pad1: u8,
     pub _pad2: u8,
     pub map_slot_bits: u32,

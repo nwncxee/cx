@@ -129,6 +129,7 @@ internal unsafe partial class TransformScript
     /// that takes what is dirty.</summary>
     private protected void Frame(string name)
     {
+        Begins();
         if (_panels) DbAnim.Animate(_panel, _dt);
         DbAnim.Animate(_world, _dt);
         _between?.Invoke();
@@ -146,6 +147,9 @@ internal unsafe partial class TransformScript
         SeamShell.Frame();
         MeshArena.FrameEdgeForCheck();
     }
+
+    /// <summary>What goes on in the world before a frame's first step.</summary>
+    private protected virtual void Begins() { }
 
     private protected virtual void Row(string name)
     {

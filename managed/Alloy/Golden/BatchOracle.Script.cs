@@ -248,7 +248,7 @@ internal static partial class RecipeOracle
                 }
             Renderer.BlendDepth.V = true; Renderer.Cull.SetTransient(2);
             Pose(bones * AlloyRenderer.BoneCount, 9f, 64); Folds("only the pose moves", 3);
-            foreach (int p in PartsOf(z)) AlloyRenderer.NoteDanglyPrev(p, [new Vector3(1, 2, 3), new Vector3(4, 5, 6)]); Folds("cloth swings", 3);
+            foreach (int p in PartsOf(z)) DbAnim.NoteDanglyPrev(p, [new Vector3(1, 2, 3), new Vector3(4, 5, 6)]); Folds("cloth swings", 3);
             Place(still, new Vector3(35, 11, 0)); Folds("the one that stands is moved", 3);
             Place(x, new Vector3(20, 12, 0)); Folds("before its pair is known to cut", 1);
             int one = ContentPrograms.Register(MtrDef.Parse("customshadervs vs_one\ncustomshaderfs fs_one\n"u8.ToArray(), "orc_one"));

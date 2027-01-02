@@ -1,6 +1,6 @@
 //! Verus-verified dangly path selection, power-of-two bone cell packing, wall collider budgets,
 //! LOD band clamping, dynamic list growth, and NaN/Inf-safe dangly/LOD/viewgate/morph math
-//! (`DbAnim.Dangly*.cs`, `DbAnim.Lod.cs`, `DbAnim.ViewGate.cs`, `DbAnim.Dyn.cs`).
+//! for the cloth (`super::super::cloths`) and for `DbAnim.Lod.cs` and `DbAnim.ViewGate.cs`.
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -16,7 +16,7 @@ use super::types::*;
 // Verus-Verified Dangly, LOD & Dynamic Buffer Logic
 // ===========================================================================
 
-/// Select the motion path for one dangly part (`DbAnim.Dangly.ChooseDangly`).
+/// Select the motion path for one dangly part.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(path =>
     ensures
@@ -48,8 +48,7 @@ pub const fn dangly_choose_path(
     }
 }
 
-/// Smallest power-of-two bone cell `>= 2` holding `bones`, or `0` if `bones <= 0 || bones > 64`
-/// (`DbAnim.DanglyBones.DanglyCellFor`).
+/// Smallest power-of-two bone cell `>= 2` holding `bones`, or `0` if `bones <= 0 || bones > 64`.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(cell =>
     ensures
@@ -78,7 +77,7 @@ pub const fn dangly_cell_for(bones: i32) -> usize {
     }
 }
 
-/// Size-class index `log2(cell)` in `1..=6` for a valid dangly cell, or `0` (`DbAnim.DanglyBones`).
+/// Size-class index `log2(cell)` in `1..=6` for a valid dangly cell, or `0`.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(cls =>
     ensures
@@ -98,7 +97,7 @@ pub const fn dangly_cell_class(cell: usize) -> usize {
     }
 }
 
-/// Number of cells carved out of one 64-bone DB slot (`DbAnim.DanglyBones.DanglyBoneAlloc`).
+/// Number of cells carved out of one 64-bone DB slot.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(cnt =>
     requires
@@ -148,7 +147,7 @@ pub fn dangly_page_cell_offset(slot: i32, cell: usize, cell_idx: usize) -> i32 {
     page_base + (off as i32)
 }
 
-/// True iff an object qualifies as a static wall collider source (`DbAnim.DanglyWalls.WallSource`).
+/// True iff an object qualifies as a static wall collider source.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ok =>
     ensures
@@ -169,7 +168,7 @@ pub const fn dangly_wall_source_ok(
         && (classification & (MODEL_CLASS_EFFECT | MODEL_CLASS_DOOR)) == 0
 }
 
-/// Overflow-safe wall-gather budget window check (`DbAnim.DanglyWalls.WallBudgetLeft`).
+/// Overflow-safe wall-gather budget window check.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(plan =>
     ensures
@@ -248,31 +247,6 @@ pub const fn lod_clamp_level(want: i32, levels: u8, enabled: bool) -> u8 {
     if w > max_lv { max_lv } else { w }
 }
 
-/// Overflow-safe dynamic part list capacity doubling (`DbAnim.Dyn.DynTake`).
-#[inline]
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(next =>
-    requires
-        max_parts > 0,
-        max_parts <= ANIM_MAX_PARTS,
-    ensures
-        next <= max_parts,
-        cur < max_parts ==> next > cur,
-        cur >= max_parts ==> next == max_parts,
-))]
-pub const fn dyn_next_list_cap(cur: usize, max_parts: usize) -> usize {
-    if cur >= max_parts {
-        return max_parts;
-    }
-    let half = max_parts / 2;
-    if cur == 0 {
-        1
-    } else if cur > half {
-        max_parts
-    } else {
-        cur * 2
-    }
-}
-
 // ===========================================================================
 // Verus End-to-End Formal Contract Proofs
 // ===========================================================================
@@ -324,14 +298,14 @@ verus! {
 // NaN/Inf-Safe Float & Hash Kernels (`verifier::external`)
 // ===========================================================================
 
-/// FNV-1a 32-bit step for body collider topology hash (`DbAnim.DanglyBody.BodyTopologyHash`).
+/// FNV-1a 32-bit step for body collider topology hash.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub const fn dangly_body_hash_mix(h: u32, v: u32) -> u32 {
     h.wrapping_mul(FNV1A32_PRIME) ^ v
 }
 
-/// splitmix64 finalizer for per-part dynamic arena keys (`DbAnim.Dyn.Mix`).
+/// splitmix64 finalizer for per-part dynamic arena keys.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub const fn dyn_splitmix64(mut z: u64) -> u64 {
@@ -340,7 +314,7 @@ pub const fn dyn_splitmix64(mut z: u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// Rig maximum excursion reach (`DbAnim.DanglyBones.DanglyReach`), NaN/negative-safe.
+/// Rig maximum excursion reach, NaN/negative-safe.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn dangly_reach(is_shear: bool, arm: f32, cone: f32, joint_caps: &[f32], cage: f32) -> f32 {
     if !is_shear {
@@ -367,7 +341,7 @@ pub fn dangly_reach(is_shear: bool, arm: f32, cone: f32, joint_caps: &[f32], cag
     if out.is_finite() && out > 0.0 { out } else { 0.0 }
 }
 
-/// Single-node posed check (`DbAnim.Dangly.DanglyPosed`), fixing NaN bypass (non-finite => posed).
+/// Single-node posed check, fixing NaN bypass (non-finite => posed).
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn dangly_posed_check(part_rot: QuatXyzw, rest_rot: QuatXyzw, part_pos: Vec3F, rest_pos: Vec3F) -> bool {
@@ -388,7 +362,7 @@ pub fn dangly_posed_check(part_rot: QuatXyzw, rest_rot: QuatXyzw, part_pos: Vec3
     false
 }
 
-/// True iff every vertex hangs within `DANGLY_POSE_SETTLE` of rest (`DbAnim.Dangly.DanglyNearRest`),
+/// True iff every vertex hangs within `DANGLY_POSE_SETTLE` of rest,
 /// fixing C# NaN bypass where a blown-up NaN mesh falsely passed `dsq > eps == false`.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn dangly_near_rest(cur: &[Vec3F], rest: &[Vec3F]) -> bool {
@@ -408,7 +382,7 @@ pub fn dangly_near_rest(cur: &[Vec3F], rest: &[Vec3F]) -> bool {
     true
 }
 
-/// Hand-over excess fade-out step (`DbAnim.Dangly.DanglyFadeOut`), NaN-safe.
+/// Hand-over excess fade-out step, NaN-safe.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn dangly_fade_step(left: f32, dt: f32, excess: &[Vec3F], dst: &mut [Vec3F]) -> DanglyFadeOut {
     if !left.is_finite() || !(left > 0.0) {
@@ -444,7 +418,7 @@ pub fn dangly_fade_step(left: f32, dt: f32, excess: &[Vec3F], dst: &mut [Vec3F])
     }
 }
 
-/// Mean area/breeze wind vector (`DbAnim.Dangly.DanglyMean`), NaN-safe.
+/// Mean area/breeze wind vector, NaN-safe.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn dangly_mean_wind(
@@ -479,7 +453,7 @@ pub fn dangly_mean_wind(
     Vec3F { x: dx * scale, y: dy * scale, z: 0.0 }
 }
 
-/// Element-wise pose-held check (`DbAnim.DanglyWalls.WallPoseHeld`), fixing NaN bypass.
+/// Element-wise pose-held check, fixing NaN bypass.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn dangly_wall_pose_held(a: &Mat4F, b: &Mat4F) -> bool {
@@ -495,7 +469,7 @@ pub fn dangly_wall_pose_held(a: &Mat4F, b: &Mat4F) -> bool {
     true
 }
 
-/// Sphere-AABB intersection test (`DbAnim.DanglyWalls.SphereTouches`), NaN-safe.
+/// Sphere-AABB intersection test, NaN-safe.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn dangly_sphere_touches_aabb(s: Vec4F, lo: Vec3F, hi: Vec3F) -> bool {
@@ -519,8 +493,7 @@ pub fn dangly_sphere_touches_aabb(s: Vec4F, lo: Vec3F, hi: Vec3F) -> bool {
     dx * dx + dy * dy + dz * dz <= s.w * s.w
 }
 
-/// Fast conservative world-AABB test of model box `bmin..bmax` placed by `w` against `lo..hi`
-/// (`DbAnim.DanglyWalls.PartBoxTouches`), NaN and inverted-box safe.
+/// Fast conservative world-AABB test of model box `bmin..bmax` placed by `w` against `lo..hi`, NaN and inverted-box safe.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn dangly_part_box_touches(bmin: Vec3F, bmax: Vec3F, w: &Mat4F, lo: Vec3F, hi: Vec3F) -> bool {
@@ -638,7 +611,7 @@ pub fn viewgate_sun_shadow_run(longest_shadow: f32, radius: f32, sun_z: f32) -> 
     min_f32(longest_shadow, (2.0 * r + VIEWGATE_SHADOW_DROP) / denom)
 }
 
-/// AnimMesh morph frame + alpha planner (`DbAnim.Dyn.Morph`).
+/// AnimMesh morph frame + alpha planner.
 /// Reuses Verus-verified `anim_morph_frames` and fixes TWO real C# bugs:
 /// 1. `period == 0` with `vf >= 2` previously set `lerp = true` and computed `t / 0.0f` (`NaN`/`Inf`).
 /// 2. Large `t / period` overflowed `(int)` to `i32::MIN`, clamping to frame `0` with huge extrapolation `alpha`.

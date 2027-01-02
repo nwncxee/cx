@@ -16,7 +16,7 @@ public static unsafe partial class DbAnim
     private const float PoseDt = 1f / 60f;
     /// <summary>The air clock a fixture starts on, seconds: the wind-free breeze then blows along +Y, through the
     /// strip's face, rather than in its plane where a flat strip barely moves.</summary>
-    private const float PoseClock = MathF.PI / 2f / BreezeTurn;
+    private const float PoseClock = MathF.PI / 2f / 0.05f;
 
     /// <summary>The approved examples over this fixture, in a file of their own.</summary>
     static partial void DanglyPoseApprovedExamples(Checker check);
@@ -38,7 +38,7 @@ public static unsafe partial class DbAnim
     /// flap's rig and mesh, and the stock solve that runs beside it as the oracle.</summary>
     private sealed class PoseSubject
     {
-        internal DbId Obj;
+        internal DbId Obj, World;
         internal int Root;
         internal int Hinge => Root + 1;
         internal int Flap => Root + 2;
@@ -118,8 +118,9 @@ public static unsafe partial class DbAnim
     /// are read back in the flap's own frame. Returns how far the drawn shape strays from the oracle's.</summary>
     private static float PoseFrame(PoseSubject s, bool windy)
     {
-        DanglyPart(s.Flap, PoseDt, windy);
-        _dangly.PinnedClock += PoseDt;
+        SceneDb.ObjScene[s.Obj.Index] = windy ? s.World : default;
+        Swings(s.Obj, PoseDt);
+        _clothView->Pinned += PoseDt;
         PoseRead(s);
         Matrix4x4 w = SceneDb.PartWorld[s.Flap];
         VanillaDangly.Run(s.Mesh.Positions, s.Def.Constraints, s.Def.Displacement, s.Def.Tightness, s.Def.Period,
@@ -133,7 +134,7 @@ public static unsafe partial class DbAnim
     private static void PoseRead(PoseSubject s)
     {
         ReadOnlySpan<Vector3> rest = s.Mesh.Positions;
-        if (DynRange(s.Flap) >= 0) { _dyn[s.Flap].Span[..rest.Length].CopyTo(s.Drawn); return; }
+        if (DynRange(s.Flap) >= 0) { SeenOf(s.Flap).FormNow.Of<Vector3>()[..rest.Length].CopyTo(s.Drawn); return; }
         int at = SceneDb.PartBoneBase[s.Flap];
         SkinDef? skin = s.Rig.Skin;
         if (at < 0 || skin == null) { rest.CopyTo(s.Drawn); return; }
@@ -178,9 +179,10 @@ public static unsafe partial class DbAnim
         if (obj.IsNull) { check.Expect(false, $"{what}: the pose fixture seats and rigs its flap"); return; }
         var s = new PoseSubject(flap.Mesh!.Positions.Length)
         {
-            Obj = obj, Root = first, Rig = flap.Rig!, Mesh = flap.Mesh, Def = flap.Dangly!,
+            Obj = obj, World = SceneDb.Scenes.Alloc(), Root = first, Rig = flap.Rig!, Mesh = flap.Mesh, Def = flap.Dangly!,
             Stock = new VanillaDanglyState(flap.Mesh.Positions.Length),
         };
+        SceneDb.SceneIsWorld[s.World.Index] = true;
         Knob[] knobs =
         {
             Dangly.Motion, Dangly.Sway, Dangly.Swing, Dangly.Jiggle, Dangly.Collide, Dangly.Tilt, Dangly.Breeze,
@@ -191,7 +193,7 @@ public static unsafe partial class DbAnim
         Dangly.Collide.Set(false);
         bool interior = FrameInputs.Interior, skinning = AlloyRenderer.SelfCheckSkinning(true);
         FrameInputs.Interior = false;
-        _dangly.PinnedClock = PoseClock;
+        _clothView->Pinned = PoseClock;
         try
         {
             PoseAt(s, Quaternion.Identity, Quaternion.Identity, Vector3.Zero);
@@ -201,10 +203,11 @@ public static unsafe partial class DbAnim
         {
             for (int k = 0; k < knobs.Length; k++) knobs[k].Parse(had[k]);
             FrameInputs.Interior = interior;
-            _dangly.PinnedClock = float.NaN;
+            _clothView->Pinned = float.NaN;
             AlloyRenderer.SelfCheckSkinning(skinning);
             DanglyForget(obj);
             DropDangly(obj, first, m.Nodes.Length);
+            SceneDb.Scenes.Free(s.World);
         }
     }
 

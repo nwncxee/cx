@@ -160,7 +160,7 @@ public sealed unsafe partial class AlloyRenderer
                                 BufferUse.Storage, MemoryKind.Upload, "vk dangly prev"))
             return;
         if (danglyN > 0 && _dpUsed > 0)
-            cl.UpdateBuffer(s.Dangly, 0, MemoryMarshal.AsBytes(_dpStage.Span[.._dpUsed]));
+            cl.UpdateBuffer(s.Dangly, 0, MemoryMarshal.AsBytes(DpStage.Slice(0, _dpUsed)));
         // the dangly parts' commands follow the buckets', so one command buffer holds every draw
         int most = batchedN + danglyN;
         if (!HeldBuffer.Doubled(vk, ref s.Slots, ref s.SlotCap, Math.Max((long)most * sizeof(int), 1024),

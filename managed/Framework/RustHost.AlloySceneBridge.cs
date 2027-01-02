@@ -165,9 +165,6 @@ public static unsafe partial class RustHost
     // =======================================================================
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p19_scene_next_dangly_prev_cap(int curUsed, int addVerts, int curCap);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p19_scene_palette_moved(uint* now, uint* prev);
 
     // =======================================================================
@@ -303,10 +300,6 @@ public static unsafe partial class RustHost
             texFinal ? (byte)1 : (byte)0, wantedEmpty ? (byte)1 : (byte)0, &res);
         return res;
     }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static int P19SceneNextDanglyPrevCap(int curUsed, int addVerts, int curCap)
-        => cxrs_p19_scene_next_dangly_prev_cap(curUsed, addVerts, curCap);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool P19ScenePaletteMoved(ReadOnlySpan<Matrix4x4> now, ReadOnlySpan<Matrix4x4> prev)

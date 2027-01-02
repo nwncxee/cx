@@ -54,8 +54,8 @@ public sealed partial class DanglyRig
         for (int i = 0; i < nv; i++)
         {
             float c = i < dn.Constraints.Length ? dn.Constraints[i] : 0f;
-            if (!float.IsFinite(c) || !(c > 0f) || c >= VanillaDangly.ConstraintMax) continue;
-            mob[i] = 1f - c / VanillaDangly.ConstraintMax;
+            if (!float.IsFinite(c) || !(c > 0f) || c >= ConstraintMax) continue;
+            mob[i] = 1f - c / ConstraintMax;
             moving++;
             csum += c;
         }

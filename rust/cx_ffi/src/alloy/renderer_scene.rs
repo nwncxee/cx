@@ -13,7 +13,7 @@ use cx_core::alloy::renderer_scene::{
     SceneVec2Out, SceneVec3Out, bone_cell_range, bone_offset_floats, bone_slot_from_index,
     caster_classify, dangly_accumulate, envmap_copy_resref, envmap_resref_len,
     envmap_same_resref, envmap_step_decision, handle_gen_invalidate, handle_table_drop,
-    handle_table_probe, next_dangly_prev_cap, next_record_own_cap, pal_slot_bit,
+    handle_table_probe, next_record_own_cap, pal_slot_bit,
     palette_moved, scan_retire_tids, scan_swap_tids, scan_zero_handles, select_pass_wind,
     sky_park_offset, sky_record_slot, sky_state_key, sky_unit_masks, slot_bit,
 };
@@ -489,15 +489,6 @@ pub unsafe extern "C" fn cxrs_p19_scene_bone_cell_range(
     }
     unsafe { *out = bone_cell_range(at, count, stage_len) };
     1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_scene_next_dangly_prev_cap(
-    cur_used: i32,
-    add_verts: i32,
-    cur_cap: i32,
-) -> i32 {
-    next_dangly_prev_cap(cur_used, add_verts, cur_cap)
 }
 
 #[unsafe(no_mangle)]

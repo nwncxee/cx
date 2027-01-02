@@ -15,7 +15,6 @@ internal static class DanglySelfCheck
         var check = new Checker(log, "DanglySelfCheck");
         DanglyRigCheck.Cases(check);
         DanglyJointsCheck.Cases(check);
-        DanglyCollidersCheck.Cases(check);
         DanglyBodyCheck.Cases(check);
         VanillaDanglyCheck.Cases(check);
         log.Info(check.Ok ? "DanglySelfCheck: passed"

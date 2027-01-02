@@ -239,12 +239,18 @@ fn who_moves_is_told_of_to_wind_and_mist() {
     t.x.set(t.x.w.obj_seam_flags, index(id), WIND);
     t.x.set(t.x.w.obj_seam_prev.cast_mut(), index(id), [-1e7, 0.0, 0.0]);
     t.frame(FRAME);
-    assert!(t.told(told::GUST).is_empty(), "who is new came from nowhere");
+    let gusts = |t: &mut Town| {
+        t.heard.clear();
+        core::mem::take(&mut t.air.wind.gusts_n)
+    };
+    assert_eq!(gusts(&mut t), 0, "who is new came from nowhere");
     t.x.goes(id, [3.0, 0.0, 0.0]);
     t.frame(FRAME);
-    assert!(t.told(told::GUST).is_empty(), "it is stepped before it is composed");
+    assert_eq!(gusts(&mut t), 0, "it is stepped before it is composed");
     t.frame(FRAME);
-    assert_eq!(t.told(told::GUST), [index(id)]);
+    // (2 metres in one frame, as strong as it says)
+    let g = t.air.wind.gusts[0];
+    assert_eq!((gusts(&mut t), [g.pos.x, g.pos.y, g.pos.z], g.radius, g.life, g.strength), (1, [3.0, 0.0, 0.0], 1.0, 2.0, 0.5));
     t.x.goes(id, [4.0, 0.0, 0.0]);
     t.frame(FRAME);
     t.frame(FRAME);
@@ -609,24 +615,18 @@ fn a_layer_that_rests_is_as_one_that_says_no() {
         t.s.head.layer = if rests { layer::RESTS } else { layer::ASKS };
         t.play(id, a, LOOP | NO_FADE_IN);
         let mut seen = vec![];
-        // how often it was composed when the cloth was hung on it, and by the end of that frame
-        t.game = Some(|t, h| {
-            if let Heard::Cloth(id) = h {
-                let n = t.composed(id);
-                t.who.push(n as u32);
-            }
-        });
+        // how often it was composed by the end of each frame, as when the cloth was hung on it
         let mut by_the_end = vec![];
         for frame in 0..FRAMES {
             if frame == FRAMES / 3 {
                 t.play(id, b, LOOP);
             }
             t.frame(FRAME * (1 + frame % 3) as f32);
-            by_the_end.push(t.composed(id) as u32);
+            by_the_end.push((index(id), t.composed(id)));
             seen.push([t.x.at(id), t.x.at(sword)].map(|at| at.map(f32::to_bits)));
         }
         t.check();
-        assert_eq!(core::mem::take(&mut t.who), if cloth == 0 { vec![] } else { by_the_end }, "cloth hangs on matrices of its own step");
+        assert_eq!(core::mem::take(&mut t.hung), if cloth == 0 { vec![] } else { by_the_end }, "cloth hangs on matrices of its own step");
         (seen, t.composed(id))
     };
     for cloth in [0, 1] {

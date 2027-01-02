@@ -29,7 +29,7 @@ Two things a pose cannot express as a matrix, and the exact shape in which seam-
 A dangly node whose rig the builder accepted draws as a skinned part (`docs/spec/dangly-motions.md` section
 4a), and its rig is a handful of bones rather than a creature's sixty-four:
 
-- **The cell.** `DbAnim.DanglyBoneAlloc` cuts each claimed slot into power-of-two cells of 2 to 64 bones and
+- **The cell.** `Cells::take` (`cx_core::alloy::db::cloths::cells`) cuts each claimed slot into power-of-two cells of 2 to 64 bones and
   hands one out; the part's base is `slot * 64 + offset`. Freed cells come back before a new slot is claimed,
   and a slot, once claimed, stays claimed — a DB bone slot is sticky by design.
 - **What is published.** The joint solver's node-space bones, in `Store()` form, bone 0 the identity (the part
@@ -38,9 +38,9 @@ A dangly node whose rig the builder accepted draws as a skinned part (`docs/spec
 - **The motion split.** One part is on exactly one path: a rigged part holds a bone cell and no dynamic vertex
   range, a stock one the reverse, and switching between them (a `dangly.motion` flip) hands the resources over
   in the same frame. A `Static` node holds neither and draws at rest.
-- **Lifetime.** `DanglyBonesForget` releases a part range's cells on the same three edges the dynamic buffers
-  go on (object retirement, a tree change, an LOD swap); a lost context asks for all of them back through
-  `DanglyBonesContextLost`, which the game thread acts on at the end of its next dangly walk.
+- **Lifetime.** A part's cell goes on the same three edges its dynamic buffer goes on (object retirement, a tree
+  change, an LOD swap); a lost context asks for all of them back through `DbAnim.DanglyBonesContextLost`, which the
+  next walk over the cloth acts on at its end.
 
 ## 2. Dynamic vertex positions (dangly and animmesh)
 
@@ -52,20 +52,14 @@ The patch reaches the GPU from `Pump`, on the render thread, inside the same bra
 every other arena upload. The range's bound moves with the vertices, so a flapping cloak is not culled against
 a pose it no longer holds.
 
-The host-side buffer below is the producer's own copy, which the publish above uploads from.
+The buffer below is the producer's own copy, which the publish above uploads from (`cx_core::alloy::db::cloths::forms`).
 
-- **Where:** seam-anim's own per-part arena: `3 * count` **model-space** positions per part with dynamic
-  state, in the `MeshDef`'s vertex order.
+- **Where:** the part's `Form`: `count` **model-space** positions, in the `MeshDef`'s vertex order.
 - **Change:** a part whose vertices moved is marked `Dirty.Anim` on that frame, and only then.
 - **Semantics:** the buffer **replaces** the mesh's rest positions for that part; everything else (normals,
   indices, tangents) stays the arena's. Vertex order and count are the `MeshDef`'s.
 - **Lifetime:** the buffer belongs to the part record and is freed when the object retires or its tree is
   replaced. A consumer keeps the PART index, never the pointer.
-- **Ceiling:** 2048 parts may hold one at once; past that a part draws its rest geometry, said once and counted
-  on `[dbanim]`.
-- **If nobody reads it:** seam-anim says so once, loudly ("dynamic vertex buffers are being produced but
-  seam-feed has never read one") — a cloak that does not flap is a visible difference, not an error this side
-  can fix.
 - **UVs morph too.** An animmesh with a `animtverts` pool gets a second buffer (`2 * Count` floats) hanging
   off the position one — same vertex count, same arena range — and the publish patches the range's diffuse UV
   lane beside its positions. A part whose node has UV frames and NO position frames still gets both buffers:
