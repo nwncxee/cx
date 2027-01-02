@@ -259,6 +259,10 @@ internal static partial class GpuGolden
         int marked = shots.Count;
         shots.AddRange([none with { Sheen = StrandMark }, shots[(int)Strands.Left] with { Sheen = StrandMark with { X = 0f } },
                         new WorldFixtureShot { Prog = ProgId.LitDeferredNoSun, Sun = none.Sun, Sheen = StrandMark }]);
+        // a material marked as skin under a stage that sets strands, by a low sun, whose light skin changes
+        int both = shots.Count;
+        WorldFixtureShot combed = shots[(int)Strands.All] with { Sun = LowSun }, skinned = combed with { Sheen = new Vector4(MarkOwn, 2.5f) };
+        shots.AddRange([combed, skinned, skinned with { Feat = feats[(int)Strands.Left] }, skinned with { Feat = feats[(int)Strands.None] }]);
         AlloyRenderer.WorldFixtureFrame?[]? rs = AlloyRenderer.VkWorldFixture(vk, log, shots.ToArray(), out string why);
         check.Expect(rs != null, $"{what}: the fixture recorded ({why})");
         if (rs == null) return;
@@ -309,6 +313,20 @@ internal static partial class GpuGolden
         check.Expect(of > 1000 && lit == 0, $"{what}: a material's own words light it as a stage that sets the same ({lit} of {of} pixels do not{first})");
         check.Expect(mixed == 0, $"{what}: a stage that sets strands of its own goes before its material's ({mixed} pixels are not)");
         check.Expect(stock == 0, $"{what}: a marked material with no stage of its own writes the same word ({stock} pixels do not)");
+        (int over, int beside, int shown) = (0, 0, 0);
+        for (int i = 0; i < rs[both]!.Depth.Length; i++)
+        {
+            int half = AlloyRenderer.WorldFixtureHalf(i);
+            if (half < 0 || rs[both]!.Depth[i] <= WorldDepth.Clear || rs[both]!.Lanes[i].G0X == 0) continue;
+            bool Same(int a, int b, int steps)
+                => rs[both + a]!.Lanes[i].G3 == rs[both + b]!.Lanes[i].G3 && HalfSteps(rs[both + a]!.Hdr[i], rs[both + b]!.Hdr[i]) <= steps;
+            if (!Same(1, 0, 0)) over++;
+            if (!Same(2, half == 0 ? 1 : 3, 2)) beside++;
+            if ((rs[both + 3]!.Lanes[i].G3 >> 8 & 3u) == 2u && !HdrNear(rs[both + 3]!.Hdr[i], rs[both]!.Hdr[i])) shown++;
+        }
+        check.Expect(shown > 200, $"{what}: skin and strands do not look alike ({shown} pixels differ)");
+        check.Expect(over == 0, $"{what}: where a stage sets strands on skin there is no light of skin ({over} pixels have some)");
+        check.Expect(beside == 0, $"{what}: where it sets none the skin stays ({beside} pixels are not)");
     }
 
     /// <summary>How many steps of a half float two RGBA pixels lie apart, in the channel where they do most.</summary>
