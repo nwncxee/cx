@@ -99,6 +99,9 @@ CX reads glTF-style physically based parameters alongside stock `.mtr` fields:
 | `parameter float CxStrandRoughness 0.45` | `0.25`–`1` | `0.35` | How wide the bands are. |
 | `parameter float CxStrandAngle 90` | degrees | `0` | Which way the strands run in the texture: `0` along u, `90` along v. |
 | `parameter float CxStrandSecond 1` | `0`–`1` | `0` | A second band in the surface's own colour: `1` for hair, `0` for satin. |
+| `parameter float CxSkin 1` | `0`–`1` | `0` (off) | Lights the surface as skin: the edge of the shade turns red, as it does on a face. |
+| `parameter float CxSkinSoftness 0.5` | `0`–`1` | `0.5` | How far that soft edge reaches. |
+| `parameter float CxThinness 0.5` | `0`–`1` | `0` | How much light comes through from behind, for ears and other thin parts. |
 | `parameter float CxEmissiveStrength 8` | `0`–`100` | `1` | HDR multiplier on the self-illumination map (`texture5`). |
 | `parameter int NWN_ALPHA_MODE 2` | `2` | — | Draws cut-out textures with alpha-to-coverage instead of a hard `0.2` alpha cutoff (ideal for hair cards, fur, foliage, and chains). |
 
@@ -154,6 +157,23 @@ A custom fragment shader can give only part of a material the highlight. Its fou
 ```
 
 The full rules are in [`docs/shader-overrides.md`](https://github.com/nwncxee/cx/blob/main/docs/shader-overrides.md).
+
+### Skin
+
+`CxSkin 1` marks a material as skin. Light then reaches a little past the edge of the shade, red the furthest, so a face by a torch has a warm edge where it turns away and not a grey one. `CxThinness` adds light that comes through from behind. It covers the whole material, so on a head keep it at `0` and set the ears from a mask in a custom fragment shader:
+
+```glsl
+#ifdef CX_SKIN
+    cxSkin = mask.r;       // where the texture shows skin
+    cxThinness = mask.g;   // the ears and the nostrils
+#endif
+    ApplyStandardShader();
+```
+
+- A material is cloth, skin or hair, never two. If it has `CxSkin` and `CxSheenColor`, it is skin, has no sheen, and `cx.log` says so once.
+- Light comes through a thin part only from the sun and from lamps that cast shadows.
+- The *Soft character lighting* setting (`light.sss`) also sets how strong this is. At `0` there is none.
+- The 3D figure on the character sheet does not show it.
 
 ### Combining `Cx*` factors with `CxOrm`
 

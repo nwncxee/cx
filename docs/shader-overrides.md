@@ -434,7 +434,7 @@ works out its own colour calls it after it has both. Where the engine would ligh
 A pair whose statements after the call change the colour, or one that reads the engine's per-light arrays, draws forward only:
 the deferred path has no lit colour to give it. Statements that only set the alpha and discard on it do not count, and
 neither does the hand-off `gl_FragColor = FragmentColor;`, so such a pair stays deferred. These facts are read off the
-branch Alloy compiles: a conditional on `CX_ALLOY` or a capability macro (`CX_SELFILLUM`, `CX_LAYERS`, `CX_STRANDS`) alone (`#ifdef`,
+branch Alloy compiles: a conditional on `CX_ALLOY` or a capability macro (`CX_SELFILLUM`, `CX_LAYERS`, `CX_STRANDS`, `CX_SKIN`) alone (`#ifdef`,
 `#ifndef`, `#if defined(...)`, `#if !defined(...)`, with their `#else`, `#elif` and nesting) counts only its CX side,
 so an edit after the call under `#ifndef CX_ALLOY` keeps the deferred twin. Any other conditional counts both ways,
 which is how an older build reads a capability it does not have. The alpha you leave in
@@ -562,12 +562,45 @@ parameter's default:
 - A normal map that tips the surface along its strands moves the bands, which breaks them up as real hair does.
 - The direction comes from the mesh's tangents, or from its texture coordinates where it has none. A surface with no texture
   coordinates keeps its round highlight.
-- A pixel has strands or a sheen, not both: strands of any strength switch its sheen off. A material with `CxStrand` in its
+- A pixel has strands, or a sheen, or is skin: strands of any strength switch the other two off. A material with `CxStrand` in its
   `.mtr` has no sheen anywhere. The clear coat and standing water lie over either.
 - It is the lights' highlight alone: what the surface reflects of its surroundings stays as it was. Strands need the modern
   lighting model (`light.brdf`). Glass and GUI parts, the character sheet's figure among them, have none and keep the round highlight.
 - It works on opaque, cut out, blended and `NWN_ALPHA_MODE 2` surfaces, and on both sides of a two-sided one. Deferred, the
   G-buffer keeps the angle in steps of 0.7 degrees and the strength in steps of a 15th.
+
+**Skin.** A fragment half may say for each pixel how much of it is skin, so one body texture can hold skin and armour. Write it
+under `#ifdef CX_SKIN`, ahead of `ApplyStandardShader()`:
+
+| Global | Range | What it is |
+| --- | --- | --- |
+| `float cxSkin` | 0..1 | how much of the surface's soft light is skin's; 0 is the light it has without a mark, to the bit |
+| `float cxSkinSoftness` | 0..1 | how far light reaches past the shaded side's edge, in red further than green and green further than blue |
+| `float cxThinness` | 0..1 | how thin the part is there: an ear or a nostril lets light through from behind, warm in colour |
+
+They start at the material's `CxSkin`, `CxSkinSoftness` and `CxThinness`, or at 0, 0.5 and 0:
+
+```glsl
+#ifdef CX_SKIN
+    vec4 mask = texture(texUnit7, vTexCoords);   // the .mtr's texture7: r = skin, g = thin
+    cxSkin = mask.r;
+    cxThinness = mask.g;
+#endif
+    ApplyStandardShader();
+```
+
+- Values outside the range are clamped, and the G-buffer keeps each in 7 bits. A write after the call comes too late.
+- A pixel is one of cloth, skin and hair. A pixel of skin has no sheen, whatever `cxSheenColor` holds, and keeps its clear coat.
+  Strands go first: where a pixel has any, from the stage or from the material's `CxStrand`, these globals do nothing.
+- The colour is softened round the edge of the shade alone. There is no blur, so a shadow's edge on skin and the skin's own
+  relief are as sharp as on any surface.
+- What comes through a thin part needs a shadow map that holds the part, or light would shine through a whole head. So it is there
+  for the sun, and for the two strongest lamps behind the pixel that cast shadows and lie within the shadow distance; not for a
+  lamp without shadows, and not for the light baked into a lightmap. A wall between the lamp and the part stops it, but a part
+  within 3 cm of a wall can still catch the light behind it.
+- It needs the modern lighting model (`light.brdf`) and `light.sss` above 0. Glass and GUI parts, the character sheet's doll among
+  them, have no skin, as they have no layers.
+- A stage that names none of the three leaves every pixel with its material's own numbers.
 
 "View space" is world space with the eye at the origin, so `normalize(vPosView)` is the view direction and
 `m_view_inv * vPosView` is the world position, as they are in the engine. The full map is `cx_content_f.glsl`,

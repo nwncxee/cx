@@ -250,12 +250,13 @@ words say so or its stage does. A pixel is **one kind**, which is why the kinds 
 |---|---|
 | 0 none | the draw record's layers, as ever. A stage that sets none writes this, and a cleared pixel reads as it |
 | 1 cloth | the sheen: linear colour, 5 sqrt-coded bits a channel, then perceptual roughness in 7 (`CxGbClothPack`, `CxGbClothOf`) |
-| 2 skin | three numbers of its own, 7 bits each (`CxGbMarkPack`, `CxGbMarkOf`). No sheen, whatever its record says |
+| 2 skin | its strength, softness and thinness, 7 bits each (`CxGbMarkPack`, `CxGbMarkOf`). It has no sheen, whatever its record says |
 | 3 strand | bits 10..18 the way the strands run, 512 steps of a whole turn; 19..22 their strength, 15ths; 23..28 the bands' perceptual roughness, 63 steps from 0.25 to 1; 29..31 the second band's strength, 7ths (`CxGbStrandPack`, `CxGbStrandOf`). No sheen either |
 
 The clear coat needs no kind: G0 carries `coat` and `coatRough` per pixel already. A content stage sets either layer under
 `CX_LAYERS` (`docs/shader-overrides.md`); its program is then built with `CX_CONTENT_SHEEN` or `CX_CONTENT_COAT`, and the
-twin writes kind 1 only where the stage changed the sheen its material has.
+twin writes kind 1 only where the stage changed the sheen its material has. Under `CX_SKIN` it sets skin, its program is built
+with `CX_CONTENT_SKIN`, and the twin writes kind 2 wherever `cxSkin` is over 0.
 
 A material's own mark is in its draw record, in the four numbers that are the sheen's for cloth (`ext1`): the whole part of the
 last is the kind, 2 or 3, which no sheen's roughness reaches, and the rest is the kind's numbers
@@ -283,8 +284,32 @@ The light of skin and strands is not in the ordinary walk, whose registers every
 compiled with `CX_KIND_WALK` has it, and a frame with `uLayers.y` or `.z` runs that program in the walk's place
 (`cx_core::alloy::pass::deferred::pick`). It is asked for on the first such frame. Should it not build, the surfaces keep the
 light they have without a mark. The in-loop escape (`CX_SH_INLOOP`) is slow already and always has both. The sun pass and the
-forward stages have no such program: they carry the strands behind a branch in every frame. What the branch costs a frame without
-strands, and what strands cost one with them, is not measured.
+forward stages have no such program: they carry both behind branches in every frame. What the branches cost a frame without skin or
+strands, and what either costs one with it, is not measured.
+
+**Skin** (`cx_skin.glsl`, `cx_skinsun.glsl`). Every surface has a grey soft term round its terminator, `uSss`. On a pixel of skin
+its strength's share of that term is left out (`cxLeak`) and `CxSkinLamps` adds the same light with a reach for each colour, in a
+second walk over the pixel's light list that no other pixel takes. Each colour is normalised over the sphere, so the three send
+back what the grey one does. It weighs a faint light as the walk does (`light.relevance`, `light.fullmodel`).
+
+The shadow is asked in two ways, by which side of the surface faces the lamp:
+
+- the side that faces it takes the visibility the walk took;
+- the side turned from it lies in the surface's own shadow in every map. It is asked again at a point nearer the lamp, by 3 cm
+  and as much as 30 cm more the further the surface has turned (`CxSkinDepth`): past the part itself, and short of a wall behind it.
+  It is moved across the light's way as well (`CxSkinAside`), a texel of the coarser cube map or two of the cascade. A tap is as
+  wide as the map's texels, and by the part's outline it would take in the lit side and draw a dark band along the shade's edge.
+
+Light through a thin part is asked 3 cm nearer the lamp, whatever the angle, and only where the lamp's maps hold the part
+(`CxSkinHeld`): a creature with no page in the movers' map would glow through its whole head. The two strongest lamps on the turned
+side have these taps. Any other with a cube counts as behind a wall, and a lamp with no cube lets nothing through.
+
+The sun is lit by `CxSkinSun`, in `cx_defsun_cs` or inline, by the same rule over the cascades. `CxSunShadowGate` keeps its
+width: what skin adds past it has a lookup of its own.
+
+The forward stage and the blended one have the same functions (`CX_KIND_LIGHT`), with the mark off the record or the stage and not
+off G3. Glass, glow, foliage in the transparency layer and GUI parts have none of it. What skin costs on the GPU, and what the
+longer forward program costs a frame without any, is not measured.
 
 The compute pass then adds, per pixel:
 
