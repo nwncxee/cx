@@ -103,6 +103,21 @@ internal static class LogPartsEdges
                 $"three clients relocate their own shifted parts: cx.2={Read("cx.2.log")} cx.1={Read("cx.1.log")} cx={Read("cx.log")}");
             c1.Close(); c2.Close(); c3.Close();
 
+            // A Rust panic writes into the file by its path, so each change of it is told once.
+            Fresh();
+            var told = new LogParts(d, TestCap);
+            string first = Path.Combine(d, "cx.log"), moved = Path.Combine(d, "moved", "cx.log");
+            check.Expect(told.TakeNewPath() == null, "no path before the first line, when cx.log is the last launch's");
+            told.Write("one"); told.Flush();
+            check.Expect(told.TakeNewPath() == first && told.TakeNewPath() == null, "the first line's path is told once");
+            var other = new LogParts(d, TestCap);
+            other.Write("another client"); other.Close();
+            told.Write("two"); told.Flush();
+            check.Expect(told.TakeNewPath() == Path.Combine(d, "cx.1.log"), "a part another client shifted is told under its new name");
+            told.MoveTo(Path.Combine(d, "moved"));
+            check.Expect(told.TakeNewPath() == moved, "a move to another folder is told");
+            told.Close();
+
             // Transient Win32 sharing violation (e.g. Explorer/7-Zip reading without FILE_SHARE_WRITE) buffers lines and
             // flushes them in order once the lock clears, without killing the logger.
             Fresh();

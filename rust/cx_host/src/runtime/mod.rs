@@ -6,6 +6,7 @@ pub mod hooks;
 pub mod hotkey_store;
 pub mod knobs;
 pub mod log;
+pub mod panic_log;
 pub mod policy;
 pub mod service;
 pub mod tracy;

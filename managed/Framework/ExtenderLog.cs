@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
+using System.Text;
 
 namespace CX.Framework;
 
@@ -104,6 +106,7 @@ public sealed class ExtenderLog
         {
             long prevPending = _parts.PendingCount;
             long n = 0;
+            cxrs_panic_log_writer_starts();
             while (_queue.TryDequeue(out var l))
             {
                 Console.Error.WriteLine(l);
@@ -111,10 +114,25 @@ public sealed class ExtenderLog
                 n++;
             }
             _parts.Flush();
+            WriterEnds();
             long settled = n + prevPending - _parts.PendingCount;
             if (settled > 0) Interlocked.Add(ref _written, settled);
             return _parts.HasPending;
         }
+    }
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_panic_log_writer_starts();
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern unsafe void cxrs_panic_log_writer_ends(byte* path, nuint len);
+
+    /// <summary>The files are closed again after <c>cxrs_panic_log_writer_starts</c>. A Rust panic writes its last line
+    /// into the log itself, between two batches, and hears here which file that is. The caller holds the lock.</summary>
+    private static unsafe void WriterEnds()
+    {
+        byte[] path = _parts.TakeNewPath() is { } moved ? Encoding.UTF8.GetBytes(moved) : [];
+        fixed (byte* p = path) cxrs_panic_log_writer_ends(p, (nuint)path.Length);
     }
 
     /// <summary>The folder cx.log is written to now.</summary>
@@ -127,7 +145,9 @@ public sealed class ExtenderLog
         lock (_fileLock)
         {
             long prevPending = _parts.PendingCount;
+            cxrs_panic_log_writer_starts();
             _parts.MoveTo(dir);
+            WriterEnds();
             long settled = prevPending - _parts.PendingCount;
             if (settled > 0) Interlocked.Add(ref _written, settled);
         }
@@ -140,7 +160,9 @@ public sealed class ExtenderLog
         lock (_fileLock)
         {
             long prevPending = _parts.PendingCount;
+            cxrs_panic_log_writer_starts();
             LogParts.Saved saved = _parts.SaveReport();
+            WriterEnds();
             long settled = prevPending - _parts.PendingCount;
             if (settled > 0) Interlocked.Add(ref _written, settled);
             return saved;

@@ -105,7 +105,8 @@ mod runtime {
     static ALLOC: CAllocator = CAllocator;
 
     #[panic_handler]
-    fn panic(_info: &PanicInfo) -> ! {
+    fn panic(info: &PanicInfo) -> ! {
+        cx_host::runtime::panic_log::report(&info.message(), info.location());
         unsafe { abort() }
     }
 }

@@ -16,6 +16,7 @@ use cx_host::engine::builds;
 use cx_host::runtime::frame::{FrameHost, ManagedFrameDispatchFn, NativeFrameFn};
 use cx_host::runtime::hooks::{FunchookApi, HookManager};
 use cx_host::runtime::log::{FfiLogCb, keep_tail_start, set_global_log, utf8_trunc_len};
+use cx_host::runtime::panic_log;
 use cx_host::runtime::service::HostRuntime;
 use cx_host::engine::symbols;
 
@@ -70,6 +71,19 @@ pub unsafe extern "C" fn cxrs_log_utf8_trunc_len(ptr: *const u8, len: usize, cap
 pub unsafe extern "C" fn cxrs_log_keep_tail_start(ptr: *const u8, len: usize) -> usize {
     let bytes = unsafe { slice_or_empty(ptr, len) };
     keep_tail_start(bytes)
+}
+
+/// The managed logger is about to open cx.log: the line of a Rust panic waits until it is done.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_panic_log_writer_starts() {
+    panic_log::writer_starts();
+}
+
+/// It has closed cx.log. The path is the part lines go to now, or empty when that is the same as before.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_panic_log_writer_ends(ptr: *const u8, len: usize) {
+    let path = unsafe { slice_or_empty(ptr, len) };
+    panic_log::writer_ends(core::str::from_utf8(path).unwrap_or(""));
 }
 
 #[unsafe(no_mangle)]
@@ -1170,6 +1184,9 @@ mod tests {
 
             assert_eq!(cxrs_log_utf8_trunc_len("x😀".as_bytes().as_ptr(), 5, 4), 1);
             assert_eq!(cxrs_log_keep_tail_start(b"abc\ndef".as_ptr(), 7), 4);
+            cxrs_panic_log_writer_starts();
+            cxrs_panic_log_writer_ends(core::ptr::null(), 5);
+            cxrs_panic_log_writer_ends(b"\xff".as_ptr(), 1);
             let (mut vol, mut idx) = (0u64, 0u64);
             assert_eq!(cxrs_fs_file_id_path(core::ptr::null(), 0, &mut vol, &mut idx), 0);
             assert_eq!(cxrs_fs_file_id_handle(-1, &mut vol, &mut idx), 0);

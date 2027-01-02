@@ -55,6 +55,16 @@ internal sealed class LogParts(string dir, long cap = LogParts.MaxPartBytes)
     private readonly Queue<(string Line, int Bytes)> _pending = new();
     private long _pendingBytes;
     private long _droppedPending;
+    private (string Dir, int Part) _told;
+
+    /// <summary>The full path of the part lines go to now, when it is another than the last call answered; null when it
+    /// is the same, and before the first line.</summary>
+    internal string? TakeNewPath()
+    {
+        if (!_hasPart || _told == (dir, _part)) return null;
+        _told = (dir, _part);
+        return Path.GetFullPath(PathOf(_part));
+    }
 
     /// <summary>The folder the parts are in.</summary>
     internal string Dir => dir;
