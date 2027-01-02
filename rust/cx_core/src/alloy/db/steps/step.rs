@@ -7,6 +7,7 @@ use super::world::index;
 use super::{EVENT_DONE, EVENT_KEY, EVENT_LOOP, EVENT_START, Steps, World, ask, layer, light, told};
 use crate::alloy::db::anim::{
     AnimAdvancePhase, PART_KIND_LIGHT, anim_advance_fade_decrement, anim_advance_phase1, anim_gates_allow, anim_ramp_step, anim_weight_ramp, event_collect_window,
+    rate_rests_dangly,
 };
 use crate::alloy::db::cloths::Far;
 use crate::alloy::db::posing::{Maths, Request, dirty};
@@ -17,8 +18,7 @@ use crate::anim::curves::crossfade_ease;
 const NO_PREV: f32 = -1e7;
 /// `ObjAnim.Sync`: it goes as fast as whoever it is attached to.
 const SYNC: u32 = 1 << 3;
-/// The band from which on cloth hangs still, and the share of the nearest band's reach within which walls hold it.
-const RESTS: u8 = 2;
+/// The share of the nearest band's reach within which walls hold cloth.
 const WALLS: f32 = 0.5;
 /// `SceneDb.PartLitAnim`: an animation changes the light for good.
 const LIT_KEYED: u8 = 1 << 3;
@@ -404,7 +404,7 @@ impl Steps {
     /// that no wall holds it any more: a whole swing is a pixel there.
     fn cloth(&mut self, w: &World, i: usize) -> Result<(), i32> {
         let r = &*self.rate;
-        let far = Far { rests: r.on != 0 && self.rows[i].band >= RESTS, no_walls: r.on != 0 && !self.is_near(w, i, r.dist * r.crowd_scale * WALLS) };
+        let far = Far { rests: rate_rests_dangly(r.on != 0, self.rows[i].band), no_walls: r.on != 0 && !self.is_near(w, i, r.dist * r.crowd_scale * WALLS) };
         match w.cloth().walk(w, i, self.head.frame, far) {
             Ok(did) => {
                 let r = &mut *self.rate;

@@ -4,7 +4,7 @@
 use alloc::vec::Vec;
 
 use super::Hung;
-use crate::alloy::db::anim::{dangly_cell_class, dangly_cell_for};
+use crate::alloy::db::anim::{dangly_cell_class, dangly_cell_for, dangly_page_cell_count, dangly_page_cell_offset};
 use crate::alloy::db::skins::{BONES, OWNER};
 use crate::alloy::db::steps::World;
 use crate::alloy::db::transforms::{Mat, Rows};
@@ -69,7 +69,7 @@ impl Cells {
             let slot = if quiet { w.poses().take(OWNER)? as i32 } else { return None };
             self.pages.push(slot);
             // (the first of them is taken first)
-            free.extend((0..BONES / size).rev().map(|k| slot * BONES as i32 + (k * size) as i32));
+            free.extend((0..dangly_page_cell_count(size)).rev().map(|k| dangly_page_cell_offset(slot, size, k)));
         }
         let &at = free.last()?;
         let to = matrices(w, at, size as i32);
