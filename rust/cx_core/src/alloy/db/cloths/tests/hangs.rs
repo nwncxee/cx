@@ -251,9 +251,10 @@ fn an_animation_takes_it_over_and_gives_it_back() {
     assert!(t.cell(p).n == 4 && t.air.cloths.part(p).unwrap().form.is_none());
 }
 
-/// Who is made where somebody was whom an animation held hangs by joints from the first frame, and begins in its own shape where it goes the engine's way.
+/// A part that an animation held as its object's tree changed hangs by joints from the first frame, and begins in its own shape where it goes the engine's
+/// way. (One that is made anew never went on as the one before it: [`Cloths::recycled`].)
 #[test]
-fn nobody_hangs_on_as_another_did() {
+fn a_tree_that_changed_begins_anew() {
     let mut t = Town::new(4, 16);
     let id = t.hang([0.0; 3], vec![strip(3)]);
     let (p, root) = (t.x.part(id, 1), t.x.part(id, 0));
