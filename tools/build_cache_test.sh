@@ -9,6 +9,7 @@
 # - CI=true (without CX_BUILD_CACHE) and CX_BUILD_CACHE=0 disable the local cache
 # - pruning retains only CX_CACHE_KEEP newest keys per slot
 # - a checkout whose FidelityFX came from the cache prepares it anew once the patch changes
+# - tools/selfcheck/run.sh compiles Rust under the lock build.sh compiles it under, with the cache and without
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/cx-build-cache-test.XXXXXX")
@@ -250,4 +251,28 @@ patch_ffx "$TMP/ffx2" newer
 prepare_ffx "$TMP/ffx2" >/dev/null || fail "FidelityFX from the cache was not prepared anew for another patch"
 [ "$(cat "$TMP/ffx2/build/ffx/sdk/pass.h")" = newer ] || fail "FidelityFX was prepared with the older patch"
 
-echo ">> build_cache_test.sh: all 9 checks passed"
+# 8. tools/selfcheck/run.sh compiles Rust under build.sh's 'rust' lock, with the cache and without. Stand-ins take the
+# toolchain's place, and the one for cargo writes down whether the lock was held when it was called, then fails the run.
+wt8="$TMP/wt8"
+saw8="$TMP/cargo8.log"
+mkdir -p "$wt8/tools/selfcheck" "$wt8/tools/engine" "$wt8/build/selfcheck-native" "$wt8/build/selfcheck/bin/Release/net10.0/linux-x64" \
+  "$wt8/sdk/host/fxr/1"
+cp "$ROOT/tools/build-cache.sh" "$ROOT/tools/cargo-src.sh" "$wt8/tools/"
+cp "$ROOT/tools/selfcheck/run.sh" "$wt8/tools/selfcheck/"
+echo 'echo key8' > "$wt8/tools/rust-key.sh"
+touch "$wt8/tools/engine/views.py" "$wt8/build/selfcheck/bin/Release/net10.0/linux-x64/cx_managed.dll" "$wt8/sdk/host/fxr/1/libhostfxr.so" \
+  "$wt8"/build/libcx{atlas,meshopt,thunk,sig,fsr}.a
+touch "$wt8"/build/selfcheck-native/lib{funchook,cxatlas,cxmeshopt,cxthunk,cxsig}.so
+printf '#!/bin/sh\nexit 0\n' > "$wt8/sdk/dotnet"
+# shellcheck disable=SC2016 # expanded by the stand-in
+printf '#!/bin/sh\nif flock -n "$CX_BUILD_LOCK_DIR/rust.lock" true; then echo free; else echo held; fi >> "$CARGO_SAW"\nexit 1\n' > "$wt8/sdk/cargo"
+chmod +x "$wt8/sdk/dotnet" "$wt8/sdk/cargo"
+for use_cache in "$cache" 0; do
+  : > "$saw8"
+  # shellcheck disable=SC2030,SC2031 # subshell-scoped env on purpose
+  out8=$(unset CI CX_NO_LOCK; IN_NIX_SHELL=1 CX_BUILD_CACHE=$use_cache CX_BUILD_LOCK_DIR="$lock_dir" CX_CARGO_VENDOR="$TMP" CARGO_SAW="$saw8" \
+    PATH="$wt8/sdk:$PATH" bash "$wt8/tools/selfcheck/run.sh" 2>&1) && fail "the self-check went on after cargo failed: $out8"
+  [ "$(cat "$saw8")" = held ] || fail "the self-check compiled Rust outside the 'rust' lock (CX_BUILD_CACHE=$use_cache, cargo saw '$(cat "$saw8")'): $out8"
+done
+
+echo ">> build_cache_test.sh: all 10 checks passed"
