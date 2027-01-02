@@ -247,12 +247,12 @@ internal static unsafe partial class AlloyWind
     internal sealed class ForCheck : IDisposable
     {
         private readonly (int, float, float, float, float, float, Vector3, ulong, bool, int) _was = (_count, _accum, _t, _period, _maxYaw, _maxPitch, _base, _rng, _armed, _tickedSeq);
-        private readonly RustP18WindSourceRec[] _srcWas = _src.AsSpan(0, _count).ToArray();
-        private readonly (float[], float[]) _fields = (_fieldA, _fieldB);
+        private readonly RustP18WindSourceRec[] _srcWas = _src[.._count].ToArray();
+        private readonly (Field, Field, int) _fields = (Air->Field0, Air->Field1, Air->First);
 
         internal ForCheck()
         {
-            (_fieldA, _fieldB) = (new float[Cells], new float[Cells]);
+            (Air->Field0, Air->Field1, Air->First) = (default, default, 0);
             (_count, _accum, _t, _period, _maxYaw, _maxPitch, _base, _rng, _armed) = (0, 0f, 0f, DefaultPeriod, DefaultMaxYaw, DefaultMaxPitch, default, 71, true);
             Fill(_fieldA); Fill(_fieldB);
         }
@@ -261,13 +261,13 @@ internal static unsafe partial class AlloyWind
         internal static void Arm(bool on) => _armed = on;
 
         internal static string Said()
-            => EmitterSim.ForCheck.Text($"{_count} gusts{(_count == 0 ? "" : ": " + string.Join(", ", _src.AsSpan(0, Math.Min(_count, 3)).ToArray().Select(static s => $"{EmitterSim.ForCheck.V(s.Pos)} r{EmitterSim.ForCheck.F(s.Radius)} {EmitterSim.ForCheck.F(s.Life)}/{EmitterSim.ForCheck.F(s.Duration)} x{EmitterSim.ForCheck.F(s.Strength)}")))}");
+            => EmitterSim.ForCheck.Text($"{_count} gusts{(_count == 0 ? "" : ": " + string.Join(", ", _src[..Math.Min(_count, 3)].ToArray().Select(static s => $"{EmitterSim.ForCheck.V(s.Pos)} r{EmitterSim.ForCheck.F(s.Radius)} {EmitterSim.ForCheck.F(s.Life)}/{EmitterSim.ForCheck.F(s.Duration)} x{EmitterSim.ForCheck.F(s.Strength)}")))}");
 
         public void Dispose()
         {
             (_count, _accum, _t, _period, _maxYaw, _maxPitch, _base, _rng, _armed, _tickedSeq) = _was;
-            (_fieldA, _fieldB) = _fields;
-            _srcWas.CopyTo(_src, 0);
+            (Air->Field0, Air->Field1, Air->First) = _fields;
+            _srcWas.CopyTo(_src);
         }
     }
 }

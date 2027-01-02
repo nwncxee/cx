@@ -66,8 +66,6 @@ public static unsafe partial class DbAnim
     {
         /// <summary>By object, how often its tree was made anew.</summary>
         public int* Trees;
-        /// <summary>By part, <see cref="DanglyBoneState.Cell"/>.</summary>
-        public int* Cells;
         public SkinTold* Told;
         public SkinPiece* Sewn;
         public int ToldN, SewnN;
@@ -108,7 +106,7 @@ public static unsafe partial class DbAnim
             sizeof(SkinTold), Lies(&t, &t.What), Lies(&t, &t.Part), Lies(&t, &t.Obj), Lies(&t, &t.Name), Lies(&t, &t.Healed), Lies(&t, &t.Pairs), Lies(&t, &t.Gaps), Lies(&t, &t.Lines),
             Lies(&t, &t.Edges), Lies(&t, &t.Angle),
             sizeof(SkinPiece), Lies(&p, &p.Part), Lies(&p, &p.Held), Lies(&p, &p.Normals), Lies(&p, &p.Tangents), Lies(&p, &p.Weights), Lies(&p, &p.Bones), Lies(&p, &p.Names), Lies(&p, &p.Binds),
-            sizeof(SkinView), Lies(&v, &v.Trees), Lies(&v, &v.Cells), Lies(&v, &v.Told), Lies(&v, &v.Sewn), Lies(&v, &v.ToldN), Lies(&v, &v.SewnN), Lies(&v, &v.BudgetNs), Lies(&v, &v.Palettes), Lies(&v, &v.NoBind),
+            sizeof(SkinView), Lies(&v, &v.Trees), Lies(&v, &v.Told), Lies(&v, &v.Sewn), Lies(&v, &v.ToldN), Lies(&v, &v.SewnN), Lies(&v, &v.BudgetNs), Lies(&v, &v.Palettes), Lies(&v, &v.NoBind),
             Lies(&v, &v.NoSlot), Lies(&v, &v.LostSaid), Lies(&v, &v.SewnSaid), Lies(&v, &v.NoSlotSaid), Lies(&v, &v.Named), Lies(&v, &v.Lost), Lies(&v, &v.Creatures), Lies(&v, &v.Vertices),
             Lies(&v, &v.Refused), Lies(&v, &v.Deferred), Lies(&v, &v.Quiet), Lies(&v, &v.Pad0),
             sizeof(BonePalette),
@@ -129,11 +127,12 @@ public static unsafe partial class DbAnim
 
     // ---- what a model says of its bones ----
 
-    /// <summary>States the bones of the model that is asked for, once for as long as it has its row.</summary>
+    /// <summary>States the bones and the cloth of the model that is asked for, once for as long as it has its row.</summary>
     private static void StateBones(SkinNeed need)
     {
         ModelDef? m = need.Part >= 0 ? SceneDb.PartModel[need.Part] : SceneDb.ObjModel[need.Obj];
         if (m == null || m.EmitterRow != need.Model) return;
+        StateCloth(m, need.Model);
         var nodes = new SkinNode[m.Nodes.Length];
         int skinned = 0, names = 0, binds = 0;
         for (int k = 0; k < nodes.Length; k++)
@@ -174,8 +173,12 @@ public static unsafe partial class DbAnim
         }
     }
 
-    /// <summary>What a model says of its bones is not what it said before: a model never changes once it was read, but for those that a check makes.</summary>
-    internal static void BonesForgotten(uint model) => cxrs_skins_forget(_skins, model);
+    /// <summary>What a model says of its bones and its cloth is not what it said before: a model never changes once it was read, but for those that a check makes.</summary>
+    internal static void BonesForgotten(uint model)
+    {
+        cxrs_skins_forget(_skins, model);
+        cxrs_cloths_forget(_cloths, model);
+    }
 
     // ---- what comes of it ----
 

@@ -1,6 +1,7 @@
 //! Who is held back, by distance and out of view.
 
 use super::*;
+use crate::alloy::db::cloths::tests::strip;
 use run_flag::{LOOP, NO_FADE_IN};
 
 /// The world with its eye at the middle, and creatures that far off along x.
@@ -176,6 +177,26 @@ fn cloth_of_who_is_held_back_swings_in_every_second_walk() {
         t.x.taken();
     }
     assert_eq!(t.taken(), [Heard::Cloth(all[0]); 8]);
+}
+
+/// It swings in the two nearest bands, and hangs still beyond them for as long as the setting is on.
+#[test]
+fn cloth_far_off_hangs_still() {
+    let mut t = Town::new(8, 16);
+    let a = t.anim(64.0, 0.0, &[1.0]);
+    let all = [1.0, 15.0, 25.0, 45.0].map(|x| t.hang([x, 0.0, 0.0], vec![strip(2)]));
+    for id in all {
+        t.creature(id);
+        t.play(id, a, LOOP | NO_FADE_IN);
+    }
+    let by = Input { dist: 10.0, eye_known: 1, dt: 1.0 / 128.0, ..t.input() };
+    for (by, swings) in [(by, [true, true, false, false]), (Input { dist: 0.0, ..by }, [true; 4]), (by, [true, true, false, false])] {
+        for _ in 0..8 {
+            t.walk_as(by);
+            t.x.taken();
+        }
+        assert_eq!(all.map(|id| t.cell(t.x.part(id, 1)).n != 0), swings);
+    }
 }
 
 /// A crowd of more than are counted, at places that are no numbers too.

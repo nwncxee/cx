@@ -1,6 +1,7 @@
 //! The cloak of a man: what its bones are written, and what they are again when it swings no more.
 
 use super::*;
+use crate::alloy::db::cloths::tests::strip;
 use crate::alloy::db::skins::bone;
 use crate::alloy::db::skins::tests::{Skinned, make, name, palette, wear};
 use crate::alloy::db::steps::cloaks::{NONE, UNKNOWN};
@@ -167,4 +168,117 @@ fn places_are_used_again() {
     assert_eq!(t.s.rows[index(next)].cloak, UNKNOWN);
     goes(&mut t, man, 4.5, 10);
     assert_eq!(t.s.rows[index(next)].cloak, was);
+}
+
+/// A cloak and a banner in a wind that turns between two walks: how the cloak hangs after the second, and how it would had it not turned. Whoever came
+/// last goes on first.
+fn in_a_turn(banner_first: bool, held: bool) -> [Vec<Quat>; 2] {
+    [true, false].map(|turns_round| {
+        let mut t = Town::new(16, 128);
+        if !banner_first {
+            t.hang([9.0, 0.0, 3.0], vec![strip(3)]);
+        }
+        let (man, worn) = (object(&mut t, &body(), false), object(&mut t, &cloak(), true));
+        puts_on(&mut t, worn, man);
+        if banner_first {
+            t.hang([9.0, 0.0, 3.0], vec![strip(3)]);
+        }
+        t.s.head.cloaks = 1;
+        t.air.wind.base = [0.0, 1.0, 0.0];
+        if held {
+            t.view().pinned = 3.0;
+        }
+        goes(&mut t, man, 4.5, 10);
+        if turns_round {
+            t.air.wind.base = [2.0, 0.0, 0.0];
+        }
+        t.frame(FRAME);
+        turns(&t, worn)
+    })
+}
+
+/// A walk begins with the wind of the last one, and has its own from when cloth first asked for it. A held clock has no wind of the last one.
+#[test]
+fn it_has_the_wind_of_the_cloth_before_it() {
+    for (banner_first, held, turned) in [(true, false, true), (false, false, false), (false, true, true)] {
+        let [now, not] = in_a_turn(banner_first, held);
+        assert_eq!(now != not, turned, "a banner goes first: {banner_first}, the clock is held: {held}");
+    }
+}
+
+/// C# has somebody step or play between two walks: the wind is looked at then, and the walk after it has the wind that it found.
+#[test]
+fn whoever_calls_looks_at_the_wind() {
+    type Calls = fn(&mut Town, u32);
+    let calls: [(&str, bool, Calls); 4] = [
+        ("step", true, |t, id| {
+            // (as though it had not been stepped in this walk)
+            t.s.rows[index(id)].anim_at = 0;
+            t.step(id, FRAME);
+        }),
+        ("alone", true, |t, id| _ = t.calls(|s, w| s.alone::<Std>(w, id, FRAME, 1.0))),
+        ("play", false, |t, id| _ = t.play(id, 0, run_flag::LOOP)),
+        ("none", true, |_, _| ()),
+    ];
+    for (name, turned, call) in calls {
+        let [now, not] = [true, false].map(|turns_round| {
+            let (mut t, man, worn) = town(&cloak());
+            t.s.head.cloaks = 1;
+            t.air.wind.base = [0.0, 1.0, 0.0];
+            goes(&mut t, man, 4.5, 10);
+            // (what is called for comes before the wind turns when it is a play, whose wind the walk then has)
+            let round = |t: &mut Town| t.air.wind.base = if turns_round { [2.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+            if name == "play" {
+                call(&mut t, worn);
+                round(&mut t);
+                t.frame(FRAME);
+            } else {
+                round(&mut t);
+                call(&mut t, worn);
+                if name == "none" {
+                    t.frame(FRAME);
+                }
+            }
+            turns(&t, worn)
+        });
+        assert_eq!(now != not, turned, "{name}");
+    }
+}
+
+#[test]
+fn the_wind_on_it_is_as_strong_as_it_is_set() {
+    let hem = |gain: f32| {
+        let (mut t, man, worn) = town(&cloak());
+        t.s.head.cloaks = 1;
+        t.air.wind.base = [0.0, -1.5, 0.0];
+        t.view().wind_gain = gain;
+        goes(&mut t, man, 0.0, 30);
+        behind(&t, worn)
+    };
+    let (calm, windy, double) = (hem(0.0), hem(1.0), hem(2.0));
+    assert!(calm < windy && windy < double, "{calm} {windy} {double}");
+}
+
+/// Something that hangs off a cloak goes on in the same step, after the cloak did.
+#[test]
+fn cloth_on_a_cloak_goes_on_with_it() {
+    let mut nodes = cloak();
+    nodes.push((HEM as i32, 90, [0.0; 3]));
+    let mut t = Town::new(16, 128);
+    let (man, worn) = (object(&mut t, &body(), false), object(&mut t, &nodes, true));
+    t.creature(man);
+    puts_on(&mut t, worn, man);
+    let (model, last) = (t.p.w.obj_model(index(worn)), t.x.part(worn, PARTS));
+    let sewn = (0..nodes.len()).map(|k| if k == PARTS { strip(3) } else { cloths::tests::Node { turn: STILL, place: nodes[k].2, ..Default::default() } }).collect();
+    t.air.models.insert(model, Rc::new(cloths::tests::Sewn { nodes: sewn }));
+    let w = t.w();
+    t.s.scanned(&w, index(worn), true, true, 0);
+    t.s.head.cloaks = 1;
+    t.hung.clear();
+    goes(&mut t, man, 4.5, 30);
+    assert_eq!((t.s.head.cloaks_swung, t.hung.len()), (30, 30), "each once a walk");
+    assert!((0.1..1.5).contains(&behind(&t, worn)));
+    assert!(t.cell(last).n >= 3, "by its joints");
+    assert!(t.bones(last).iter().flatten().all(|v| v.is_finite()));
+    t.check();
 }

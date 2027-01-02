@@ -160,7 +160,7 @@ public static partial class SceneDb
     // ---- objects (the CAurObject records) ----
     public static readonly Col<ObjKind> ObjKindOf = Bind<ObjKind>(nameof(ObjKindOf), MaxObjects);
     /// <summary>The model the object was created from (null for an empty/text object); its LOD siblings in <see cref="ObjLod"/>.</summary>
-    public static readonly ModelColumn ObjModel = new(MaxObjects, "ObjModelRow", objects: true);
+    public static readonly ModelColumn ObjModel = new(MaxObjects, "ObjModelRow", classes: "ObjModelClass");
     public static readonly Col<DbId> ObjScene = Bind<DbId>(nameof(ObjScene), MaxObjects);
     /// <summary>The last scene the object joined: what <c>CAurBehaviorCrossSceneAttach::SetScene(old,new)</c>
     /// @0x68c250 keeps at +0x70, so a control the game moved into a viewport scene goes back there.</summary>
@@ -514,7 +514,7 @@ public static partial class SceneDb
     /// <summary>The geometry this part draws -- the node's own <see cref="MeshDef"/>, or the NEW one
     /// <c>CombineParts</c> produced when the engine merged several tile meshes into this one. Null for a part
     /// with no geometry. <see cref="PartMesh"/> is this mesh's <see cref="MeshArena"/> range.</summary>
-    public static readonly MeshDef?[] PartMeshDef = new MeshDef?[MaxParts];
+    public static readonly MeshColumn PartMeshDef = new(MaxParts, "PartShape");
     /// <summary>The part's material terms, as <c>PartInitMaterial</c> and the <c>.mtr</c> leave them.</summary>
     public static readonly Col<PartMaterial> PartMtl = Bind<PartMaterial>(nameof(PartMtl), MaxParts);
     /// <summary>The resolved <c>.mtr</c> for this part, shared by every part whose mesh names the same

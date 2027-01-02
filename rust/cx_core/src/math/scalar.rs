@@ -120,6 +120,14 @@ pub fn sqrt_f64(x: f64) -> f64 {
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external_body)]
 pub fn sqrt_f32(x: f32) -> f32 {
+    // The processor's root has the bits of the one below for every number in this range (all of them were compared). What is smaller comes out a
+    // little greater there, and no number for infinity, as it always has.
+    #[cfg(target_arch = "x86_64")]
+    if (f32::MIN_POSITIVE..f32::INFINITY).contains(&x) {
+        use core::arch::x86_64::{_mm_cvtss_f32, _mm_set_ss, _mm_sqrt_ss};
+        // SAFETY: every x86-64 processor has SSE.
+        return unsafe { _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(x))) };
+    }
     if x <= 0.0 {
         0.0
     } else {
@@ -127,12 +135,10 @@ pub fn sqrt_f32(x: f32) -> f32 {
     }
 }
 
-/// Pure `#![no_std]` `f64`-precision sine on finite inputs.
+/// An angle within a quarter of a turn of nought that has the sine of `x`.
+#[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external_body)]
-pub fn sin_f64(x: f64) -> f64 {
-    if !x.is_finite() {
-        return f64::NAN;
-    }
+fn within_a_quarter(x: f64) -> f64 {
     let tau = core::f64::consts::TAU;
     let pi = core::f64::consts::PI;
     let half_pi = core::f64::consts::FRAC_PI_2;
@@ -142,12 +148,23 @@ pub fn sin_f64(x: f64) -> f64 {
     } else {
         (turns - 0.5) as i64 as f64
     };
-    let mut t = x - turns_i * tau;
+    let t = x - turns_i * tau;
     if t > half_pi {
-        t = pi - t;
+        pi - t
     } else if t < -half_pi {
-        t = -pi - t;
+        -pi - t
+    } else {
+        t
     }
+}
+
+/// Pure `#![no_std]` `f64`-precision sine on finite inputs.
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+pub fn sin_f64(x: f64) -> f64 {
+    if !x.is_finite() {
+        return f64::NAN;
+    }
+    let t = within_a_quarter(x);
     let t2 = t * t;
     let mut sum = t;
     let mut term = t;
@@ -161,16 +178,53 @@ pub fn sin_f64(x: f64) -> f64 {
     sum
 }
 
+/// `x` rounded, or nothing when it lies so near the middle between two that one worked out another way could fall on the other side.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+fn rounded(x: f64) -> Option<f32> {
+    const MIDDLE: u64 = 1 << 28;
+    const NEAR: u64 = 64;
+    let past = x.to_bits() & (2 * MIDDLE - 1);
+    if past.wrapping_sub(MIDDLE - NEAR) <= 2 * NEAR { None } else { Some(x as f32) }
+}
+
+/// [`sin_f64`] rounded, to the same bits. Its nine terms hang on each other by nine divisions; here they are factors and go side by side.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+fn sin_rounded(x: f64) -> f32 {
+    /// One over the faculty of 3, 5 and so on to 19, every other one below nought.
+    const K: [f64; 9] = {
+        let (mut k, mut by, mut n) = ([0.0; 9], 1.0, 0);
+        while n < 9 {
+            by *= -(((2 * n + 2) * (2 * n + 3)) as f64);
+            k[n] = 1.0 / by;
+            n += 1;
+        }
+        k
+    };
+    let t = within_a_quarter(x);
+    if !(t > -2.0 && t < 2.0) {
+        // (no number, or one of so many turns that they cannot be counted)
+        return sin_f64(x) as f32;
+    }
+    let z = t * t;
+    let z2 = z * z;
+    let z4 = z2 * z2;
+    let low = (K[0] + K[1] * z) + (K[2] + K[3] * z) * z2;
+    let high = (K[4] + K[5] * z) + (K[6] + K[7] * z) * z2 + K[8] * z4;
+    rounded(t + t * z * (low + high * z4)).unwrap_or_else(|| sin_f64(x) as f32)
+}
+
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external_body)]
 pub fn sin_f32(rad: f32) -> f32 {
-    sin_f64(rad as f64) as f32
+    sin_rounded(rad as f64)
 }
 
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external_body)]
 pub fn cos_f32(rad: f32) -> f32 {
-    sin_f64(rad as f64 + core::f64::consts::FRAC_PI_2) as f32
+    sin_rounded(rad as f64 + core::f64::consts::FRAC_PI_2)
 }
 
 #[inline]
@@ -275,7 +329,18 @@ pub fn acos_f32(x: f32) -> f32 {
     } else if cx <= 0.5 {
         (FRAC_PI_2 - asin_small_f64(cx)) as f32
     } else {
-        (2.0 * asin_small_f64(sqrt_f64((1.0 - cx) * 0.5))) as f32
+        let half = (1.0 - cx) * 0.5;
+        // (the processor's root may be another in its last bit)
+        #[cfg(target_arch = "x86_64")]
+        {
+            use core::arch::x86_64::{_mm_cvtsd_f64, _mm_set_sd, _mm_sqrt_pd};
+            // SAFETY: every x86-64 processor has SSE2.
+            let root = unsafe { _mm_cvtsd_f64(_mm_sqrt_pd(_mm_set_sd(half))) };
+            if let Some(angle) = rounded(2.0 * asin_small_f64(root)) {
+                return angle;
+            }
+        }
+        (2.0 * asin_small_f64(sqrt_f64(half))) as f32
     }
 }
 
@@ -442,6 +507,38 @@ pub fn fmod_pos_f64(x: f64, y: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The same number by its bits. Which bits "no number" has is not laid down, and Miri throws dice for them; the processor has always the same.
+    fn same(a: f32, b: f32) -> bool {
+        a.to_bits() == b.to_bits() || cfg!(miri) && a.is_nan() && b.is_nan()
+    }
+
+    /// What the processor says is what the general way comes to, at every size of number and at both ends of where it is asked.
+    #[test]
+    fn the_processors_root_has_the_same_bits() {
+        let ends = [1, 0x007f_ffff, 0x0080_0000, 0x7f7f_ffff, 0x7f80_0000, 0x7fc0_0000, 0x8000_0000, 0xbf80_0000];
+        for x in (0..0x7f80_0000).step_by(if cfg!(miri) { 9_999_991 } else { 9973 }).chain(ends).map(f32::from_bits) {
+            let general = if x <= 0.0 { 0.0 } else { sqrt_f64(f64::from(x)) as f32 };
+            assert!(same(sqrt_f32(x), general), "{x:e}");
+        }
+    }
+
+    /// Each has the bits of the long way, which every number there is was compared for once; here some of every size are.
+    #[test]
+    fn what_goes_side_by_side_has_the_same_bits() {
+        // (the first two are the only ones whose cosine is another when it is rounded so near the middle)
+        let ends = [0x3a54_4395, 0xba54_4395, 0x6061_5cf6, 0xe061_5cf6, 0x7f7f_ffff, 0x7f80_0000, 0xff80_0000, 0x7fc0_0000, 0x3f80_0000, 0xbf80_0000];
+        for x in (0..u32::MAX).step_by(if cfg!(miri) { 19_999_999 } else { 19_937 }).chain(ends).map(f32::from_bits) {
+            let (wide, quarter) = (f64::from(x), core::f64::consts::FRAC_PI_2);
+            assert!(same(sin_f32(x), sin_f64(wide) as f32), "the sine of {x:e}");
+            assert!(same(cos_f32(x), sin_f64(wide + quarter) as f32), "the cosine of {x:e}");
+            let to = clamp_f32(x, 0.0, 1.0);
+            if to > 0.5 {
+                let long = 2.0 * asin_small_f64(sqrt_f64((1.0 - f64::from(to)) * 0.5));
+                assert_eq!(acos_f32(to).to_bits(), (long as f32).to_bits(), "the arc cosine of {to:e}");
+            }
+        }
+    }
 
     #[test]
     fn scalar_identities_hold() {

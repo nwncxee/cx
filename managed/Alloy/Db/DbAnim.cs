@@ -107,7 +107,8 @@ public static unsafe partial class DbAnim
 
     /// <summary>Per-period counters. Each refusal is a hole in a pose, so each has its own count rather than a
     /// shared "errors".</summary>
-    private static int _morphs;
+    private static ref int _morphs => ref _clothView->Morphs;
+    private static ref int _uvMorphs => ref _clothView->UvMorphs;
 
     /// <summary>The animation clock the GAME handed this period, summed. NOT the global <c>DeltaT</c> the particle
     /// sim reads (the pause-frozen timer at <c>CClientExoAppInternal+0x50</c>): the <c>Animate</c> slot's dt comes
@@ -138,7 +139,7 @@ public static unsafe partial class DbAnim
         if (!SceneDb.Scenes.Valid(scene)) return;
         long t0 = FrameZones.Now, hit0 = FrameZones.Ticks(FrameZones.Zone.HitFoldAi);
         bool world = SceneDb.SceneIsWorld[scene.Index];
-        _danglyDt = dt;
+        _clothView->Dt = dt;
         _periodDt += dt; _periodCalls++;
         Walk(scene, world, dt);
         DanglyDrain();
@@ -237,7 +238,7 @@ public static unsafe partial class DbAnim
         // is exactly "let this one object step again". Forcing its own stamp says that without giving every
         // OTHER object a second step this frame. The game asked for this step, possibly from inside the walk, so
         // neither the gate nor the rate has a say in it.
-        _dangly.WindFrame = -1;
+        _clothView->AirFrame = -1;
         int depth = _steps.Head->Depth;
         SayMoment();
         Heard(cxrs_steps_alone(_stepper, obj, dt, GuiScaleNow()), depth);
@@ -257,29 +258,17 @@ public static unsafe partial class DbAnim
         return Heard(cxrs_steps_step(_stepper, obj, dt, depth), jobs) != 0;
     }
 
-    /// <summary><c>Gob::Animate</c>'s point-source gust @0x59dc66: a wind-enabled object that MOVED since its last
-    /// step registers one source at its new position -- radius 1.0, life the distance moved, strength the object's
-    /// own <c>Gob+0x1a0</c>. This term is the whole of the felt wind.</summary>
-    private static void Gust(int i, Vector3 was, Vector3 now)
-    {
-        if (!CX.Alloy.AlloyWind.Owned) return;
-        CX.Alloy.AlloyWind.AddGust(now, GustRadius, (now - was).Length(), SceneDb.ObjSeamWind[i]);
-        _gusts++;
-    }
-
     /// <summary>A root creature that moved since its last step parts the ground mist and the air's dust, wind-enabled or not.
     /// Attached creature pieces (heads, helmets, cloaks, robes, VFXes) are left out so they never emit extra wakes at head height.</summary>
     private static void Wakes(Vector3 was, Vector3 now)
     {
         CX.Alloy.GroundMist.Part(was, now);
-        CX.Alloy.WorldImpulses.WalkerWake(was, now);
         CX.Alloy.AirScene.OnPart(was, now);
     }
 
-    /// <summary>The radius <c>Gob::Animate</c>'s gust call site passes.</summary>
-    private const float GustRadius = 1f;
-
-    private static long _gusts;
+    /// <summary>Gusts that moved objects made (<c>Gob::Animate</c>'s point source @0x59dc66: radius 1.0, life the distance moved, strength the object's own
+    /// <c>Gob+0x1a0</c>). This term is the whole of the felt wind.</summary>
+    private static ref int _gusts => ref _clothView->Stirred;
 
     /// <summary>Re-derive what the step goes by of the tree: whether it holds a dangly part, a skinned one or a light, and the models it
     /// shows from afar. Called wherever the part range changes -- creation, a tree swap -- and nowhere else.</summary>
@@ -506,7 +495,6 @@ public static unsafe partial class DbAnim
         if (_traced != 0) s += $", {_traced} trace-flagged run(s) (no DB trace channel)";
         if (_uvMorphs != 0) s += $", {_uvMorphs} uv morph(s)";
         if (_offChannel != 0) s += $", {_offChannel} light/emitter track(s) sampled by NOBODY (set DbAnim.ChannelSink)";
-        if (_dynFull != 0) s += $", {_dynFull} part(s) past the dynamic-buffer ceiling (drawing rest geometry)";
         if (_lookAtNoHead != 0) s += $", {_lookAtNoHead} look-at(s) with no head part";
         if (_reanchored != 0) s += $", {_reanchored} rider(s) re-anchored after a tree change";
         if (_graftPosed != 0) s += $", {_graftPosed} appended piece(s) posed with the object they are grafted onto";
@@ -517,7 +505,7 @@ public static unsafe partial class DbAnim
         _objects = _skipped = _runs = _crossfades = _dropped = _lookAts = _posed = _controllers = _graftPosed = 0;
         _unbound = _queueFull = _noBlock = _bezier = _morphs = _traced = 0;
         (_fullSaid.Queue, _fullSaid.Blocks) = (false, false);
-        _uvMorphs = _offChannel = _dynFull = _lookAtNoHead = _idle = _foldSkipped = _reanchored = _skinOnly = 0;
+        _uvMorphs = _offChannel = _lookAtNoHead = _idle = _foldSkipped = _reanchored = _skinOnly = 0;
         _periodDt = 0f; _periodCalls = 0;
         // The said-once flags go with them: a session that fixed the cause should be able to say so again.
         _events = new();

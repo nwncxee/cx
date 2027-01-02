@@ -24,6 +24,7 @@ mod weave;
 pub use facts::{Found, Many, Mesh, Name, NodeIn, SkinIn, Stated};
 pub use weave::Sewn;
 
+pub(in crate::alloy::db) use math::{inverse, least, most, placed};
 use palette::{Table, View64};
 use weave::{Cloth, Weave};
 
@@ -105,8 +106,6 @@ pub struct Said {
 pub struct View {
     /// By object, how often its tree was made anew.
     pub trees: *mut i32,
-    /// By part, how many matrices of cloth that swings are its own, which lie in a slot with those of others.
-    pub cells: *mut i32,
     pub said: *const Said,
     pub sewn: *mut Sewn,
     pub said_n: i32,
@@ -135,7 +134,6 @@ pub struct View {
 pub struct Skins {
     view: One<View>,
     trees: Rows<i32>,
-    cells: Rows<i32>,
     /// By the row of its id, what a model says of its bones.
     models: Vec<Option<Box<facts::Model>>>,
     /// The models C# was asked for in the call that is under way: none is asked for twice.
@@ -164,15 +162,14 @@ fn rows<T>(n: usize) -> Box<[Option<Box<T>>]> {
 
 impl Skins {
     pub fn new(objects: usize, parts: usize) -> Self {
-        let (trees, cells) = (Rows::new(objects), Rows::new(parts));
+        let trees = Rows::new(objects);
         let view = View {
-            trees: trees.lent(), cells: cells.lent(), said: core::ptr::null(), sewn: core::ptr::null_mut(), said_n: 0, sewn_n: 0, budget_ns: 2_000_000, palettes: 0, no_bind: 0, no_slot: 0, lost_said: 0, sewn_said: 0,
+            trees: trees.lent(), said: core::ptr::null(), sewn: core::ptr::null_mut(), said_n: 0, sewn_n: 0, budget_ns: 2_000_000, palettes: 0, no_bind: 0, no_slot: 0, lost_said: 0, sewn_said: 0,
             no_slot_said: 0, named: 0, lost: 0, creatures: 0, vertices: 0, refused: 0, deferred: 0, quiet: 1, pad: [0; 7],
         };
         Self {
             view: One::new(view),
             trees,
-            cells,
             models: Vec::new(),
             asked: Vec::new(),
             tables: rows(parts),
@@ -217,6 +214,11 @@ impl Skins {
 
     pub fn knows(&self, id: u32) -> bool {
         self.models.get(super::steps::index(id)).is_some_and(|m| m.as_ref().is_some_and(|m| m.id == id))
+    }
+
+    /// A slot may be taken from the pool.
+    pub fn is_quiet(&self) -> bool {
+        self.view.quiet != 0
     }
 
     pub fn budget_ns(&self) -> i64 {
@@ -331,8 +333,7 @@ impl Skins {
     /// Part `p` has no skin to lay any more, or another: its slot goes back, and where its bones were is forgotten.
     pub fn bare(&mut self, w: &World, p: usize) {
         self.drop_table(p);
-        if p < self.cells.len()
-            && self.cells[p] == 0
+        if w.cloth().cell_of(p) == 0
             && let Ok(at) = usize::try_from(w.bone_base(p))
         {
             self.give(w, at / BONES);
@@ -361,7 +362,7 @@ impl Skins {
     /// What is wrong about part `p`: it is gone and has something here still; its slot is not one that was taken for a part; it hangs on bones of
     /// neither its own tree nor that of whoever wears it. For the audit.
     pub fn amiss(&self, w: &World, p: usize) -> [bool; 3] {
-        let (table, slot) = (self.tables[p].as_ref(), usize::try_from(w.bone_base(p)).ok().filter(|_| self.cells[p] == 0));
+        let (table, slot) = (self.tables[p].as_ref(), usize::try_from(w.bone_base(p)).ok().filter(|_| w.cloth().cell_of(p) == 0));
         if !w.p.part_lives(p) {
             return [table.is_some() || slot.is_some() || self.sewn[p].is_some(), false, false];
         }

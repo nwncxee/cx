@@ -66,7 +66,7 @@ public static unsafe partial class DbAnim
     private static void Step(DbId obj, float dt)
     {
         cxrs_steps_pass(_stepper, SceneDb.ObjScene[obj.Index].Index);
-        _danglyDt = dt;
+        _clothView->Dt = dt;
         StepObject(obj, dt, 0);
     }
 

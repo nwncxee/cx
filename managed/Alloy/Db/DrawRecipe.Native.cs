@@ -271,6 +271,8 @@ internal static unsafe partial class DrawRecipe
     private static readonly Lent<ParamRow> _param = new(_view.Params, Max);
     private static readonly Lent<Vector3> _centre = new(_view.Centre, Max);
     private static readonly Lent<Box> _box = new(_view.Bounds, Max);
+    /// <summary>By recipe the box of what it draws, where Rust reads it.</summary>
+    internal static Box* Boxes => _view.Bounds;
     private static readonly Lent<int> _moved = new(&_view.Head->Moved, MovedMost);
 
     /// <summary>What a recipe refers to that Rust does not know: written when it is taken, let go of with it.</summary>

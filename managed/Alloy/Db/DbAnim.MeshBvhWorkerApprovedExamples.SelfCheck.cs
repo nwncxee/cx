@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.Numerics;
 using CX.Alloy.Mdl;
 using CX.Alloy.Physics;
@@ -19,32 +18,28 @@ public static unsafe partial class DbAnim
     internal static int WallGatherFaces(ModelDef wall, bool note, Action? onNoted)
     {
         ModelDef banner = DanglySelfCheck.Banner();
-        DanglyRig? rig = DanglySelfCheck.Rig(banner);
-        MeshDef? cloth = banner.Nodes[0].Mesh;
-        MeshDef? mesh = wall.Nodes[0].Mesh;
-        if (rig == null || cloth == null || mesh == null) return -1;
+        if (wall.Nodes[0].Mesh is not { } mesh) return -1;
         DbId scene = SceneDb.Scenes.Alloc();
         SceneDb.SceneIsWorld[scene.Index] = true;
         DbScene.Members(scene).Clear();
         var at = new Vector3(40f, 40f, 3f);
         Matrix4x4 here = Matrix4x4.CreateTranslation(at);
         Matrix4x4 face = Matrix4x4.CreateRotationX(-MathF.PI / 2f) * Matrix4x4.CreateTranslation(at - new Vector3(0f, 0.03f, 0f));
-        DbId w = WallObject(scene, wall, mesh, face), b = WallObject(scene, wall, cloth, here);
+        DbId w = WallObject(scene, wall, mesh, face);
+        Hanging b = Hang(scene, banner, here);
         try
         {
-            if (!SceneDb.Objects.Valid(w) || !SceneDb.Objects.Valid(b)) return -1;
+            if (!SceneDb.Objects.Valid(w) || !SceneDb.Objects.Valid(b.Obj) || banner.Nodes[0].Rig == null) return -1;
             if (note) HitFeed.NoteObject(w);
             onNoted?.Invoke();
-            int part = SceneDb.ObjPartFirst[b.Index];
-            SceneDb.PartKindOf[part] = PartKind.Dangly;
-            var into = new DanglyWall();
-            GatherWalls(part, rig, cloth, here, scene, into, Stopwatch.GetTimestamp());
-            return into.Faces.Faces;
+            int faces = -1;
+            WithWalls(() => { b.Hangs(0); faces = b.Hangs(1); });
+            return faces;
         }
         finally
         {
             FreeWallObject(w);
-            FreeWallObject(b);
+            TakeDown(b);
             DbScene.Members(scene).Clear();
             SceneDb.Scenes.Free(scene);
             SceneDb.Objects.TakeDirty();

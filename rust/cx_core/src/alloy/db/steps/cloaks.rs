@@ -90,6 +90,8 @@ struct Worn {
 pub(super) struct Cloaks {
     all: Vec<Worn>,
     free: Vec<u16>,
+    /// The air they all hang in: see [`Steps::airs`].
+    air: Air,
 }
 
 #[cfg(test)]
@@ -101,6 +103,16 @@ impl Cloaks {
 }
 
 impl Steps {
+    /// The air is looked at anew: when C# calls for something or has answered, and after cloth went on or a mesh was given a form. The clock and the
+    /// wind are those that all cloth has in the walk there is. A walk that begins is counted after that, so its cloaks have the wind of the one before
+    /// until the air is looked at again.
+    pub(super) fn airs(&mut self, w: &World) {
+        if self.head.cloaks != 0 {
+            let (clock, mean) = w.cloth().air(self.head.frame);
+            self.cloaks.air = Air { mean, clock };
+        }
+    }
+
     /// Object `i` is another one, or has another tree: whatever was known of its bones is not so any more.
     pub(super) fn cloak_forget(&mut self, i: usize) {
         let was = core::mem::replace(&mut self.rows[i].cloak, UNKNOWN);
@@ -183,8 +195,7 @@ impl Steps {
     /// Cloak `i`, which the animation posed and which was composed so, hangs as it does `dt` later.
     pub(super) fn cloak_swings(&mut self, w: &World, i: usize, dt: f32) {
         let near = self.rows[i].band < FAR;
-        let (mean, clock) = (self.head.air, self.head.air_clock);
-        let air = w.scene_of(i).is_some_and(|s| w.x.scene_is_world(s) != 0).then_some(Air { mean, clock });
+        let air = w.scene_of(i).is_some_and(|s| w.x.scene_is_world(s) != 0).then_some(self.cloaks.air);
         let Some(c) = self.cloak(i) else { return };
         let collar = w.x.part_world(c.collar);
         let on = c.hung(w, &collar);

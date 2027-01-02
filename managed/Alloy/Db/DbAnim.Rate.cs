@@ -118,26 +118,6 @@ public static unsafe partial class DbAnim
             dist, near, far, veryFar, rankDistSq, rank1MaxSq, rank2MaxSq, rank4MaxSq,
             isCreature, isPlayer, cur);
 
-    /// <summary>Does object <paramref name="i"/> sit in the far band, where its dangly parts hang rigid at rest
-    /// instead of being solved? Read by the part walk, after the step set the band.</summary>
-    private static bool RateRestsDangly(int i) => RustHost.P18DbAnimRateRestsDangly(RateState.It.On, _rate.Band[i]);
-
-    /// <summary>Is <paramref name="part"/> near enough for its wall collision to be gathered and pushed
-    /// against? Counted when it is not, because the push is a measurable share of the dangly solve.</summary>
-    private static bool RateWallsNear(int part)
-    {
-        ref StepRate r = ref RateState.It;
-        if (!r.On) return true;
-        DbId o = SceneDb.PartObj[part];
-        if (!SceneDb.Objects.Valid(o)) return true;
-        DbId root = SceneDb.ObjRunRoot[o.Index];
-        int rootIdx = SceneDb.Objects.Valid(root) ? root.Index : o.Index;
-        if (r.Player != 0 && rootIdx == r.Player) return true;
-        if (RateDistance(rootIdx) <= Renderer.AnimDist.V * r.CrowdScale * WallBand) return true;
-        r.Walls++;
-        return false;
-    }
-
     /// <summary>The band layer's period numbers. Objects are counted per visit, so they divide by frames; the
     /// skipped step and the rigid part counts are the saving itself.</summary>
     private static string RatePeriod(int frames)

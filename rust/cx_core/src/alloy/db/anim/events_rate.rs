@@ -138,7 +138,7 @@ pub fn rate_phase_due(pass: i32, root_idx: i32, stride: u32) -> bool {
     ((a + b) & mask) == 0
 }
 
-/// True iff object's dangly parts should hang rigid at rest (`DbAnim.Rate.RateRestsDangly`).
+/// Does the cloth of an object in rate band `band` hang still?
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(rest =>
     ensures

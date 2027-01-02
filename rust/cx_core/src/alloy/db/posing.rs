@@ -29,7 +29,7 @@ pub(super) mod tests;
 mod tracks;
 mod world;
 
-pub use tracks::{Held, LIMITS, Limits, NodeIn, Rest, TrackIn, Tracks};
+pub use tracks::{Held, LIMITS, Limits, NodeIn, Rest, ShapeIn, Shapes, TrackIn, Tracks};
 pub(super) use world::index;
 pub use world::{World, dirty};
 
@@ -436,6 +436,18 @@ impl Posing {
             }
         }
         self.job.tree = tree;
+        Ok(())
+    }
+
+    /// Has `of` give the mesh of the part it was asked for the shape it has now: which of them there are, when it is, and how much of it counts. Whether that
+    /// changed anything is the answer to [`ask::MORPH`], unless it cannot be said yet.
+    pub fn shape<E>(&mut self, w: &World, of: impl FnOnce(usize, &Shapes, f32, f32) -> Result<bool, E>) -> Result<(), E> {
+        let (q, r) = (self.head.question, self.head.request);
+        self.head.question.fit = 0;
+        let Ok(p) = usize::try_from(q.part) else { return Ok(()) };
+        if let Some(shapes) = self.tracks.anim(r.anim).and_then(|a| a.shapes(q.node)).filter(|_| p < w.part_count) {
+            self.head.question.fit = of(p, shapes, r.t, r.w)?.into();
+        }
         Ok(())
     }
 

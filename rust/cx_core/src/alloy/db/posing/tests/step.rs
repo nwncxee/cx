@@ -236,13 +236,20 @@ fn rows_that_say_nonsense_are_read_as_nothing() {
 fn an_animation_that_does_not_add_up_is_refused() {
     let (mut s, _) = body();
     let t = [stated(&s.anims[0][0].tracks[0])];
-    let node = |tracks| NodeIn { tracks, morphs: 0 };
+    let node = |tracks| NodeIn { tracks, ..NodeIn::default() };
     // SAFETY: what is said is there.
     unsafe {
         for nodes in [vec![], vec![node(0)], vec![node(2)], vec![node(i32::MAX), node(i32::MAX), node(3)], vec![node(-1)]] {
-            assert_eq!(s.p.tracks.state(&nodes, &t), 0);
+            assert_eq!(s.p.tracks.state(&nodes, &t, &[]), 0);
         }
-        assert_ne!(s.p.tracks.state(&[node(-5), node(1)], &t), 0);
+        assert_ne!(s.p.tracks.state(&[node(-5), node(1)], &t, &[]), 0);
+        // shapes that are fewer than it says, or more
+        let shape = ShapeIn { at: core::ptr::null(), n: 9, pad: 0 };
+        let shaped = NodeIn { tracks: 1, morphs: 1, places: 1, uv: 1, period: 1.0 };
+        assert_eq!(s.p.tracks.state(&[shaped], &t, &[shape]), 0);
+        assert_eq!(s.p.tracks.state(&[node(1)], &t, &[shape]), 0);
+        assert_eq!(s.p.tracks.state(&[NodeIn { places: i32::MAX, ..shaped }], &t, &[shape; 2]), 0);
+        assert_ne!(s.p.tracks.state(&[shaped], &t, &[shape; 2]), 0);
     }
     let anim = s.state(0);
     assert_eq!(s.p.tracks.fit(1, anim, -1, &[0, 1], 2, 3, &[]), 0, "of another animation");

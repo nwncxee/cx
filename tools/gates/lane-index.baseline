@@ -58,8 +58,6 @@
 7 managed/Alloy/Pass/Particles.cs
 2 managed/Alloy/Pass/Particles.Vk.cs
 2 managed/Alloy/Pass/Weather.Tracks.cs
-1 managed/Alloy/Physics/DanglyColliders.cs
-1 managed/Alloy/Physics/DanglyColliders.SelfCheck.cs
 2 managed/Alloy/Physics/DanglyRig.Build.cs
 1 managed/Alloy/Physics/DanglyRig.SelfCheck.cs
 13 managed/Alloy/Physics/DanglySelfCheck.cs

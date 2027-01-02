@@ -13,7 +13,7 @@ use super::steps::Stepper;
 use crate::{laid_out, layout};
 
 /// Every struct of this ABI, as `DbAnim.OpenSkins` measures it.
-const LAYOUT: [usize; 81] = layout! {
+const LAYOUT: [usize; 80] = layout! {
     Name { spelt same }
     NodeIn { parent name scale turn place }
     Found { same node }
@@ -24,7 +24,7 @@ const LAYOUT: [usize; 81] = layout! {
     Need { model part obj }
     Said { what part obj name healed pairs gaps lines edges angle }
     Sewn { part held normals tangents weights bones names binds }
-    View { trees cells said sewn said_n sewn_n budget_ns palettes no_bind no_slot lost_said sewn_said no_slot_said named lost creatures vertices refused deferred quiet pad }
+    View { trees said sewn said_n sewn_n budget_ns palettes no_bind no_slot lost_said sewn_said no_slot_said named lost creatures vertices refused deferred quiet pad }
     Palette { }
 };
 

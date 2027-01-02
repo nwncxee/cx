@@ -11,11 +11,9 @@
 3 managed/Alloy/CreatureParity.cs
 20 managed/Alloy/Db/DbAnim.Behavior.cs
 24 managed/Alloy/Db/DbAnim.cs
-6 managed/Alloy/Db/DbAnim.Dyn.cs
 1 managed/Alloy/Db/DbAnim.Events.cs
 6 managed/Alloy/Db/DbAnim.Lod.cs
 1 managed/Alloy/Db/DbAnim.LookAt.cs
-1 managed/Alloy/Db/DbAnim.Parts.cs
 5 managed/Alloy/Db/DbAnim.Pose.cs
 2 managed/Alloy/Db/DbAnim.PoseLayer.cs
 6 managed/Alloy/Db/DbAnim.SelfCheck.cs

@@ -221,10 +221,11 @@ impl Stage {
         {
             return id;
         }
-        let nodes: Vec<NodeIn> = self.anims[a].iter().map(|n| NodeIn { tracks: n.tracks.len() as i32, morphs: n.morphs.into() }).collect();
+        let nodes: Vec<NodeIn> = self.anims[a].iter().map(|n| NodeIn { tracks: n.tracks.len() as i32, morphs: n.morphs.into(), places: n.morphs.into(), uv: 0, period: 1.0 }).collect();
+        let shapes: Vec<ShapeIn> = self.anims[a].iter().filter(|n| n.morphs).map(|_| ShapeIn { at: [1.0f32, 2.0, 3.0].as_ptr(), n: 1, pad: 0 }).collect();
         let tracks: Vec<TrackIn> = self.anims[a].iter().flat_map(|n| &n.tracks).map(stated).collect();
         // SAFETY: each says how much it has.
-        let id = unsafe { self.p.tracks.state(&nodes, &tracks) };
+        let id = unsafe { self.p.tracks.state(&nodes, &tracks, &shapes) };
         self.stated.insert(a, id);
         id
     }
