@@ -1,5 +1,5 @@
 use super::*;
-use crate::alloy::renderer_batches::types::{NO_SNOW_BIT, SNOW_LESS_MAX, SNOW_LESS_SHIFT};
+use crate::alloy::renderer_batches::types::{NO_SNOW_BIT, SNOW_LESS_MAX, SNOW_LESS_SHIFT, WALL_DECAL_BIT};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -133,6 +133,17 @@ fn the_last_line_of_a_word_is_what_a_draw_hears() {
     for whole in ["int CxSnowCover 1", "int CxSnowCover 2", "float CxSnowCover 1", "float CxSnowCover 7"] {
         assert_eq!(held(&format!("parameter float CxSnowCover 0.25\nparameter {whole}\n")), 0, "{whole}");
     }
+    let wall = |s: &str| {
+        let mut r = ParamRowPod::default();
+        read(s).fold(&mut r);
+        r.slot_flags & WALL_DECAL_BIT != 0
+    };
+    assert!(!wall("texture0 plain\n"));
+    assert!(wall("parameter int CxWallDecal 1\n"));
+    assert!(!wall("parameter int CxWallDecal 1\nparameter int CxWallDecal 0\n"));
+    assert!(wall("parameter float cxwalldecal 1.0\n"));
+    assert!(!wall("parameter float CxWallDecal 0.2\n"));
+    assert!(!wall("parameter int CxWallDecalX 1\n"));
     assert_eq!(fold("customshadervs a\ncustomshaderfs b\nparameter float DisplacementOffset 1\n").displacement_offset, 1.0);
     let row = fold(
         "parameter float CxTransmission 4\nparameter float cxior 1.33\nparameter float CxThickness 0.2\n\

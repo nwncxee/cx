@@ -295,7 +295,10 @@ fn param_row_bit_packing_and_parse_edge_cases() {
             let w = feat_w_with_snow(encode_feat_w(dangly, uvs), (less << SNOW_LESS_SHIFT) | NO_WET_BIT | 1, sheet);
             assert_eq!(decode_feat_w_i32(w as i32), (dangly, uvs));
             let bits = w.abs() as i32;
-            assert_eq!(((bits / FEAT_W_SNOW_STEP) & SNOW_LESS_MAX, bits & FEAT_W_SHEET_BIT != 0), (less, sheet));
+            assert_eq!(((bits / FEAT_W_SNOW_STEP) & SNOW_LESS_MAX, bits & FEAT_W_SHEET_BIT != 0, bits & FEAT_W_WALL_DECAL_BIT != 0), (less, sheet, false));
+            let wd = feat_w_with_snow(encode_feat_w(dangly, uvs), (less << SNOW_LESS_SHIFT) | WALL_DECAL_BIT, sheet);
+            assert_eq!(decode_feat_w_i32(wd as i32), (dangly, uvs));
+            assert_ne!(wd.abs() as i32 & FEAT_W_WALL_DECAL_BIT, 0);
         }
     }
 

@@ -73,26 +73,32 @@ vec2 CxDisplace(vec2 uv, mat3 tsb, vec3 V, float depth, float screenH, vec2 du1,
 /// CX-273: the decal layer's reader -- any surface the nearest decal lies on (the prepassed ground, or a cutout or wash
 /// interior drawn over it) takes the decals' albedo over its own, before anything is lit, so they shade as one.
 /// `own` is d.emi.w: 1 on a tileset's own surface, the only kind a dipping or slope-bridging decal folds into.
-/// Returns how much of the albedo the decals took.
-float CxDecalFold(inout vec3 albedo, float own)
+/// `sunk`, `du1`, `du2` and `dDepth` align the screen lookup with parallax displacement on the receiving surface.
+/// Returns how much of the albedo the decals took and outputs the resolved pixel in `dp`.
+float CxDecalFold(inout vec3 albedo, float own, vec2 sunk, vec2 du1, vec2 du2, vec2 dDepth, out ivec2 dp)
 {
+    dp = ivec2(gl_FragCoord.xy);
     if (uDecal != 1 && uDecal != 4 && uDecal != 6) return 0.0;
-    ivec2 dp = ivec2(gl_FragCoord.xy);
+    float surfZ;
+    dp = CxSpillPixelD(sunk, du1, du2, dDepth, surfZ);
     vec4 dl = imageLoad(uDecalLayer, dp);
     bool tileSurf = own > 0.5;
-    if (!(dl.a < 1.0 && CxDecalOn(gl_FragCoord.z, imageLoad(uDecalSurf, dp).g, tileSurf ? CX_DECAL_DIP : CX_DECAL_TOL, tileSurf ? CX_DECAL_TILE_M : CX_DECAL_TOL_M)))
+    vec2 ds = imageLoad(uDecalSurf, dp).rg;
+    float dip = tileSurf ? CX_DECAL_DIP : CX_DECAL_TOL;
+    float above = tileSurf ? CX_DECAL_TILE_M : CX_DECAL_TOL_M;
+    bool on = dot(sunk, sunk) == 0.0
+        ? CxDecalOn(gl_FragCoord.z, ds.g, dip, above)
+        : (ds.r > 0.0 && ds.r < CX_DECAL_UNWRITTEN && CxDecalOnView(surfZ, ds.g, dip, above));
+    if (!(dl.a < 1.0 && on))
         return 0.0;
     albedo = albedo * dl.a + dl.rgb;
     return 1.0 - dl.a;
 }
-#ifdef CX_CONTENT_PROGRAM
-/// CX-273: where a content pair's own body drew the folded decals, their normal and material go over the surface's
-/// too: that sheet had relief and gloss of its own, and hides those of the grass below it. `base` is the folded
-/// albedo as CxSpecColor takes it. Hosted ground alone: in the stock program it costs every G-buffer pixel of every
-/// area (0.1 ms at 2544x1371 on an RTX 3070), so stock ground keeps its own relief under any decal.
-void CxDecalMaterial(inout vec3 N, inout vec3 pbr, vec3 base)
+/// CX-273: where a decal wrote its own normal and material (a content pair or a CxWallDecal), fold them over the
+/// receiving surface too (both content and stock). Callers gate on `(uDecal == 4 || uDecal == 6) && cxDecalCover > 0.0`,
+/// so frames with only stock ground decals skip these reads entirely. `base` is the folded albedo as CxSpecColor takes it.
+void CxDecalMaterial(ivec2 dp, inout vec3 N, inout vec3 pbr, vec3 base)
 {
-    ivec2 dp = ivec2(gl_FragCoord.xy);
     vec4 n = imageLoad(uDecalNrm, dp);
     if (n.a >= 1.0) return;
     vec3 m = imageLoad(uDecalPbr, dp).rgb, s = N * n.a + n.rgb;
@@ -100,7 +106,6 @@ void CxDecalMaterial(inout vec3 N, inout vec3 pbr, vec3 base)
     SpecularColor = mix(CxSpecColor(vec4(0.0), base, m.z / (1.0 - n.a), 0), SpecularColor, n.a);
     pbr = pbr * n.a + m;
 }
-#endif
 #endif
 
 void main()
@@ -152,6 +157,7 @@ void main()
     vec3 dp1 = dFdx(vWorld), dp2 = dFdy(vWorld);
     cxShadowNg = CxPlaneNormal(cross(dp1, dp2), Ng);
     vec2 du1 = dFdx(vUV), du2 = dFdy(vUV);
+    vec2 dDepth = vec2(dFdx(vDepth), dFdy(vDepth));
     CxDraw d = uDraw[vDraw];
     int feat = int(d.feat.x);
     // #330: the keyhole verdict FIRST. It used to sit at the very end, so every fragment inside the
@@ -462,7 +468,8 @@ void main()
     albedo = CxSnowTint(uWeatherLook.y, 0.5, 0.0);
 #endif
 #if !defined(CX_DECAL_WRITE) && !defined(CX_CONTENT_PROGRAM)
-    float cxDecalCover = CxDecalFold(albedo, d.emi.w);
+    ivec2 cxDecalDp;
+    float cxDecalCover = CxDecalFold(albedo, d.emi.w, sunk, du1, du2, dDepth, cxDecalDp);
     // 53 = the decal layer: how much of this surface's albedo the folded decals took, black where none did
     if (uViz == 53) { frag = vec4(vec3(cxDecalCover), 1.0); return; }
 #endif
@@ -580,16 +587,25 @@ void main()
         oDecalNrm = vec4(N * c, c);
         oDecalPbr = vec4(clamp(pbr, 0.0, 1.0) * c, c);
 #else
-        oDecalNrm = oDecalPbr = vec4(0.0);   // blends as nothing: a stock decal lies in the surface's own relief
+        // Per-draw CxWallDecal bit (feat.w bit 6): safe even when ground and wall decals share a multidraw batch.
+        if ((int(abs(d.feat.w)) & 64) != 0)
+        {
+            oDecalNrm = vec4(N * c, c);
+            oDecalPbr = vec4(clamp(pbr, 0.0, 1.0) * c, c);
+        }
+        else oDecalNrm = oDecalPbr = vec4(0.0);   // blends as nothing: a stock decal lies in the surface's own relief
 #endif
         return;
     }
     const float cxDecalCover = 0.0;   // the lit code below is dead here, and still has to compile
 #elif defined(CX_CONTENT_PROGRAM)
     // a hosted surface folds the decals over what its body made: the ground's snow or moss is not the road's
-    float cxDecalCover = CxDecalFold(albedo, d.emi.w);
+    ivec2 cxDecalDp;
+    float cxDecalCover = CxDecalFold(albedo, d.emi.w, sunk, du1, du2, dDepth, cxDecalDp);
     if (uViz == 53) { frag = vec4(vec3(cxDecalCover), 1.0); return; }
-    if ((uDecal == 4 || uDecal == 6) && cxDecalCover > 0.0) CxDecalMaterial(N, pbr, albedo * matDiffuse);
+    if ((uDecal == 4 || uDecal == 6) && cxDecalCover > 0.0) CxDecalMaterial(cxDecalDp, N, pbr, albedo * matDiffuse);
+#else
+    if ((uDecal == 4 || uDecal == 6) && cxDecalCover > 0.0) CxDecalMaterial(cxDecalDp, N, pbr, albedo * matDiffuse);
 #endif
 #ifdef CX_DEPTH_ONLY
     // CX-303: a content pair's depth and caster twins stop here, with every discard the colour pass makes made --

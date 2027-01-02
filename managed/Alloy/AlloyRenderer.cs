@@ -102,6 +102,9 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
     /// material holds (<c>parameter float CxSnowCover 0.5</c> is 4). Above the slot mask: a record carries it in
     /// <see cref="DrawRecordBlock.FeatW"/>, and <c>cx_wx_snowhold.glsl</c> reads it there.</summary>
     internal const int SnowLessShift = 24, SnowLessMax = 7;
+    /// <summary>Material opt-in allowing a vertical sheet to enter <see cref="DecalLayer"/> (<c>parameter int CxWallDecal 1</c>).
+    /// Lives in <see cref="Db.ParamRow.SlotFlags"/> above <see cref="SnowLessShift"/> and never enters the 24-bit record slot mask.</summary>
+    internal const int WallDecalBit = 1 << 27;
     /// <summary>The record takes no weather rain wetness or puddles (<c>CX_SLOT_NOWET</c>, bit 22): set by a material's
     /// <c>parameter int CxRainWetness 0</c> or per-object override. Binds nothing; bits 0..22 stay exact in float32.</summary>
     internal const int NoWetBit = 1 << 22;

@@ -14,7 +14,7 @@ use crate::alloy::db::glass;
 use crate::alloy::renderer_batches::pack::{
     param_ext2_set_footprints, param_ext2_set_orm, param_parse_footprint_value, param_snow_cover_flags,
 };
-use crate::alloy::renderer_batches::types::{NO_WET_BIT, ParamRowPod};
+use crate::alloy::renderer_batches::types::{NO_WET_BIT, ParamRowPod, WALL_DECAL_BIT};
 
 /// `texture0`..`texture15`: the engine's eleven, and CX's own past them.
 pub const TEXTURES: usize = 16;
@@ -188,6 +188,9 @@ impl Material {
             } else if is(b"cxrainwetness") {
                 let on = if p.int != 0 { x != 0.0 } else { x >= 0.5 };
                 row.slot_flags = if on { row.slot_flags & !NO_WET_BIT } else { row.slot_flags | NO_WET_BIT };
+            } else if is(b"cxwalldecal") {
+                let on = if p.int != 0 { x != 0.0 } else { x >= 0.5 };
+                row.slot_flags = if on { row.slot_flags | WALL_DECAL_BIT } else { row.slot_flags & !WALL_DECAL_BIT };
             } else if is(b"cxsolid") {
                 row.look[3][0] = glass::solid(x);
             } else if p.int != 0 {

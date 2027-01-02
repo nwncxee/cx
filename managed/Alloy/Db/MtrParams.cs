@@ -225,6 +225,12 @@ internal static class MtrParams
                      && FoldOne("parameter int CxRainWetnessX 0\n").SlotFlags == 0
                      && FoldOne("parameter int CxSnowCover 0\nparameter int CxRainWetness 0\n").SlotFlags == (AlloyRenderer.NoSnowBit | AlloyRenderer.NoWetBit),
                      "CxRainWetness int/float parsing, case-folding, last-line-wins, prefix guard or independence failed");
+        check.Expect(FoldOne("parameter int CxWallDecal 1\n").SlotFlags == AlloyRenderer.WallDecalBit
+                     && FoldOne("parameter int CxWallDecal 1\nparameter int CxWallDecal 0\n").SlotFlags == 0
+                     && FoldOne("parameter float cxwalldecal 1\n").SlotFlags == AlloyRenderer.WallDecalBit
+                     && FoldOne("parameter float CxWallDecal 0.25\n").SlotFlags == 0
+                     && FoldOne("parameter int CxWallDecalX 1\n").SlotFlags == 0,
+                     "CxWallDecal int/float parsing, case-folding, last-line-wins or prefix guard failed");
         ParamRow fpOn = FoldOne("parameter int CxFootprints 1\n");
         ParamRow fpOrm = FoldOne("parameter int CxOrm 1\nparameter int CxFootprints 3\n");
         ParamRow fpOrmRev = FoldOne("parameter int CxFootprints 4\nparameter int CxOrm 1\n");

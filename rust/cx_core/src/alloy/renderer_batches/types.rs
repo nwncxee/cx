@@ -280,6 +280,9 @@ pub const FEAT_W_UVS_BIT: i32 = 2;
 pub const FEAT_W_SNOW_STEP: i32 = 4;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const FEAT_W_SHEET_BIT: i32 = 32;
+/// `FeatW` bit 6: the draw's material opted in as a vertical wall decal (`CxWallDecal 1`).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FEAT_W_WALL_DECAL_BIT: i32 = 64;
 
 /// `ParamRow` bit-packing constants (`Ext2.Y`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -320,6 +323,10 @@ pub const NO_WET_BIT: i32 = 1 << 22;
 pub const SNOW_LESS_SHIFT: i32 = 24;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const SNOW_LESS_MAX: i32 = 7;
+/// Material opt-in allowing a vertical sheet to enter `DecalLayer` (`parameter int CxWallDecal 1`).
+/// Lives in `ParamRow.SlotFlags` above `SNOW_LESS` and never enters the 24-bit record slot mask.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WALL_DECAL_BIT: i32 = 1 << 27;
 
 /// `ParamName` discriminants (`0..=15`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]

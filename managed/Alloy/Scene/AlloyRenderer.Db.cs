@@ -249,7 +249,7 @@ public sealed unsafe partial class AlloyRenderer
         DbId o = SceneDb.PartObj[part];
         if (recipe < 0 || !SceneDb.Objects.Valid(o) || (SceneDb.ObjFlags[o.Index] & ObjFlag.Tile) == 0) return false;
         Mdl.ModelDef? model = SceneDb.PartModel[part] ?? SceneDb.ObjModel[o.Index];
-        if (model == null || !DrawRecipe.CarriesGroundSheet(model)) return false;
+        if (model == null || (!DrawRecipe.CarriesGroundSheet(model) && !DrawRecipe.CarriesWallDecal(model))) return false;
         if ((DrawRecipe.Flags(recipe) & RecipeFlag.Wash) != 0) return true;
         Mdl.MeshDef? mesh = DrawRecipe.Mesh(recipe);
         return mesh == null || mesh.Indices.Length / 3 <= DecalGroundMaxTris;
@@ -283,7 +283,8 @@ public sealed unsafe partial class AlloyRenderer
     /// <inheritdoc cref="DbDecal(int, RecipeFlag, ObjFlag, bool)"/>
     internal static bool DbDecal(int recipe, RecipeFlag rf, ObjFlag of, bool env, int slotFlags, FootprintMode footprints = FootprintMode.Auto)
         => (slotFlags & WeatherOptOutBits) == 0 && footprints == FootprintMode.Auto && (rf & RecipeFlag.HintBlended) != 0
-           && (rf & (RecipeFlag.Lit | RecipeFlag.FacesUp | RecipeFlag.Wash)) == (RecipeFlag.Lit | RecipeFlag.FacesUp | RecipeFlag.Wash)
+           && (rf & (RecipeFlag.Lit | RecipeFlag.Wash)) == (RecipeFlag.Lit | RecipeFlag.Wash)
+           && ((rf & RecipeFlag.FacesUp) != 0 || (slotFlags & WallDecalBit) != 0)
            && (rf & (RecipeFlag.Dangly | RecipeFlag.Skinned | RecipeFlag.AnimMesh | RecipeFlag.Fades)) == 0
            && (of & (ObjFlag.Static | ObjFlag.Sky)) == ObjFlag.Static
            && DrawRecipe.Src(recipe) == DrawRecipe.BlendSrcAlpha && DrawRecipe.Dst(recipe) == DrawRecipe.BlendInvSrcAlpha
@@ -416,7 +417,7 @@ public sealed unsafe partial class AlloyRenderer
          : (slotFlags & NoWetBit) != 0 ? "rain wetness disabled"
          : footprints != FootprintMode.Auto ? "footprints override declared"
          : (rf & RecipeFlag.HintBlended) == 0 ? "no transparencyhint that would blend it"
-         : (rf & RecipeFlag.FacesUp) == 0 ? "its normals do not face up"
+         : (rf & RecipeFlag.FacesUp) == 0 && (slotFlags & WallDecalBit) == 0 ? "its normals do not face up (add CxWallDecal 1 for vertical wall decals)"
          : (rf & RecipeFlag.Wash) == 0 ? "not a single sheet"
          : (rf & RecipeFlag.Fades) != 0 ? "tilefades"
          : !lit || (rf & RecipeFlag.Lit) == 0 ? "unlit"
@@ -628,7 +629,7 @@ public sealed unsafe partial class AlloyRenderer
         float wasRow = _oFeat[fo + 2];
         DbWriteObjectTerms(i, part, recipe, allowAlloc);
         bool routeMoved = false;
-        if (((wasParam.SlotFlags ^ _oParam[i].SlotFlags) & WeatherOptOutBits) != 0
+        if (((wasParam.SlotFlags ^ _oParam[i].SlotFlags) & (WeatherOptOutBits | WallDecalBit)) != 0
             || wasParam.Footprints != _oParam[i].Footprints)
         {
             RecipeFlag rf = DrawRecipe.Flags(recipe);
