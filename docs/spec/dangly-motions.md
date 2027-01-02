@@ -265,18 +265,22 @@ of four bones (`cl1_g`..`cl4_g`, `cm`, `cr`) under `cloak_g`. With `dangly.cloak
   25 m/s, and heavy cloth does not follow that.
 - **Limits.** Cones of 30, 45, 55 and 60 degrees about the animated bones; neighbouring chains stay between 0.55 and 1.12 of their animated
   distance; the hem stays over the plane of the wearer's feet; substeps of 1/90 s.
-- **Body.** Capsules from bone to bone of the wearer's **skeleton**, as a robe hides the meshes (`db::steps::limbs`): thighs 0.22 of their length thick
-  to each side, shins, upper arms and forearms 0.16, the torso from pelvis to neck 0.28, and the hips from one thigh's root to the other's 0.8, as the
-  game's own bodies are at the back. Forearms go on past the wrist for the hands, on whoever has hands. The tests are segment against capsule, for the
-  three chains, for the lines midway between them and for the cloth's two edges, which go on past the outer chains. Legs always win, and push to the
-  back; torso, hips and arms give way to where the animation itself puts the cloth.
-- **No leaps.** What came into a limb in this step is taken out at once. What was in it before comes out at 0.6 m/s, and a limb hands on no more than
-  its own speed. Without these two, cloth that slid around the front of a leg was thrown behind it at over 10 m/s, in a steady wind of 4 m/s.
+- **Body.** Capsules from bone to bone of the wearer's **skeleton**, as a robe hides the meshes (`db::steps::limbs`): thighs 0.22 of their length
+  thick to each side, shins, upper arms and forearms 0.16, the torso from pelvis to neck 0.28, and the hips from one thigh's root to the other's
+  0.95: the game's own bodies go back 0.66 to 0.96 of that, the most on women of the large build, whose skeleton is the small one's. Forearms go
+  on past the wrist for the hands, on whoever has hands. The tests are segment against capsule, for the three chains, for the lines midway between
+  them and for the cloth's two edges, which go on past the outer chains. Legs always win, and push to the back. Torso and arms give way to where
+  the animation itself puts the cloth. Hips give way only by the 25 mm of room that is kept around every limb, for the animation has the cloak in
+  the seat of some outfits whoever wears them; with that room as well, cloaks that never touched the hips hung 50 mm further back.
+- **No leaps.** What came into a limb in this step is taken out at once. What was in it before comes out at 0.6 m/s, all the lines of the cloth
+  and both passes together, and a limb hands on no more than its own speed. Without these two, cloth that slid around the front of a leg was
+  thrown behind it at over 10 m/s, in a steady wind of 4 m/s.
 - **Bones.** Each turns by the way the cloth goes and by what lies across it, from the chain on its left to that on its right.
 - **Back to the animation.** By how high `cloak_g` is over the feet, as a share of the cloak's length: all swing from 0.82 up, none at 0.72 and under.
   In the stock animations whoever stands, walks or fights is at 0.76 and over but for the lowest point of a lunge, and whoever sits, kneels or lies
-  is at 0.71 and under, so no list of names is needed and a module's own animations count too. Over 1.15 to 1.35 (riding, flying) it fades out as well. A change takes 0.3 s. A wearer
-  stepped every fourth walk or less (section 4's far bands) has the animation, and one who moved over a metre in a step begins anew.
+  is at 0.71 and under, so no list of names is needed and a module's own animations count too. Over 1.15 to 1.35 (riding, flying) it fades out as
+  well. A change takes 0.3 s. A wearer stepped every fourth walk or less (section 4's far bands) has the animation, and one who moved over a metre
+  in a step begins anew.
 - **Period line.** `| N cloak(s)/frame swing`.
 
 Not in it: walls, the push of others who walk by, and spell impulses.

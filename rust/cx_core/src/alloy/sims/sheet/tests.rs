@@ -33,7 +33,7 @@ fn through(x: &[Vec3F], limb: &Capsule) -> f32 {
 }
 
 /// A right leg that stands 0.3 to the side of the chain.
-const LEG: Capsule = Capsule { a: [0.3, 0.0, 1.0], b: [0.3, 0.0, 0.1], r: 0.09, firm: true };
+const LEG: Capsule = Capsule { a: [0.3, 0.0, 1.0], b: [0.3, 0.0, 0.1], r: 0.09, firm: true, solid: false };
 
 /// The cloth after so many frames with the wind at it, its places then, and how fast the fastest of its joints went in the last half second.
 fn blown(wind: V3, limbs: &[Capsule], as_sheet: bool, frames: usize) -> ([Vec3F; JOINTS], f32) {
@@ -114,7 +114,7 @@ fn it_is_held_where_it_hangs_now() {
     // (by 0.25 a segment, which has the left edge of it over the leg at the hem, and the leg 2 cm into it)
     let bone = LONG / SEGMENTS as f32;
     let swung: [Vec3F; JOINTS] = core::array::from_fn(|j| v([0.25 * j as f32, TOP[1], TOP[2] - sqrt(bone * bone - 0.0625) * j as f32]));
-    let leg = Capsule { a: [0.6, -0.1, 1.2], b: [0.6, -0.1, 0.8], r: 0.1, firm: true };
+    let leg = Capsule { a: [0.6, -0.1, 1.2], b: [0.6, -0.1, 0.8], r: 0.1, firm: true, solid: false };
     let sheet = Sheet { shape: &shape, firm: 1, back: [0.0, -1.0, 0.0], was: None };
     let (mut x, mut shove) = (swung, [Vec3F::default(); JOINTS]);
     for _ in 0..60 {
@@ -133,7 +133,7 @@ fn it_is_held_where_it_hangs_now() {
 /// What lies on an arm by the collar is not lifted off it by the joints far below.
 #[test]
 fn it_hangs_still_on_somebody_who_stands() {
-    let arms = [-1.0, 1.0].map(|side| Capsule { a: [0.2 * side, -0.12, 1.45], b: [0.27 * side, -0.14, 1.15], r: 0.07, firm: false });
+    let arms = [-1.0, 1.0].map(|side| Capsule { a: [0.2 * side, -0.12, 1.45], b: [0.27 * side, -0.14, 1.15], r: 0.07, firm: false, solid: false });
     let (_, fastest) = blown([0.0; 3], &[arms[0], arms[1], LEG], true, 300);
     assert!(fastest < 0.05, "{fastest} m/s");
 }
@@ -156,7 +156,7 @@ fn nothing_leaps() {
 #[test]
 fn legs_between_two_chains_hold_the_cloth() {
     const ASIDE: f32 = 0.12;
-    const LEG: Capsule = Capsule { a: [0.0, 0.13, 0.0], b: [0.0, 0.13, -1.72], r: 0.08, firm: true };
+    const LEG: Capsule = Capsule { a: [0.0, 0.13, 0.0], b: [0.0, 0.13, -1.72], r: 0.08, firm: true, solid: false };
     let past = |segments: usize, as_sheet: bool| {
         let (row, n) = (segments + 1, 2 * (segments + 1));
         let cloth: Vec<Vec3F> = (0..20).map(|k| v([(k % 5) as f32 * 0.3 - 0.6, 0.0, (k / 5) as f32 * -0.5])).collect();

@@ -157,7 +157,7 @@ pub(super) fn keeps_out(s: &Sheet, g: &Hangs, (a, b, r): (&[Vec3F], &[Vec3F], &[
     for i in 0..a.len().min(b.len()).min(r.len()) {
         let (a1, b1) = (arr(a[i]), arr(b[i]));
         let (a0, b0) = s.was.and_then(|(p, q)| Some((arr(*p.get(i)?), arr(*q.get(i)?)))).unwrap_or((a1, b1));
-        let limb = Capsule { a: lerp(a0, a1, to), b: lerp(b0, b1, to), r: r[i], firm: s.firm >> i & 1 != 0 };
+        let limb = Capsule { a: lerp(a0, a1, to), b: lerp(b0, b1, to), r: r[i], firm: s.firm >> i & 1 != 0, solid: false };
         let before = (lerp(a0, a1, from), lerp(b0, b1, from));
         let (goes, slack) = (v3_sub(limb.b, limb.a), limb.r / sqrt(wide));
         let long = max_f32(v3_dot(goes, goes), 1e-12);

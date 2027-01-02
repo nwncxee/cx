@@ -202,6 +202,31 @@ fn wind_does_not_lay_it_into_the_hips() {
     assert!(worst.iter().all(|&d| d < 0.01), "the hips come out of the cloak by {worst:?} m");
 }
 
+/// (In one of the game's own outfits the seat goes back 0.08 m further than in the others, and the animation of whoever stands has the cloak in it.)
+#[test]
+fn hips_hold_it_where_the_animation_has_it_in_them() {
+    let mut man = vec![(-1, 50, [0.0; 3])];
+    man.extend(MAN_BONES.map(|(name, at)| (0, name, at)));
+    let ahead = |by: f32| {
+        let mut worn = cloak();
+        worn[1].2[1] += by;
+        town_of(&man, &worn)
+    };
+    let most = |t: &Town, worn: u32| SEAT.iter().map(|&at| out_by(t, worn, at)).fold(f32::NEG_INFINITY, f32::max);
+    let (t, _, worn) = ahead(0.0);
+    let (mut t, _, worn) = ahead(0.015 - most(&t, worn));
+    let mut was = most(&t, worn);
+    assert!((was - 0.015).abs() < 1e-3, "the animation has the hips out of it: {was}");
+    t.s.head.cloaks = 1;
+    for k in 0..120 {
+        t.frame(FRAME);
+        let now = most(&t, worn);
+        assert!((now - was).abs() < 1.2 * FRAME, "it leaps from {was} to {now} in frame {k}");
+        was = now;
+    }
+    assert!(was < 0.0, "the hips come out of the cloak by {was} m");
+}
+
 #[test]
 fn places_are_used_again() {
     let (mut t, man, worn) = town(&cloak());

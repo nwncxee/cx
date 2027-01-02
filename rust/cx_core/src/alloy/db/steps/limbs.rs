@@ -7,14 +7,26 @@ use crate::alloy::db::transforms::{V3, math};
 use crate::alloy::sims::cloak::{CAPSULES, Capsule};
 use crate::math::{v3_add, v3_len, v3_scale, v3_sub};
 
-/// The limbs of a body from bone to bone, how thick each is by how long it is, how much longer it goes on, and whether the cloth is out of it
-/// whatever the animation does. (Measured on the game's own bodies of both sexes, all six races and both builds: a man's thigh of 0.46 m is 0.2 m
-/// thick, and his hips, whose bones are 0.22 m apart, go back 0.17 m.)
-const LIMBS: [(usize, usize, f32, f32, bool); 10] = [
-    (LTHIGH, LSHIN, 0.22, 0.0, true), (LSHIN, LFOOT, 0.16, 0.0, true), (RTHIGH, RSHIN, 0.22, 0.0, true), (RSHIN, RFOOT, 0.16, 0.0, true),
-    (PELVIS, NECK, 0.28, 0.0, false), (LARM, LFOREARM, 0.16, 0.0, false), (RARM, RFOREARM, 0.16, 0.0, false),
-    (LFOREARM, LHAND, 0.16, 0.45, false), (RFOREARM, RHAND, 0.16, 0.45, false),
-    (LTHIGH, RTHIGH, 0.8, 0.0, false),
+/// How far the cloth is out of a limb where the animation has it in there.
+#[derive(Clone, Copy, PartialEq)]
+enum Out {
+    /// Not at all: an arm, the shoulders.
+    Gives,
+    /// Of all of it: hips.
+    Solid,
+    /// And of the room around it: legs.
+    Firm,
+}
+use Out::{Firm, Gives, Solid};
+
+/// The limbs of a body from bone to bone, how thick each is by how long it is, how much longer it goes on, and how far the cloth is out of it
+/// whatever the animation does. (Measured on the game's own bodies of both sexes, all six races and both builds. A man's thigh of 0.46 m is 0.2 m
+/// thick. Hips go back 0.66 to 0.96 of what their bones are apart, the most on women of the large build, whose bones are those of the small one.)
+const LIMBS: [(usize, usize, f32, f32, Out); 10] = [
+    (LTHIGH, LSHIN, 0.22, 0.0, Firm), (LSHIN, LFOOT, 0.16, 0.0, Firm), (RTHIGH, RSHIN, 0.22, 0.0, Firm), (RSHIN, RFOOT, 0.16, 0.0, Firm),
+    (PELVIS, NECK, 0.28, 0.0, Gives), (LARM, LFOREARM, 0.16, 0.0, Gives), (RARM, RFOREARM, 0.16, 0.0, Gives),
+    (LFOREARM, LHAND, 0.16, 0.45, Gives), (RFOREARM, RHAND, 0.16, 0.45, Gives),
+    (LTHIGH, RTHIGH, 0.95, 0.0, Solid),
 ];
 const _: () = assert!(LIMBS.len() <= CAPSULES);
 
@@ -72,10 +84,10 @@ impl Skeleton {
 
     /// Limb `k` as it is posed now, if both its bones are there.
     pub(in crate::alloy::db) fn limb(&self, w: &World, k: usize) -> Option<Capsule> {
-        let (a, b, thick, past, firm) = LIMBS[k];
+        let (a, b, thick, past, out) = LIMBS[k];
         let (a, b) = (self.place(w, a)?, self.place(w, b)?);
         let goes = v3_sub(b, a);
-        Some(Capsule { a, b: v3_add(b, v3_scale(goes, past)), r: thick * v3_len(goes), firm })
+        Some(Capsule { a, b: v3_add(b, v3_scale(goes, past)), r: thick * v3_len(goes), firm: out == Firm, solid: out != Gives })
     }
 
     /// All of them, and how many there are.
