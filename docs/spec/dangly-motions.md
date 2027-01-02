@@ -239,7 +239,8 @@ like clothing.
 - **Cost**, in release on one core of a desktop, for 1, 20 and 60 wearers of a skin and a danglymesh cloak whose bodies move
   in every frame: what is in the way, 1.3, 27 and 84 µs; the solver with the sheet, 9, 180 and 530 µs a frame (joints
   only 6, 110 and 340; with nothing in the way 4, 74 and 220). The walk over the wearer's parts, which is as it
-  was, is not in these. A wearer who did not move costs the solver alone.
+  was, is not in these. A wearer who did not move costs the solver alone. All of this was measured before the cloth's step moved
+  to Rust and the solver's roots and sines got faster; not measured since.
 - **Period line.** `| strands: N part(s)/frame, C body capsule(s) each`, where a skin's limbs and boxes count as any other
   capsule does, `(K cached)` of those whose wearer did not move, and any parts past the cap.
 
